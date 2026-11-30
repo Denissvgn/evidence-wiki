@@ -345,7 +345,9 @@ Upgrade preserves `research.yml`, `raw/`, `sources/`, `wiki/`, `index.md` and pr
 log history. Write mode uses `.locks/`, may update starter metadata, and appends
 to `log.md` only when material changes occur. `--dry-run` writes nothing.
 Pending orders or an active orchestration driver block both modes
-with `UPGRADE_PENDING_ORDER`; drain them first. Optional docs/skills have separate
+with `UPGRADE_PENDING_ORDER`; drain them first. Starter scripts that no longer ship
+are removed only when identical to a shipped version; an edited copy refuses with
+`UPGRADE_RETIRED_SCRIPT_CONFLICT`. Optional docs/skills have separate
 conflict rules. See [upgrade and adoption][upgrade].
 
 Packs have their own lifecycle. `pack revision-plan`, `revision-apply` and

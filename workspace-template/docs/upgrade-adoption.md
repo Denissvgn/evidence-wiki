@@ -24,7 +24,12 @@ evidence-wiki agent bootstrap --target research --format json
 evidence-wiki agent next --target research --agent-id current
 ```
 
-Ordinary upgrade refreshes starter-owned scripts and version metadata. Optional
+Ordinary upgrade refreshes starter-owned scripts and version metadata. It also
+removes scripts the starter no longer ships, listed in `scripts/_retired_scripts.py`,
+but only copies identical to a version that shipped. A locally edited copy, or a
+link or directory at a listed path, refuses the upgrade with
+`UPGRADE_RETIRED_SCRIPT_CONFLICT` before anything is written; move it out of
+`scripts/` and rerun. Other files in `scripts/` are never removed. Optional
 docs and skills are separate selections; local edits can require a conflict decision.
 Keep the preserved replacement history. Research configuration and domain-pack
 criteria are not silently adopted from a new installation.

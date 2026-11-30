@@ -138,6 +138,60 @@ def publish_file(root: Path, relative: str, data: bytes, expected: str | None, *
             os.close(descriptor)
 
 
+def remove_file(root: Path, relative: str, expected: str) -> bool:
+    """Unlink one regular file through no-follow directories while its bytes still hash to ``expected``.
+
+    Returns ``False`` when the file, or a directory above it, is already absent. A link, a
+    directory, a hard-linked or changed file is refused and left in place.
+    """
+    digest(expected)
+    artifact_path(relative)
+    if (not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd
+            or os.unlink not in os.supports_dir_fd):
+        raise EvidenceInvalid("usage_materialization_unsupported")
+    descriptors = []
+    try:
+        current = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        descriptors.append(current)
+        parts = Path(relative).parts
+        for part in parts[:-1]:
+            try:
+                current = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current)
+            except FileNotFoundError:
+                return False
+            descriptors.append(current)
+        try:
+            previous = os.stat(parts[-1], dir_fd=current, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(previous.st_mode) or previous.st_nlink != 1 or previous.st_size > 16 * 1024 * 1024:
+            raise EvidenceInvalid("unsafe_normalized_destination")
+        descriptor = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=current)
+        try:
+            if observation(os.fstat(descriptor)) != observation(previous):
+                raise EvidenceInvalid("normalized_destination_changed")
+            old = bytearray()
+            while chunk := os.read(descriptor, 65536):
+                old.extend(chunk)
+                if len(old) > 16 * 1024 * 1024:
+                    raise EvidenceInvalid("normalized_destination_changed")
+            if observation(os.fstat(descriptor)) != observation(previous):
+                raise EvidenceInvalid("normalized_destination_changed")
+        finally:
+            os.close(descriptor)
+        if file_digest(bytes(old)) != expected:
+            raise EvidenceInvalid("normalized_destination_conflict")
+        check_destination(root, descriptors, parts, previous)
+        os.unlink(parts[-1], dir_fd=current)
+        os.fsync(current)
+        return True
+    except OSError as exc:
+        raise EvidenceInvalid("usage_materialization_failed") from exc
+    finally:
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
+
+
 def check_destination(root: Path, descriptors: list[int], parts: tuple[str, ...], previous: os.stat_result | None) -> None:
     try:
         latest = os.stat(parts[-1], dir_fd=descriptors[-1], follow_symlinks=False)

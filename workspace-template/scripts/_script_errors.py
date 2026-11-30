@@ -82,6 +82,10 @@ _REMEDIATIONS = {
         "session for audit and start a fresh one after upgrading; then retry the upgrade once no driver "
         "is active."
     ),
+    "UPGRADE_RETIRED_SCRIPT_CONFLICT": (
+        "Move each named path out of scripts/, keeping a copy elsewhere if you need its contents, "
+        "preview the same command with --dry-run, then retry the upgrade."
+    ),
     "DOMAIN_PACK_INVALID": (
         "Fix the domain pack so it passes evidence-wiki pack validate, then rerun the command."
     ),

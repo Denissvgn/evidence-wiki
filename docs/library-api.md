@@ -1835,7 +1835,7 @@ shorter ones — which is how `QUESTION_NOT_CLAIMED` lands in `ClaimError` while
 
 | Family | Covers |
 |--------|--------|
-| `ConfigError` | The workspace, its configuration, or the runtime cannot support the call: `CONFIG_*`, `WORKSPACE_UNREADABLE`, `DEPENDENCY_MISSING`, `TOOLING_MISSING`, `UPGRADE_WRITE_FAILED`. |
+| `ConfigError` | The workspace, its configuration, or the runtime cannot support the call: `CONFIG_*`, `WORKSPACE_UNREADABLE`, `DEPENDENCY_MISSING`, `TOOLING_MISSING`, `UPGRADE_WRITE_FAILED`, `UPGRADE_RETIRED_SCRIPT_CONFLICT`. |
 | `LockError` | `LOCK_UNAVAILABLE` — no workspace lock backend could be established, or a workspace lock stayed held past a call's bounded wait. A contended *orchestration session* lock is not this: it is `OrchestrationError` / `ORCHESTRATION_DRIVER_BUSY`. |
 | `ClaimError` | A claim could not be taken, stolen, released, or resolved: `CLAIM_*`, `STEAL_*`, `STATUS_NOT_*`, `QUESTION_NOT_CLAIMED`. |
 | `QuestionError` | A question, slug, or answer page is unusable: `QUESTION_*`, `SLUG_*`, `ANSWER_*`, `PAGE_INVALID`, `RESOLUTION_REASON_INVALID`. |

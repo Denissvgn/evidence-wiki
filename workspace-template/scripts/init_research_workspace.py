@@ -12,12 +12,14 @@ if os.name == "nt":
     )
 
 import argparse
+import ast
 import copy
 import hashlib
 import json
 import math
 import re
 import shutil
+import stat
 import sys
 import unicodedata
 from collections.abc import Callable
@@ -67,7 +69,7 @@ from _provider_registry import (
 )
 from _record_artifacts import exact_object
 from _script_errors import error_envelope, remediation_for
-from _usage_materialization import file_digest, publish_file
+from _usage_materialization import EvidenceInvalid, file_digest, publish_file, remove_file
 from _workspace_locks import LockUnavailableError, workspace_lock, workspace_lock_contended
 from _workspace_module_loader import load_workspace_module
 from source_inventory import is_contained_nonsymlink
@@ -2861,6 +2863,7 @@ def parse_upgrade_args(argv: list[str] | None = None) -> argparse.Namespace:
             "Refresh starter-managed tooling in an existing research workspace from the "
             "current starter. Write mode may update workspace-system.yml, uses .locks/, and "
             "conditionally appends log.md after managed content or the starter version changes. "
+            "It removes scripts the starter no longer ships only when identical to a shipped version. "
             "It preserves research.yml, raw/, sources/, wiki/, index.md, prior log history, and "
             "user data; --dry-run writes nothing."
         ),
@@ -2960,6 +2963,149 @@ def optional_upgrade_replacements(
                 raise SystemExit(f"Cannot create optional backup directory over existing file: {backup.parent}")
             replacements.append(relative_posix)
     return replacements
+
+
+RETIRED_SCRIPTS_FILE = "_retired_scripts.py"
+RETIRED_SCRIPT_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\.py")
+RETIRED_SCRIPT_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+RETIRED_SCRIPT_MAX_BYTES = 16 * 1024 * 1024
+
+
+def retired_scripts(starter_root: Path) -> dict[str, frozenset[str]]:
+    """Read the starter's retired-script table as data: name -> digests of every shipped version.
+
+    The table lives in ``scripts/`` so it ships, deploys and is identified with the scripts
+    themselves. It is parsed, never imported, and a starter without one retires nothing.
+    """
+    path = starter_root / "scripts" / RETIRED_SCRIPTS_FILE
+    if not path.is_file() or path.is_symlink():
+        return {}
+    try:
+        module = ast.parse(path.read_bytes(), filename=RETIRED_SCRIPTS_FILE)
+        assignments = [node for node in module.body if isinstance(node, ast.Assign)]
+        if (len(assignments) != 1 or len(assignments[0].targets) != 1
+                or not isinstance(assignments[0].targets[0], ast.Name)
+                or assignments[0].targets[0].id != "RETIRED_SCRIPTS"):
+            raise ValueError("one RETIRED_SCRIPTS assignment is required")
+        table = ast.literal_eval(assignments[0].value)
+    except (OSError, SyntaxError, ValueError) as exc:
+        raise SystemExit(f"Starter retired-script list is unreadable: {exc}") from None
+    if not isinstance(table, dict):
+        raise SystemExit("Starter retired-script list must map script names to digests.")
+    current = {source.name for source in (starter_root / "scripts").glob("*.py")}
+    result: dict[str, frozenset[str]] = {}
+    for name, digests in table.items():
+        if (not isinstance(name, str) or RETIRED_SCRIPT_NAME_RE.fullmatch(name) is None
+                or not isinstance(digests, tuple) or not digests
+                or not all(isinstance(value, str) and RETIRED_SCRIPT_DIGEST_RE.fullmatch(value) for value in digests)
+                or len(set(digests)) != len(digests)):
+            raise SystemExit(f"Starter retired-script list has an invalid entry: {name!r}")
+        if name in current:
+            raise SystemExit(f"Starter retired-script list names a script the starter still ships: {name}")
+        result[name] = frozenset(digests)
+    return result
+
+
+def read_retired_script(path: Path, info: os.stat_result) -> bytes:
+    """Read one regular file without following a link, refusing a file that changes meanwhile."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        opened = os.fstat(descriptor)
+        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            raise OSError("retired script changed while it was read")
+        data = bytearray()
+        while chunk := os.read(descriptor, 65536):
+            data.extend(chunk)
+            if len(data) > RETIRED_SCRIPT_MAX_BYTES:
+                break
+        return bytes(data)
+    finally:
+        os.close(descriptor)
+
+
+def plan_retired_scripts(starter_root: Path, target: Path, paths: list[str], *, dry_run: bool) -> list[tuple[str, str]]:
+    """Return ``(path, digest)`` for every retired script the upgrade will remove.
+
+    Only names in the starter's retired-script table are considered, so any other extra
+    file in ``scripts/`` is left exactly as before. A listed file is removed only when its
+    bytes match a version that shipped. A listed path that differs from every shipped
+    version, or that is a link, a directory or another non-regular file, refuses the whole
+    upgrade before anything is written: unlike a managed script, which the upgrade replaces,
+    a retired script has no successor, so its local edits would otherwise be lost.
+    """
+    if "scripts" not in paths:
+        return []
+    retired = retired_scripts(starter_root)
+    scripts_dir = target / "scripts"
+    if not retired or not (scripts_dir.exists() or scripts_dir.is_symlink()):
+        return []
+    if not is_contained_nonsymlink(scripts_dir, target.resolve()) or not scripts_dir.is_dir():
+        raise SystemExit(f"Refusing to write through symlink in workspace: {scripts_dir}")
+    removals: list[tuple[str, str]] = []
+    conflicts: list[dict[str, str]] = []
+    for name in sorted(retired):
+        relative = f"scripts/{name}"
+        destination = scripts_dir / name
+        try:
+            info = os.lstat(destination)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            conflicts.append({"path": relative, "reason": "symlink"})
+        elif stat.S_ISDIR(info.st_mode):
+            conflicts.append({"path": relative, "reason": "directory"})
+        elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            conflicts.append({"path": relative, "reason": "not_regular_file"})
+        else:
+            try:
+                observed = file_digest(read_retired_script(destination, info))
+            except OSError as exc:
+                raise UpgradeWriteError(Path(relative), exc) from None
+            if observed in retired[name]:
+                removals.append((relative, observed))
+            else:
+                conflicts.append({"path": relative, "reason": "modified"})
+    if conflicts:
+        shown = conflicts[:MAX_REPORTED_UPGRADE_BLOCKERS]
+        summary = "; ".join(f"{item['path']} ({item['reason']})" for item in shown)
+        if len(conflicts) > len(shown):
+            summary += f"; and {len(conflicts) - len(shown)} more"
+        prefix = "Upgrade would be refused" if dry_run else "Upgrade refused"
+        raise UpgradeRefusedError(
+            "UPGRADE_RETIRED_SCRIPT_CONFLICT",
+            f"{prefix}: {summary}. The starter no longer ships these scripts, and the upgrade removes one "
+            "only when it is a regular file identical to a version that shipped.",
+            details={"paths": shown, "path_count": len(conflicts), "dry_run": dry_run},
+        )
+    return removals
+
+
+def remove_retired_scripts(target: Path, removals: list[tuple[str, str]], dry_run: bool) -> list[str]:
+    """Remove each planned retired script while it still holds the exact shipped bytes."""
+    removed: list[str] = []
+    for relative, expected in removals:
+        if not dry_run:
+            try:
+                remove_file(target, relative, expected)
+            except EvidenceInvalid as exc:
+                if isinstance(exc.__cause__, OSError):
+                    raise UpgradeWriteError(Path(relative), exc.__cause__) from None
+                raise UpgradeRefusedError(
+                    "UPGRADE_RETIRED_SCRIPT_CONFLICT",
+                    f"Upgrade refused: {relative} changed during the upgrade ({exc}).",
+                    details={
+                        "paths": [{"path": relative, "reason": "changed"}],
+                        "path_count": 1,
+                        "dry_run": False,
+                        "preserved": (
+                            "Managed scripts may already be refreshed; the changed retired script and every "
+                            "retired script not yet removed were left in place, and the workspace version "
+                            "marker and upgrade log were not advanced. Inspect the file and retry the upgrade."
+                        ),
+                    },
+                ) from None
+        removed.append(relative)
+    return removed
 
 
 def atomic_upgrade_write(destination: Path, contents: bytes, relative_path: Path) -> None:
@@ -3125,6 +3271,8 @@ def append_upgrade_log(
     replaced: list[str],
     version: str | None,
     dry_run: bool,
+    *,
+    removed: list[str] | None = None,
 ) -> None:
     if dry_run:
         return
@@ -3138,9 +3286,14 @@ def append_upgrade_log(
         f"- Paths: {', '.join(paths)}.\n"
         f"- Created: {len(created)} file(s); updated: {len(updated)} file(s).\n"
         f"- Replaced optional files: {len(replaced)} file(s).\n"
+        f"{retired_log_line(len(removed or ()))}"
         f"{version_line}"
     )
     append_log_entry(log_path, entry)
+
+
+def retired_log_line(count: int) -> str:
+    return f"- Removed retired scripts: {count} file(s).\n" if count else ""
 
 
 def append_log_entry(log_path: Path, entry: str) -> None:
@@ -3201,6 +3354,7 @@ def upgrade_workspace(
                 hold_orchestration_sessions(target, held_sessions)
             validate_upgrade_compatibility(starter_root, target)
             optional_upgrade_replacements(starter_root, target, paths, force_optional)
+            retired = plan_retired_scripts(starter_root, target, paths, dry_run=dry_run)
             created_all: list[str] = []
             updated_all: list[str] = []
             replaced_all: list[str] = []
@@ -3217,9 +3371,13 @@ def upgrade_workspace(
                 )
                 created_all.extend(created)
                 updated_all.extend(updated)
+            # Retired scripts go after every write, so a failed write leaves them in place, and a
+            # rerun finds the same shipped bytes and finishes the removal.
+            removed_all = remove_retired_scripts(target, retired, dry_run)
             version = sync_starter_version(target, starter_root, dry_run)
-            if created_all or updated_all or version:
-                append_upgrade_log(target, paths, created_all, updated_all, replaced_all, version, dry_run)
+            if created_all or updated_all or removed_all or version:
+                append_upgrade_log(target, paths, created_all, updated_all, replaced_all, version, dry_run,
+                                   removed=removed_all)
     except BaseException:
         if not dry_run and not lock_existed:
             try:
@@ -3229,7 +3387,8 @@ def upgrade_workspace(
             except OSError:
                 pass
         raise
-    return {"created": created_all, "updated": updated_all, "replaced": replaced_all, "starter_version": version}
+    return {"created": created_all, "updated": updated_all, "replaced": replaced_all, "removed": removed_all,
+            "starter_version": version}
 
 
 def _validate_upgrade_recovery(plan, journal, *, starter_root, target, paths):
@@ -3244,12 +3403,21 @@ def _validate_upgrade_recovery(plan, journal, *, starter_root, target, paths):
             raise ValueError("Invalid recovery plan")
         digest(plan["config_sha256"])
         names = []
+        removed = set()
+        retired = retired_scripts(starter_root) if "scripts" in paths else {}
         for row in plan["rows"]:
             exact_object(row, {"path", "before", "after", "inline"})
             path = canonical_workspace_relative_path(row["path"], "recovery managed path")
             if path not in {"log.md", "workspace-system.yml"} and not any(path.startswith(prefix + "/") for prefix in paths):
                 raise ValueError("Invalid recovery path")
             names.append(path)
+            if row["after"] is None:
+                # A removal is authorized by the starter's shipped digests, not by host predecessors.
+                if (path.partition("/")[0] != "scripts" or row["before"] not in retired.get(path.partition("/")[2], ())
+                        or row["inline"] is not None):
+                    raise ValueError("Invalid retired script removal")
+                removed.add(path)
+                continue
             digest(row["after"])
             if row["before"] is not None:
                 digest(row["before"])
@@ -3263,10 +3431,10 @@ def _validate_upgrade_recovery(plan, journal, *, starter_root, target, paths):
             raise ValueError("Duplicate recovery paths")
         expected = {path.relative_to(starter_root).as_posix() for directory in paths for path in iter_managed_files(starter_root, directory)}
         expected.update(name for name in ("workspace-system.yml", "log.md") if (target / name).exists())
-        if set(names) != expected:
+        if set(names) - removed != expected:
             raise ValueError("Incomplete recovery write closure")
         for row in plan["rows"]:
-            if row["before"] != row["after"] and (row["path"] not in plan["predecessors"] or plan["predecessors"][row["path"]] != row["before"]):
+            if row["after"] is not None and row["before"] != row["after"] and (row["path"] not in plan["predecessors"] or plan["predecessors"][row["path"]] != row["before"]):
                 raise ValueError("Invalid predecessor provenance")
     if journal is not None:
         exact_object(journal, {"attempts_used", "completed", "pending", "status", "reason", "terminal"})
@@ -3313,6 +3481,10 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
         info = observed.get(relative)
         return None if info is None else read_observed_file(root, relative, info)
 
+    def current_digest(relative, observed):
+        raw = read(target, relative, observed)
+        return None if raw is None else file_digest(raw)
+
     def refusal(reason, journal):
         result = _upgrade_recovery_result("blocked_external", True, True, reason, journal["attempts_used"], plan_sha256)
         journal.update(status="blocked_external", reason=reason, terminal=True)
@@ -3339,7 +3511,8 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
                 for path in iter_managed_files(starter_root, directory):
                     relative = path.relative_to(starter_root).as_posix()
                     files[relative] = read(starter_root, relative, source)
-            if len(files) > UPGRADE_RECOVERY_MAX_FILES - 2:
+            removals = plan_retired_scripts(starter_root, target, paths, dry_run=False)
+            if len(files) + len(removals) > UPGRADE_RECOVERY_MAX_FILES - 2:
                 raise SystemExit("Recovery upgrade file bound exceeded.")
             meta = read(target, "workspace-system.yml", before)
             version = sync_starter_version(target, starter_root, True)
@@ -3355,11 +3528,11 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
             log = read(target, "log.md", before)
             if log is not None:
                 files["log.md"] = log
-            if log is not None and (created or updated or version):
+            if log is not None and (created or updated or removals or version):
                 prefix = "# Research Wiki Activity Log\n\n" if not log else "" if log.endswith(b"\n\n") else "\n" if log.endswith(b"\n") else "\n\n"
                 entry = (f"## [{datetime.now(timezone.utc).date().isoformat()}] upgrade | Refreshed starter-managed tooling\n\n"
                          f"- Paths: {', '.join(paths)}.\n- Created: {len(created)} file(s); updated: {len(updated)} file(s).\n"
-                         "- Replaced optional files: 0 file(s).\n"
+                         "- Replaced optional files: 0 file(s).\n" + retired_log_line(len(removals))
                          + (f"- Starter version: `{version}`.\n" if version else ""))
                 files["log.md"] = log + (prefix + entry + "\n").encode()
             rows = []
@@ -3375,6 +3548,9 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
                     raise SystemExit("Recovery upgrade preserves existing replacement history: " + relative)
                 rows.append({"path": relative, "before": old_hash, "after": new_hash,
                              "inline": base64.b64encode(raw).decode() if relative in {"log.md", "workspace-system.yml"} else None})
+            rows.extend({"path": relative, "before": old_hash, "after": None, "inline": None}
+                        for relative, old_hash in removals)
+            rows.sort(key=lambda row: row["path"])
             plan = {"schema_version": "workspace-upgrade-recovery/v1", "generation": transaction.generation(),
                     "paths": paths, "config_sha256": file_digest(read(target, "research.yml", before)),
                     "rows": rows, "created": created, "updated": updated, "starter_version": version,
@@ -3382,6 +3558,8 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
                     "deadline_utc": transaction.operation_control.deadline_utc}
             if observe_tree(target) != before or observe_tree(starter_root) != source:
                 raise SystemExit("Recovery upgrade inputs changed during planning.")
+            # A fresh plan meets the same rules as a retained one, removals included.
+            _validate_upgrade_recovery(plan, None, starter_root=starter_root, target=target, paths=paths)
             transaction.save_plan(plan)
         plan_sha256 = transaction.plan_sha256()
         if journal is None:
@@ -3391,7 +3569,7 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
             if journal["status"] == "applied":
                 current = observe_tree(target)
                 if (plan["generation"] != transaction.generation()
-                        or any((raw := read(target, row["path"], current)) is None or file_digest(raw) != row["after"] for row in plan["rows"])):
+                        or any(current_digest(row["path"], current) != row["after"] for row in plan["rows"])):
                     return {"status": "blocked_external", "terminal": True, "recoverable": True,
                             "reason": "historical_upgrade_not_current", "attempts_used": journal["attempts_used"],
                             "plan_sha256": plan_sha256, "authorized": False, "evidence_accepted": False}
@@ -3412,6 +3590,13 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
             payloads = {}
             # All conflicts are checked before the first publication in this attempt.
             for row in sorted(plan["rows"], key=lambda row: (row["path"] in {"workspace-system.yml", "log.md"}, row["path"] == "log.md", row["path"])):
+                if row["after"] is None:
+                    info = observed.get(row["path"])
+                    actual = None if info is None or not stat.S_ISREG(info[2]) else current_digest(row["path"], observed)
+                    if (info is not None and not stat.S_ISREG(info[2]) or actual not in {row["before"], None}
+                            or row["path"] in journal["completed"] and actual is not None):
+                        return refusal("unexplained_workspace_edit", journal)
+                    continue
                 raw = base64.b64decode(row["inline"], validate=True) if row["inline"] is not None else read(starter_root, row["path"], source)
                 if raw is None or file_digest(raw) != row["after"]:
                     return refusal("installed_inputs_changed", journal)
@@ -3428,8 +3613,11 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
                 transaction.save_journal(journal)
                 guard = workspace_lock(target / ".locks/log.lock", purpose="journaled upgrade log publication") if row["path"] == "log.md" else nullcontext()
                 with guard:
-                    publish_file(target, row["path"], payloads[row["path"]], row["before"],
-                                 managed_placeholder=row["path"] == "skills/.gitkeep")
+                    if row["after"] is None:
+                        remove_file(target, row["path"], row["before"])
+                    else:
+                        publish_file(target, row["path"], payloads[row["path"]], row["before"],
+                                     managed_placeholder=row["path"] == "skills/.gitkeep")
                 if row["path"] not in journal["completed"]:
                     journal["completed"].append(row["path"])
                 journal["pending"] = None
@@ -3437,7 +3625,8 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
             if plan["generation"] != transaction.generation():
                 return refusal("closing_package_changed", journal)
             closing = observe_tree(target)
-            if any(file_digest(read(target, row["path"], closing)) != row["after"] for row in plan["rows"]):
+            if any(current_digest(row["path"], closing) is not None if row["after"] is None
+                   else file_digest(read(target, row["path"], closing)) != row["after"] for row in plan["rows"]):
                 return refusal("closing_workspace_changed", journal)
             result = _upgrade_recovery_result("applied", True, False, None, journal["attempts_used"], plan_sha256)
             transaction.checkpoint()
@@ -3481,7 +3670,9 @@ def print_upgrade_summary(
         print(f"- {'would update' if dry_run else 'update'}: {path}")
     for path in result["replaced"]:
         print(f"- {'would replace optional file' if dry_run else 'replaced optional file'}: {path}")
-    if not result["created"] and not result["updated"]:
+    for path in result.get("removed", ()):
+        print(f"- {'would remove retired script' if dry_run else 'removed retired script'}: {path}")
+    if not result["created"] and not result["updated"] and not result.get("removed"):
         print("- no changes: workspace tooling already current")
     if result["starter_version"]:
         print(f"- {'would set' if dry_run else 'set'} starter version: {result['starter_version']}")

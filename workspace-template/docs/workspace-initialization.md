@@ -377,6 +377,21 @@ preserves all prior log history, `research.yml`, `raw/`, `sources/`, `wiki/`,
 `index.md`, and other user data. `--dry-run` writes nothing, including lock,
 backup, metadata, and log artifacts.
 
+`upgrade` also removes starter scripts that the current starter no longer
+ships. Their names, with the SHA-256 digest of every version that shipped, are
+listed in `scripts/_retired_scripts.py`; any other file in `scripts/` is left
+alone. A listed file is removed only when its bytes match one of those
+versions, after every managed write, and the preview lists it as
+`would remove retired script`. A listed path that was edited locally, or that
+is a symbolic link, a directory or another non-regular file, is never deleted
+or followed: both write mode and `--dry-run` refuse with exit code `2` and
+`UPGRADE_RETIRED_SCRIPT_CONFLICT`, naming each path and the reason, before
+anything is written. Move the named path out of `scripts/`, keeping a copy if
+you need its contents, then rerun the upgrade. The upgrade keeps no backup of a
+removed script, because its bytes are exactly a released version. A removal
+interrupted part-way leaves the remaining retired scripts in place; rerunning
+the upgrade removes them.
+
 Filesystem write failures return exit code `2` with `UPGRADE_WRITE_FAILED`, a
 bounded remediation on stderr, and no Python traceback. The failing temporary
 file is removed; restore write access or free space, preview with `--dry-run`,
