@@ -119,16 +119,24 @@ inventory time.
 
 ## External Producer Example (Outside Product Scope)
 
-The following `agent-wiki-cli` / `llm-wiki` v1.2.x commands are examples for a
+The following `agent-wiki-cli` / `llm-wiki` commands are examples for a
 separately authorized external producer. They are not evidence-wiki commands,
 are not invoked by any shipped script, and do not advertise a revision-bound
 adapter execution capability in this product.
 
-The supported command baseline below is `agent-wiki-cli` / `llm-wiki` v1.2.x.
+The command shapes below were checked against `agent-wiki-cli` / `llm-wiki` 6.2.0,
+the release that matches the pinned `llm-wiki-engine` validator.
 
 ```bash
 llm-wiki extract --src-dir raw/code/example --summary --read-only --output sources/code_wikis/<safe-source-id>/extract.json
 llm-wiki context --src-dir raw/code/example --budget 12000 --format json --focus all --read-only --output sources/code_wikis/<safe-source-id>/context.json
+```
+
+For the `qualified_context_packet/v1` profile below, the same `context` command
+with `--format packet` emits the canonical packet to deliver as `packet.json`:
+
+```bash
+llm-wiki context --src-dir raw/code/example --budget 12000 --format packet --focus all --read-only --output sources/code_wikis/<safe-source-id>/packet.json
 ```
 
 `extract` always emits JSON and does not accept `--format`. Prefer its explicit
