@@ -82,6 +82,11 @@ _REMEDIATIONS = {
         "session for audit and start a fresh one after upgrading; then retry the upgrade once no driver "
         "is active."
     ),
+    "PACKET_VALIDATOR_UNAVAILABLE": (
+        "Follow the remedy the refusal names for its reason. Otherwise reinstall the pinned llm-wiki-engine "
+        "version the message names, as ordinary files, with pip in the interpreter that runs the scripts, "
+        "make its files readable, then restart the process and rerun the command."
+    ),
     "UPGRADE_RETIRED_SCRIPT_CONFLICT": (
         "Move each named path out of scripts/, keeping a copy elsewhere if you need its contents, "
         "preview the same command with --dry-run, then retry the upgrade."

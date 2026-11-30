@@ -268,6 +268,9 @@ ERROR_FAMILIES: dict[str, type[EvidenceWikiError]] = {
     "CONFIG_": ConfigError,
     "WORKSPACE_UNREADABLE": ConfigError,
     "DEPENDENCY_MISSING": ConfigError,
+    # The pinned packet validator is missing, another version, or not the installed
+    # distribution's recorded code: a refused runtime dependency, never a packet property.
+    "PACKET_VALIDATOR_UNAVAILABLE": ConfigError,
     "TOOLING_MISSING": ConfigError,
     "PLATFORM_UNSUPPORTED": ConfigError,
     # An upgrade that cannot write is a workspace-level filesystem problem, the
