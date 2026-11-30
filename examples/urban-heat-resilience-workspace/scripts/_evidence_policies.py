@@ -26,6 +26,8 @@ except ImportError as exc:  # pragma: no cover - environment guard
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
+from _packet_engine import INSTALL_REMEDIATION as PACKET_VALIDATOR_REMEDIATION
+from _packet_engine import UNAVAILABLE_REASONS as PACKET_VALIDATOR_UNAVAILABLE
 from _workspace_module_loader import load_workspace_module
 from _yaml_safe import safe_load_current as safe_load
 
@@ -692,9 +694,14 @@ def unusable_evidence_result(policy: str, ids: list[str], present: list[str], in
     recheck = False
     identity = False
     unusable = False
+    validator = False
     for source_id in present:
         for reason in source_unusable_evidence_reasons(inputs, source_id):
-            if reason.startswith("normalized_record_"):
+            if reason in PACKET_VALIDATOR_UNAVAILABLE:
+                # The interpreter cannot check the packet; the source itself is not shown to be unusable.
+                validator = True
+                reasons.append(f"{source_id} cannot be checked without the pinned packet validator ({reason}).")
+            elif reason.startswith("normalized_record_"):
                 identity = True
                 reasons.append(f"{source_id} has invalid normalized-record identity ({reason}).")
             elif reason.startswith("html_usability_"):
@@ -714,6 +721,8 @@ def unusable_evidence_result(policy: str, ids: list[str], present: list[str], in
                            "Preserve records and originals, and resolve any independent unusable-evidence reasons before required coverage.")
     elif unusable:
         remediation.append("Redeliver or replace unusable source captures before accepting them for required coverage facets.")
+    if validator:
+        remediation.append(PACKET_VALIDATOR_REMEDIATION + ".")
     return result(
         policy,
         VERDICT_FAIL,
@@ -2008,19 +2017,21 @@ def evaluate_source_policy(
         evaluated_at = now or datetime.now(timezone.utc)
         reasons = []
         verdict = VERDICT_OK
+        remediation = None
         for source_id in present:
             try:
                 report = execution.inspect_execution(inputs.project_root, inputs.config, inputs.manifest_records[source_id])
             except execution.PacketValidatorUnavailable as exc:
                 reasons.append(f"{source_id}: {exc}")
                 verdict = VERDICT_FAIL
+                remediation = PACKET_VALIDATOR_REMEDIATION + "."
                 continue
             assessment = execution.assess_verification(report, inputs.project_root, inputs.config, evaluated_at,
                                                         source_record=inputs.manifest_records[source_id])
             reasons.append(f"{source_id}: {assessment['reason']}")
             if not assessment["eligible"]:
                 verdict = VERDICT_FAIL
-        return result(policy, verdict, ids, reasons)
+        return result(policy, verdict, ids, reasons, remediation)
     if policy == "manual_review_required":
         return manual_result(policy, ids, ["Source policy requires manual review and cannot pass automatically."])
     if policy == "domain_pack_allowed":

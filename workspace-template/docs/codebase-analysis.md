@@ -189,7 +189,11 @@ scripts. When it is missing, or a different version is installed, `normalize`
 refuses with `PACKET_VALIDATOR_UNAVAILABLE` and writes no metadata, and
 verification, lint and policy checks report `packet_validator_missing` or
 `packet_validator_version_mismatch`; the condition is never recorded as an
-invalid packet. `scripts/doctor.py` reports it as a required failure. Native packet schemas v1 and v2 are supported,
+invalid packet, and the remediation is to install `llm-wiki-engine==6.2.0` in that
+interpreter. Packet and execution-evidence checks report these unprefixed reasons;
+evidence snapshot export and verification report the same conditions as
+`snapshot_packet_validator_missing` and `snapshot_packet_validator_version_mismatch`.
+`scripts/doctor.py` reports either condition as a required failure. Native packet schemas v1 and v2 are supported,
 including implementation-evidence and ordinary-maintenance qualifications.
 Existing packets remain subject to their original qualifications; pending
 maintenance review does not establish human approval or live reconciliation.

@@ -496,3 +496,108 @@ def test_running_normalization_over_an_execution_without_the_validator_refuses(t
     assert refusal.value.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
     assert refusal.value.details == {"reason": reason}
     assert not (root / "sources/normalized").exists() or list((root / "sources/normalized").iterdir()) == []
+
+
+INSTALL = "python3 -m pip install llm-wiki-engine==6.2.0"
+QUALIFIED_PACKET = SCRIPTS / "qualified_packet.py"
+# A missing package and a different installed version, the two reasons an installation is refused for.
+ENTRY_POINT_DEFECTS = ["missing", "wrong-version"]
+
+
+def assert_validator_refusal(refusal, reason):
+    assert refusal.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+    assert refusal.details == {"reason": reason}
+    assert INSTALL in refusal.remediation
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_validating_an_execution_without_the_validator_refuses_through_the_script(trusted, monkeypatch, defect):
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    script = load_isolated_module("execution_packet_script", QUALIFIED_PACKET)
+    reason = break_validator_package(monkeypatch, defect)
+    with pytest.raises(script.ScriptRefusal) as refusal:
+        script.validate_execution(root, SOURCE_ID)
+    assert_validator_refusal(refusal.value, reason)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), pytest.raises(script.ScriptRefusal):
+        script.main(["execution", "--project-root", str(root), "--source-id", SOURCE_ID])
+    assert stdout.getvalue() == ""
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_validating_an_execution_without_the_validator_refuses_through_the_library(trusted, monkeypatch, defect):
+    from evidence_wiki import Workspace
+    from evidence_wiki.errors import EvidenceWikiError
+
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    with Workspace.open(root) as workspace, pytest.raises(EvidenceWikiError) as refusal:
+        workspace.normalize.validate_execution(SOURCE_ID)
+    assert_validator_refusal(refusal.value, reason)
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_validating_an_execution_without_the_validator_refuses_through_the_command(trusted, monkeypatch, defect):
+    from evidence_wiki import cli
+
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        status = cli.main(["normalize", "execution", "--target", str(root), "--source-id", SOURCE_ID])
+    assert status == 2
+    output = stdout.getvalue() + stderr.getvalue()
+    assert "PACKET_VALIDATOR_UNAVAILABLE" in output
+    assert reason in output
+    assert INSTALL in output
+
+
+def test_execution_refusal_catches_the_validator_class_of_the_generation_that_raised_it(trusted, monkeypatch):
+    """The command module and the execution module it loads each hold their own engine-module generation."""
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    script = load_isolated_module("execution_generation_script", QUALIFIED_PACKET)
+    loaded = []
+    load = script.load_workspace_module
+
+    def recording_load(directory, stem, **options):
+        module = load(directory, stem, **options)
+        if stem == "_execution_evidence":
+            loaded.append(module)
+        return module
+
+    monkeypatch.setattr(script, "load_workspace_module", recording_load)
+    reason = break_validator_package(monkeypatch, "missing")
+    with pytest.raises(script.ScriptRefusal) as refusal:
+        script.validate_execution(root, SOURCE_ID)
+    (execution,) = loaded
+    # The premise: the class the command imported is not the one the loaded module raises.
+    assert execution.PacketValidatorUnavailable is not script.PacketValidatorUnavailable
+    assert isinstance(refusal.value.__cause__, execution.PacketValidatorUnavailable)
+    assert_validator_refusal(refusal.value, reason)
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_an_unavailable_validator_is_remedied_by_installing_it_not_by_restoring_the_execution(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    _source, path = normalize(root, config, record)
+    reason = break_validator_package(monkeypatch, defect)
+    (verified,) = VERIFY.build_report(root)["records"]
+    (violation,) = [item for item in verified["violations"] if item["message"] == reason]
+    assert violation["code"] == "NORMALIZED_CONTRACT_EXECUTION_EVIDENCE_INVALID"
+    assert INSTALL in violation["remediation"]
+    assert "Restore" not in violation["remediation"]
+    _verification, _violations, _reasons, verdict = consumer_results(root, config, record, path)
+    assert verdict.verdict == "fail"
+    assert INSTALL in verdict.remediation
+    assert "Redeliver" not in verdict.remediation
+    frontmatter, _body = LINT.load_frontmatter(path)
+    inputs = POLICY.PolicyInputs(root, config, {SOURCE_ID: record}, {SOURCE_ID: frontmatter}, {}, [], {}, {}, {})
+    monkeypatch.setattr(POLICY, "unusable_evidence_result", lambda *_args: None)
+    direct = POLICY.evaluate_source_policy("independent_execution_pass", [SOURCE_ID], inputs, now=NOW)
+    assert direct.reasons == [f"{SOURCE_ID}: {reason}"]
+    assert INSTALL in direct.remediation

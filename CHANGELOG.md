@@ -40,13 +40,16 @@
   report the reason instead of a binding mismatch, snapshots refuse with the
   reason prefixed `snapshot_`, and `scripts/doctor.py` reports either as the
   required `packet_validator` failure. The installation basis now binds the
-  package, so its recorded identity changes. Validation results are unchanged, but the recorded validator identity
+  package, so its recorded identity changes. The recorded validator identity
   is now `llm-wiki-engine/6.2.0:context-packet-validation/v1`. Evidence snapshots
   and normalized qualification metadata that record
   `agent-wiki-cli/4.0.0:offline-validation-closure/v1` therefore no longer
   verify: snapshots refuse with `snapshot_packet_validator_superseded` and must
   be exported again, and normalized metadata must be rebuilt from the retained
-  original deliveries.
+  original deliveries. Validation results are unchanged except for one reported
+  reason: a packet whose `basis.generator.component` is a list or object is still
+  rejected, but as `delivery_unreadable_or_invalid` instead of
+  `malformed-context-packet`.
 - **Breaking:** evidence snapshots whose packet qualifications record the
   `agent-wiki-cli` 1.8.0 validator, as exported by releases 0.7.0 through
   1.1.2, no longer verify now that qualifications are recomputed with the

@@ -6,6 +6,7 @@ import base64
 import copy
 import hashlib
 import hmac
+import importlib.metadata
 import json
 import subprocess
 import sys
@@ -302,6 +303,45 @@ def test_snapshot_preserves_native_packet_limits_without_authority_promotion(hos
     bundle = json.loads(data)
     bundle["manifest"]["qualifications"][0]["live_reconciliation"] = "current"
     assert not verify_snapshot(seal(bundle), trust_policy_bytes=host.policy_path.read_bytes())["valid"]
+
+
+def add_packet_execution(host, source_id="execution:lab"):
+    raw = (Path(__file__).parent / "fixtures/codebase-intake/native-packets/native-v2-current.json").read_bytes()
+
+    def add_packet(files, record):
+        files["context.json"] = raw
+        record["artifacts"].append({"path": "context.json", **binding(raw), "role": "context-packet"})
+        record["records"][-1]["payload"]["model"]["context"] = {"path": "context.json", "content_hash": binding(raw)["content_hash"]}
+
+    body, _ = host.add_execution(source_id=source_id, edit=add_packet)
+    return body
+
+
+def break_validator_package(monkeypatch, defect):
+    """Make the pinned validator package absent, or report a different installed version of it."""
+    if defect == "missing":
+        monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
+        return "snapshot_packet_validator_missing"
+    real = importlib.metadata.version
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "6.1.0" if name == "llm-wiki-engine" else real(name))
+    return "snapshot_packet_validator_version_mismatch"
+
+
+@pytest.mark.parametrize("defect", ["missing", "wrong-version"])
+def test_export_without_the_packet_validator_refuses_with_its_reason_instead_of_excluding_the_source(host, monkeypatch, defect):
+    plain, _ = host.add_execution(source_id="execution:plain")
+    packet = add_packet_execution(host)
+    request = host.selection(plain, packet)
+    preparation, command = host.register(request)
+    assert preparation["manifest"]["coverage"]["excluded_count"] == 0
+    reason = break_validator_package(monkeypatch, defect)
+    for operation in (lambda: host.workspace.snapshots.prepare(request),
+                      lambda: host.workspace.snapshots.prepare(host.selection(packet)),
+                      lambda: host.workspace.snapshots.export(request, registration_request_id=command["payload"]["request_id"])):
+        with pytest.raises(SourceError) as exc:
+            operation()
+        assert exc.value.error_code == "EVIDENCE_SNAPSHOT_REFUSED"
+        assert exc.value.details["reason"] == reason
 
 
 # Exported by the scripts that carried each superseded validator; see generate.py and fixture-provenance.yml.

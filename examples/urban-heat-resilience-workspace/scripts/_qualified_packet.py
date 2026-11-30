@@ -22,6 +22,7 @@ from _normalized_contract import safe_source_id
 from _packet_engine import (
     ENGINE_DISTRIBUTION,
     ENGINE_VERSION,
+    INSTALL_REMEDIATION,
     PacketInvalid,
     PacketValidatorUnavailable,
     validate_context_packet,
@@ -266,9 +267,7 @@ def validator_refusal(exc: PacketValidatorUnavailable) -> ScriptRefusal:
     return ScriptRefusal(
         "PACKET_VALIDATOR_UNAVAILABLE",
         f"The pinned packet validator {ENGINE_DISTRIBUTION}=={ENGINE_VERSION} is not usable ({reason}{found}).",
-        exit_code=2, recoverable=True, details={"reason": reason},
-        remediation=f"Install the pinned validator in the interpreter that runs the scripts: "
-                    f"python3 -m pip install {ENGINE_DISTRIBUTION}=={ENGINE_VERSION}")
+        exit_code=2, recoverable=True, details={"reason": reason}, remediation=INSTALL_REMEDIATION)
 
 
 def inspect_packet(root: Path, config: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:

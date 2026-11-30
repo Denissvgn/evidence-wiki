@@ -10,7 +10,7 @@ from typing import Any
 from _evidence_authority import EvidenceInvalid, read_host_policy
 from _evidence_usage import UsageState, UsageView, current_view
 from _qualified_packet import SUPERSEDED_VALIDATORS
-from _snapshot_qualifications import qualify_source
+from _snapshot_qualifications import VALIDATOR_UNAVAILABLE, qualify_source
 from _snapshot_verifier import (
     BOUNDS,
     CONTRACT,
@@ -154,6 +154,8 @@ def candidate(view: UsageView, request: dict[str, Any]) -> tuple[dict[str, Any],
             all_nodes.update(closure)
             all_files.update(files)
         except (SnapshotInvalid, EvidenceInvalid) as exc:
+            if str(exc) in VALIDATOR_UNAVAILABLE:
+                raise  # the interpreter cannot qualify packets; no source is ineligible because of it
             exclusions.append({"source_revision": revision, "reason": str(exc)})
     require(examples, "snapshot_no_eligible_examples")
     blobs = {binding(raw)["content_hash"]: raw for files in all_files.values() for raw in files.values()}

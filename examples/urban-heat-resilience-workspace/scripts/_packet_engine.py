@@ -18,6 +18,10 @@ from typing import Any
 ENGINE_DISTRIBUTION = "llm-wiki-engine"
 ENGINE_MODULE = "llm_wiki_engine.context_packet"
 ENGINE_VERSION = "6.2.0"
+# The stable reasons for an unusable installation. They describe the interpreter, never a packet.
+UNAVAILABLE_REASONS = frozenset({"packet_validator_missing", "packet_validator_version_mismatch"})
+INSTALL_REMEDIATION = ("Install the pinned validator in the interpreter that runs the scripts: "
+                       f"python3 -m pip install {ENGINE_DISTRIBUTION}=={ENGINE_VERSION}")
 
 
 class PacketValidatorUnavailable(ValueError):
@@ -58,6 +62,3 @@ def validate_context_packet(data: bytes) -> Any:
         return module.validate_context_packet(data)
     except module.ContextPacketError as exc:
         raise PacketInvalid(getattr(exc, "code", "native_packet_invalid")) from exc
-    except TypeError as exc:
-        # Hashing a non-scalar generator component raises instead of rejecting the packet.
-        raise PacketInvalid(module.ContextPacketMalformedError.code) from exc

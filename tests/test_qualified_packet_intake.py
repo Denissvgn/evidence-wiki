@@ -227,6 +227,32 @@ def test_validator_that_goes_missing_after_normalizing_is_reported_not_called_a_
     assert "packet_normalized_binding_mismatch" not in reasons
 
 
+INSTALL = "python3 -m pip install llm-wiki-engine==6.2.0"
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_an_unavailable_validator_is_remedied_by_installing_it_not_by_redelivering_the_packet(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    path = normalize(tmp_path, config, record)
+    frontmatter, _body = LINT.load_frontmatter(path)
+    reason = break_validator_package(monkeypatch, defect)
+    (verified,) = VERIFY.build_report(tmp_path)["records"]
+    (violation,) = [item for item in verified["violations"] if item["message"] == reason]
+    assert violation["code"] == "NORMALIZED_CONTRACT_QUALIFIED_PACKET_INVALID"
+    assert INSTALL in violation["remediation"]
+    assert "Redeliver" not in violation["remediation"]
+    findings = {"issues": []}
+    LINT.check_normalized_record_contract(tmp_path, path.parent, {SOURCE_ID: record}, findings, config=config)
+    (finding,) = findings["issues"]
+    assert INSTALL in finding["recommendation"] and "Redeliver" not in finding["recommendation"]
+    inputs = POLICY.PolicyInputs(tmp_path, config, {SOURCE_ID: record}, {SOURCE_ID: frontmatter}, {}, [], {}, {}, {})
+    verdict = POLICY.evaluate_source_policy("manual_review_required", [SOURCE_ID], inputs)
+    assert verdict.verdict == "fail"
+    assert any(reason in item for item in verdict.reasons)
+    assert INSTALL in verdict.remediation
+    assert "Redeliver" not in verdict.remediation
+
+
 @pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
 def test_normalizing_without_the_validator_refuses_and_writes_no_qualification_metadata(tmp_path, monkeypatch, defect):
     config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
@@ -262,16 +288,32 @@ def test_validating_a_packet_without_the_validator_refuses_through_the_library_a
             assert cli.main(["normalize", "packet", "--target", str(tmp_path), "--source-id", SOURCE_ID]) != 0
 
 
-@pytest.mark.parametrize("component", [[], {}, ["agent-wiki-cli"], {"component": "agent-wiki-cli"}])
-def test_unhashable_generator_component_is_a_malformed_packet_not_an_unreadable_delivery(tmp_path, component):
+def mistyped_packet(*pointer, value):
     payload = json.loads((FIXTURES / "native-v2-current.json").read_bytes())
-    payload["basis"]["generator"]["component"] = component
-    packet = (json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
-    config, record, _folder = delivery(tmp_path, packet)
+    node = payload
+    for key in pointer[:-1]:
+        node = node[key]
+    node[pointer[-1]] = value
+    return (json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+
+
+# A container where the validator expects a string makes it raise a bare TypeError, which intake
+# reports as an unreadable delivery. The engine does this for the generator component too, which the
+# previously vendored validator reported as a malformed packet; that one reason is the accepted change.
+@pytest.mark.parametrize("pointer", [("basis", "generator", "component"), ("response", "knowledge", "status"),
+                                     ("response", "knowledge", "availability")])
+@pytest.mark.parametrize("value", [[], {}, ["agent-wiki-cli"], {"component": "agent-wiki-cli"}])
+def test_a_container_in_a_string_position_is_rejected_as_an_unreadable_delivery(tmp_path, pointer, value):
+    packet = mistyped_packet(*pointer, value=value)
+    config, record, folder = delivery(tmp_path, packet)
     report = INTAKE.inspect_packet(tmp_path, config, record)
     assert report["delivery_integrity"] == "valid"
     assert report["valid"] is False
-    assert report["reason"] == "malformed-context-packet"
+    assert report["reason"] == "delivery_unreadable_or_invalid"
+    assert (folder / "packet.json").read_bytes() == packet
+    source = NORMALIZE.normalize_codebase_record(tmp_path, config, record)
+    assert source.extraction_method == "codebase_stub"
+    assert source.record["metadata"]["qualified_context"]["reason"] == "delivery_unreadable_or_invalid"
 
 
 def test_the_pinned_validator_identity_names_the_pinned_package_version(monkeypatch):

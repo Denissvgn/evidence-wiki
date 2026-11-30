@@ -61,7 +61,9 @@ def validate_execution(project_root: Path, source_id: str) -> dict[str, Any]:
     execution = load_workspace_module(Path(__file__).resolve().parent, "_execution_evidence")
     try:
         report = execution.inspect_execution(project_root, config, record)
-    except PacketValidatorUnavailable as exc:
+    except execution.PacketValidatorUnavailable as exc:
+        # The loaded module validates with its own generation of the engine module, so only its own
+        # class matches; the class imported above belongs to another generation.
         raise validator_refusal(exc) from exc
     return {**report, "verification": execution.assess_verification(report, project_root, config, source_record=record)}
 
