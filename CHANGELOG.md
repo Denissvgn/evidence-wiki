@@ -50,6 +50,25 @@
   reason: a packet whose `basis.generator.component` is a list or object is still
   rejected, but as `delivery_unreadable_or_invalid` instead of
   `malformed-context-packet`.
+- The packet validator is used only when the `llm_wiki_engine` package that would
+  be imported is the code the installed `llm-wiki-engine` 6.2.0 distribution
+  records: it must sit where the distribution's RECORD places it, and every
+  package file RECORD lists must keep its recorded SHA-256 and size. A copy found
+  earlier on the import path, or an installed file changed afterwards, is refused
+  with the new stable reason `packet_validator_code_mismatch`
+  (`snapshot_packet_validator_code_mismatch` for snapshots), handled like the
+  missing and version-mismatch reasons by normalization, verification, lint,
+  policy checks and `scripts/doctor.py`. Forged distribution records and code
+  changed in memory are not detected.
+- The implementation identities recorded by evidence snapshot exports and
+  temporal evaluations now bind `_packet_engine.py` and every package file the
+  pinned `llm-wiki-engine` distribution records, read afresh on each call, in place
+  of the vendored validator files they no longer use. Without a usable validator
+  they bind its refusal reason instead, so exports and evaluations that need no
+  packet still run, and their identity differs from any computed with a usable
+  validator. Both identities therefore change for every export and evaluation.
+  Existing snapshots verify exactly as before, because verification checks only
+  the form of the recorded digest.
 - **Breaking:** evidence snapshots whose packet qualifications record the
   `agent-wiki-cli` 1.8.0 validator, as exported by releases 0.7.0 through
   1.1.2, no longer verify now that qualifications are recomputed with the

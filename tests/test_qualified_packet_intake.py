@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from evidence_wiki._filesystem import os
+from tests._engine_copies import put_first, shadow_site
 from tests._script_loader import load_isolated_module
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "workspace-template/scripts"
@@ -180,10 +181,13 @@ def test_current_packet_preserves_pending_review_and_syntax_qualifications(tmp_p
 
 
 def break_validator_package(monkeypatch, defect):
-    """Make the pinned validator package absent, or report a different installed version of it."""
+    """Make the pinned validator package absent, report a different installed version, or import other code."""
     if defect == "missing":
         monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
         return "packet_validator_missing"
+    if defect == "code-mismatch":
+        put_first(monkeypatch, shadow_site())
+        return "packet_validator_code_mismatch"
     real = importlib.metadata.version
 
     def version(name):
@@ -197,7 +201,7 @@ def break_validator_package(monkeypatch, defect):
     return "packet_validator_missing" if defect == "metadata-absent" else "packet_validator_version_mismatch"
 
 
-VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version"]
+VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version", "code-mismatch"]
 
 
 @pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)

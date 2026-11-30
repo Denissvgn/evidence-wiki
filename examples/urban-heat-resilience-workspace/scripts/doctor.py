@@ -37,7 +37,13 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 from _normalization_config import NormalizationConfigError, adapter_summaries, normalization_config
 from _orchestration_config import OrchestrationConfigError, is_delegated, orchestration_config
-from _packet_engine import ENGINE_DISTRIBUTION, ENGINE_VERSION, PacketValidatorUnavailable, packet_validator
+from _packet_engine import (
+    ENGINE_DISTRIBUTION,
+    ENGINE_PACKAGE,
+    ENGINE_VERSION,
+    PacketValidatorUnavailable,
+    packet_validator,
+)
 from _provider_plugins import (
     ACQUISITION_PHASE,
     DISCOVERY_PHASE,
@@ -257,11 +263,18 @@ def packet_validator_check(env: DoctorEnvironment) -> dict[str, Any]:
     try:
         env.import_packet_validator()
     except PacketValidatorUnavailable as exc:
-        message = (
-            f"{ENGINE_DISTRIBUTION} {exc.installed} is installed; this workspace requires exactly {ENGINE_VERSION}."
-            if exc.installed is not None
-            else f"{ENGINE_DISTRIBUTION} is not installed in this interpreter."
-        )
+        remediation = ("Install the pinned validator in the interpreter that runs the scripts, for example with "
+                       f"`python3 -m pip install {pin}`.")
+        if str(exc) == "packet_validator_code_mismatch":
+            message = (f"{ENGINE_DISTRIBUTION} {ENGINE_VERSION} is installed, but the {ENGINE_PACKAGE} package this "
+                       "interpreter imports is not the code that distribution records: another copy is found first "
+                       "on the import path, or installed files were changed.")
+            remediation = ("Remove the other copy from the interpreter's import path, or restore the installed files with "
+                           f"`python3 -m pip install --force-reinstall {pin}`.")
+        elif exc.installed is not None:
+            message = f"{ENGINE_DISTRIBUTION} {exc.installed} is installed; this workspace requires exactly {ENGINE_VERSION}."
+        else:
+            message = f"{ENGINE_DISTRIBUTION} is not installed in this interpreter."
         return check_item(
             "packet_validator",
             "Packet validator",
@@ -269,8 +282,7 @@ def packet_validator_check(env: DoctorEnvironment) -> dict[str, Any]:
             True,
             message,
             "Qualified context packets, and snapshots that carry them, cannot be validated.",
-            "Install the pinned validator in the interpreter that runs the scripts, for example with "
-            f"`python3 -m pip install {pin}`.",
+            remediation,
             version=exc.installed,
         )
     return check_item(

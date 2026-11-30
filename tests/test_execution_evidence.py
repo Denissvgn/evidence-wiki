@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from evidence_wiki._filesystem import os
+from tests._engine_copies import put_first, shadow_site
 from tests._execution_fixture import (
     KEYS,
     NEXT_YEAR,
@@ -432,10 +433,13 @@ PACKET = Path(__file__).parent / "fixtures/codebase-intake/native-packets/native
 
 
 def break_validator_package(monkeypatch, defect):
-    """Make the pinned validator package absent, or report a different installed version of it."""
+    """Make the pinned validator package absent, report a different installed version, or import other code."""
     if defect == "missing":
         monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
         return "packet_validator_missing"
+    if defect == "code-mismatch":
+        put_first(monkeypatch, shadow_site())
+        return "packet_validator_code_mismatch"
     real = importlib.metadata.version
 
     def version(name):
@@ -449,7 +453,7 @@ def break_validator_package(monkeypatch, defect):
     return "packet_validator_missing" if defect == "metadata-absent" else "packet_validator_version_mismatch"
 
 
-VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version"]
+VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version", "code-mismatch"]
 
 
 @pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
@@ -500,8 +504,8 @@ def test_running_normalization_over_an_execution_without_the_validator_refuses(t
 
 INSTALL = "python3 -m pip install llm-wiki-engine==6.2.0"
 QUALIFIED_PACKET = SCRIPTS / "qualified_packet.py"
-# A missing package and a different installed version, the two reasons an installation is refused for.
-ENTRY_POINT_DEFECTS = ["missing", "wrong-version"]
+# A missing package, a different installed version, and imported code the distribution does not record.
+ENTRY_POINT_DEFECTS = ["missing", "wrong-version", "code-mismatch"]
 
 
 def assert_validator_refusal(refusal, reason):

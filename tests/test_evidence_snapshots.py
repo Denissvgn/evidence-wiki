@@ -19,6 +19,7 @@ import yaml
 from evidence_wiki import Workspace, verify_snapshot
 from evidence_wiki._filesystem import os
 from evidence_wiki.errors import SourceError
+from tests._engine_copies import UNUSABLE, make_unusable, put_first, shadow_site
 from tests._execution_fixture import KEYS, authenticate, binding, canonical, identifier
 from tests._snapshot_fixture import SnapshotFixture
 from tests._usage_fixture import UsageFixture
@@ -318,16 +319,19 @@ def add_packet_execution(host, source_id="execution:lab"):
 
 
 def break_validator_package(monkeypatch, defect):
-    """Make the pinned validator package absent, or report a different installed version of it."""
+    """Make the pinned validator package absent, report a different installed version, or import other code."""
     if defect == "missing":
         monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
         return "snapshot_packet_validator_missing"
+    if defect == "code-mismatch":
+        put_first(monkeypatch, shadow_site())
+        return "snapshot_packet_validator_code_mismatch"
     real = importlib.metadata.version
     monkeypatch.setattr(importlib.metadata, "version", lambda name: "6.1.0" if name == "llm-wiki-engine" else real(name))
     return "snapshot_packet_validator_version_mismatch"
 
 
-@pytest.mark.parametrize("defect", ["missing", "wrong-version"])
+@pytest.mark.parametrize("defect", ["missing", "wrong-version", "code-mismatch"])
 def test_export_without_the_packet_validator_refuses_with_its_reason_instead_of_excluding_the_source(host, monkeypatch, defect):
     plain, _ = host.add_execution(source_id="execution:plain")
     packet = add_packet_execution(host)
@@ -342,6 +346,17 @@ def test_export_without_the_packet_validator_refuses_with_its_reason_instead_of_
             operation()
         assert exc.value.error_code == "EVIDENCE_SNAPSHOT_REFUSED"
         assert exc.value.details["reason"] == reason
+
+
+@pytest.mark.parametrize("defect", UNUSABLE)
+def test_export_without_packets_needs_no_validator_and_records_that_it_had_none(host, monkeypatch, defect):
+    plain, _ = host.add_execution(source_id="execution:plain")
+    request = host.selection(plain)
+    available = host.workspace.snapshots.prepare(request)["manifest"]["exporter"]["implementation"]
+    make_unusable(monkeypatch, defect)
+    preparation = host.workspace.snapshots.prepare(request)
+    assert preparation["manifest"]["coverage"]["excluded_count"] == 0
+    assert preparation["manifest"]["exporter"]["implementation"] != available
 
 
 # Exported by the scripts that carried each superseded validator; see generate.py and fixture-provenance.yml.

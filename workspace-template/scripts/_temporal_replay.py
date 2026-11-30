@@ -13,6 +13,7 @@ from _evidence_policies import domain_matches, host_from_url, rule_provider_ids
 from _evidence_revision import canonical_bytes, content_id
 from _evidence_usage import UsageState, UsageView, current_view
 from _market_evidence import qualify_cutoff as qualify_market_cutoff
+from _packet_engine import ENGINE_DISTRIBUTION, engine_identity
 from _policy_primitives import PolicyRuleError, RuleContext, evaluate_rule, pack_policy_rules
 from _snapshot_qualifications import qualify_source
 from _snapshot_verifier import ClaimLoader, SnapshotInvalid, binding, document, execution, execution_input_context
@@ -35,10 +36,12 @@ def implementation_identity() -> str:
     stems = ("evidence_temporal", "_temporal_contract", "_temporal_replay", "_evidence_usage", "_evidence_authority",
              "_host_evidence_store", "_evidence_revision", "_record_artifacts", "_usage_gate", "_policy_primitives",
              "_evidence_policies", "_structured_view", "_normalized_contract", "_workspace_module_loader",
-             "query_index", "_snapshot_verifier", "_snapshot_qualifications", "_market_evidence", "_qualified_packet")
-    paths = [directory / (stem + ".py") for stem in stems]
-    paths.extend(sorted(directory.glob("_packet_vendor_*.py")))
-    return content_id("evidence-temporal-implementation/v1", {path.name: binding(path.read_bytes()) for path in paths})
+             "query_index", "_snapshot_verifier", "_snapshot_qualifications", "_market_evidence", "_qualified_packet",
+             "_packet_engine")
+    members: dict[str, Any] = {stem + ".py": binding((directory / (stem + ".py")).read_bytes()) for stem in stems}
+    # The validator that would run: the pinned package's recorded files, or why it cannot run here.
+    members[ENGINE_DISTRIBUTION] = engine_identity()
+    return content_id("evidence-temporal-implementation/v1", members)
 
 
 def checkpoint_state(view: UsageView, checkpoint: str | None) -> UsageState:

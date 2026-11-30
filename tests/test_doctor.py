@@ -9,6 +9,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
+from tests._engine_copies import put_first, shadow_site
 from tests._provider_plugin_fixture import (
     ACQUISITION_PROVIDER_ID,
     DISCOVERY_PROVIDER_ID,
@@ -362,6 +365,18 @@ class DoctorScriptTests(unittest.TestCase):
         self.assertEqual("6.1.0", checks["packet_validator"]["version"])
         self.assertIn("requires exactly 6.2.0", checks["packet_validator"]["message"])
         self.assertIn("llm-wiki-engine==6.2.0", checks["packet_validator"]["remediation"])
+
+    def test_packet_validator_code_the_distribution_does_not_record_is_required_failure(self):
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            put_first(monkeypatch, shadow_site())
+            exit_code, report, checks = self.packet_validator_report()
+
+        self.assertEqual(1, exit_code)
+        self.assertEqual("missing", checks["packet_validator"]["status"])
+        self.assertTrue(checks["packet_validator"]["required"])
+        self.assertEqual("6.2.0", checks["packet_validator"]["version"])
+        self.assertIn("is not the code that distribution records", checks["packet_validator"]["message"])
+        self.assertIn("--force-reinstall llm-wiki-engine==6.2.0", checks["packet_validator"]["remediation"])
 
     def test_python_too_old_is_required_failure(self):
         with tempfile.TemporaryDirectory() as tmpdir:

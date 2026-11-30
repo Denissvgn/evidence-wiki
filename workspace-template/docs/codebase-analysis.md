@@ -185,15 +185,28 @@ directory generation before parsing, rejects links and undeclared members,
 and checks original canonical packet bytes with the published `llm-wiki-engine`
 package, pinned to exactly 6.2.0, whose standard-library-only validator runs
 offline. The package must be installed in the interpreter that runs the workspace
-scripts. When it is missing, or a different version is installed, `normalize`
+scripts. Before the validator is imported, the `llm_wiki_engine` package that the
+interpreter would import must be the one at the location named by the installed
+distribution's own RECORD, and every package file that RECORD lists must still have
+its recorded SHA-256 and size; a copy found earlier on the import path, or an
+installed file changed after installation, is refused although the metadata still
+reports 6.2.0. These checks detect accidental shadowing and edited installations;
+they cannot detect a copy that ships matching forged distribution records, code
+changed in memory or through import hooks, bytecode caches that differ from the
+recorded sources, or a file changed between the check and its import.
+When the package is missing, a different version is installed, or the imported code
+is not the recorded code, `normalize`
 refuses with `PACKET_VALIDATOR_UNAVAILABLE` and writes no metadata, and
-verification, lint and policy checks report `packet_validator_missing` or
-`packet_validator_version_mismatch`; the condition is never recorded as an
-invalid packet, and the remediation is to install `llm-wiki-engine==6.2.0` in that
-interpreter. Packet and execution-evidence checks report these unprefixed reasons;
-evidence snapshot export and verification report the same conditions as
-`snapshot_packet_validator_missing` and `snapshot_packet_validator_version_mismatch`.
-`scripts/doctor.py` reports either condition as a required failure. Native packet schemas v1 and v2 are supported,
+verification, lint and policy checks report `packet_validator_missing`,
+`packet_validator_version_mismatch` or `packet_validator_code_mismatch`; the
+condition is never recorded as an invalid packet, and the remediation is to install
+`llm-wiki-engine==6.2.0` in that interpreter, removing any other copy or
+reinstalling with `--force-reinstall` when the code does not match. Packet and
+execution-evidence checks report these unprefixed reasons; evidence snapshot export
+and verification report the same conditions as `snapshot_packet_validator_missing`,
+`snapshot_packet_validator_version_mismatch` and
+`snapshot_packet_validator_code_mismatch`. `scripts/doctor.py` reports each condition
+as a required failure. Native packet schemas v1 and v2 are supported,
 including implementation-evidence and ordinary-maintenance qualifications.
 Existing packets remain subject to their original qualifications; pending
 maintenance review does not establish human approval or live reconciliation.

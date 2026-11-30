@@ -80,7 +80,12 @@ The manifest records selection and exclusions, stable reason codes and counts,
 explicit closure coverage and bounds, source observations, captured host
 checkpoint, permitted provenance, public trust policy and its original byte
 hash, exporter contract and implementation digest, and durable episode, task,
-run, problem, and input-group identities. Declared training, validation, held-out,
+run, problem, and input-group identities. The implementation digest binds the
+bytes of the exporting scripts and of every file the pinned `llm-wiki-engine`
+distribution records for its package, read afresh for each export; when the
+validator is unusable it binds the refusal reason instead, so an export from such
+an interpreter never shares a digest with one from a usable installation.
+Verification checks only that the digest is well formed. Declared training, validation, held-out,
 or unspecified roles are preserved. A downstream builder must keep related
 attempts together and enforce split separation; labels alone do not do so.
 Excluded payloads are absent, so their exclusion reasons are host-attested
@@ -183,9 +188,11 @@ Each packet qualification records the identity of the offline validator that
 produced it, and verification recomputes it with the installed validator. The
 current validator is the `llm-wiki-engine` package, pinned to exactly 6.2.0 and
 recorded as `llm-wiki-engine/6.2.0:context-packet-validation/v1`; it must be
-installed in the interpreter that runs the scripts. Without it, or with another
-version, a snapshot that carries packet qualifications is refused with
-`snapshot_packet_validator_missing` or `snapshot_packet_validator_version_mismatch`.
+installed in the interpreter that runs the scripts. Without it, with another
+version, or when the imported package is not the code that the installed
+distribution records, a snapshot that carries packet qualifications is refused with
+`snapshot_packet_validator_missing`, `snapshot_packet_validator_version_mismatch` or
+`snapshot_packet_validator_code_mismatch`.
 A snapshot whose packet qualifications record an earlier validator generation
 therefore no longer verifies after an upgrade. Releases 0.7.0 through 1.1.2
 record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`; releases that
