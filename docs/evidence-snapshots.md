@@ -180,10 +180,17 @@ The report's `current_use` is always `not_evaluated`. Archived authority can
 establish historical bindings even after a later host revocation.
 
 Each packet qualification records the identity of the offline validator that
-produced it, and verification recomputes it with the installed validator. A
-snapshot whose packet qualifications record an earlier validator generation
+produced it, and verification recomputes it with the installed validator. The
+current validator is the `llm-wiki-engine` package, pinned to exactly 6.2.0 and
+recorded as `llm-wiki-engine/6.2.0:context-packet-validation/v1`; it must be
+installed in the interpreter that runs the scripts. Without it, or with another
+version, a snapshot that carries packet qualifications is refused with
+`snapshot_packet_validator_missing` or `snapshot_packet_validator_version_mismatch`.
+A snapshot whose packet qualifications record an earlier validator generation
 therefore no longer verifies after an upgrade. Releases 0.7.0 through 1.1.2
-record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`. When every other
+record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`; releases that
+validated with the vendored `agent-wiki-cli` 4.0.0 closure record
+`agent-wiki-cli/4.0.0:offline-validation-closure/v1`. When every other
 binding holds and the qualifications differ only by that recorded identity,
 verification reports `snapshot_packet_validator_superseded` instead of the
 `snapshot_packet_qualifications_mismatch` used for any other difference, and

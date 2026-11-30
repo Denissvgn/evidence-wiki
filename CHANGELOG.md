@@ -26,6 +26,24 @@
 
 ### Changed
 
+- **Breaking:** qualified context packets are now validated by the published
+  `llm-wiki-engine` package, pinned to exactly 6.2.0, instead of the validator
+  closure vendored from `agent-wiki-cli` 4.0.0. The package is a runtime
+  dependency of EvidenceWiki, and the interpreter that runs the workspace
+  scripts must have `llm-wiki-engine` 6.2.0 installed
+  (`python3 -m pip install llm-wiki-engine==6.2.0`); the scripts import nothing
+  else from site-packages. Packet validation refuses with
+  `packet_validator_missing` when the package is absent and with
+  `packet_validator_version_mismatch` when another version is installed
+  (prefixed `execution_` and `snapshot_` in execution evidence and snapshots),
+  and `scripts/doctor.py` reports either as the required `packet_validator`
+  failure. Validation results are unchanged, but the recorded validator identity
+  is now `llm-wiki-engine/6.2.0:context-packet-validation/v1`. Evidence snapshots
+  and normalized qualification metadata that record
+  `agent-wiki-cli/4.0.0:offline-validation-closure/v1` therefore no longer
+  verify: snapshots refuse with `snapshot_packet_validator_superseded` and must
+  be exported again, and normalized metadata must be rebuilt from the retained
+  original deliveries.
 - **Breaking:** evidence snapshots whose packet qualifications record the
   `agent-wiki-cli` 1.8.0 validator, as exported by releases 0.7.0 through
   1.1.2, no longer verify now that qualifications are recomputed with the

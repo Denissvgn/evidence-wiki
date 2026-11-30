@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import importlib.metadata
 import io
 import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -392,14 +394,12 @@ def test_unsafe_or_undeclared_originals_refuse_before_authentication(trusted, ki
     assert not report["valid"], report
 
 
-@pytest.mark.parametrize("packet_name", ["native-v2-current.json", "native-v2-stale.json", "native-v2-bounded.json", None])
-def test_context_qualification_preserves_original_bytes_without_converting_it_to_authority(trusted, packet_name):
+def attach_context(trusted, path, data, role):
+    """Rewrite the trusted execution record so its selected record names ``data`` as its context."""
     root, config, record, folder, _authority, _policy = trusted
     document = json.loads((folder / "execution-record.json").read_bytes())
-    path = "context.json" if packet_name else "context.txt"
-    data = (Path(__file__).parent / "fixtures/codebase-intake/native-packets" / packet_name).read_bytes() if packet_name else b"A plain text prompt.\n"
     (folder / path).write_bytes(data)
-    document["artifacts"].append({"path": path, **binding(data), "role": "context-packet" if packet_name else "context"})
+    document["artifacts"].append({"path": path, **binding(data), "role": role})
     payload = document["records"][-1]["payload"]
     payload["model"]["context"] = {"path": path, "content_hash": binding(data)["content_hash"]}
     document["records"][-1] = authenticate(payload, "runner", "generator")
@@ -410,7 +410,14 @@ def test_context_qualification_preserves_original_bytes_without_converting_it_to
     document["receipts"][-1] = authenticate(receipt, "evaluator", "evaluator")
     document["selected_receipt_id"] = identifier("evidence-verification-receipt/v1", receipt)
     (folder / "execution-record.json").write_bytes(canonical(document))
-    report = EXECUTION.inspect_execution(root, config, record)
+    return EXECUTION.inspect_execution(root, config, record)
+
+
+@pytest.mark.parametrize("packet_name", ["native-v2-current.json", "native-v2-stale.json", "native-v2-bounded.json", None])
+def test_context_qualification_preserves_original_bytes_without_converting_it_to_authority(trusted, packet_name):
+    path = "context.json" if packet_name else "context.txt"
+    data = (Path(__file__).parent / "fixtures/codebase-intake/native-packets" / packet_name).read_bytes() if packet_name else b"A plain text prompt.\n"
+    report = attach_context(trusted, path, data, "context-packet" if packet_name else "context")
     assert report["valid"], report
     qualification = report["records"][-1]["qualified_context"]
     if packet_name:
@@ -419,3 +426,26 @@ def test_context_qualification_preserves_original_bytes_without_converting_it_to
         assert "content" not in qualification[path]["qualifications"]["response"]
     else:
         assert qualification == {}
+
+
+@pytest.mark.parametrize("defect", ["missing", "metadata-absent", "wrong-version"])
+def test_unavailable_packet_validator_refuses_an_execution_context_packet_with_its_own_reason(trusted, monkeypatch, defect):
+    data = (Path(__file__).parent / "fixtures/codebase-intake/native-packets/native-v2-current.json").read_bytes()
+    if defect == "missing":
+        monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
+        reason = "execution_packet_validator_missing"
+    else:
+        real = importlib.metadata.version
+
+        def version(name):
+            if name != "llm-wiki-engine":
+                return real(name)
+            if defect == "metadata-absent":
+                raise importlib.metadata.PackageNotFoundError(name)
+            return "6.1.0"
+
+        monkeypatch.setattr(importlib.metadata, "version", version)
+        reason = "execution_packet_validator_missing" if defect == "metadata-absent" else "execution_packet_validator_version_mismatch"
+    report = attach_context(trusted, "context.json", data, "context-packet")
+    assert not report["valid"]
+    assert report["reason"] == reason

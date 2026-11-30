@@ -305,8 +305,11 @@ and [prompt-injection boundaries][prompt-injection].
 
 ## Requirements and Diagnostics
 
-Python 3.14+ is required. Installation includes PyYAML, ruamel.yaml, pypdf and
-tzdata; [package metadata][package-metadata] owns their supported version bounds.
+Python 3.14+ is required. Installation includes PyYAML, ruamel.yaml, pypdf,
+tzdata and `llm-wiki-engine` pinned to exactly 6.2.0; [package metadata][package-metadata]
+owns their supported version bounds. `llm-wiki-engine` validates qualified context
+packets, so workspace scripts need that exact version installed in the interpreter that
+runs them; `scripts/doctor.py` reports it as missing or as a different version.
 pypdf provides portable PDF extraction. Poppler is optional unless explicitly
 selected as the PDF backend; Git snapshots and managed model CLIs are optional.
 An installed package exposes its exact library API, operation matrix and schema

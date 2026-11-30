@@ -19,15 +19,24 @@ from typing import Any
 from _evidence_revision import observation, read_observed_file
 from _native_fs import os
 from _normalized_contract import safe_source_id
-from _packet_vendor_services_context_packet import ContextPacketError, validate_context_packet
+from _packet_engine import (
+    ENGINE_DISTRIBUTION,
+    ENGINE_VERSION,
+    PacketInvalid,
+    PacketValidatorUnavailable,
+    validate_context_packet,
+)
 from _script_errors import ScriptRefusal
 from _workspace_module_loader import load_workspace_module
 
 PROFILE = "qualified_context_packet/v1"
-VALIDATOR = "agent-wiki-cli/4.0.0:offline-validation-closure/v1"
+VALIDATOR = f"{ENGINE_DISTRIBUTION}/{ENGINE_VERSION}:context-packet-validation/v1"
 # Earlier validator generations. Snapshots that record one stay invalid; verification only names
 # the cause once every other binding holds. Add the outgoing identity here when VALIDATOR changes.
-SUPERSEDED_VALIDATORS = frozenset({"agent-wiki-cli/1.8.0:offline-validation-closure/v1"})
+SUPERSEDED_VALIDATORS = frozenset({
+    "agent-wiki-cli/1.8.0:offline-validation-closure/v1",
+    "agent-wiki-cli/4.0.0:offline-validation-closure/v1",
+})
 MANIFEST = "artifact-manifest.json"
 MAX_FILES = 128
 MAX_ENTRIES = 512
@@ -290,9 +299,9 @@ def inspect_packet(root: Path, config: dict[str, Any], record: dict[str, Any]) -
             raise IntakeInvalid("invalid_live_reconciliation_policy")
         report["policy_satisfied"] = not required
         report["policy_reason"] = "live_reconciliation_required" if required else "structural_intake_accepted"
-    except ContextPacketError as exc:
-        report["reason"] = getattr(exc, "code", "native_packet_invalid")
-    except (IntakeInvalid, EvidenceInvalid) as exc:
+    except PacketInvalid as exc:
+        report["reason"] = exc.code
+    except (IntakeInvalid, EvidenceInvalid, PacketValidatorUnavailable) as exc:
         report["valid"] = False
         report["reason"] = str(exc)
     except (OSError, KeyError, TypeError, AttributeError, UnicodeError, RecursionError):

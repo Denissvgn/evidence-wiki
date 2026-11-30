@@ -25,7 +25,7 @@ from _evidence_authority import (
 from _evidence_revision import content_id
 from _market_simulation import inspect as inspect_market_simulation
 from _normalized_contract import safe_source_id
-from _packet_vendor_services_context_packet import ContextPacketError, validate_context_packet
+from _packet_engine import PacketValidatorUnavailable, validate_context_packet
 from _record_artifacts import (
     MAX_BYTES,
     MAX_ENTRIES,
@@ -194,7 +194,9 @@ def validate_generation(payload: Any, members: dict[str, dict[str, Any]], files:
             if packet_required or str(document.get("schema_version", "")).startswith("llm-wiki-qualified-context-packet/"):
                 try:
                     validated = validate_context_packet(files[path])
-                except (ContextPacketError, ValueError, TypeError) as exc:
+                except PacketValidatorUnavailable as exc:
+                    raise EvidenceInvalid("execution_" + str(exc)) from exc
+                except (ValueError, TypeError) as exc:
                     raise EvidenceInvalid("execution_context_packet_invalid") from exc
                 qualified = validated.packet.to_payload()
                 omitted = []

@@ -304,27 +304,35 @@ def test_snapshot_preserves_native_packet_limits_without_authority_promotion(hos
     assert not verify_snapshot(seal(bundle), trust_policy_bytes=host.policy_path.read_bytes())["valid"]
 
 
-# Exported by the pre-4.0.0 scripts themselves; see generate.py and fixture-provenance.yml.
+# Exported by the scripts that carried each superseded validator; see generate.py and fixture-provenance.yml.
 SUPERSEDED_VALIDATOR = Path(__file__).parent / "fixtures/evidence-snapshots/superseded-packet-validator"
+SUPERSEDED_SNAPSHOTS = {
+    "agent-wiki-cli/1.8.0:offline-validation-closure/v1": "snapshot.json",
+    "agent-wiki-cli/4.0.0:offline-validation-closure/v1": "snapshot-4.0.0.json",
+}
 OLD_VALIDATOR = "agent-wiki-cli/1.8.0:offline-validation-closure/v1"
+superseded_generations = pytest.mark.parametrize("generation", sorted(SUPERSEDED_SNAPSHOTS))
 
 
-def superseded_snapshot():
-    return (SUPERSEDED_VALIDATOR / "snapshot.json").read_bytes(), (SUPERSEDED_VALIDATOR / "authority.json").read_bytes()
+def superseded_snapshot(generation=OLD_VALIDATOR):
+    return ((SUPERSEDED_VALIDATOR / SUPERSEDED_SNAPSHOTS[generation]).read_bytes(),
+            (SUPERSEDED_VALIDATOR / "authority.json").read_bytes())
 
 
-def test_snapshot_from_superseded_packet_validator_is_refused_with_its_own_reason():
-    data, trust = superseded_snapshot()
+@superseded_generations
+def test_snapshot_from_superseded_packet_validator_is_refused_with_its_own_reason(generation):
+    data, trust = superseded_snapshot(generation)
     bundle = json.loads(data)
-    assert [item["validator"] for item in bundle["manifest"]["qualifications"]] == [OLD_VALIDATOR, OLD_VALIDATOR]
+    assert [item["validator"] for item in bundle["manifest"]["qualifications"]] == [generation, generation]
     report = verify_snapshot(data, trust_policy_bytes=trust)
     assert report["valid"] is False
     assert report["reason"] == "snapshot_packet_validator_superseded"
 
 
+@superseded_generations
 @pytest.mark.parametrize("change", ["other-field", "unknown-validator", "registration"])
-def test_superseded_packet_validator_reason_requires_an_otherwise_valid_snapshot(change):
-    data, trust = superseded_snapshot()
+def test_superseded_packet_validator_reason_requires_an_otherwise_valid_snapshot(change, generation):
+    data, trust = superseded_snapshot(generation)
     bundle = json.loads(data)
     if change == "other-field":
         bundle["manifest"]["qualifications"][1]["live_reconciliation"] = "current"
@@ -339,8 +347,9 @@ def test_superseded_packet_validator_reason_requires_an_otherwise_valid_snapshot
     assert verify_snapshot(seal(bundle), trust_policy_bytes=trust)["reason"] == expected
 
 
-def test_check_refuses_superseded_packet_validator_with_its_own_reason(tmp_path, monkeypatch):
-    data, trust = superseded_snapshot()
+@superseded_generations
+def test_check_refuses_superseded_packet_validator_with_its_own_reason(tmp_path, monkeypatch, generation):
+    data, trust = superseded_snapshot(generation)
     host = UsageFixture(tmp_path, monkeypatch)
     host.policy = json.loads(trust)
     host.save_policy()

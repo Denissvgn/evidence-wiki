@@ -5,8 +5,10 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
+import importlib.metadata
 import io
 import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -157,7 +159,7 @@ def test_current_packet_preserves_pending_review_and_syntax_qualifications(tmp_p
     config, record, _folder = delivery(tmp_path, original)
     report = INTAKE.inspect_packet(tmp_path, config, record)
     assert report["valid"] and report["policy_satisfied"]
-    assert report["validator"] == "agent-wiki-cli/4.0.0:offline-validation-closure/v1"
+    assert report["validator"] == "llm-wiki-engine/6.2.0:context-packet-validation/v1"
     knowledge = report["qualifications"]["response"]["knowledge"]
     assert knowledge["maintenance"]["pending"] == 2
     assert knowledge["maintenance"]["acknowledged"] == 0
@@ -177,6 +179,49 @@ def test_current_packet_preserves_pending_review_and_syntax_qualifications(tmp_p
     assert captured["live_reconciliation"] == "not_evaluated"
 
 
+def break_validator_package(monkeypatch, defect):
+    """Make the pinned validator package absent, or report a different installed version of it."""
+    if defect == "missing":
+        monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
+        return "packet_validator_missing"
+    real = importlib.metadata.version
+
+    def version(name):
+        if name == "llm-wiki-engine":
+            if defect == "metadata-absent":
+                raise importlib.metadata.PackageNotFoundError(name)
+            return "6.1.0"
+        return real(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    return "packet_validator_missing" if defect == "metadata-absent" else "packet_validator_version_mismatch"
+
+
+VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version"]
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_unavailable_packet_validator_refuses_with_its_own_stable_reason(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    assert INTAKE.inspect_packet(tmp_path, config, record)["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    report = INTAKE.inspect_packet(tmp_path, config, record)
+    assert not report["valid"]
+    assert report["reason"] == reason
+    assert report["native_validation"] is None
+    snapshots = load_isolated_module("unavailable_packet_snapshot", SCRIPTS / "_snapshot_qualifications.py")
+    with pytest.raises(snapshots.SnapshotInvalid, match="^snapshot_" + reason + "$"):
+        snapshots.packet_qualification("sources/code_wikis/sample/packet.json", (FIXTURES / "native-v2-current.json").read_bytes())
+
+
+def test_the_pinned_validator_identity_names_the_pinned_package_version(monkeypatch):
+    engine = importlib.metadata.version("llm-wiki-engine")
+    assert INTAKE.VALIDATOR == f"llm-wiki-engine/{engine}:context-packet-validation/v1"
+    assert INTAKE.ENGINE_VERSION == engine
+    assert set(INTAKE.SUPERSEDED_VALIDATORS) == {"agent-wiki-cli/1.8.0:offline-validation-closure/v1",
+                                                 "agent-wiki-cli/4.0.0:offline-validation-closure/v1"}
+
+
 @pytest.mark.parametrize("scripts", [SCRIPTS, SCRIPTS.parents[1] / "examples/urban-heat-resilience-workspace/scripts"])
 def test_untracked_maintenance_targets_can_exceed_the_tracked_record_total(scripts):
     validator = load_isolated_module("untracked_maintenance", scripts / "_packet_vendor_services_maintenance_status.py")
@@ -185,12 +230,14 @@ def test_untracked_maintenance_targets_can_exceed_the_tracked_record_total(scrip
     assert validator.validate_maintenance_summary(summary) == summary
 
 
-def test_previous_validator_generation_requires_requalification_of_original_bytes(tmp_path):
+@pytest.mark.parametrize("previous", ["agent-wiki-cli/1.8.0:offline-validation-closure/v1",
+                                      "agent-wiki-cli/4.0.0:offline-validation-closure/v1"])
+def test_previous_validator_generation_requires_requalification_of_original_bytes(tmp_path, previous):
     original = (FIXTURES / "native-v2-current.json").read_bytes()
     config, record, folder = delivery(tmp_path, original)
     report = INTAKE.inspect_packet(tmp_path, config, record)
     normalized = {"qualified_context": copy.deepcopy(report)}
-    normalized["qualified_context"]["validator"] = "agent-wiki-cli/1.8.0:offline-validation-closure/v1"
+    normalized["qualified_context"]["validator"] = previous
     assert INTAKE.normalized_issues(tmp_path, config, record, normalized) == ["packet_normalized_binding_mismatch"]
     normalized["qualified_context"] = report
     assert INTAKE.normalized_issues(tmp_path, config, record, normalized) == []

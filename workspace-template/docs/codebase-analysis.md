@@ -182,8 +182,13 @@ The delivery manifest retains the format above and adds `intake_profile` and
 `packet_path`, naming a declared original JSON packet. Declare every delivered
 file's exact `size_bytes` and SHA-256. The receiver captures one bounded
 directory generation before parsing, rejects links and undeclared members,
-and checks original canonical packet bytes using the offline validation closure
-from `agent-wiki-cli` 4.0.0. Native packet schemas v1 and v2 are supported,
+and checks original canonical packet bytes with the published `llm-wiki-engine`
+package, pinned to exactly 6.2.0, whose standard-library-only validator runs
+offline. The package must be installed in the interpreter that runs the workspace
+scripts. When it is missing, or a different version is installed, intake refuses
+with `packet_validator_missing` or `packet_validator_version_mismatch` instead of
+validating, and `scripts/doctor.py` reports the same condition as a required
+failure. Native packet schemas v1 and v2 are supported,
 including implementation-evidence and ordinary-maintenance qualifications.
 Existing packets remain subject to their original qualifications; pending
 maintenance review does not establish human approval or live reconciliation.

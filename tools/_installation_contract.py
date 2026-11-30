@@ -21,7 +21,7 @@ MAX_MEMBERS = 8192
 MAX_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_EXPANDED_BYTES = 128 * 1024 * 1024
 MAX_METADATA_BYTES = 65536
-DEPENDENCY_MODULES = {"pypdf": "pypdf", "pyyaml": "yaml", "ruamel-yaml": "ruamel.yaml", "tzdata": "tzdata"}
+DEPENDENCY_MODULES = {"llm-wiki-engine": "llm_wiki_engine", "pypdf": "pypdf", "pyyaml": "yaml", "ruamel-yaml": "ruamel.yaml", "tzdata": "tzdata"}
 
 
 def tar_stream_bounds(path):
@@ -287,7 +287,7 @@ def dependency_rules():
     from importlib.metadata import distribution
 
     result = {}
-    for name in ("pypdf", "pyyaml", "ruamel-yaml", "tzdata"):
+    for name in ("llm-wiki-engine", "pypdf", "pyyaml", "ruamel-yaml", "tzdata"):
         item = distribution(name)
         result[name] = {"requires_dist": sorted(item.requires or []), "requires_python": item.metadata.get("Requires-Python")}
     return result
