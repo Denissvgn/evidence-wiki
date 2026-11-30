@@ -75,6 +75,8 @@ BINDING_ATTRIBUTE = "__evidence_wiki_verified_files__"
 # RECORD algorithms accepted for a file hash; anything else cannot be checked here and is refused.
 RECORD_HASHES = frozenset({"sha256", "sha384", "sha512", "sha3_256", "sha3_384", "sha3_512", "blake2b", "blake2s"})
 IMPORTABLE_SUFFIXES = tuple(importlib.machinery.all_suffixes())
+# What `importlib.metadata` treats as an absent RECORD rather than an unreadable one.
+ABSENT_RECORD_ERRORS = (FileNotFoundError, IsADirectoryError, NotADirectoryError, PermissionError)
 # Raised by a distribution or package that is not laid out as ordinary files, or by unreadable records.
 LOCATING_ERRORS = (OSError, TypeError, ValueError, AttributeError, LookupError, UnicodeError, csv.Error)
 
@@ -155,10 +157,31 @@ def _package_root(distribution: Any) -> str:
     return root
 
 
+def _record_text(distribution: Any) -> str | None:
+    """RECORD decoded as UTF-8, or None when it is absent, as `Distribution.read_text` reports it.
+
+    `read_text` cannot be told its encoding, so the file is read from the metadata directory that
+    `importlib.metadata.PathDistribution` holds. A distribution without one is not ordinary files.
+    """
+    try:
+        path = os.path.join(os.fspath(getattr(distribution, "_path", None)), "RECORD")
+    except TypeError as exc:
+        raise _code_mismatch(NOT_FILES) from exc
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except ABSENT_RECORD_ERRORS:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise _code_mismatch(UNRECORDED) from exc
+
+
 def _recorded_rows(distribution: Any) -> dict[str, tuple[str, str, str]]:
     """Every hashed package file RECORD lists: path -> (algorithm, digest, size)."""
     try:
-        text = distribution.read_text("RECORD")
+        text = _record_text(distribution)
     except OSError as exc:
         raise _unreadable(exc) from exc
     if text is None:

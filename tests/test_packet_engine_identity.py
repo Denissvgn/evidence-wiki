@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.metadata
-import importlib.util
 import json
 import os
 import shutil
@@ -28,7 +27,7 @@ from tests._engine_copies import (
     shadow_site,
     zipped_site,
 )
-from tests._script_loader import load_isolated_module, load_module
+from tests._script_loader import load_isolated_module, load_module, load_module_uncached
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "workspace-template/scripts"
 ENGINE = load_isolated_module("identity_engine", SCRIPTS / "_packet_engine.py")
@@ -249,10 +248,9 @@ def test_files_changed_after_import_are_refused_in_every_generation_until_restar
 def test_an_engine_module_loaded_from_outside_the_package_is_refused(tmp_path, monkeypatch):
     planted = tmp_path / "planted.py"
     planted.write_text("PLANTED = True\n", encoding="utf-8")
-    spec = importlib.util.spec_from_file_location(f"{PACKAGE}.planted", planted)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setitem(sys.modules, f"{PACKAGE}.planted", module)
+    # Bound first, so the test's teardown removes the module the loader registers next.
+    monkeypatch.setitem(sys.modules, f"{PACKAGE}.planted", None)
+    load_module_uncached(f"{PACKAGE}.planted", planted)
     with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$") as refusal:
         ENGINE.validate_context_packet(MAINTENANCE)
     assert refusal.value.detail == ENGINE.NOT_RECORDED
