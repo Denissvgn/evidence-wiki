@@ -185,15 +185,23 @@ directory generation before parsing, rejects links and undeclared members,
 and checks original canonical packet bytes with the published `llm-wiki-engine`
 package, pinned to exactly 6.2.0, whose standard-library-only validator runs
 offline. The package must be installed in the interpreter that runs the workspace
-scripts. Before the validator is imported, the `llm_wiki_engine` package that the
-interpreter would import must be the one at the location named by the installed
-distribution's own RECORD, and every package file that RECORD lists must still have
-its recorded SHA-256 and size; a copy found earlier on the import path, or an
-installed file changed after installation, is refused although the metadata still
-reports 6.2.0. These checks detect accidental shadowing and edited installations;
-they cannot detect a copy that ships matching forged distribution records, code
-changed in memory or through import hooks, bytecode caches that differ from the
-recorded sources, or a file changed between the check and its import.
+scripts, as ordinary files: symbolic links, such as those of a symlink-mode
+installer, are accepted, but a zipped installation cannot be checked and is
+refused. Before the validator is imported, the `llm_wiki_engine` package that the
+interpreter would import must be the directory named by the installed
+distribution's own RECORD, every importable file in it must have a RECORD hash, and
+every package file that RECORD lists must still have its recorded hash and size; a
+copy found earlier on the import path, an unrecorded or unhashed module, or an
+installed file changed after installation is refused although the metadata still
+reports 6.2.0. The files verified when the validator is first imported stay bound
+to the running process: if the installed files change afterwards, even through a
+consistent reinstall of the same version, validation refuses until the process is
+restarted. These checks detect accidental shadowing and edited installations; they
+cannot detect a copy that ships matching forged distribution records, code changed
+in memory or through import hooks, bytecode caches that differ from the recorded
+sources, a package another component imported before the first check, or a file
+changed between a check and an import that follows it, including a module the
+validator imports lazily during that validation.
 When the package is missing, a different version is installed, or the imported code
 is not the recorded code, `normalize`
 refuses with `PACKET_VALIDATOR_UNAVAILABLE` and writes no metadata, and

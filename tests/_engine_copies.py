@@ -21,6 +21,7 @@ import re
 import shutil
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 PACKAGE = "llm_wiki_engine"
@@ -70,6 +71,49 @@ def change_one_byte(path: Path) -> None:
     data = path.read_bytes()
     assert data.endswith(b"\n")
     path.write_bytes(data[:-1] + b" ")
+
+
+def edit_record(site: Path, edit) -> None:
+    """Rewrite each package row of the copy's RECORD as `edit(path, digest, size)` returns it."""
+    (info,) = site.glob(f"{PACKAGE}-*.dist-info")
+    rows = []
+    for path, digest, size in csv.reader((info / "RECORD").read_text(encoding="utf-8").splitlines()):
+        rows.append(list(edit(path, digest, size)) if path.startswith(PACKAGE + "/") else [path, digest, size])
+    buffer = io.StringIO()
+    csv.writer(buffer, lineterminator="\n").writerows(rows)
+    (info / "RECORD").write_text(buffer.getvalue(), encoding="utf-8")
+
+
+def linked_site(directory: Path, layout: str) -> Path:
+    """A recorded copy reached through symbolic links: per file, for the package directory, or for the site."""
+    store = copy_engine(directory / "store")
+    if layout == "site-directory":
+        (directory / "site").symlink_to(store, target_is_directory=True)
+        return directory / "site"
+    site = directory / "site"
+    site.mkdir()
+    (info,) = store.glob(f"{PACKAGE}-*.dist-info")
+    shutil.copytree(info, site / info.name)
+    if layout == "package-directory":
+        (site / PACKAGE).symlink_to(store / PACKAGE, target_is_directory=True)
+        return site
+    assert layout == "per-file"
+    (site / PACKAGE).mkdir()
+    for source in sorted((store / PACKAGE).iterdir()):
+        assert source.is_file()
+        (site / PACKAGE / source.name).symlink_to(source)
+    return site
+
+
+def zipped_site(directory: Path) -> Path:
+    """The recorded copy as one zip archive, importable from `sys.path` but not made of ordinary files."""
+    store = copy_engine(directory / "store")
+    archive = directory / "site.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for path in sorted(store.rglob("*")):
+            if path.is_file():
+                bundle.write(path, path.relative_to(store).as_posix())
+    return archive
 
 
 @functools.cache

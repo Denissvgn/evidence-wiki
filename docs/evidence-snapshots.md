@@ -82,7 +82,8 @@ checkpoint, permitted provenance, public trust policy and its original byte
 hash, exporter contract and implementation digest, and durable episode, task,
 run, problem, and input-group identities. The implementation digest binds the
 bytes of the exporting scripts and of every file the pinned `llm-wiki-engine`
-distribution records for its package, read afresh for each export; when the
+distribution records for its package, read afresh for each export and required
+to equal the bytes verified when the running process imported the validator; when the
 validator is unusable it binds the refusal reason instead, so an export from such
 an interpreter never shares a digest with one from a usable installation.
 Verification checks only that the digest is well formed. Declared training, validation, held-out,
@@ -190,7 +191,8 @@ current validator is the `llm-wiki-engine` package, pinned to exactly 6.2.0 and
 recorded as `llm-wiki-engine/6.2.0:context-packet-validation/v1`; it must be
 installed in the interpreter that runs the scripts. Without it, with another
 version, or when the imported package is not the code that the installed
-distribution records, a snapshot that carries packet qualifications is refused with
+distribution records (including a zipped installation, which cannot be checked),
+a snapshot that carries packet qualifications is refused with
 `snapshot_packet_validator_missing`, `snapshot_packet_validator_version_mismatch` or
 `snapshot_packet_validator_code_mismatch`.
 A snapshot whose packet qualifications record an earlier validator generation

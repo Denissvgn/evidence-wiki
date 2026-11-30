@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
+import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,14 +17,17 @@ from tests._engine_copies import (
     UNUSABLE,
     change_one_byte,
     copy_engine,
+    edit_record,
     engine_modules,
     imported_from,
+    linked_site,
     make_unusable,
     put_first,
     rewrite_record,
     shadow_site,
+    zipped_site,
 )
-from tests._script_loader import load_isolated_module
+from tests._script_loader import load_isolated_module, load_module
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "workspace-template/scripts"
 ENGINE = load_isolated_module("identity_engine", SCRIPTS / "_packet_engine.py")
@@ -132,3 +138,122 @@ def test_each_identity_still_binds_every_script_it_bound_and_the_engine_module(t
         assert module.implementation_identity() != before, stem
         path.write_bytes(original)
     assert module.implementation_identity() == before
+
+
+def test_unhashed_bytecode_rows_written_by_the_installer_do_not_refuse_the_install(tmp_path):
+    site = copy_engine(tmp_path / "site")
+    (info,) = site.glob("llm_wiki_engine-*.dist-info")
+    unhashed = [line for line in (info / "RECORD").read_text().splitlines() if line.endswith(",,")]
+    assert any("/__pycache__/" in line for line in unhashed)
+    with imported_from(site):
+        assert "files" in ENGINE.engine_identity()
+
+
+@pytest.mark.parametrize("layout", ["per-file", "package-directory", "site-directory"])
+def test_installs_that_link_files_or_directories_are_the_recorded_code(tmp_path, layout):
+    installed = identities()
+    site = linked_site(tmp_path, layout)
+    with imported_from(site):
+        assert ENGINE.validate_context_packet(MAINTENANCE).packet is not None
+        assert identities() == installed
+
+
+def test_a_real_symlink_mode_install_is_the_recorded_code(tmp_path):
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
+    environment = tmp_path / "venv"
+    created = subprocess.run(["uv", "venv", "-q", "--python", sys.executable, str(environment)],
+                             capture_output=True, text=True, timeout=60, check=False)
+    installed = subprocess.run(["uv", "pip", "install", "-q", "--offline", "--python", str(environment / "bin/python"),
+                                "--link-mode", "symlink", "llm-wiki-engine==6.2.0"],
+                               capture_output=True, text=True, timeout=120, check=False)
+    if created.returncode or installed.returncode:
+        pytest.skip("llm-wiki-engine 6.2.0 is not in the local uv cache")
+    package = next((environment / "lib").glob("python*/site-packages/llm_wiki_engine"))
+    assert (package / "__init__.py").is_symlink()
+    probe = ("import json, sys; sys.path.insert(0, sys.argv[1]); import _packet_engine as engine; "
+             "print(json.dumps(engine.engine_identity()))")
+    result = subprocess.run([str(environment / "bin/python"), "-I", "-c", probe, str(SCRIPTS)],
+                            capture_output=True, text=True, timeout=60, check=True, cwd=tmp_path)
+    assert json.loads(result.stdout) == ENGINE.engine_identity()
+
+
+def test_a_zipped_install_is_refused_cleanly_and_identities_stay_computable(tmp_path):
+    available = identities()
+    doctor = load_module("identity_doctor", SCRIPTS / "doctor.py")
+    with imported_from(zipped_site(tmp_path)):
+        with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$") as refusal:
+            ENGINE.validate_context_packet(MAINTENANCE)
+        assert refusal.value.detail == ENGINE.NOT_FILES
+        assert ENGINE.engine_identity()["unavailable"] == "packet_validator_code_mismatch"
+        assert_both_changed(identities(), available)
+        check = doctor.packet_validator_check(doctor.DoctorEnvironment())
+        assert check["status"] == "missing"
+        assert "not installed as ordinary files" in check["message"]
+        assert engine_modules() == []
+
+
+def unhashed_module(site: Path) -> None:
+    edit_record(site, lambda path, digest, size: (
+        (path, "", "") if path.endswith("/context_packet.py") else (path, digest, size)))
+
+
+def unsupported_algorithm(site: Path) -> None:
+    edit_record(site, lambda path, digest, size: (
+        (path, "shake_128=AAAA", size) if path.endswith("/context_packet.py") else (path, digest, size)))
+
+
+def unrecorded_module(site: Path) -> None:
+    (site / PACKAGE / "planted.py").write_text("PLANTED = True\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("defect", [unhashed_module, unsupported_algorithm, unrecorded_module])
+def test_files_that_cannot_be_checked_against_records_are_refused_before_import(tmp_path, monkeypatch, defect):
+    site = copy_engine(tmp_path / "site")
+    change_one_byte(site / PACKAGE / "context_packet.py")
+    rewrite_record(site)
+    defect(site)
+    put_first(monkeypatch, site)
+    with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$"):
+        ENGINE.validate_context_packet(MAINTENANCE)
+    assert ENGINE.engine_identity()["unavailable"] == "packet_validator_code_mismatch"
+    assert engine_modules() == []
+
+
+def test_files_changed_after_import_are_refused_in_every_generation_until_restart(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy2(SCRIPTS / "_packet_engine.py", scripts / "_packet_engine.py")
+    site = copy_engine(tmp_path / "site")
+    changed = site / PACKAGE / "context_packet.py"
+    original = changed.read_bytes()
+    with imported_from(site):
+        first = load_module("engine_first_generation", scripts / "_packet_engine.py")
+        assert first.validate_context_packet(MAINTENANCE).packet is not None
+        bound = first.engine_identity()
+        change_one_byte(changed)
+        rewrite_record(site)  # a same-version reinstall with other bytes: the records alone are consistent
+        second = load_module("engine_second_generation", scripts / "_packet_engine.py")
+        assert second is not first and second.PacketValidatorUnavailable is not first.PacketValidatorUnavailable
+        for generation in (first, second):
+            assert generation.engine_identity()["unavailable"] == "packet_validator_code_mismatch"
+            with pytest.raises(generation.PacketValidatorUnavailable) as refusal:
+                generation.validate_context_packet(MAINTENANCE)
+            assert refusal.value.detail == generation.RESTART
+        changed.write_bytes(original)
+        rewrite_record(site)
+        assert second.engine_identity() == bound
+
+
+def test_an_engine_module_loaded_from_outside_the_package_is_refused(tmp_path, monkeypatch):
+    planted = tmp_path / "planted.py"
+    planted.write_text("PLANTED = True\n", encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(f"{PACKAGE}.planted", planted)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setitem(sys.modules, f"{PACKAGE}.planted", module)
+    with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$") as refusal:
+        ENGINE.validate_context_packet(MAINTENANCE)
+    assert refusal.value.detail == ENGINE.NOT_RECORDED
+    with pytest.raises(SNAPSHOTS.SnapshotInvalid, match="^snapshot_packet_validator_code_mismatch$"):
+        SNAPSHOTS.packet_qualification("sources/code_wikis/sample/packet.json", MAINTENANCE)

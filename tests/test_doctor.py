@@ -376,6 +376,7 @@ class DoctorScriptTests(unittest.TestCase):
         self.assertTrue(checks["packet_validator"]["required"])
         self.assertEqual("6.2.0", checks["packet_validator"]["version"])
         self.assertIn("is not the code that distribution records", checks["packet_validator"]["message"])
+        self.assertIn("is not the one the installed distribution records", checks["packet_validator"]["message"])
         self.assertIn("--force-reinstall llm-wiki-engine==6.2.0", checks["packet_validator"]["remediation"])
 
     def test_python_too_old_is_required_failure(self):

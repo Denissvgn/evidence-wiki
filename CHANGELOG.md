@@ -52,14 +52,18 @@
   `malformed-context-packet`.
 - The packet validator is used only when the `llm_wiki_engine` package that would
   be imported is the code the installed `llm-wiki-engine` 6.2.0 distribution
-  records: it must sit where the distribution's RECORD places it, and every
-  package file RECORD lists must keep its recorded SHA-256 and size. A copy found
-  earlier on the import path, or an installed file changed afterwards, is refused
-  with the new stable reason `packet_validator_code_mismatch`
-  (`snapshot_packet_validator_code_mismatch` for snapshots), handled like the
-  missing and version-mismatch reasons by normalization, verification, lint,
-  policy checks and `scripts/doctor.py`. Forged distribution records and code
-  changed in memory are not detected.
+  records: it must be the directory the distribution's RECORD names, every
+  importable file in it must have a RECORD hash, and every package file RECORD
+  lists must keep its recorded hash and size. The package must be installed as
+  ordinary files; symbolic links, as written by symlink-mode installers, are
+  accepted, and a zipped installation is refused. A copy found earlier on the
+  import path, an unrecorded or unhashed module, an installed file changed
+  afterwards, or installed files that no longer match those the running process
+  imported (restart the process) are refused with the new stable reason
+  `packet_validator_code_mismatch` (`snapshot_packet_validator_code_mismatch` for
+  snapshots), handled like the missing and version-mismatch reasons by
+  normalization, verification, lint, policy checks and `scripts/doctor.py`.
+  Forged distribution records and code changed in memory are not detected.
 - The implementation identities recorded by evidence snapshot exports and
   temporal evaluations now bind `_packet_engine.py` and every package file the
   pinned `llm-wiki-engine` distribution records, read afresh on each call, in place

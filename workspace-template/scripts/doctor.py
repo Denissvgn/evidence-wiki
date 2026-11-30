@@ -267,10 +267,10 @@ def packet_validator_check(env: DoctorEnvironment) -> dict[str, Any]:
                        f"`python3 -m pip install {pin}`.")
         if str(exc) == "packet_validator_code_mismatch":
             message = (f"{ENGINE_DISTRIBUTION} {ENGINE_VERSION} is installed, but the {ENGINE_PACKAGE} package this "
-                       "interpreter imports is not the code that distribution records: another copy is found first "
-                       "on the import path, or installed files were changed.")
-            remediation = ("Remove the other copy from the interpreter's import path, or restore the installed files with "
-                           f"`python3 -m pip install --force-reinstall {pin}`.")
+                       f"interpreter would run is not the code that distribution records: {exc.detail}.")
+            remediation = ("Install the package as ordinary files and remove any other copy from the interpreter's "
+                           f"import path, for example with `python3 -m pip install --force-reinstall {pin}`, then "
+                           "restart the process.")
         elif exc.installed is not None:
             message = f"{ENGINE_DISTRIBUTION} {exc.installed} is installed; this workspace requires exactly {ENGINE_VERSION}."
         else:

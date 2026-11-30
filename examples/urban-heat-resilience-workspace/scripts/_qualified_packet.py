@@ -264,9 +264,10 @@ def validator_refusal(exc: PacketValidatorUnavailable) -> ScriptRefusal:
     """An unavailable validator is a refused environment, never a property of the packet."""
     reason = str(exc)
     found = f"; version {exc.installed} is installed" if exc.installed else ""
+    why = f": {exc.detail}" if getattr(exc, "detail", None) else ""
     return ScriptRefusal(
         "PACKET_VALIDATOR_UNAVAILABLE",
-        f"The pinned packet validator {ENGINE_DISTRIBUTION}=={ENGINE_VERSION} is not usable ({reason}{found}).",
+        f"The pinned packet validator {ENGINE_DISTRIBUTION}=={ENGINE_VERSION} is not usable ({reason}{found}){why}.",
         exit_code=2, recoverable=True, details={"reason": reason}, remediation=INSTALL_REMEDIATION)
 
 
