@@ -63,7 +63,9 @@
   `packet_validator_code_mismatch` (`snapshot_packet_validator_code_mismatch` for
   snapshots), handled like the missing and version-mismatch reasons by
   normalization, verification, lint, policy checks and `scripts/doctor.py`.
-  Forged distribution records and code changed in memory are not detected.
+  Each refusal names its cause and remedy, such as an import failure unrelated
+  to the package files, an unreadable file, or a needed restart. Forged
+  distribution records and code changed in memory are not detected.
 - The implementation identities recorded by evidence snapshot exports and
   temporal evaluations now bind `_packet_engine.py` and every package file the
   pinned `llm-wiki-engine` distribution records, read afresh on each call, in place

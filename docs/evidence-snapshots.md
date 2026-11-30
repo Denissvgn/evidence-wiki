@@ -194,7 +194,15 @@ version, or when the imported package is not the code that the installed
 distribution records (including a zipped installation, which cannot be checked),
 a snapshot that carries packet qualifications is refused with
 `snapshot_packet_validator_missing`, `snapshot_packet_validator_version_mismatch` or
-`snapshot_packet_validator_code_mismatch`.
+`snapshot_packet_validator_code_mismatch`. These checks, and the validator files
+bound into the implementation digest, have limits: they cannot detect a copy that
+ships matching forged distribution records, code changed in memory or through
+import hooks, or bytecode caches that differ from the recorded sources; a file
+changed between a check and an import that follows it, such as a module the
+validator imports lazily, runs before the next check refuses it; and if another
+component imported the engine before the first check and its files were replaced
+in between, the first check binds the bytes on disk, not the bytes that component
+loaded.
 A snapshot whose packet qualifications record an earlier validator generation
 therefore no longer verifies after an upgrade. Releases 0.7.0 through 1.1.2
 record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`; releases that

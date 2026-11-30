@@ -19,6 +19,12 @@ The bindings verified when the engine is first imported are kept on the imported
 later calls report those bindings, or refuse when the files no longer match them, rather than bind
 files the running code was not loaded from. The same bindings are the engine part of the snapshot
 and temporal implementation identities.
+
+Limits: forged RECORD files, code changed in memory or by import hooks, and bytecode caches are not
+checked. A file changed between a check and an import that follows it, such as a module the validator
+imports lazily during that validation, runs before the next call refuses it. If another component
+imported the engine before the first check here and the files were replaced in between, the first
+check binds the bytes on disk, not the bytes that component loaded.
 """
 
 from __future__ import annotations
@@ -56,6 +62,13 @@ NOT_FILES = f"the {ENGINE_DISTRIBUTION} distribution is not installed as ordinar
 UNRECORDED = "installed package files are missing from, or differ from, the distribution's RECORD"
 RESTART = ("installed package files changed after this process imported the validator; "
            "restart the process to validate with the installed files")
+UNBOUND = ("engine modules are loaded without the package module that holds their verified files; "
+           "restart the process to validate with the installed files")
+# What fixes each kind of refusal; None means reinstalling the pinned distribution as ordinary files.
+RESTART_REMEDY = "Restart the process, so that it imports the installed validator files."
+IMPORT_REMEDY = ("Fix the import error named above in the interpreter's environment, such as a module that shadows "
+                 "a standard-library module the validator imports; the installed validator files match their records.")
+READ_REMEDY = "Make the installed validator files readable by the user that runs the scripts."
 # Where the import-time bindings live: an attribute of the imported package module, so they last exactly
 # as long as the code they describe and are shared by every generation of this script module.
 BINDING_ATTRIBUTE = "__evidence_wiki_verified_files__"
@@ -72,10 +85,12 @@ class PacketValidatorUnavailable(ValueError):
     `detail` says why, for a person; it is never part of the reason.
     """
 
-    def __init__(self, reason: str, installed: str | None = None, detail: str | None = None):
+    def __init__(self, reason: str, installed: str | None = None, detail: str | None = None,
+                 remedy: str | None = None):
         super().__init__(reason)
         self.installed = installed
         self.detail = detail
+        self.remedy = remedy
 
 
 class PacketInvalid(ValueError):
@@ -86,8 +101,17 @@ class PacketInvalid(ValueError):
         self.code = code
 
 
-def _code_mismatch(detail: str) -> PacketValidatorUnavailable:
-    return PacketValidatorUnavailable("packet_validator_code_mismatch", ENGINE_VERSION, detail)
+def _code_mismatch(detail: str, remedy: str | None = None) -> PacketValidatorUnavailable:
+    return PacketValidatorUnavailable("packet_validator_code_mismatch", ENGINE_VERSION, detail, remedy)
+
+
+def _failure(what: str, exc: BaseException) -> str:
+    """Name the exception itself, so the detail says what actually went wrong."""
+    return f"{what}: {type(exc).__name__}: {exc}"
+
+
+def _unreadable(exc: OSError) -> PacketValidatorUnavailable:
+    return _code_mismatch(_failure("installed validator files could not be read", exc), READ_REMEDY)
 
 
 def _within(root: str, location: str, resolved: dict[str, str] | None = None) -> str | None:
@@ -133,11 +157,16 @@ def _package_root(distribution: Any) -> str:
 
 def _recorded_rows(distribution: Any) -> dict[str, tuple[str, str, str]]:
     """Every hashed package file RECORD lists: path -> (algorithm, digest, size)."""
-    text = distribution.read_text("RECORD")
+    try:
+        text = distribution.read_text("RECORD")
+    except OSError as exc:
+        raise _unreadable(exc) from exc
     if text is None:
         raise _code_mismatch(UNRECORDED)
     expected = {}
     for row in csv.reader(text.splitlines()):
+        if not row:
+            continue  # a blank line carries no record
         if len(row) != 3:
             raise _code_mismatch(UNRECORDED)
         path, digest, size = row
@@ -174,8 +203,13 @@ def _verified_files(distribution: Any, root: str) -> dict[str, dict[str, Any]]:
                 raise _code_mismatch(UNRECORDED)
     files = {}
     for path, (algorithm, value, size) in sorted(expected.items()):
-        with open(os.path.join(root, *PurePosixPath(path).parts[1:]), "rb") as handle:
-            data = handle.read()
+        try:
+            with open(os.path.join(root, *PurePosixPath(path).parts[1:]), "rb") as handle:
+                data = handle.read()
+        except FileNotFoundError as exc:
+            raise _code_mismatch(UNRECORDED) from exc
+        except OSError as exc:
+            raise _unreadable(exc) from exc
         sha256 = hashlib.sha256(data).digest()
         digest = sha256 if algorithm == "sha256" else hashlib.new(algorithm, data).digest()
         if base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii") != value or (size and size != str(len(data))):
@@ -201,6 +235,23 @@ def _check_loaded(root: str, files: dict[str, dict[str, Any]]) -> None:
                 raise _code_mismatch(NOT_RECORDED)
 
 
+def _check_bound(files: dict[str, dict[str, Any]]) -> Any:
+    """Refuse when loaded engine code is not bound to exactly these verified files; return the package module.
+
+    Loaded submodules whose package module is gone from `sys.modules` lost their binding with it, so
+    nothing shows which bytes they were loaded from.
+    """
+    package = sys.modules.get(ENGINE_PACKAGE)
+    if package is None:
+        if any(module is not None for name, module in list(sys.modules.items()) if name.startswith(ENGINE_PACKAGE + ".")):
+            raise _code_mismatch(UNBOUND, RESTART_REMEDY)
+        return None
+    bound = getattr(package, BINDING_ATTRIBUTE, None)
+    if bound is not None and bound != files:
+        raise _code_mismatch(RESTART, RESTART_REMEDY)
+    return package
+
+
 def _verified_engine() -> tuple[Any, dict[str, dict[str, Any]]]:
     """Import the validator only after its code is shown to be the pinned distribution's recorded code."""
     try:
@@ -216,26 +267,27 @@ def _verified_engine() -> tuple[Any, dict[str, dict[str, Any]]]:
         _check_loaded(root, files)
     except PacketValidatorUnavailable:
         raise
+    except OSError as exc:
+        raise _unreadable(exc) from exc
     except LOCATING_ERRORS as exc:
-        raise _code_mismatch(UNRECORDED) from exc
-    package = sys.modules.get(ENGINE_PACKAGE)
-    bound = getattr(package, BINDING_ATTRIBUTE, None) if package is not None else None
-    if bound is not None and bound != files:
-        raise _code_mismatch(RESTART)
+        raise _code_mismatch(_failure(UNRECORDED, exc)) from exc
+    _check_bound(files)
     try:
         module = importlib.import_module(ENGINE_MODULE)
     except ImportError as exc:
-        raise PacketValidatorUnavailable("packet_validator_missing") from exc
-    except Exception as exc:  # recorded code that cannot even be imported here is not a usable validator
-        raise _code_mismatch(NOT_RECORDED) from exc
+        if exc.name in (ENGINE_PACKAGE, ENGINE_MODULE):
+            raise PacketValidatorUnavailable("packet_validator_missing") from exc
+        raise _code_mismatch(_failure("the verified package could not be imported", exc), IMPORT_REMEDY) from exc
+    except Exception as exc:  # the verified files are intact, but something else broke their import
+        raise _code_mismatch(_failure("the verified package could not be imported", exc), IMPORT_REMEDY) from exc
     try:
         _check_loaded(root, files)
     except PacketValidatorUnavailable:
         raise
     except LOCATING_ERRORS as exc:
-        raise _code_mismatch(NOT_RECORDED) from exc
-    package = sys.modules[ENGINE_PACKAGE]
-    if getattr(package, BINDING_ATTRIBUTE, None) is None:
+        raise _code_mismatch(_failure(NOT_RECORDED, exc)) from exc
+    package = _check_bound(files)
+    if package is not None and getattr(package, BINDING_ATTRIBUTE, None) is None:
         # First verified import in this process: these are the bytes the loaded code was checked against.
         setattr(package, BINDING_ATTRIBUTE, {path: dict(binding) for path, binding in files.items()})
     return module, files

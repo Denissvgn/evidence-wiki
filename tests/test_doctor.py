@@ -375,7 +375,7 @@ class DoctorScriptTests(unittest.TestCase):
         self.assertEqual("missing", checks["packet_validator"]["status"])
         self.assertTrue(checks["packet_validator"]["required"])
         self.assertEqual("6.2.0", checks["packet_validator"]["version"])
-        self.assertIn("is not the code that distribution records", checks["packet_validator"]["message"])
+        self.assertIn("cannot use its llm_wiki_engine package as the pinned validator", checks["packet_validator"]["message"])
         self.assertIn("is not the one the installed distribution records", checks["packet_validator"]["message"])
         self.assertIn("--force-reinstall llm-wiki-engine==6.2.0", checks["packet_validator"]["remediation"])
 

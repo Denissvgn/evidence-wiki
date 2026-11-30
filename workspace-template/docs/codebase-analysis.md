@@ -199,9 +199,12 @@ consistent reinstall of the same version, validation refuses until the process i
 restarted. These checks detect accidental shadowing and edited installations; they
 cannot detect a copy that ships matching forged distribution records, code changed
 in memory or through import hooks, bytecode caches that differ from the recorded
-sources, a package another component imported before the first check, or a file
-changed between a check and an import that follows it, including a module the
-validator imports lazily during that validation.
+sources, or a file changed between a check and an import that follows it,
+including a module the validator imports lazily during that validation. If another
+component imported the engine before the first check and its files were replaced
+in between, the first check binds the bytes on disk, not the bytes that component
+loaded. A refusal names its cause, such as an import failure unrelated to the
+package files or an unreadable file, and its remedy.
 When the package is missing, a different version is installed, or the imported code
 is not the recorded code, `normalize`
 refuses with `PACKET_VALIDATOR_UNAVAILABLE` and writes no metadata, and

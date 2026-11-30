@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -257,3 +258,107 @@ def test_an_engine_module_loaded_from_outside_the_package_is_refused(tmp_path, m
     assert refusal.value.detail == ENGINE.NOT_RECORDED
     with pytest.raises(SNAPSHOTS.SnapshotInvalid, match="^snapshot_packet_validator_code_mismatch$"):
         SNAPSHOTS.packet_qualification("sources/code_wikis/sample/packet.json", MAINTENANCE)
+
+
+def test_engine_modules_left_loaded_without_their_package_module_are_refused(monkeypatch):
+    available = identities()
+    assert ENGINE.validate_context_packet(MAINTENANCE).packet is not None
+    assert "llm_wiki_engine.context_packet" in sys.modules
+    monkeypatch.delitem(sys.modules, PACKAGE)
+    assert ENGINE.engine_identity()["unavailable"] == "packet_validator_code_mismatch"
+    with pytest.raises(ENGINE.PacketValidatorUnavailable) as refusal:
+        ENGINE.validate_context_packet(MAINTENANCE)
+    assert refusal.value.detail == ENGINE.UNBOUND
+    assert refusal.value.remedy == ENGINE.RESTART_REMEDY
+    assert_both_changed(identities(), available)
+    monkeypatch.undo()
+    assert identities() == available
+
+
+def missing_dependency(monkeypatch, directory: Path) -> str:
+    monkeypatch.setitem(sys.modules, "uuid", None)
+    return "ModuleNotFoundError"
+
+
+def raising_project_module(monkeypatch, directory: Path) -> str:
+    """A project-local module named like a standard-library module the validator imports."""
+    directory.mkdir()
+    (directory / "uuid.py").write_text("raise RuntimeError('project module, not the standard library')\n",
+                                       encoding="utf-8")
+    monkeypatch.delitem(sys.modules, "uuid")
+    monkeypatch.syspath_prepend(str(directory))
+    return "RuntimeError: project module, not the standard library"
+
+
+@pytest.mark.parametrize("breakage", [missing_dependency, raising_project_module])
+def test_an_import_failure_unrelated_to_the_files_is_reported_as_itself(tmp_path, monkeypatch, breakage):
+    doctor = load_module("identity_doctor", SCRIPTS / "doctor.py")
+    with imported_from(copy_engine(tmp_path / "site")):
+        named = breakage(monkeypatch, tmp_path / "project")
+        with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$") as refusal:
+            ENGINE.validate_context_packet(MAINTENANCE)
+        assert refusal.value.detail.startswith("the verified package could not be imported: ")
+        assert named in refusal.value.detail
+        assert refusal.value.remedy == ENGINE.IMPORT_REMEDY
+        check = doctor.packet_validator_check(doctor.DoctorEnvironment())
+        assert "could not be imported" in check["message"] and named in check["message"]
+        assert "reinstall" not in check["remediation"]
+        monkeypatch.undo()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser reads files without read permission")
+def test_an_unreadable_package_file_is_reported_as_unreadable(tmp_path, monkeypatch):
+    site = copy_engine(tmp_path / "site")
+    unreadable = site / PACKAGE / f"{LAZY_MODULE}.py"
+    unreadable.chmod(0)
+    try:
+        put_first(monkeypatch, site)
+        with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$") as refusal:
+            ENGINE.validate_context_packet(MAINTENANCE)
+        assert refusal.value.detail.startswith("installed validator files could not be read: PermissionError: ")
+        assert refusal.value.remedy == ENGINE.READ_REMEDY
+        assert engine_modules() == []
+    finally:
+        unreadable.chmod(0o644)
+
+
+@pytest.mark.parametrize("placement", ["trailing", "embedded"])
+def test_blank_record_lines_are_skipped_and_malformed_rows_refused(tmp_path, monkeypatch, placement):
+    site = copy_engine(tmp_path / "site")
+    (record,) = site.glob(f"{PACKAGE}-*.dist-info/RECORD")
+    lines = record.read_text(encoding="utf-8").splitlines()
+    if placement == "trailing":
+        lines += ["", ""]
+    else:
+        lines.insert(len(lines) // 2, "")
+    record.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    installed = ENGINE.engine_identity()["files"]
+    with imported_from(site):
+        assert ENGINE.engine_identity()["files"] == installed
+    record.write_text("\n".join([*lines, "llm_wiki_engine/extra.txt,sha256=AAAA"]) + "\n", encoding="utf-8")
+    put_first(monkeypatch, site)
+    assert ENGINE.engine_identity()["unavailable"] == "packet_validator_code_mismatch"
+
+
+def test_a_linked_subdirectory_inside_the_package_is_refused(tmp_path, monkeypatch):
+    site = copy_engine(tmp_path / "site")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "__init__.py").write_text("LINKED = True\n", encoding="utf-8")
+    (site / PACKAGE / "linked").symlink_to(outside, target_is_directory=True)
+    put_first(monkeypatch, site)
+    with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$") as refusal:
+        ENGINE.validate_context_packet(MAINTENANCE)
+    assert refusal.value.detail == ENGINE.UNRECORDED
+    assert engine_modules() == []
+
+
+def test_an_unhashed_row_for_a_package_data_file_is_refused(tmp_path, monkeypatch):
+    site = copy_engine(tmp_path / "site")
+    assert (site / PACKAGE / "py.typed").is_file()
+    edit_record(site, lambda path, digest, size: (path, "", "") if path.endswith("/py.typed") else (path, digest, size))
+    put_first(monkeypatch, site)
+    with pytest.raises(ENGINE.PacketValidatorUnavailable, match="^packet_validator_code_mismatch$") as refusal:
+        ENGINE.validate_context_packet(MAINTENANCE)
+    assert refusal.value.detail == ENGINE.UNRECORDED
+    assert engine_modules() == []
