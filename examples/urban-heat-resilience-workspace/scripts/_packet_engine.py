@@ -160,11 +160,20 @@ def _package_root(distribution: Any) -> str:
 def _record_text(distribution: Any) -> str | None:
     """RECORD decoded as UTF-8, or None when it is absent, as `Distribution.read_text` reports it.
 
-    `read_text` cannot be told its encoding, so the file is read from the metadata directory that
-    `importlib.metadata.PathDistribution` holds. A distribution without one is not ordinary files.
+    `read_text` cannot be told its encoding, so the file is read as bytes from the metadata directory
+    that `importlib.metadata.PathDistribution` holds. Where an interpreter does not expose that
+    directory, the RECORD entry the distribution lists for itself is located instead. A distribution
+    whose RECORD is not a file is not ordinary files.
     """
+    directory = getattr(distribution, "_path", None)
+    if directory is None:
+        record = next((entry for entry in distribution.files or ()
+                       if entry.name == "RECORD" and entry.parent.name.endswith(".dist-info")), None)
+        if record is None:
+            return None
+        directory = os.path.dirname(os.fspath(record.locate()))
     try:
-        path = os.path.join(os.fspath(getattr(distribution, "_path", None)), "RECORD")
+        path = os.path.join(os.fspath(directory), "RECORD")
     except TypeError as exc:
         raise _code_mismatch(NOT_FILES) from exc
     try:

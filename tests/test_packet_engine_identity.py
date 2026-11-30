@@ -360,3 +360,23 @@ def test_an_unhashed_row_for_a_package_data_file_is_refused(tmp_path, monkeypatc
         ENGINE.validate_context_packet(MAINTENANCE)
     assert refusal.value.detail == ENGINE.UNRECORDED
     assert engine_modules() == []
+
+
+def test_the_record_is_found_without_the_metadata_directory_attribute(monkeypatch):
+    """An interpreter that does not expose the metadata directory still locates RECORD by its listing."""
+    engine = load_module("engine_without_directory", SCRIPTS / "_packet_engine.py")
+    expected = engine.engine_identity()
+    assert "files" in expected
+    original = importlib.metadata.distribution
+
+    class Listed:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            if name == "_path":
+                raise AttributeError(name)
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: Listed(original(name)))
+    assert engine.engine_identity() == expected
