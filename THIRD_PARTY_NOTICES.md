@@ -20,6 +20,15 @@ content, its entry must record the source work, version, origin and terms URLs,
 retrieval date, rights holder where known, redistribution permission,
 attribution, transformations, and every shipped path before the content lands.
 
+`tests/fixtures/retired-scripts/shipped-versions.tar.xz` is the one exception. It
+holds every shipped version of the retired `_packet_vendor_services_*.py` workspace
+scripts, which contained the offline packet validation closure of `agent-wiki-cli`
+1.8.0 and 4.0.0, copyright 2026 Denis Sivagin, under the MIT license, as adapted
+for EvidenceWiki. Each archived module carries the complete permission and
+copyright notice, which is also in `tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt`.
+The suite uses these bytes only to check that an upgrade removes exactly those
+versions from a workspace; no workspace script imports them.
+
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.
 

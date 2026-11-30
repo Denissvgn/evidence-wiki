@@ -2992,16 +2992,22 @@ def retired_scripts(starter_root: Path) -> dict[str, frozenset[str]]:
         raise SystemExit(f"Starter retired-script list is unreadable: {exc}") from None
     if not isinstance(table, dict):
         raise SystemExit("Starter retired-script list must map script names to digests.")
-    current = {source.name for source in (starter_root / "scripts").glob("*.py")}
+    # Case-insensitive file systems (macOS by default) resolve a retired name that differs from a
+    # shipped one only in case to the shipped script, so names are compared casefolded.
+    current = {source.name.casefold() for source in (starter_root / "scripts").glob("*.py")}
     result: dict[str, frozenset[str]] = {}
+    folded: set[str] = set()
     for name, digests in table.items():
         if (not isinstance(name, str) or RETIRED_SCRIPT_NAME_RE.fullmatch(name) is None
                 or not isinstance(digests, tuple) or not digests
                 or not all(isinstance(value, str) and RETIRED_SCRIPT_DIGEST_RE.fullmatch(value) for value in digests)
                 or len(set(digests)) != len(digests)):
             raise SystemExit(f"Starter retired-script list has an invalid entry: {name!r}")
-        if name in current:
+        if name.casefold() in current:
             raise SystemExit(f"Starter retired-script list names a script the starter still ships: {name}")
+        if name.casefold() in folded:
+            raise SystemExit(f"Starter retired-script list names one script twice, differing only in case: {name}")
+        folded.add(name.casefold())
         result[name] = frozenset(digests)
     return result
 
@@ -3054,8 +3060,11 @@ def plan_retired_scripts(starter_root: Path, target: Path, paths: list[str], *, 
             conflicts.append({"path": relative, "reason": "symlink"})
         elif stat.S_ISDIR(info.st_mode):
             conflicts.append({"path": relative, "reason": "directory"})
-        elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        elif not stat.S_ISREG(info.st_mode):
             conflicts.append({"path": relative, "reason": "not_regular_file"})
+        elif info.st_nlink != 1:
+            # A hard-linked file has another name the upgrade does not own; leave both.
+            conflicts.append({"path": relative, "reason": "hard_link"})
         else:
             try:
                 observed = file_digest(read_retired_script(destination, info))
@@ -3081,14 +3090,18 @@ def plan_retired_scripts(starter_root: Path, target: Path, paths: list[str], *, 
 
 
 def remove_retired_scripts(target: Path, removals: list[tuple[str, str]], dry_run: bool) -> list[str]:
-    """Remove each planned retired script while it still holds the exact shipped bytes."""
+    """Remove each planned retired script while it still holds the exact shipped bytes.
+
+    Returns the paths this run removed (planned ones in a dry run); a path already gone is not one.
+    """
     removed: list[str] = []
     for relative, expected in removals:
         if not dry_run:
             try:
-                remove_file(target, relative, expected)
+                if not remove_file(target, relative, expected):
+                    continue
             except EvidenceInvalid as exc:
-                if isinstance(exc.__cause__, OSError):
+                if str(exc) == "usage_materialization_failed" and isinstance(exc.__cause__, OSError):
                     raise UpgradeWriteError(Path(relative), exc.__cause__) from None
                 raise UpgradeRefusedError(
                     "UPGRADE_RETIRED_SCRIPT_CONFLICT",
@@ -3548,6 +3561,8 @@ def recover_upgrade_workspace(starter_root: Path, target: Path, paths: list[str]
                     raise SystemExit("Recovery upgrade preserves existing replacement history: " + relative)
                 rows.append({"path": relative, "before": old_hash, "after": new_hash,
                              "inline": base64.b64encode(raw).decode() if relative in {"log.md", "workspace-system.yml"} else None})
+            # Removal rows keep schema v1: a version that predates them refuses such a plan in the same
+            # validation step, with the same reason, that it would give an unknown schema name.
             rows.extend({"path": relative, "before": old_hash, "after": None, "inline": None}
                         for relative, old_hash in removals)
             rows.sort(key=lambda row: row["path"])

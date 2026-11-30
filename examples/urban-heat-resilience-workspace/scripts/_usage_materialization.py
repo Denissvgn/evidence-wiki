@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import secrets
 import stat
@@ -143,6 +144,10 @@ def remove_file(root: Path, relative: str, expected: str) -> bool:
 
     Returns ``False`` when the file, or a directory above it, is already absent. A link, a
     directory, a hard-linked or changed file is refused and left in place.
+
+    The last identity check precedes ``unlink`` by a few instructions. A writer that replaces the
+    name inside that window has its file removed: POSIX offers no unlink that is conditional on the
+    inode, so this narrows the race to that window and relies on the caller's lock for the rest.
     """
     digest(expected)
     artifact_path(relative)
@@ -186,6 +191,9 @@ def remove_file(root: Path, relative: str, expected: str) -> bool:
         os.fsync(current)
         return True
     except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            # The file or a directory above it became a link after it was observed.
+            raise EvidenceInvalid("unsafe_normalized_destination") from exc
         raise EvidenceInvalid("usage_materialization_failed") from exc
     finally:
         for descriptor in reversed(descriptors):

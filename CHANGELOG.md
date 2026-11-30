@@ -30,17 +30,20 @@
   the `_packet_vendor_services_*.py` validator modules, which the published
   `llm-wiki-engine` package replaces (20 files in a workspace created from the
   default branch after release 1.1.2, 13 in one created by releases 0.7.0
-  through 1.1.2). The new `scripts/_retired_scripts.py` lists each retired name with the
-  SHA-256 digest of every version that shipped, and a file is removed only when
-  its bytes match one of them; no other file in `scripts/` is removed. A listed
-  file that was edited locally, or a listed path that is a symbolic link, a
-  directory or another non-regular file, is never deleted or followed: write
-  mode and `--dry-run` refuse with the new `UPGRADE_RETIRED_SCRIPT_CONFLICT`,
-  naming each path and reason, before anything is written. Move the named path
-  out of `scripts/` and rerun the upgrade. The preview lists each removal, the
-  `log.md` entry counts them, and the journaled host recovery (`recover_upgrade`)
-  plans, resumes and verifies removals like its other rows. Without this an
-  upgraded workspace kept the old modules, and the installed runtime refused it.
+  through 1.1.2). The new `scripts/_retired_scripts.py` lists each retired name
+  with the SHA-256 digest of every version released or published on the default
+  branch, and a file is removed only when its bytes match one of them; no other
+  file in `scripts/` is removed. A listed file that was edited locally, or a
+  listed path that is a symbolic link, a directory, a hard-linked file or
+  another non-regular file, is never deleted or followed: write mode and
+  `--dry-run` refuse with the new `UPGRADE_RETIRED_SCRIPT_CONFLICT`, naming each
+  path and reason, before anything is written. Move the named path out of
+  `scripts/` and rerun the upgrade. The preview lists each removal, the `log.md`
+  entry counts the files the run removed, and the journaled host recovery
+  (`recover_upgrade`) plans, resumes and verifies removals like its other rows.
+  Without this an upgraded workspace kept the old modules, and the installed
+  runtime refused it. Case-insensitive file systems are covered: a retired name
+  that differs from a shipped script only in case is refused.
 - **Breaking:** qualified context packets are now validated by the published
   `llm-wiki-engine` package, pinned to exactly 6.2.0, instead of the validator
   closure vendored from `agent-wiki-cli` 4.0.0. The package is a runtime

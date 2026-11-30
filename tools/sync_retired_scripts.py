@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Maintain the list of retired starter scripts and the digest of every version that shipped.
+"""Maintain the retired starter scripts, the digest of every version that shipped, and their fixtures.
 
 A starter script is retired when a version of it shipped under ``workspace-template/scripts/``
 and the current template no longer has it. ``evidence-wiki upgrade`` removes a retired script
@@ -9,10 +9,18 @@ A version shipped when it was the content of that path in a commit reachable fro
 ref (``HEAD`` by default) or in a tag. Every blob the path ever held on that history is listed,
 not only released ones, because a workspace can be created from any commit of the default branch.
 
+Three files are written, so that the suite can check them without git history:
+
+- ``workspace-template/scripts/_retired_scripts.py``: each retired name and its digests;
+- ``tests/fixtures/retired-scripts/shipped-script-names.txt``: every script name that ever
+  shipped or ships now;
+- ``tests/fixtures/retired-scripts/shipped-versions.tar.xz``: the bytes of every listed
+  version, as ``<sha256>/<name>``.
+
 Usage:
 
-    .venv/bin/python tools/sync_retired_scripts.py            # rewrite the list from git history
-    .venv/bin/python tools/sync_retired_scripts.py --check    # exit 1 when the list differs
+    .venv/bin/python tools/sync_retired_scripts.py            # rewrite all three from git history
+    .venv/bin/python tools/sync_retired_scripts.py --check    # exit 1 when any of them differs
 
 Both need the complete git history; a shallow clone or a source distribution exits with 2.
 """
@@ -21,14 +29,20 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
+import lzma
 import subprocess
 import sys
+import tarfile
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = "workspace-template/scripts"
 OUTPUT = ROOT / SCRIPTS / "_retired_scripts.py"
+FIXTURES = ROOT / "tests/fixtures/retired-scripts"
+NAMES = FIXTURES / "shipped-script-names.txt"
+VERSIONS = FIXTURES / "shipped-versions.tar.xz"
 HEADER = '''#!/usr/bin/env python3
 """Starter scripts that no longer ship, and the digest of every version of each that shipped.
 
@@ -40,10 +54,16 @@ Generated from git history by ``tools/sync_retired_scripts.py``; do not edit by 
 """
 
 '''
+NAMES_HEADER = ("# Every workspace script name that ever shipped under workspace-template/scripts/ or ships now.\n"
+                "# Generated from git history by tools/sync_retired_scripts.py; do not edit by hand.\n")
 
 
 class HistoryUnavailable(RuntimeError):
     """The checkout cannot prove which script versions shipped."""
+
+
+class CaseCollision(ValueError):
+    """A retired name differs from a shipped or another retired name only in case."""
 
 
 def git(*args: str, data: bytes | None = None) -> bytes:
@@ -116,16 +136,45 @@ def blob_contents(blobs: list[str]) -> dict[str, bytes]:
     return contents
 
 
-def expected_table(ref: str = "HEAD") -> dict[str, tuple[str, ...]]:
+def current_names() -> set[str]:
+    return {path.name for path in (ROOT / SCRIPTS).glob("*.py")}
+
+
+def retired_names(shipped: set[str], current: set[str]) -> list[str]:
+    """Shipped names the template no longer has; a name that differs from another only in case is refused.
+
+    On a case-insensitive file system such a name is the same file as the shipped script, so the
+    upgrade would remove a live script. A case-only rename needs its own migration.
+    """
+    folded_current = {name.casefold() for name in current}
+    retired = sorted(shipped - current)
+    folded: dict[str, str] = {}
+    for name in retired:
+        if name.casefold() in folded_current:
+            raise CaseCollision(f"{name} differs from a shipped script only in case")
+        if name.casefold() in folded:
+            raise CaseCollision(f"{name} and {folded[name.casefold()]} differ only in case")
+        folded[name.casefold()] = name
+    return retired
+
+
+def derive(ref: str = "HEAD") -> tuple[dict[str, tuple[str, ...]], set[str], dict[tuple[str, str], bytes]]:
+    """Return the retired table, every shipped name, and each retired version's bytes by (digest, name)."""
     require_history(ref)
     versions = shipped_versions(ref)
-    current = {path.name for path in (ROOT / SCRIPTS).glob("*.py")}
-    retired = sorted(set(versions) - current)
+    current = current_names()
+    retired = retired_names(set(versions), current)
     contents = blob_contents(sorted({blob for name in retired for blob in versions[name]}))
-    return {
-        name: tuple(sorted({"sha256:" + hashlib.sha256(contents[blob]).hexdigest() for blob in versions[name]}))
-        for name in retired
-    }
+    files = {}
+    for name in retired:
+        for blob in versions[name]:
+            files[("sha256:" + hashlib.sha256(contents[blob]).hexdigest(), name)] = contents[blob]
+    table = {name: tuple(sorted(value for value, owner in files if owner == name)) for name in retired}
+    return table, set(versions) | current, files
+
+
+def expected_table(ref: str = "HEAD") -> dict[str, tuple[str, ...]]:
+    return derive(ref)[0]
 
 
 def render(table: dict[str, tuple[str, ...]]) -> bytes:
@@ -138,27 +187,71 @@ def render(table: dict[str, tuple[str, ...]]) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
+def render_names(names: set[str]) -> bytes:
+    return (NAMES_HEADER + "".join(name + "\n" for name in sorted(names))).encode()
+
+
+def read_names(raw: bytes) -> set[str]:
+    return {line for line in raw.decode("utf-8").splitlines() if line and not line.startswith("#")}
+
+
+def render_versions(files: dict[tuple[str, str], bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:xz", format=tarfile.PAX_FORMAT,
+                      preset=9 | lzma.PRESET_EXTREME) as archive:
+        for (value, name), data in sorted(files.items()):
+            info = tarfile.TarInfo(f"{value.removeprefix('sha256:')}/{name}")
+            info.size, info.mode, info.mtime = len(data), 0o644, 0
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def read_versions(raw: bytes) -> dict[tuple[str, str], bytes]:
+    """Each archived version by ``(sha256:<digest>, name)``; anything but plain members is refused."""
+    files: dict[tuple[str, str], bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:xz") as archive:
+        for member in archive.getmembers():
+            directory, _, name = member.name.partition("/")
+            if not member.isfile() or not name or "/" in name or (f"sha256:{directory}", name) in files:
+                raise ValueError(f"unexpected archive member {member.name!r}")
+            files[(f"sha256:{directory}", name)] = archive.extractfile(member).read()
+    return files
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Derive the retired starter scripts from git history.")
     parser.add_argument("--check", action="store_true", help="Report a difference and exit 1; write nothing.")
     parser.add_argument("--ref", default="HEAD", help="History to read in addition to every tag (default HEAD).")
     args = parser.parse_args(argv)
     try:
-        expected = render(expected_table(args.ref))
+        table, names, files = derive(args.ref)
     except HistoryUnavailable as error:
         print(f"Cannot derive retired scripts: {error}.", file=sys.stderr)
         return 2
+    except CaseCollision as error:
+        print(f"Cannot retire scripts automatically: {error}.", file=sys.stderr)
+        return 1
+    outputs = {OUTPUT: render(table), NAMES: render_names(names)}
     if args.check:
-        if not OUTPUT.is_file() or OUTPUT.is_symlink() or OUTPUT.read_bytes() != expected:
-            print(f"{OUTPUT.relative_to(ROOT)} differs from git history. Run: tools/sync_retired_scripts.py")
+        stale = [path for path, raw in outputs.items()
+                 if not path.is_file() or path.is_symlink() or path.read_bytes() != raw]
+        if not VERSIONS.is_file() or VERSIONS.is_symlink() or read_versions(VERSIONS.read_bytes()) != files:
+            stale.append(VERSIONS)
+        if stale:
+            for path in stale:
+                print(f"{path.relative_to(ROOT)} differs from git history.")
+            print("Run: tools/sync_retired_scripts.py")
             return 1
         print("Retired starter scripts match git history.")
         return 0
-    if OUTPUT.is_symlink():
-        print("The retired script list must not be a symbolic link.", file=sys.stderr)
-        return 1
-    OUTPUT.write_bytes(expected)
-    print(f"Wrote {OUTPUT.relative_to(ROOT)}.")
+    outputs[VERSIONS] = render_versions(files)
+    for path, raw in outputs.items():
+        if path.is_symlink():
+            print(f"{path.relative_to(ROOT)} must not be a symbolic link.", file=sys.stderr)
+            return 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        print(f"Wrote {path.relative_to(ROOT)}.")
     return 0
 
 
