@@ -35,6 +35,15 @@ python3 -m venv .venv
   .venv/bin/python tools/sync_vendored_scripts.py --check
   ```
 
+  After adding, renaming or removing a starter script, also regenerate the record
+  of every script version that shipped, which `evidence-wiki upgrade` uses to remove
+  retired scripts. It reads the complete git history, so it needs a full clone:
+
+  ```bash
+  .venv/bin/python tools/sync_retired_scripts.py
+  .venv/bin/python tools/sync_retired_scripts.py --check
+  ```
+
 - Keep domain-specific reusable guidance in `domain-packs/`.
 - Do not copy project-specific wiki content into the reusable starter.
 - Preserve raw source evidence and keep redistribution permissions explicit.

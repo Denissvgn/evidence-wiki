@@ -61,11 +61,12 @@
   package, so its recorded identity changes. The recorded validator identity
   is now `llm-wiki-engine/6.2.0:context-packet-validation/v1`. Evidence snapshots
   and normalized qualification metadata that record
-  `agent-wiki-cli/4.0.0:offline-validation-closure/v1` therefore no longer
+  `agent-wiki-cli/4.0.0:offline-validation-closure/v1`, written only by
+  unreleased builds after 1.1.2, therefore no longer
   verify: snapshots refuse with `snapshot_packet_validator_superseded` and must
   be exported again, and normalized metadata must be rebuilt from the retained
-  original deliveries. Validation results are unchanged except for one reported
-  reason: a packet whose `basis.generator.component` is a list or object is still
+  original deliveries. Compared with that unreleased 4.0.0 validator, validation
+  results are unchanged except for one reported reason: a packet whose `basis.generator.component` is a list or object is still
   rejected, but as `delivery_unreadable_or_invalid` instead of
   `malformed-context-packet`.
 - The packet validator is used only when the `llm_wiki_engine` package that would
@@ -96,7 +97,7 @@
 - **Breaking:** evidence snapshots whose packet qualifications record the
   `agent-wiki-cli` 1.8.0 validator, as exported by releases 0.7.0 through
   1.1.2, no longer verify now that qualifications are recomputed with the
-  4.0.0 validator. When that recorded identity is the only difference and every
+  `llm-wiki-engine` 6.2.0 validator. When that recorded identity is the only difference and every
   other binding holds, `verify` and `check` refuse with
   `snapshot_packet_validator_superseded` instead of the reason used for
   tampering. Export the same selection again to obtain a new snapshot, or

@@ -205,8 +205,8 @@ in between, the first check binds the bytes on disk, not the bytes that componen
 loaded.
 A snapshot whose packet qualifications record an earlier validator generation
 therefore no longer verifies after an upgrade. Releases 0.7.0 through 1.1.2
-record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`; releases that
-validated with the vendored `agent-wiki-cli` 4.0.0 closure record
+record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`; unreleased builds
+after 1.1.2 that validated with the vendored `agent-wiki-cli` 4.0.0 closure record
 `agent-wiki-cli/4.0.0:offline-validation-closure/v1`. When every other
 binding holds and the qualifications differ only by that recorded identity,
 verification reports `snapshot_packet_validator_superseded` instead of the
