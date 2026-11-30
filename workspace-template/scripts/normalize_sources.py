@@ -5178,6 +5178,9 @@ def _normalization_operation(
         except Exception as exc:
             if isinstance(exc, ScriptRefusal) and exc.error_code.startswith("OPERATION_"):
                 raise
+            if isinstance(exc, _qualified_packet.PacketValidatorUnavailable):
+                # An unavailable validator is the environment's state: refuse, and record nothing about the packet.
+                raise _qualified_packet.validator_refusal(exc) from exc
             if plan_only:
                 planned_effects.extend(plan_preserved_effect(project_root, path) for path in (
                     output_path, structured_view_path_for_record(output_path)))

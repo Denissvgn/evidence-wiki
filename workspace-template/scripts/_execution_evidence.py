@@ -194,8 +194,8 @@ def validate_generation(payload: Any, members: dict[str, dict[str, Any]], files:
             if packet_required or str(document.get("schema_version", "")).startswith("llm-wiki-qualified-context-packet/"):
                 try:
                     validated = validate_context_packet(files[path])
-                except PacketValidatorUnavailable as exc:
-                    raise EvidenceInvalid("execution_" + str(exc)) from exc
+                except PacketValidatorUnavailable:
+                    raise
                 except (ValueError, TypeError) as exc:
                     raise EvidenceInvalid("execution_context_packet_invalid") from exc
                 qualified = validated.packet.to_payload()
@@ -333,6 +333,8 @@ def inspect_execution(root: Path, config: dict[str, Any], record: dict[str, Any]
         return validate_closure(record["id"], files)
     except EvidenceInvalid as exc:
         reason = str(exc)
+    except PacketValidatorUnavailable:
+        raise
     except (KeyError, ValueError, TypeError, AttributeError, OSError, RecursionError):
         reason = "invalid_execution_evidence"
     return {"schema_version": "execution-evidence-validation/v1", "profile": PROFILE, "source_id": record.get("id"),
@@ -404,7 +406,10 @@ def normalized_issues(root: Path | None, config: dict[str, Any], record: dict[st
         return [str(exc)]
     if root is None:
         return ["execution_original_context_required"]
-    report = inspect_execution(root, config, record)
+    try:
+        report = inspect_execution(root, config, record)
+    except PacketValidatorUnavailable as exc:
+        return [str(exc)]
     if report != normalized.get("execution_evidence"):
         return ["execution_normalized_binding_mismatch"]
     return [] if report["valid"] else [report["reason"]]

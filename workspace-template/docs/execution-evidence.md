@@ -105,8 +105,8 @@ failed run is still available for analysis.
 
 Context artifacts with role `context-packet` also pass the pinned native
 qualified-packet validator, the `llm-wiki-engine` package pinned to exactly 6.2.0; without
-that installation the record is refused with `execution_packet_validator_missing` or
-`execution_packet_validator_version_mismatch`. Original packet bytes and all qualifications remain
+that installation normalization refuses with `PACKET_VALIDATOR_UNAVAILABLE`, and checks report
+`packet_validator_missing` or `packet_validator_version_mismatch`. Original packet bytes and all qualifications remain
 available; normalization explicitly omits the response body from the frontmatter
 copy. Packet integrity adds no evaluator authority and does not establish live
 freshness. Plain text context remains plain text. See

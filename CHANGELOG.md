@@ -31,13 +31,16 @@
   closure vendored from `agent-wiki-cli` 4.0.0. The package is a runtime
   dependency of EvidenceWiki, and the interpreter that runs the workspace
   scripts must have `llm-wiki-engine` 6.2.0 installed
-  (`python3 -m pip install llm-wiki-engine==6.2.0`); the scripts import nothing
-  else from site-packages. Packet validation refuses with
-  `packet_validator_missing` when the package is absent and with
-  `packet_validator_version_mismatch` when another version is installed
-  (prefixed `execution_` and `snapshot_` in execution evidence and snapshots),
-  and `scripts/doctor.py` reports either as the required `packet_validator`
-  failure. Validation results are unchanged, but the recorded validator identity
+  (`python3 -m pip install llm-wiki-engine==6.2.0`). The scripts check it when a
+  packet is validated, so they still import without it. An absent package
+  reports `packet_validator_missing` and another installed version
+  `packet_validator_version_mismatch`. These are refusals of the environment, never
+  properties of a packet: normalization refuses with `PACKET_VALIDATOR_UNAVAILABLE`
+  and writes no qualification metadata, verification, lint and policy checks
+  report the reason instead of a binding mismatch, snapshots refuse with the
+  reason prefixed `snapshot_`, and `scripts/doctor.py` reports either as the
+  required `packet_validator` failure. The installation basis now binds the
+  package, so its recorded identity changes. Validation results are unchanged, but the recorded validator identity
   is now `llm-wiki-engine/6.2.0:context-packet-validation/v1`. Evidence snapshots
   and normalized qualification metadata that record
   `agent-wiki-cli/4.0.0:offline-validation-closure/v1` therefore no longer

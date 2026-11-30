@@ -23,8 +23,9 @@ attribution, transformations, and every shipped path before the content lands.
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.
 
-The Python distribution declares PyYAML (MIT), ruamel.yaml (MIT), and pypdf
-(BSD-3-Clause) as runtime dependencies. They are resolved and installed by the
+The Python distribution declares PyYAML (MIT), ruamel.yaml (MIT), pypdf
+(BSD-3-Clause), and llm-wiki-engine (MIT, Denis Sivagin) as runtime
+dependencies. They are resolved and installed by the
 user's Python package installer; their source code is not vendored into this
 repository.
 

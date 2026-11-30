@@ -237,7 +237,7 @@ evidence-wiki contract
 ```
 
 `doctor` reports per-check `ok`/`degraded`/`missing` for Python, PyYAML, ruamel.yaml, pypdf,
-`pdftotext`, git, and write permissions; a required failure exits non-zero.
+the pinned `llm-wiki-engine` packet validator (`packet_validator`), `pdftotext`, git, and write permissions; a required failure exits non-zero.
 pypdf is the required portable PDF backend. Missing `pdftotext` is
 informational unless `sources.pdf_extractor: poppler` explicitly selects the
 Poppler compatibility backend, in which case it is a required failure.

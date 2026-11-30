@@ -205,13 +205,73 @@ def test_unavailable_packet_validator_refuses_with_its_own_stable_reason(tmp_pat
     config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
     assert INTAKE.inspect_packet(tmp_path, config, record)["valid"]
     reason = break_validator_package(monkeypatch, defect)
-    report = INTAKE.inspect_packet(tmp_path, config, record)
-    assert not report["valid"]
-    assert report["reason"] == reason
-    assert report["native_validation"] is None
+    with pytest.raises(INTAKE.PacketValidatorUnavailable, match="^" + reason + "$"):
+        INTAKE.inspect_packet(tmp_path, config, record)
     snapshots = load_isolated_module("unavailable_packet_snapshot", SCRIPTS / "_snapshot_qualifications.py")
     with pytest.raises(snapshots.SnapshotInvalid, match="^snapshot_" + reason + "$"):
         snapshots.packet_qualification("sources/code_wikis/sample/packet.json", (FIXTURES / "native-v2-current.json").read_bytes())
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_validator_that_goes_missing_after_normalizing_is_reported_not_called_a_binding_mismatch(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    path = normalize(tmp_path, config, record)
+    frontmatter, _body = LINT.load_frontmatter(path)
+    assert INTAKE.normalized_issues(tmp_path, config, record, frontmatter) == []
+    reason = break_validator_package(monkeypatch, defect)
+    assert INTAKE.normalized_issues(tmp_path, config, record, frontmatter) == [reason]
+    verification, violations, reasons = consumer_results(tmp_path, config, record, path)
+    assert verification["overall_result"] != "verified"
+    assert violations > 0
+    assert reason in reasons
+    assert "packet_normalized_binding_mismatch" not in reasons
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_normalizing_without_the_validator_refuses_and_writes_no_qualification_metadata(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    reason = break_validator_package(monkeypatch, defect)
+    arguments = NORMALIZE.parse_args(["--project-root", str(tmp_path), "--all", "--format", "json"])
+    with pytest.raises(NORMALIZE.ScriptRefusal) as refusal:
+        NORMALIZE.run_normalization(arguments)
+    assert refusal.value.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+    assert refusal.value.details == {"reason": reason}
+    assert "llm-wiki-engine==" in refusal.value.remediation
+    assert list((tmp_path / "sources/normalized").iterdir()) == []
+    monkeypatch.undo()
+    assert NORMALIZE.run_normalization(arguments) == 0
+    (written,) = (tmp_path / "sources/normalized").glob("*.md")
+    frontmatter, _body = LINT.load_frontmatter(written)
+    assert frontmatter["qualified_context"]["valid"] is True
+    assert INTAKE.normalized_issues(tmp_path, config, record, frontmatter) == []
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_validating_a_packet_without_the_validator_refuses_through_the_library_and_command(tmp_path, monkeypatch, defect):
+    from evidence_wiki import Workspace, cli
+    from evidence_wiki.errors import EvidenceWikiError
+
+    delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    reason = break_validator_package(monkeypatch, defect)
+    with Workspace.open(tmp_path) as workspace:
+        with pytest.raises(EvidenceWikiError) as refusal:
+            workspace.normalize.validate_packet(SOURCE_ID)
+        assert refusal.value.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+        assert refusal.value.details["reason"] == reason
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert cli.main(["normalize", "packet", "--target", str(tmp_path), "--source-id", SOURCE_ID]) != 0
+
+
+@pytest.mark.parametrize("component", [[], {}, ["agent-wiki-cli"], {"component": "agent-wiki-cli"}])
+def test_unhashable_generator_component_is_a_malformed_packet_not_an_unreadable_delivery(tmp_path, component):
+    payload = json.loads((FIXTURES / "native-v2-current.json").read_bytes())
+    payload["basis"]["generator"]["component"] = component
+    packet = (json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+    config, record, _folder = delivery(tmp_path, packet)
+    report = INTAKE.inspect_packet(tmp_path, config, record)
+    assert report["delivery_integrity"] == "valid"
+    assert report["valid"] is False
+    assert report["reason"] == "malformed-context-packet"
 
 
 def test_the_pinned_validator_identity_names_the_pinned_package_version(monkeypatch):
@@ -222,9 +282,9 @@ def test_the_pinned_validator_identity_names_the_pinned_package_version(monkeypa
                                                  "agent-wiki-cli/4.0.0:offline-validation-closure/v1"}
 
 
-@pytest.mark.parametrize("scripts", [SCRIPTS, SCRIPTS.parents[1] / "examples/urban-heat-resilience-workspace/scripts"])
-def test_untracked_maintenance_targets_can_exceed_the_tracked_record_total(scripts):
-    validator = load_isolated_module("untracked_maintenance", scripts / "_packet_vendor_services_maintenance_status.py")
+def test_untracked_maintenance_targets_can_exceed_the_tracked_record_total():
+    from llm_wiki_engine import maintenance_status as validator
+
     summary = json.loads((FIXTURES / "native-v2-maintenance.json").read_bytes())["response"]["knowledge"]["maintenance"]
     summary.update(availability="unadopted", total=0, pending=0, acknowledged=0, unavailable=0, ambiguous=0, deleted=0, untracked=3)
     assert validator.validate_maintenance_summary(summary) == summary

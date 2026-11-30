@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The pinned packet validator: the one site-packages package a workspace script may import.
+"""The pinned packet validator, supplied by the published `llm-wiki-engine` distribution.
 
-Workspace scripts otherwise import nothing outside this directory and the standard library. Packet
-validation comes from the published `llm-wiki-engine` distribution, pinned to one exact version. The
-package is imported only when a packet is validated, so every script stays importable without it, and
-a missing or different installation refuses with a stable reason instead of an import traceback. This
+The distribution is pinned to one exact version and imported only when a packet is validated. Many
+scripts import the modules that validate packets for other purposes, so the import and the version
+check are deferred to validation time: every script stays importable without the package, and a
+missing or different installation refuses with a stable reason instead of an import traceback. This
 module deliberately imports no sibling script, so `doctor.py` can report on the package even in an
 environment where other scripts cannot be imported.
 """
@@ -58,3 +58,6 @@ def validate_context_packet(data: bytes) -> Any:
         return module.validate_context_packet(data)
     except module.ContextPacketError as exc:
         raise PacketInvalid(getattr(exc, "code", "native_packet_invalid")) from exc
+    except TypeError as exc:
+        # Hashing a non-scalar generator component raises instead of rejecting the packet.
+        raise PacketInvalid(module.ContextPacketMalformedError.code) from exc

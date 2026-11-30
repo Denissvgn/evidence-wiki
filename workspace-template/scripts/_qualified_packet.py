@@ -259,8 +259,24 @@ def validate_delivery(files: dict[str, bytes], source_id: str) -> tuple[dict[str
     return manifest, packet_path
 
 
+def validator_refusal(exc: PacketValidatorUnavailable) -> ScriptRefusal:
+    """An unavailable validator is a refused environment, never a property of the packet."""
+    reason = str(exc)
+    found = f"; version {exc.installed} is installed" if exc.installed else ""
+    return ScriptRefusal(
+        "PACKET_VALIDATOR_UNAVAILABLE",
+        f"The pinned packet validator {ENGINE_DISTRIBUTION}=={ENGINE_VERSION} is not usable ({reason}{found}).",
+        exit_code=2, recoverable=True, details={"reason": reason},
+        remediation=f"Install the pinned validator in the interpreter that runs the scripts: "
+                    f"python3 -m pip install {ENGINE_DISTRIBUTION}=={ENGINE_VERSION}")
+
+
 def inspect_packet(root: Path, config: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-    """Validate the original bytes and preserve every qualification in a loss-explicit view."""
+    """Validate the original bytes and preserve every qualification in a loss-explicit view.
+
+    Raises PacketValidatorUnavailable, rather than reporting an invalid packet, when the pinned validator
+    is not installed: that is the environment's state and must not be recorded as the packet's.
+    """
     usage = load_workspace_module(Path(__file__).resolve().parent, "_usage_gate")
     EvidenceInvalid = usage.EvidenceInvalid
 
@@ -301,7 +317,7 @@ def inspect_packet(root: Path, config: dict[str, Any], record: dict[str, Any]) -
         report["policy_reason"] = "live_reconciliation_required" if required else "structural_intake_accepted"
     except PacketInvalid as exc:
         report["reason"] = exc.code
-    except (IntakeInvalid, EvidenceInvalid, PacketValidatorUnavailable) as exc:
+    except (IntakeInvalid, EvidenceInvalid) as exc:
         report["valid"] = False
         report["reason"] = str(exc)
     except (OSError, KeyError, TypeError, AttributeError, UnicodeError, RecursionError):
@@ -319,7 +335,10 @@ def normalized_issues(root: Path | None, config: dict[str, Any], record: dict[st
         return [str(exc)]
     if root is None:
         return ["packet_original_context_required"]
-    report = inspect_packet(root, config, record)
+    try:
+        report = inspect_packet(root, config, record)
+    except PacketValidatorUnavailable as exc:
+        return [str(exc)]
     if report != normalized.get("qualified_context"):
         return ["packet_normalized_binding_mismatch"]
     if not report["valid"]:

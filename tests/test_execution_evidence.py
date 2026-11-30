@@ -428,24 +428,71 @@ def test_context_qualification_preserves_original_bytes_without_converting_it_to
         assert qualification == {}
 
 
-@pytest.mark.parametrize("defect", ["missing", "metadata-absent", "wrong-version"])
-def test_unavailable_packet_validator_refuses_an_execution_context_packet_with_its_own_reason(trusted, monkeypatch, defect):
-    data = (Path(__file__).parent / "fixtures/codebase-intake/native-packets/native-v2-current.json").read_bytes()
+PACKET = Path(__file__).parent / "fixtures/codebase-intake/native-packets/native-v2-current.json"
+
+
+def break_validator_package(monkeypatch, defect):
+    """Make the pinned validator package absent, or report a different installed version of it."""
     if defect == "missing":
         monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
-        reason = "execution_packet_validator_missing"
-    else:
-        real = importlib.metadata.version
+        return "packet_validator_missing"
+    real = importlib.metadata.version
 
-        def version(name):
-            if name != "llm-wiki-engine":
-                return real(name)
-            if defect == "metadata-absent":
-                raise importlib.metadata.PackageNotFoundError(name)
-            return "6.1.0"
+    def version(name):
+        if name != "llm-wiki-engine":
+            return real(name)
+        if defect == "metadata-absent":
+            raise importlib.metadata.PackageNotFoundError(name)
+        return "6.1.0"
 
-        monkeypatch.setattr(importlib.metadata, "version", version)
-        reason = "execution_packet_validator_missing" if defect == "metadata-absent" else "execution_packet_validator_version_mismatch"
-    report = attach_context(trusted, "context.json", data, "context-packet")
-    assert not report["valid"]
-    assert report["reason"] == reason
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    return "packet_validator_missing" if defect == "metadata-absent" else "packet_validator_version_mismatch"
+
+
+VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version"]
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_unavailable_packet_validator_refuses_an_execution_context_packet_with_its_own_reason(trusted, monkeypatch, defect):
+    reason = break_validator_package(monkeypatch, defect)
+    with pytest.raises(EXECUTION.PacketValidatorUnavailable, match="^" + reason + "$"):
+        attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_validator_that_goes_missing_after_normalizing_is_reported_not_called_a_binding_mismatch(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    _source, path = normalize(root, config, record)
+    frontmatter, _body = LINT.load_frontmatter(path)
+    assert EXECUTION.normalized_issues(root, config, record, frontmatter) == []
+    reason = break_validator_package(monkeypatch, defect)
+    assert EXECUTION.normalized_issues(root, config, record, frontmatter) == [reason]
+    verification, violations, reasons, _verdict = consumer_results(root, config, record, path)
+    assert verification["overall_result"] != "verified"
+    assert violations > 0
+    assert reason in reasons
+    assert "execution_normalized_binding_mismatch" not in reasons
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_normalizing_an_execution_without_the_validator_refuses_and_writes_nothing(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    with pytest.raises(NORMALIZE._execution_evidence.PacketValidatorUnavailable, match="^" + reason + "$"):
+        normalize(root, config, record)
+    assert not (root / "sources/normalized").exists() or list((root / "sources/normalized").iterdir()) == []
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_running_normalization_over_an_execution_without_the_validator_refuses(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    arguments = NORMALIZE.parse_args(["--project-root", str(root), "--all", "--format", "json"])
+    with pytest.raises(NORMALIZE.ScriptRefusal) as refusal:
+        NORMALIZE.run_normalization(arguments)
+    assert refusal.value.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+    assert refusal.value.details == {"reason": reason}
+    assert not (root / "sources/normalized").exists() or list((root / "sources/normalized").iterdir()) == []

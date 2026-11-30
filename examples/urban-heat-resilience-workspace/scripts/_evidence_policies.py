@@ -2009,7 +2009,12 @@ def evaluate_source_policy(
         reasons = []
         verdict = VERDICT_OK
         for source_id in present:
-            report = execution.inspect_execution(inputs.project_root, inputs.config, inputs.manifest_records[source_id])
+            try:
+                report = execution.inspect_execution(inputs.project_root, inputs.config, inputs.manifest_records[source_id])
+            except execution.PacketValidatorUnavailable as exc:
+                reasons.append(f"{source_id}: {exc}")
+                verdict = VERDICT_FAIL
+                continue
             assessment = execution.assess_verification(report, inputs.project_root, inputs.config, evaluated_at,
                                                         source_record=inputs.manifest_records[source_id])
             reasons.append(f"{source_id}: {assessment['reason']}")

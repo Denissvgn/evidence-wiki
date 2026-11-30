@@ -185,10 +185,11 @@ directory generation before parsing, rejects links and undeclared members,
 and checks original canonical packet bytes with the published `llm-wiki-engine`
 package, pinned to exactly 6.2.0, whose standard-library-only validator runs
 offline. The package must be installed in the interpreter that runs the workspace
-scripts. When it is missing, or a different version is installed, intake refuses
-with `packet_validator_missing` or `packet_validator_version_mismatch` instead of
-validating, and `scripts/doctor.py` reports the same condition as a required
-failure. Native packet schemas v1 and v2 are supported,
+scripts. When it is missing, or a different version is installed, `normalize`
+refuses with `PACKET_VALIDATOR_UNAVAILABLE` and writes no metadata, and
+verification, lint and policy checks report `packet_validator_missing` or
+`packet_validator_version_mismatch`; the condition is never recorded as an
+invalid packet. `scripts/doctor.py` reports it as a required failure. Native packet schemas v1 and v2 are supported,
 including implementation-evidence and ordinary-maintenance qualifications.
 Existing packets remain subject to their original qualifications; pending
 maintenance review does not establish human approval or live reconciliation.
