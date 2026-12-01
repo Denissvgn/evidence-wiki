@@ -30,7 +30,7 @@ def manifest(cell, index, count, groups, *, commit=COMMIT, group_size=2, combine
     selected = [(number, members) for number, members in enumerate(groups, 1) if (number - 1) % count == index - 1]
     return {"runtime": {"system": system, "architecture": architecture, "python": python, "machine": "x"},
             "shard": {"index": index, "count": count}, "group_size": group_size, "commit": commit,
-            "timeout": LIMIT, "status": "passed",
+            "timeout": LIMIT, "status": "passed", "sources_unchanged": True,
             "collection": {"label": "collection", "exit_code": 0, "seconds": 1.0,
                            "result": {"collected": nodes, "executed": [], "exit_code": 0, "case_outcomes": {}}},
             "groups": [row(f"group-{number:03}", members) for number, members in selected],
@@ -82,7 +82,7 @@ def candidate(tmp_path, groups=GROUPS, **options):
 
 def test_identical_sets_pass_and_summarize_reports_totals(tmp_path, clean, capsys):
     code, out, _ = run(capsys, "summarize", clean)
-    assert code == 0 and "OK: every check passed" in out and "groups 3, nodes 5, outcomes: passed 5" in out
+    assert code == 0 and "OK: every check passed" in out and "groups 3, combined orders 0, nodes 5, outcomes: passed 5" in out
     code, report = checks(capsys, "compare", clean, candidate(tmp_path))
     assert code == 0 and report["ok"] and report["failures"] == []
 
@@ -211,11 +211,13 @@ def test_just_under_the_limit_passes(tmp_path, capsys):
     assert report["cells"]["Linux/X64/3.14"]["totals"]["slowest_group"]["margin"] == 0.5
 
 
-def test_limit_is_the_one_each_manifest_records(tmp_path, capsys):
+def test_a_shorter_recorded_limit_is_honoured(tmp_path, capsys):
     def edit(manifests):
-        manifests[(LINUX, 1)]["timeout"] = 5
+        for data in manifests.values():
+            data["timeout"] = 5
     code, report = checks(capsys, "summarize", make_set(tmp_path, "s", edit=edit))
     assert code == 1 and ("group_timeout", "group-001") in failed_checks(report)
+    assert report["cells"]["Linux/X64/3.14"]["totals"]["group_limit"] == 5
 
 
 def test_node_missing_from_every_group_is_unexecuted(tmp_path, capsys):
@@ -340,7 +342,7 @@ def invalid(tmp_path, capsys, message, **make):
 def test_missing_shard_is_invalid_input(tmp_path, capsys):
     def edit(manifests):
         del manifests[(MACOS, 2)]
-    invalid(tmp_path, capsys, "missing shard(s) [2]", cells=(LINUX, MACOS), edit=edit)
+    invalid(tmp_path, capsys, "1 of 2 shards (missing [2])", cells=(LINUX, MACOS), edit=edit)
 
 
 def test_duplicate_shard_is_invalid_input(tmp_path, capsys):
@@ -400,3 +402,232 @@ def test_empty_unreadable_and_missing_directories_are_invalid_input(tmp_path, ca
 def test_invalid_input_in_either_set_is_exit_2(tmp_path, clean, capsys):
     assert run(capsys, "compare", clean, tmp_path / "absent")[0] == 2
     assert run(capsys, "compare", tmp_path / "absent", clean)[0] == 2
+
+
+def with_timeout(value, seconds=None):
+    def edit(manifests):
+        for data in manifests.values():
+            data["timeout"] = value
+        if seconds is not None:
+            group_row(manifests, 1)["seconds"] = seconds
+    return edit
+
+
+@pytest.mark.parametrize("value", [99999, 1800.5])
+def test_a_longer_recorded_timeout_cannot_excuse_a_slow_group(tmp_path, capsys, value):
+    code, report = checks(capsys, "summarize", make_set(tmp_path, "s", edit=with_timeout(value, 2000.0)))
+    assert code == 1 and ("group_timeout", "group-001") in failed_checks(report)
+    assert report["cells"]["Linux/X64/3.14"]["totals"]["group_limit"] == LIMIT
+
+
+def test_candidate_that_raises_the_recorded_timeout_fails_even_when_groups_are_fast(tmp_path, clean, capsys):
+    code, report = checks(capsys, "compare", clean, candidate(tmp_path, edit=with_timeout(LIMIT + 1)))
+    assert code == 1 and ("limit_raised", "timeout") in failed_checks(report)
+
+
+def test_candidate_groups_are_judged_against_the_baseline_limit(tmp_path, capsys):
+    base = make_set(tmp_path, "base", edit=with_timeout(100))
+    new = make_set(tmp_path, "new", edit=with_timeout(100, 150.0))
+    code, report = checks(capsys, "compare", base, new)
+    assert code == 1 and ("group_timeout", "group-001") in failed_checks(report)
+    lower = make_set(tmp_path, "lower", edit=with_timeout(50, 70.0))
+    code, report = checks(capsys, "compare", base, lower)
+    assert code == 1 and ("group_timeout", "group-001") in failed_checks(report)
+    assert report["cells"]["Linux/X64/3.14"]["totals"]["group_limit"] == 50
+    assert ("limit_raised", "timeout") not in failed_checks(report)
+
+
+@pytest.mark.parametrize("value", [0, -1, "1800", None, True, 1e999])
+def test_unusable_timeout_is_invalid_input(tmp_path, capsys, value):
+    assert run(capsys, "summarize", make_set(tmp_path, "s", edit=with_timeout(value)))[0] == 2
+
+
+def test_infinite_timeout_text_is_invalid_input(tmp_path, capsys):
+    root = make_set(tmp_path, "s")
+    path = next(root.rglob("manifest.json"))
+    path.write_text(path.read_text(encoding="utf-8").replace('"timeout": 1800', '"timeout": Infinity'), encoding="utf-8")
+    code, _, err = run(capsys, "summarize", root)
+    assert code == 2 and "Infinity" in err
+
+
+def test_shards_of_one_cell_with_different_timeouts_are_invalid_input(tmp_path, capsys):
+    def edit(manifests):
+        manifests[(LINUX, 2)]["timeout"] = 900
+    invalid(tmp_path, capsys, "different timeouts", edit=edit)
+
+
+def test_deleted_combined_order_rows_fail(tmp_path, capsys):
+    orders = [("combined-forward", [C1, C2]), ("combined-reverse", [C2, C1])]
+    base = make_set(tmp_path, "base", combined=orders)
+    code, report = checks(capsys, "compare", base, make_set(tmp_path, "same", combined=orders))
+    assert code == 0 and report["cells"]["Linux/X64/3.14"]["totals"]["combined_orders"] == 2
+    code, report = checks(capsys, "compare", base, make_set(tmp_path, "one", combined=orders[:1]))
+    assert code == 1 and failed_checks(report) == {("missing_combined_order", "combined-reverse")}
+    code, report = checks(capsys, "compare", base, make_set(tmp_path, "none"))
+    assert code == 1 and len(report["failures"]) == 2
+    code, _ = checks(capsys, "compare", make_set(tmp_path, "none2"), make_set(tmp_path, "extra", combined=orders))
+    assert code == 0
+
+
+@pytest.mark.parametrize("seconds", [float("nan"), float("inf"), -1.0, "5", None])
+def test_unusable_seconds_are_invalid_input(tmp_path, capsys, seconds):
+    root = make_set(tmp_path, "s", edit=edit_group(1, set_key("seconds", 1.0)))
+    path = next(root.rglob("manifest.json"))
+    text = json.dumps(json.loads(path.read_text(encoding="utf-8")), allow_nan=True)
+    data = json.loads(text)
+    data["groups"][0]["seconds"] = seconds
+    path.write_text(json.dumps(data, allow_nan=True), encoding="utf-8")
+    assert run(capsys, "summarize", root)[0] == 2
+
+
+def test_json_output_never_contains_non_finite_numbers(tmp_path, clean, capsys):
+    _, out, _ = run(capsys, "summarize", clean, "--format", "json")
+    json.loads(out, parse_constant=lambda name: pytest.fail(name))
+
+
+def test_duplicate_object_keys_are_invalid_input(tmp_path, clean, capsys):
+    path = next(clean.rglob("manifest.json"))
+    path.write_text(path.read_text(encoding="utf-8").replace('"status": "passed"', '"status": "failed", "status": "passed"'),
+                    encoding="utf-8")
+    code, _, err = run(capsys, "summarize", clean)
+    assert code == 2 and "duplicate object key" in err
+    removals = tmp_path / "removals.json"
+    removals.write_text('{"removed": [], "removed": []}', encoding="utf-8")
+    assert run(capsys, "compare", clean, clean, "--removals", removals)[0] == 2
+
+
+@pytest.mark.parametrize("damage", [
+    lambda data: data["groups"][0]["result"]["case_outcomes"].__setitem__(A1, ["passed"]),
+    lambda data: data["groups"][0]["result"]["case_outcomes"].__setitem__(A1, 5),
+    lambda data: data["shard"].update(count=10**400),
+    lambda data: data["shard"].update(index=10**400),
+    lambda data: data.update(group_size=10**400),
+    lambda data: data["groups"][0].update(seconds=10**400),
+    lambda data: data.update(runtime=[]), lambda data: data.update(groups={}), lambda data: data.update(collection=[]),
+    lambda data: data["groups"][0]["result"].update(collected=[[]]),
+    lambda data: data["groups"][0]["result"].pop("exit_code"),
+    lambda data: data["collection"]["result"].update(collected=[])])
+def test_hostile_shapes_are_invalid_input_not_tracebacks(tmp_path, capsys, damage):
+    def edit(manifests):
+        damage(manifests[(LINUX, 1)])
+    assert run(capsys, "summarize", make_set(tmp_path, "bad", edit=edit))[0] == 2
+
+
+def test_absurd_shard_count_is_rejected_without_building_a_range(tmp_path, capsys):
+    def edit(manifests):
+        for data in manifests.values():
+            data["shard"]["count"] = 10**15
+    code, _, err = run(capsys, "summarize", make_set(tmp_path, "bad", edit=edit))
+    assert code == 2 and "of 1000000000000000 shards" in err
+
+
+def test_deeply_nested_json_is_invalid_input(tmp_path, clean, capsys):
+    next(clean.rglob("manifest.json")).write_text("[" * 100000, encoding="utf-8")
+    assert run(capsys, "summarize", clean)[0] == 2
+
+
+@pytest.mark.parametrize("key", ["collected", "executed"])
+def test_a_row_listing_a_node_twice_fails(tmp_path, capsys, key):
+    code, report = checks(capsys, "summarize", make_set(tmp_path, "s", edit=edit_group(
+        1, lambda item: item["result"][key].append(A1))))
+    assert code == 1 and ("duplicate_node", A1) in failed_checks(report)
+
+
+def test_duplicate_node_in_a_combined_row_fails(tmp_path, capsys):
+    def edit(manifests):
+        manifests[(LINUX, 1)]["combined_orders"][0]["result"]["executed"].append(C1)
+    code, report = checks(capsys, "summarize", make_set(tmp_path, "s", combined=[("combined-forward", [C1, C2])], edit=edit))
+    assert code == 1 and ("duplicate_node", C1) in failed_checks(report)
+
+
+@pytest.mark.parametrize("value", [False, None, "true", 1])
+def test_passed_manifest_must_say_sources_were_unchanged(tmp_path, capsys, value):
+    def edit(manifests):
+        manifests[(LINUX, 2)]["sources_unchanged"] = value
+    code, report = checks(capsys, "summarize", make_set(tmp_path, "s", edit=edit))
+    assert code == 1 and ("sources_changed", "shard 2") in failed_checks(report)
+
+
+def test_symlinked_manifest_is_invalid_input(tmp_path, clean, capsys):
+    real = next(clean.rglob("manifest.json"))
+    target = tmp_path / "elsewhere.json"
+    target.write_text(real.read_text(encoding="utf-8"), encoding="utf-8")
+    real.unlink()
+    real.symlink_to(target)
+    code, _, err = run(capsys, "summarize", clean)
+    assert code == 2 and "symlink" in err
+
+
+def test_symlinked_directories_are_not_followed_and_the_message_says_so(tmp_path, capsys):
+    source = make_set(tmp_path, "source")
+    holder = tmp_path / "holder"
+    holder.mkdir()
+    (holder / "linked").symlink_to(source, target_is_directory=True)
+    code, _, err = run(capsys, "summarize", holder)
+    assert code == 2 and "symlink(s) skipped, not followed" in err and "linked" in err
+
+
+def test_removal_is_judged_per_cell_and_a_partial_removal_always_fails(tmp_path, capsys):
+    base = make_set(tmp_path, "base", cells=(LINUX, MACOS))
+    new = make_set(tmp_path, "new", cells=(LINUX, MACOS), edit=lambda manifests: [
+        _drop_node(data, C2) for (cell, _), data in manifests.items() if cell == MACOS])
+    code, report = checks(capsys, "compare", base, new)
+    assert code == 1
+    assert [(row["cell"], row["check"]) for row in report["failures"]] == [("Darwin/ARM64/3.14", "unlisted_removal")]
+    listed = removal_file(tmp_path, [{"node": C2, "reason": "gone on macOS"}])
+    code, report = checks(capsys, "compare", base, new, "--removals", listed)
+    assert code == 1 and ("stale_removal", C2) in failed_checks(report)
+
+
+def test_failures_in_a_candidate_only_cell_are_reported(tmp_path, capsys):
+    base = make_set(tmp_path, "base", cells=(LINUX,))
+    new = make_set(tmp_path, "new", cells=(LINUX, MACOS), edit=lambda manifests: set_outcome(A1, "failed")(
+        group_row(manifests, 1, MACOS)))
+    code, report = checks(capsys, "compare", base, new)
+    assert code == 1
+    assert [(row["cell"], row["check"]) for row in report["failures"]] == [("Darwin/ARM64/3.14", "failed_node")]
+
+
+def test_removal_file_with_extra_top_level_keys_is_invalid_input(tmp_path, clean, capsys):
+    path = tmp_path / "removals.json"
+    path.write_text(json.dumps({"removed": [], "note": "x"}), encoding="utf-8")
+    assert run(capsys, "compare", clean, clean, "--removals", path)[0] == 2
+
+
+def test_collection_that_repeats_a_node_is_invalid_input(tmp_path, capsys):
+    def edit(manifests):
+        for data in manifests.values():
+            data["collection"]["result"]["collected"].append(A1)
+    invalid(tmp_path, capsys, "repeats a node", edit=edit)
+
+
+def test_candidate_with_a_longer_timeout_is_also_held_to_the_baseline_limit(tmp_path, capsys):
+    base = make_set(tmp_path, "base", edit=with_timeout(100))
+    new = make_set(tmp_path, "new", edit=with_timeout(LIMIT, 150.0))
+    code, report = checks(capsys, "compare", base, new)
+    assert code == 1 and {("limit_raised", "timeout"), ("group_timeout", "group-001")} <= failed_checks(report)
+
+
+def test_empty_collection_in_every_shard_is_invalid_input(tmp_path, capsys):
+    def edit(manifests):
+        for data in manifests.values():
+            data["collection"]["result"]["collected"] = []
+    invalid(tmp_path, capsys, "collection is empty", edit=edit)
+
+
+def test_output_is_never_invalid_json(tmp_path, clean, capsys, monkeypatch):
+    import tools.compare_suite_manifests as tool
+    monkeypatch.setattr(tool, "summarize", lambda directory: {"command": "summarize", "ok": True, "bad": float("nan")})
+    with pytest.raises(ValueError, match="Out of range"):
+        main(["summarize", str(clean), "--format", "json"])
+    assert capsys.readouterr().out == ""
+
+
+def test_unexpected_manifest_shapes_are_invalid_input(tmp_path, clean, capsys, monkeypatch):
+    import tools.compare_suite_manifests as tool
+
+    def explode(manifest, where):
+        raise TypeError("unhashable")
+    monkeypatch.setattr(tool, "_validate_manifest", explode)
+    code, _, err = run(capsys, "summarize", clean)
+    assert code == 2 and "malformed manifest" in err

@@ -3,8 +3,12 @@
 
 Each set is a directory holding the ``manifest.json`` files written by
 ``tools/run_test_groups.py``. A cell is one (system, architecture, Python major.minor)
-runtime; every cell must carry every shard of one shared plan. Every check is fixed: the
-group time limit is the one each manifest records, and nothing here can relax a failure.
+runtime; every cell must carry every shard of one shared plan. Every check is fixed and
+nothing here can relax a failure. A group must finish in under GROUP_TIME_LIMIT seconds; a
+manifest that records a shorter timeout is held to that, and a candidate cell is held to the
+shortest limit among itself, its baseline cell and the constant (a candidate that records a
+longer timeout than its baseline fails). A node removed from some cells only always fails:
+a removal-list entry means the node is gone from every cell of the candidate.
 
 Exit status: 0 when every check passes, 1 when a check fails, 2 when the input is not a
 complete, consistent set (or the removal list is malformed).
@@ -14,12 +18,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import sys
 from collections import Counter
 from pathlib import Path
 
 PASSING_OUTCOMES = frozenset({"passed", "skipped", "xfailed"})
 NOT_RUN_OUTCOMES = frozenset({"skipped", "xfailed"})
+GROUP_TIME_LIMIT = 1800.0
 PROCESS_LIMIT_EXIT = 124
 SLOWEST_GROUPS = 10
 TEXT_LIST_LIMIT = 20
@@ -39,6 +46,32 @@ def _is_number(value: object) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
+def _is_finite(value: object) -> bool:
+    try:
+        return _is_number(value) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _unique_pairs(pairs: list[tuple[str, object]]) -> dict:
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError(f"duplicate object key {next(key for key in keys if keys.count(key) > 1)!r}")
+    return dict(pairs)
+
+
+def _reject_constant(name: str) -> None:
+    raise ValueError(f"{name} is not a valid JSON number")
+
+
+def _read_json(path: Path, what: str) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs,
+                          parse_constant=_reject_constant)
+    except (OSError, ValueError, RecursionError) as error:
+        raise InputError(f"{path}: unreadable {what} ({error})") from error
+
+
 def _node_list(value: object, where: str) -> list[str]:
     _require(isinstance(value, list) and all(isinstance(node, str) and node for node in value),
              f"{where}: expected a list of node identifiers")
@@ -50,22 +83,29 @@ def _check_row(row: object, where: str, *, group: bool) -> dict:
     _require(isinstance(row.get("label"), str) and row["label"], f"{where}: missing label")
     _require(type(row.get("exit_code")) is int, f"{where}: missing exit code")
     if group:
-        _require(_is_number(row.get("seconds")), f"{where}: missing seconds")
+        _require(_is_finite(row.get("seconds")) and row["seconds"] >= 0, f"{where}: seconds must be finite and not negative")
     result = row.get("result")
     _require(result is None or isinstance(result, dict), f"{where}: malformed result")
     if result is not None:
+        _require(type(result.get("exit_code")) is int, f"{where}: result has no exit code")
         for key in ("collected", "executed"):
             _node_list(result.get(key, []), f"{where}: {key}")
-        _require(isinstance(result.get("case_outcomes", {}), dict), f"{where}: malformed case outcomes")
+        outcomes = result.get("case_outcomes", {})
+        _require(isinstance(outcomes, dict) and all(isinstance(value, str) for value in outcomes.values()),
+                 f"{where}: malformed case outcomes")
     return row
 
 
 def _load_manifest(path: Path) -> dict:
+    _require(not path.is_symlink(), f"{path}: a manifest must not be a symlink")
+    manifest = _read_json(path, "manifest")
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise InputError(f"{path}: unreadable manifest ({error})") from error
-    where = str(path)
+        return _validate_manifest(manifest, str(path))
+    except (TypeError, KeyError, AttributeError, OverflowError, IndexError) as error:
+        raise InputError(f"{path}: malformed manifest ({type(error).__name__}: {error})") from error
+
+
+def _validate_manifest(manifest: object, where: str) -> dict:
     _require(isinstance(manifest, dict), f"{where}: expected an object")
     runtime, shard = manifest.get("runtime"), manifest.get("shard")
     _require(isinstance(runtime, dict) and all(isinstance(runtime.get(key), str) and runtime[key]
@@ -75,12 +115,14 @@ def _load_manifest(path: Path) -> dict:
              and 1 <= shard["index"] <= shard["count"], f"{where}: invalid shard")
     _require(type(manifest.get("group_size")) is int and manifest["group_size"] >= 1, f"{where}: invalid group size")
     _require(isinstance(manifest.get("commit"), str) and manifest["commit"], f"{where}: missing commit")
-    _require(_is_number(manifest.get("timeout")) and manifest["timeout"] > 0, f"{where}: invalid timeout")
+    _require(_is_finite(manifest.get("timeout")) and manifest["timeout"] > 0,
+             f"{where}: timeout must be a finite number above zero")
     _require(isinstance(manifest.get("status"), str), f"{where}: missing status")
     collection = _check_row(manifest.get("collection"), f"{where}: collection", group=False)
     _require(isinstance(collection.get("result"), dict) and "collected" in collection["result"],
              f"{where}: collection did not record a node list")
     nodes = _node_list(collection["result"]["collected"], f"{where}: collection")
+    _require(bool(nodes), f"{where}: collection is empty")
     _require(len(nodes) == len(set(nodes)), f"{where}: collection repeats a node")
     for key in ("groups", "combined_orders"):
         _require(isinstance(manifest.get(key), list), f"{where}: missing {key}")
@@ -95,32 +137,57 @@ def cell_name(manifest: dict) -> str:
     return f"{runtime['system']}/{runtime['architecture']}/{version}"
 
 
+def _find_manifests(directory: Path) -> tuple[list[Path], list[str]]:
+    """Manifest paths below ``directory``; symlinked directories are never followed."""
+    paths, skipped = [], []
+    for current, names, files in os.walk(directory):
+        for name in list(names):
+            if (Path(current) / name).is_symlink():
+                skipped.append(str(Path(current) / name))
+                names.remove(name)
+        paths += [Path(current) / name for name in files if name == "manifest.json"]
+    return sorted(paths), sorted(skipped)
+
+
 def load_set(directory: Path) -> dict:
     """Read every manifest below ``directory`` and require one complete, consistent plan."""
     _require(directory.is_dir(), f"{directory}: not a directory")
-    paths = sorted(directory.rglob("manifest.json"))
-    _require(bool(paths), f"{directory}: no manifest.json found")
+    paths, skipped = _find_manifests(directory)
+    note = f" ({len(skipped)} symlink(s) skipped, not followed: {', '.join(skipped)})" if skipped else ""
+
+    def need(condition: bool, message: str) -> None:
+        _require(condition, message + note)
+
+    need(bool(paths), f"{directory}: no manifest.json found")
     cells: dict[str, dict[int, dict]] = {}
     for path in paths:
         manifest = _load_manifest(path)
         shards = cells.setdefault(cell_name(manifest), {})
         index = manifest["shard"]["index"]
-        _require(index not in shards, f"{directory}: {cell_name(manifest)} has more than one shard {index}")
+        need(index not in shards, f"{directory}: {cell_name(manifest)} has more than one shard {index}")
         shards[index] = manifest
     every = [manifest for shards in cells.values() for manifest in shards.values()]
     for key, label in (("commit", "commit"), ("group_size", "group size")):
         values = sorted({str(manifest[key]) for manifest in every})
-        _require(len(values) == 1, f"{directory}: more than one {label} in the set ({', '.join(values)})")
+        need(len(values) == 1, f"{directory}: more than one {label} in the set ({', '.join(values)})")
     counts = sorted({manifest["shard"]["count"] for manifest in every})
-    _require(len(counts) == 1, f"{directory}: more than one shard count in the set ({counts})")
+    need(len(counts) == 1, f"{directory}: more than one shard count in the set ({counts})")
     for name, shards in cells.items():
-        missing = sorted(set(range(1, counts[0] + 1)) - set(shards))
-        _require(not missing, f"{directory}: {name} is missing shard(s) {missing} of {counts[0]}")
+        # Indexes are unique and within 1..count, so the cell is complete exactly when it holds count manifests.
+        missing = [number for number in range(1, len(shards) + 11) if number <= counts[0] and number not in shards][:10]
+        need(len(shards) == counts[0], f"{directory}: {name} has {len(shards)} of {counts[0]} shards (missing {missing})")
         lists = {tuple(shard["collection"]["result"]["collected"]) for shard in shards.values()}
-        _require(len(lists) == 1, f"{directory}: {name} shards collected different node lists")
+        need(len(lists) == 1, f"{directory}: {name} shards collected different node lists")
+        limits = {shard["timeout"] for shard in shards.values()}
+        need(len(limits) == 1, f"{directory}: {name} shards record different timeouts")
     return {"directory": str(directory), "commit": every[0]["commit"], "shard_count": counts[0],
             "group_size": every[0]["group_size"], "manifests": len(every),
             "cells": {name: cells[name] for name in sorted(cells)}}
+
+
+def effective_limit(shards: dict[int, dict], *others: float) -> float:
+    """The group limit for a cell: never above the constant, nor above any stricter recorded limit."""
+    return min(GROUP_TIME_LIMIT, *others, *(shard["timeout"] for shard in shards.values()))
 
 
 def _failure(scope: str, cell: str, check: str, subject: str, detail: str = "") -> dict:
@@ -145,7 +212,7 @@ def _row_states(row: dict) -> dict[str, tuple[str, str]]:
     return states
 
 
-def _row_failures(scope: str, cell: str, row: dict, timeout: float) -> list[dict]:
+def _row_failures(scope: str, cell: str, row: dict, limit: float) -> list[dict]:
     label = row["label"]
     problems = []
     if row["exit_code"] == PROCESS_LIMIT_EXIT:
@@ -155,9 +222,14 @@ def _row_failures(scope: str, cell: str, row: dict, timeout: float) -> list[dict
     result_exit = (row.get("result") or {}).get("exit_code", 0)
     if result_exit != 0 and row["exit_code"] == 0:
         problems.append(_failure(scope, cell, "group_exit", label, f"recorded pytest exit status {result_exit}"))
-    if row["seconds"] >= timeout:
+    if row["seconds"] >= limit:
         problems.append(_failure(scope, cell, "group_timeout", label,
-                                 f"{row['seconds']:.1f} s is not under the {timeout:g} s limit"))
+                                 f"{row['seconds']:.1f} s is not under the {limit:g} s limit"))
+    result = row.get("result") or {}
+    for key in ("collected", "executed"):
+        for node, times in sorted(Counter(result.get(key, [])).items()):
+            if times > 1:
+                problems.append(_failure(scope, cell, "duplicate_node", node, f"listed {times} times in {key} of {label}"))
     for key, check in (("selection_matches", "group_selection"), ("execution_complete", "group_execution")):
         if row.get(key) is not True:
             problems.append(_failure(scope, cell, check, label, f"{key} is not true"))
@@ -170,37 +242,39 @@ def _modules(nodes: list[str]) -> list[str]:
     return sorted({node.split("::", 1)[0] for node in nodes})
 
 
-def analyze_cell(scope: str, cell: str, shards: dict[int, dict]) -> dict:
+def analyze_cell(scope: str, cell: str, shards: dict[int, dict], limit: float) -> dict:
     """Check one cell of one set and collect its nodes, final node states and group timings."""
     first = shards[min(shards)]
     nodes = list(first["collection"]["result"]["collected"])
     failures: list[dict] = []
     final: dict[str, tuple[str, str]] = {}
-    timings = []
+    timings, combined = [], []
     group_total = 0
     for index in sorted(shards):
         manifest = shards[index]
-        timeout = manifest["timeout"]
         where = f"shard {index}"
         if manifest["status"] != "passed":
             failures.append(_failure(scope, cell, "manifest_status", where, f"status is {manifest['status']!r}"))
+        elif manifest.get("sources_unchanged") is not True:
+            failures.append(_failure(scope, cell, "sources_changed", where, "sources_unchanged is not true"))
         collection = manifest["collection"]
         if collection["exit_code"] != 0 or collection["result"].get("exit_code", 0) != 0:
             failures.append(_failure(scope, cell, "collection_exit", where, "collection did not pass"))
         for row in manifest["groups"]:
             group_total += 1
-            failures += _row_failures(scope, cell, row, timeout)
+            failures += _row_failures(scope, cell, row, limit)
             collected = (row.get("result") or {}).get("collected", [])
             for node, state in _row_states(row).items():
                 if node not in final:
                     final[node] = state
                 else:
                     failures.append(_failure(scope, cell, "unplanned_node", node, f"in more than one group ({row['label']})"))
-            timings.append({"shard": index, "label": row["label"], "seconds": row["seconds"], "timeout": timeout,
-                            "margin": timeout - row["seconds"], "nodes": len(collected),
+            timings.append({"shard": index, "label": row["label"], "seconds": row["seconds"], "timeout": limit,
+                            "margin": limit - row["seconds"], "nodes": len(collected),
                             "modules": _modules(collected), "node_list": tuple(collected)})
         for row in manifest["combined_orders"]:
-            failures += _row_failures(scope, cell, row, timeout)
+            combined.append(row["label"])
+            failures += _row_failures(scope, cell, row, limit)
             for node, (state, detail) in _row_states(row).items():
                 if state in {"failed", "unresolved", "unexecuted"}:
                     failures.append(_failure(scope, cell, f"{state}_node", node, f"{detail} in {row['label']}"))
@@ -216,7 +290,7 @@ def analyze_cell(scope: str, cell: str, shards: dict[int, dict]) -> dict:
     counts = Counter(state for state, _ in final.values())
     timings.sort(key=lambda row: (-row["seconds"], row["shard"], row["label"]))
     return {"nodes": nodes, "states": {node: final[node][0] for node in nodes}, "failures": failures,
-            "timings": timings, "groups": group_total, "outcomes": {key: counts[key] for key in OUTCOME_ORDER if counts[key]}}
+            "timings": timings, "groups": group_total, "combined": combined, "limit": limit, "outcomes": {key: counts[key] for key in OUTCOME_ORDER if counts[key]}}
 
 
 def _public_timing(row: dict, baseline: dict | None = None) -> dict:
@@ -231,6 +305,7 @@ def _public_timing(row: dict, baseline: dict | None = None) -> dict:
 def _cell_report(analysis: dict, baseline_timings: dict | None = None) -> dict:
     timings = analysis["timings"]
     return {"totals": {"groups": analysis["groups"], "nodes": len(analysis["nodes"]),
+                       "combined_orders": len(analysis["combined"]), "group_limit": analysis["limit"],
                        "outcomes": analysis["outcomes"],
                        "slowest_group": _public_timing(timings[0], baseline_timings) if timings else None},
             "slowest_groups": [_public_timing(row, baseline_timings) for row in timings[:SLOWEST_GROUPS]],
@@ -245,7 +320,7 @@ def summarize(directory: Path) -> dict:
     loaded = load_set(directory)
     cells, failures = {}, []
     for name, shards in loaded["cells"].items():
-        analysis = analyze_cell("set", name, shards)
+        analysis = analyze_cell("set", name, shards, effective_limit(shards))
         cells[name] = _cell_report(analysis)
         failures += analysis["failures"]
     return {"command": "summarize", "ok": not failures, "set": _set_header(loaded), "cells": cells,
@@ -257,10 +332,7 @@ def _set_header(loaded: dict) -> dict:
 
 
 def load_removals(path: Path) -> dict[str, str]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise InputError(f"{path}: unreadable removal list ({error})") from error
+    data = _read_json(path, "removal list")
     _require(isinstance(data, dict) and set(data) == {"removed"} and isinstance(data["removed"], list),
              f"{path}: expected an object with one key, 'removed', holding a list")
     removals: dict[str, str] = {}
@@ -278,8 +350,16 @@ def compare(baseline_dir: Path, candidate_dir: Path, removals_path: Path | None 
     removals = load_removals(removals_path) if removals_path is not None else {}
     baseline, candidate = load_set(baseline_dir), load_set(candidate_dir)
     cells, failures = {}, []
-    baseline_analysis = {name: analyze_cell("baseline", name, shards) for name, shards in baseline["cells"].items()}
-    candidate_analysis = {name: analyze_cell("candidate", name, shards) for name, shards in candidate["cells"].items()}
+    baseline_analysis = {name: analyze_cell("baseline", name, shards, effective_limit(shards))
+                         for name, shards in baseline["cells"].items()}
+    candidate_analysis = {}
+    for name, shards in candidate["cells"].items():
+        old_shards = baseline["cells"].get(name)
+        stricter = () if old_shards is None else (effective_limit(old_shards),)
+        candidate_analysis[name] = analyze_cell("candidate", name, shards, effective_limit(shards, *stricter))
+        if old_shards is not None and shards[1]["timeout"] > old_shards[1]["timeout"]:
+            failures.append(_failure("candidate", name, "limit_raised", "timeout",
+                                     f"{shards[1]['timeout']:g} s is longer than the baseline's {old_shards[1]['timeout']:g} s"))
     baseline_nodes = {node for analysis in baseline_analysis.values() for node in analysis["nodes"]}
     candidate_nodes = {node for analysis in candidate_analysis.values() for node in analysis["nodes"]}
     for name in sorted(set(baseline_analysis) | set(candidate_analysis)):
@@ -298,6 +378,9 @@ def compare(baseline_dir: Path, candidate_dir: Path, removals_path: Path | None 
         removed = sorted(set(old["nodes"]) - set(new["nodes"])) if old else []
         not_run = sorted(node for node in set(old["nodes"]) & set(new["nodes"])
                          if old["states"][node] == "passed" and new["states"][node] in NOT_RUN_OUTCOMES) if old else []
+        for label in sorted(set(old["combined"]) - set(new["combined"])) if old else []:
+            failures.append(_failure("candidate", name, "missing_combined_order", label,
+                                     "combined order is in the baseline but not the candidate"))
         for node in removed:
             if node not in removals:
                 failures.append(_failure("candidate", name, "unlisted_removal", node, "removed without a removal-list entry"))
@@ -364,7 +447,8 @@ def render_text(report: dict) -> str:
                     lines += _limited(cell[key])
         totals = cell["totals"]
         outcomes = ", ".join(f"{key} {value}" for key, value in totals["outcomes"].items()) or "none"
-        lines.append(f"  groups {totals['groups']}, nodes {totals['nodes']}, outcomes: {outcomes}")
+        lines.append(f"  groups {totals['groups']}, combined orders {totals['combined_orders']}, "
+                     f"nodes {totals['nodes']}, outcomes: {outcomes}")
         slowest = totals["slowest_group"]
         if slowest:
             lines.append(f"  slowest group: shard {slowest['shard']} {slowest['label']} {slowest['seconds']:.1f} s "
@@ -399,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     except InputError as error:
         print(f"Invalid input: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2) if args.format == "json" else render_text(report))
+    print(json.dumps(report, indent=2, allow_nan=False) if args.format == "json" else render_text(report))
     return 0 if report["ok"] else 1
 
 
