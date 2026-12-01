@@ -294,14 +294,25 @@ def detached(value: Any) -> Any:
 
 
 def _serialized(value: Any) -> bytes:
+    # One complete encode yields the incremental encoder's bytes. Anything it refuses, or that exceeds the limit,
+    # is decided by the incremental encoder, so the limit still wins over a defect later in the document.
+    try:
+        raw = _ENCODER.encode(value).encode()
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        raw = None
+    if raw is not None and len(raw) <= MAX_BYTES:
+        return raw
     chunks, size = [], 0
-    for text in json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).iterencode(value):
+    for text in _ENCODER.iterencode(value):
         raw = text.encode()
         size += len(raw)
         if size > MAX_BYTES:
             refuse("LIMIT")
         chunks.append(raw)
     return b"".join(chunks)
+
+
+_ENCODER = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def review_envelope(value: Any) -> Any:

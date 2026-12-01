@@ -1,6 +1,7 @@
 """Small host clock corrections keep execution stamps ordered; real regressions still refuse."""
 
 import time
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 
 from evidence_wiki import _ordered_clock, agent_execution
 from evidence_wiki import execution_accounting as accounting
+from evidence_wiki import research_execution as research_execution_module
 from evidence_wiki._review_dependency_json import digest
 from evidence_wiki.agent_execution import ExecutionError
 from evidence_wiki.agent_qualification import QualificationAuthority, QualifiedEvaluators
@@ -144,6 +146,68 @@ def test_future_stamp_the_clock_never_produced_still_refuses(clock):
     ahead = datetime.now(timezone.utc) + timedelta(milliseconds=500)
     refused(execution, stamped(execution, ahead))
     assert clock._last < ahead
+
+
+def counted(monkeypatch, execution):
+    rebuilt = []
+    original = execution._rebuilt_ledger
+    monkeypatch.setattr(execution, "_rebuilt_ledger", lambda session, records: rebuilt.append(1) or original(session, records))
+    return rebuilt
+
+
+def test_identical_records_reuse_the_rebuilt_plan_as_a_separate_copy(monkeypatch, clock):
+    execution = research_execution()
+    baseline = execution.baseline(SESSION)
+    records = [{"kind": "execution_begin", "data": {"baseline": baseline}}]
+    rebuilt = counted(monkeypatch, execution)
+    first = execution.ledger(SESSION, records=records)
+    expected = deepcopy(first)
+    first["observations"].clear()
+    assert execution.ledger(SESSION, records=deepcopy(records)) == expected and len(rebuilt) == 1
+    # Any difference in the records or in the binding is a different key, so the plan is rebuilt and checked again.
+    later = stamped(execution, datetime.fromisoformat(baseline["observed_at"]) - timedelta(seconds=1))
+    assert execution.ledger(SESSION, records=[{"kind": "execution_begin", "data": {"baseline": later}}]) != expected
+    with pytest.raises(WorkflowContractError, match="Execution accounting"):
+        execution.ledger(SimpleNamespace(binding={"run_id": "another-run"}), records=records)
+    assert len(rebuilt) == 3
+    tampered = deepcopy(records)
+    tampered[0]["data"]["baseline"]["authentication"] = "0" * 64
+    with pytest.raises(WorkflowContractError, match="Execution accounting"):
+        execution.ledger(SESSION, records=tampered)
+    assert execution.ledger(SESSION, records=records) == expected and len(rebuilt) == 5
+    # With the plan for these records still held, a look-alike input is rebuilt and refused, never answered from it.
+    for change in (lambda row: row.__setitem__("slots", tuple(row["slots"])),
+            lambda row: row.__setitem__("scope_id", type("Text", (str,), {})(row["scope_id"])),
+            lambda row: row.__setitem__("authentication", "0" * 64)):
+        assert execution.ledger(SESSION, records=records) == expected
+        before = len(rebuilt)
+        altered = deepcopy(records)
+        change(altered[0]["data"]["baseline"])
+        with pytest.raises(WorkflowContractError, match="Execution accounting"):
+            execution.ledger(SESSION, records=altered)
+        assert len(rebuilt) == before + 1
+    with pytest.raises(WorkflowContractError, match="Execution accounting"):
+        execution.ledger(SimpleNamespace(binding={"run_id": "another-run"}), records=records)
+
+
+def test_reused_plan_still_refuses_a_clock_behind_its_stamps(monkeypatch, clock):
+    execution = research_execution()
+    baseline = execution.baseline(SESSION)
+    records = [{"kind": "execution_begin", "data": {"baseline": baseline}}]
+    execution.ledger(SESSION, records=records)
+    rebuilt = counted(monkeypatch, execution)
+    regressed = datetime.fromisoformat(baseline["observed_at"]) - SHIPPED_ALLOWANCE - timedelta(seconds=1)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return regressed.astimezone(tz)
+
+    monkeypatch.setattr(research_execution_module, "datetime", Clock)
+    monkeypatch.setattr(accounting, "datetime", Clock)
+    with pytest.raises(WorkflowContractError, match="Execution accounting"):
+        execution.ledger(SESSION, records=records)
+    assert len(rebuilt) == 1
 
 
 @pytest.fixture

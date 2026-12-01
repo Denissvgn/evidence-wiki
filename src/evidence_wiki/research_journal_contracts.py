@@ -426,12 +426,9 @@ def digest_record(value: Any) -> str:
 
 def expanded_size(value: Any) -> int:
     """Measure logical canonical expansion under the raw journal capacity."""
-    size = 0
-    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    for text in encoder.iterencode(value):
-        size += len(text.encode("utf-8"))
-        if size > 16777216:
-            refuse("LIMIT")
+    size = len(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+    if size > 16777216:
+        refuse("LIMIT")
     return size
 
 
