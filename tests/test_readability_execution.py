@@ -15,6 +15,15 @@ from evidence_wiki import execution_session as native
 from tests.test_execution_session import fixture
 
 
+def drive_report(session, terminal):
+    """Complete terminal, current qualification and pending work, and every retained failure record."""
+    view = session.current()
+    rows = native.retained(session)
+    return json.dumps({"terminal": terminal, "qualification": view["qualification"], "pending": view["execution"]["pending"],
+        "failures": [row for row in rows if row["kind"].endswith(("_failed", "_unknown"))],
+        "last_kinds": [row["kind"] for row in rows[-12:]]}, sort_keys=True, default=repr)
+
+
 def qualified_readability(tmp_path, monkeypatch, derived, material):
     root, policy, execution, context = fixture.__wrapped__(tmp_path, monkeypatch, SimpleNamespace(param={
         "role_isolation": True, "simulated_model_usage": True, "disagreement": True,
@@ -23,9 +32,10 @@ def qualified_readability(tmp_path, monkeypatch, derived, material):
         with workspace.research.session(policy, run_id="readable", execution=execution) as session:
             before = session.current()
             terminal = session.run_until_terminal(request_id="drive", expected_basis_id=before["basis_id"], max_steps=64)
-            assert terminal["terminal"], terminal
+            report = drive_report(session, terminal)
+            assert terminal["terminal"], report
             if not derived:
-                assert terminal["outcome"] == "accepted", terminal
+                assert terminal["outcome"] == "accepted", report
             records = native.retained(session)
             applications = [row["data"] for row in records if row["kind"] == "execution_application"
                 and row["data"].get("operation") == "readability"]
