@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import importlib.metadata
 import io
 import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +15,7 @@ import pytest
 import yaml
 
 from evidence_wiki._filesystem import os
+from tests._engine_copies import put_first, shadow_site
 from tests._execution_fixture import (
     KEYS,
     NEXT_YEAR,
@@ -392,14 +395,12 @@ def test_unsafe_or_undeclared_originals_refuse_before_authentication(trusted, ki
     assert not report["valid"], report
 
 
-@pytest.mark.parametrize("packet_name", ["native-v2-current.json", "native-v2-stale.json", "native-v2-bounded.json", None])
-def test_context_qualification_preserves_original_bytes_without_converting_it_to_authority(trusted, packet_name):
+def attach_context(trusted, path, data, role):
+    """Rewrite the trusted execution record so its selected record names ``data`` as its context."""
     root, config, record, folder, _authority, _policy = trusted
     document = json.loads((folder / "execution-record.json").read_bytes())
-    path = "context.json" if packet_name else "context.txt"
-    data = (Path(__file__).parent / "fixtures/codebase-intake/native-packets" / packet_name).read_bytes() if packet_name else b"A plain text prompt.\n"
     (folder / path).write_bytes(data)
-    document["artifacts"].append({"path": path, **binding(data), "role": "context-packet" if packet_name else "context"})
+    document["artifacts"].append({"path": path, **binding(data), "role": role})
     payload = document["records"][-1]["payload"]
     payload["model"]["context"] = {"path": path, "content_hash": binding(data)["content_hash"]}
     document["records"][-1] = authenticate(payload, "runner", "generator")
@@ -410,7 +411,14 @@ def test_context_qualification_preserves_original_bytes_without_converting_it_to
     document["receipts"][-1] = authenticate(receipt, "evaluator", "evaluator")
     document["selected_receipt_id"] = identifier("evidence-verification-receipt/v1", receipt)
     (folder / "execution-record.json").write_bytes(canonical(document))
-    report = EXECUTION.inspect_execution(root, config, record)
+    return EXECUTION.inspect_execution(root, config, record)
+
+
+@pytest.mark.parametrize("packet_name", ["native-v2-current.json", "native-v2-stale.json", "native-v2-bounded.json", None])
+def test_context_qualification_preserves_original_bytes_without_converting_it_to_authority(trusted, packet_name):
+    path = "context.json" if packet_name else "context.txt"
+    data = (Path(__file__).parent / "fixtures/codebase-intake/native-packets" / packet_name).read_bytes() if packet_name else b"A plain text prompt.\n"
+    report = attach_context(trusted, path, data, "context-packet" if packet_name else "context")
     assert report["valid"], report
     qualification = report["records"][-1]["qualified_context"]
     if packet_name:
@@ -419,3 +427,181 @@ def test_context_qualification_preserves_original_bytes_without_converting_it_to
         assert "content" not in qualification[path]["qualifications"]["response"]
     else:
         assert qualification == {}
+
+
+PACKET = Path(__file__).parent / "fixtures/codebase-intake/native-packets/native-v2-current.json"
+
+
+def break_validator_package(monkeypatch, defect):
+    """Make the pinned validator package absent, report a different installed version, or import other code."""
+    if defect == "missing":
+        monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
+        return "packet_validator_missing"
+    if defect == "code-mismatch":
+        put_first(monkeypatch, shadow_site())
+        return "packet_validator_code_mismatch"
+    real = importlib.metadata.version
+
+    def version(name):
+        if name != "llm-wiki-engine":
+            return real(name)
+        if defect == "metadata-absent":
+            raise importlib.metadata.PackageNotFoundError(name)
+        return "6.1.0"
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    return "packet_validator_missing" if defect == "metadata-absent" else "packet_validator_version_mismatch"
+
+
+VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version", "code-mismatch"]
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_unavailable_packet_validator_refuses_an_execution_context_packet_with_its_own_reason(trusted, monkeypatch, defect):
+    reason = break_validator_package(monkeypatch, defect)
+    with pytest.raises(EXECUTION.PacketValidatorUnavailable, match="^" + reason + "$"):
+        attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_validator_that_goes_missing_after_normalizing_is_reported_not_called_a_binding_mismatch(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    _source, path = normalize(root, config, record)
+    frontmatter, _body = LINT.load_frontmatter(path)
+    assert EXECUTION.normalized_issues(root, config, record, frontmatter) == []
+    reason = break_validator_package(monkeypatch, defect)
+    assert EXECUTION.normalized_issues(root, config, record, frontmatter) == [reason]
+    verification, violations, reasons, _verdict = consumer_results(root, config, record, path)
+    assert verification["overall_result"] != "verified"
+    assert violations > 0
+    assert reason in reasons
+    assert "execution_normalized_binding_mismatch" not in reasons
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_normalizing_an_execution_without_the_validator_refuses_and_writes_nothing(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    with pytest.raises(NORMALIZE._execution_evidence.PacketValidatorUnavailable, match="^" + reason + "$"):
+        normalize(root, config, record)
+    assert not (root / "sources/normalized").exists() or list((root / "sources/normalized").iterdir()) == []
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_running_normalization_over_an_execution_without_the_validator_refuses(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    arguments = NORMALIZE.parse_args(["--project-root", str(root), "--all", "--format", "json"])
+    with pytest.raises(NORMALIZE.ScriptRefusal) as refusal:
+        NORMALIZE.run_normalization(arguments)
+    assert refusal.value.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+    assert refusal.value.details == {"reason": reason}
+    assert not (root / "sources/normalized").exists() or list((root / "sources/normalized").iterdir()) == []
+
+
+INSTALL = "python3 -m pip install llm-wiki-engine==6.2.0"
+QUALIFIED_PACKET = SCRIPTS / "qualified_packet.py"
+# A missing package, a different installed version, and imported code the distribution does not record.
+ENTRY_POINT_DEFECTS = ["missing", "wrong-version", "code-mismatch"]
+
+
+def assert_validator_refusal(refusal, reason):
+    assert refusal.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+    assert refusal.details == {"reason": reason}
+    assert INSTALL in refusal.remediation
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_validating_an_execution_without_the_validator_refuses_through_the_script(trusted, monkeypatch, defect):
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    script = load_isolated_module("execution_packet_script", QUALIFIED_PACKET)
+    reason = break_validator_package(monkeypatch, defect)
+    with pytest.raises(script.ScriptRefusal) as refusal:
+        script.validate_execution(root, SOURCE_ID)
+    assert_validator_refusal(refusal.value, reason)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), pytest.raises(script.ScriptRefusal):
+        script.main(["execution", "--project-root", str(root), "--source-id", SOURCE_ID])
+    assert stdout.getvalue() == ""
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_validating_an_execution_without_the_validator_refuses_through_the_library(trusted, monkeypatch, defect):
+    from evidence_wiki import Workspace
+    from evidence_wiki.errors import EvidenceWikiError
+
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    with Workspace.open(root) as workspace, pytest.raises(EvidenceWikiError) as refusal:
+        workspace.normalize.validate_execution(SOURCE_ID)
+    assert_validator_refusal(refusal.value, reason)
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_validating_an_execution_without_the_validator_refuses_through_the_command(trusted, monkeypatch, defect):
+    from evidence_wiki import cli
+
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        status = cli.main(["normalize", "execution", "--target", str(root), "--source-id", SOURCE_ID])
+    assert status == 2
+    output = stdout.getvalue() + stderr.getvalue()
+    assert "PACKET_VALIDATOR_UNAVAILABLE" in output
+    assert reason in output
+    assert INSTALL in output
+
+
+def test_execution_refusal_catches_the_validator_class_of_the_generation_that_raised_it(trusted, monkeypatch):
+    """The command module and the execution module it loads each hold their own engine-module generation."""
+    root = trusted[0]
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    script = load_isolated_module("execution_generation_script", QUALIFIED_PACKET)
+    loaded = []
+    load = script.load_workspace_module
+
+    def recording_load(directory, stem, **options):
+        module = load(directory, stem, **options)
+        if stem == "_execution_evidence":
+            loaded.append(module)
+        return module
+
+    monkeypatch.setattr(script, "load_workspace_module", recording_load)
+    reason = break_validator_package(monkeypatch, "missing")
+    with pytest.raises(script.ScriptRefusal) as refusal:
+        script.validate_execution(root, SOURCE_ID)
+    (execution,) = loaded
+    # The premise: the class the command imported is not the one the loaded module raises.
+    assert execution.PacketValidatorUnavailable is not script.PacketValidatorUnavailable
+    assert isinstance(refusal.value.__cause__, execution.PacketValidatorUnavailable)
+    assert_validator_refusal(refusal.value, reason)
+
+
+@pytest.mark.parametrize("defect", ENTRY_POINT_DEFECTS)
+def test_an_unavailable_validator_is_remedied_by_installing_it_not_by_restoring_the_execution(trusted, monkeypatch, defect):
+    root, config, record, _folder, _authority, _policy = trusted
+    assert attach_context(trusted, "context.json", PACKET.read_bytes(), "context-packet")["valid"]
+    _source, path = normalize(root, config, record)
+    reason = break_validator_package(monkeypatch, defect)
+    (verified,) = VERIFY.build_report(root)["records"]
+    (violation,) = [item for item in verified["violations"] if item["message"] == reason]
+    assert violation["code"] == "NORMALIZED_CONTRACT_EXECUTION_EVIDENCE_INVALID"
+    assert INSTALL in violation["remediation"]
+    assert "Restore" not in violation["remediation"]
+    _verification, _violations, _reasons, verdict = consumer_results(root, config, record, path)
+    assert verdict.verdict == "fail"
+    assert INSTALL in verdict.remediation
+    assert "Redeliver" not in verdict.remediation
+    frontmatter, _body = LINT.load_frontmatter(path)
+    inputs = POLICY.PolicyInputs(root, config, {SOURCE_ID: record}, {SOURCE_ID: frontmatter}, {}, [], {}, {}, {})
+    monkeypatch.setattr(POLICY, "unusable_evidence_result", lambda *_args: None)
+    direct = POLICY.evaluate_source_policy("independent_execution_pass", [SOURCE_ID], inputs, now=NOW)
+    assert direct.reasons == [f"{SOURCE_ID}: {reason}"]
+    assert INSTALL in direct.remediation

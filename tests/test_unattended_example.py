@@ -30,7 +30,7 @@ def installed(tmp_path_factory):
     layout = subprocess.check_output([str(interpreter),'-I','-c',"import sysconfig;print(sysconfig.get_path('purelib'))"],text=True)
     target = Path(layout.strip())
     # Reuse runtime dependencies, including pypdf's version-selected requirement.
-    dependencies = ('PyYAML','pypdf','ruamel.yaml','tzdata')
+    dependencies = ('PyYAML','llm-wiki-engine','pypdf','ruamel.yaml','tzdata')
     for name in dependencies:
         distribution=importlib.metadata.distribution(name)
         for relative in distribution.files:

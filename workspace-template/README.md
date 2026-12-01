@@ -24,9 +24,12 @@ For the minimal-preparation path, ask an agent to use `skills/research-init.md`.
 
 Use the installed `evidence-wiki init` command to instantiate a production research workspace from the starter. In a source checkout, the same initializer is available as `scripts/init_research_workspace.py`. The CLI accepts explicit project fields or an agent-generated setup profile; see `docs/workspace-initialization.md` for usage and `docs/workspace-init-profile.md` for the profile schema. Profile-driven initialization also writes `docs/workspace-init-report.md` for maintainer review. Use `docs/new-project-guide.md` for the full setup guide and manual fallback checklist.
 
-The installed package supplies the required PyYAML, ruamel.yaml, and pypdf
-Python dependencies. ruamel.yaml preserves comments and quoting during
-domain-pack refresh; pypdf is the portable default for PDF normalization. Poppler
+The installed package supplies the required PyYAML, ruamel.yaml, pypdf, and
+`llm-wiki-engine` Python dependencies. ruamel.yaml preserves comments and quoting during
+domain-pack refresh; pypdf is the portable default for PDF normalization;
+`llm-wiki-engine` 6.2.0 validates qualified context packets, so the interpreter that runs
+the workspace scripts must have exactly that version installed (`python3 -m pip install
+llm-wiki-engine==6.2.0`). Poppler
 `pdftotext` is an optional, explicit compatibility backend and is not installed
 by pip. Install it with `sudo apt install poppler-utils` on Debian/Ubuntu or
 `brew install poppler` on macOS only when that backend is required. Run

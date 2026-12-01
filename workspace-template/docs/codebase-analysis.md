@@ -119,16 +119,24 @@ inventory time.
 
 ## External Producer Example (Outside Product Scope)
 
-The following `agent-wiki-cli` / `llm-wiki` v1.2.x commands are examples for a
+The following `agent-wiki-cli` / `llm-wiki` commands are examples for a
 separately authorized external producer. They are not evidence-wiki commands,
 are not invoked by any shipped script, and do not advertise a revision-bound
 adapter execution capability in this product.
 
-The supported command baseline below is `agent-wiki-cli` / `llm-wiki` v1.2.x.
+The command shapes below were checked against `agent-wiki-cli` / `llm-wiki` 6.2.0,
+the release that matches the pinned `llm-wiki-engine` validator.
 
 ```bash
 llm-wiki extract --src-dir raw/code/example --summary --read-only --output sources/code_wikis/<safe-source-id>/extract.json
 llm-wiki context --src-dir raw/code/example --budget 12000 --format json --focus all --read-only --output sources/code_wikis/<safe-source-id>/context.json
+```
+
+For the `qualified_context_packet/v1` profile below, the same `context` command
+with `--format packet` emits the canonical packet to deliver as `packet.json`:
+
+```bash
+llm-wiki context --src-dir raw/code/example --budget 12000 --format packet --focus all --read-only --output sources/code_wikis/<safe-source-id>/packet.json
 ```
 
 `extract` always emits JSON and does not accept `--format`. Prefer its explicit
@@ -182,8 +190,42 @@ The delivery manifest retains the format above and adds `intake_profile` and
 `packet_path`, naming a declared original JSON packet. Declare every delivered
 file's exact `size_bytes` and SHA-256. The receiver captures one bounded
 directory generation before parsing, rejects links and undeclared members,
-and checks original canonical packet bytes using the offline validation closure
-from `agent-wiki-cli` 4.0.0. Native packet schemas v1 and v2 are supported,
+and checks original canonical packet bytes with the published `llm-wiki-engine`
+package, pinned to exactly 6.2.0, whose standard-library-only validator runs
+offline. The package must be installed in the interpreter that runs the workspace
+scripts, as ordinary files: symbolic links, such as those of a symlink-mode
+installer, are accepted, but a zipped installation cannot be checked and is
+refused. Before the validator is imported, the `llm_wiki_engine` package that the
+interpreter would import must be the directory named by the installed
+distribution's own RECORD, every importable file in it must have a RECORD hash, and
+every package file that RECORD lists must still have its recorded hash and size; a
+copy found earlier on the import path, an unrecorded or unhashed module, or an
+installed file changed after installation is refused although the metadata still
+reports 6.2.0. The files verified when the validator is first imported stay bound
+to the running process: if the installed files change afterwards, even through a
+consistent reinstall of the same version, validation refuses until the process is
+restarted. These checks detect accidental shadowing and edited installations; they
+cannot detect a copy that ships matching forged distribution records, code changed
+in memory or through import hooks, bytecode caches that differ from the recorded
+sources, or a file changed between a check and an import that follows it,
+including a module the validator imports lazily during that validation. If another
+component imported the engine before the first check and its files were replaced
+in between, the first check binds the bytes on disk, not the bytes that component
+loaded. A refusal names its cause, such as an import failure unrelated to the
+package files or an unreadable file, and its remedy.
+When the package is missing, a different version is installed, or the imported code
+is not the recorded code, `normalize`
+refuses with `PACKET_VALIDATOR_UNAVAILABLE` and writes no metadata, and
+verification, lint and policy checks report `packet_validator_missing`,
+`packet_validator_version_mismatch` or `packet_validator_code_mismatch`; the
+condition is never recorded as an invalid packet, and the remediation is to install
+`llm-wiki-engine==6.2.0` in that interpreter, removing any other copy or
+reinstalling with `--force-reinstall` when the code does not match. Packet and
+execution-evidence checks report these unprefixed reasons; evidence snapshot export
+and verification report the same conditions as `snapshot_packet_validator_missing`,
+`snapshot_packet_validator_version_mismatch` and
+`snapshot_packet_validator_code_mismatch`. `scripts/doctor.py` reports each condition
+as a required failure. Native packet schemas v1 and v2 are supported,
 including implementation-evidence and ordinary-maintenance qualifications.
 Existing packets remain subject to their original qualifications; pending
 maintenance review does not establish human approval or live reconciliation.

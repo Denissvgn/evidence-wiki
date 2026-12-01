@@ -5,8 +5,10 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
+import importlib.metadata
 import io
 import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +16,7 @@ import pytest
 import yaml
 
 from evidence_wiki._filesystem import os
+from tests._engine_copies import put_first, shadow_site
 from tests._script_loader import load_isolated_module
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "workspace-template/scripts"
@@ -157,7 +160,7 @@ def test_current_packet_preserves_pending_review_and_syntax_qualifications(tmp_p
     config, record, _folder = delivery(tmp_path, original)
     report = INTAKE.inspect_packet(tmp_path, config, record)
     assert report["valid"] and report["policy_satisfied"]
-    assert report["validator"] == "agent-wiki-cli/4.0.0:offline-validation-closure/v1"
+    assert report["validator"] == "llm-wiki-engine/6.2.0:context-packet-validation/v1"
     knowledge = report["qualifications"]["response"]["knowledge"]
     assert knowledge["maintenance"]["pending"] == 2
     assert knowledge["maintenance"]["acknowledged"] == 0
@@ -177,20 +180,170 @@ def test_current_packet_preserves_pending_review_and_syntax_qualifications(tmp_p
     assert captured["live_reconciliation"] == "not_evaluated"
 
 
-@pytest.mark.parametrize("scripts", [SCRIPTS, SCRIPTS.parents[1] / "examples/urban-heat-resilience-workspace/scripts"])
-def test_untracked_maintenance_targets_can_exceed_the_tracked_record_total(scripts):
-    validator = load_isolated_module("untracked_maintenance", scripts / "_packet_vendor_services_maintenance_status.py")
+def break_validator_package(monkeypatch, defect):
+    """Make the pinned validator package absent, report a different installed version, or import other code."""
+    if defect == "missing":
+        monkeypatch.setitem(sys.modules, "llm_wiki_engine.context_packet", None)
+        return "packet_validator_missing"
+    if defect == "code-mismatch":
+        put_first(monkeypatch, shadow_site())
+        return "packet_validator_code_mismatch"
+    real = importlib.metadata.version
+
+    def version(name):
+        if name == "llm-wiki-engine":
+            if defect == "metadata-absent":
+                raise importlib.metadata.PackageNotFoundError(name)
+            return "6.1.0"
+        return real(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    return "packet_validator_missing" if defect == "metadata-absent" else "packet_validator_version_mismatch"
+
+
+VALIDATOR_DEFECTS = ["missing", "metadata-absent", "wrong-version", "code-mismatch"]
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_unavailable_packet_validator_refuses_with_its_own_stable_reason(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    assert INTAKE.inspect_packet(tmp_path, config, record)["valid"]
+    reason = break_validator_package(monkeypatch, defect)
+    with pytest.raises(INTAKE.PacketValidatorUnavailable, match="^" + reason + "$"):
+        INTAKE.inspect_packet(tmp_path, config, record)
+    snapshots = load_isolated_module("unavailable_packet_snapshot", SCRIPTS / "_snapshot_qualifications.py")
+    with pytest.raises(snapshots.SnapshotInvalid, match="^snapshot_" + reason + "$"):
+        snapshots.packet_qualification("sources/code_wikis/sample/packet.json", (FIXTURES / "native-v2-current.json").read_bytes())
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_validator_that_goes_missing_after_normalizing_is_reported_not_called_a_binding_mismatch(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    path = normalize(tmp_path, config, record)
+    frontmatter, _body = LINT.load_frontmatter(path)
+    assert INTAKE.normalized_issues(tmp_path, config, record, frontmatter) == []
+    reason = break_validator_package(monkeypatch, defect)
+    assert INTAKE.normalized_issues(tmp_path, config, record, frontmatter) == [reason]
+    verification, violations, reasons = consumer_results(tmp_path, config, record, path)
+    assert verification["overall_result"] != "verified"
+    assert violations > 0
+    assert reason in reasons
+    assert "packet_normalized_binding_mismatch" not in reasons
+
+
+INSTALL = "python3 -m pip install llm-wiki-engine==6.2.0"
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_an_unavailable_validator_is_remedied_by_installing_it_not_by_redelivering_the_packet(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    path = normalize(tmp_path, config, record)
+    frontmatter, _body = LINT.load_frontmatter(path)
+    reason = break_validator_package(monkeypatch, defect)
+    (verified,) = VERIFY.build_report(tmp_path)["records"]
+    (violation,) = [item for item in verified["violations"] if item["message"] == reason]
+    assert violation["code"] == "NORMALIZED_CONTRACT_QUALIFIED_PACKET_INVALID"
+    assert INSTALL in violation["remediation"]
+    assert "Redeliver" not in violation["remediation"]
+    findings = {"issues": []}
+    LINT.check_normalized_record_contract(tmp_path, path.parent, {SOURCE_ID: record}, findings, config=config)
+    (finding,) = findings["issues"]
+    assert INSTALL in finding["recommendation"] and "Redeliver" not in finding["recommendation"]
+    inputs = POLICY.PolicyInputs(tmp_path, config, {SOURCE_ID: record}, {SOURCE_ID: frontmatter}, {}, [], {}, {}, {})
+    verdict = POLICY.evaluate_source_policy("manual_review_required", [SOURCE_ID], inputs)
+    assert verdict.verdict == "fail"
+    assert any(reason in item for item in verdict.reasons)
+    assert INSTALL in verdict.remediation
+    assert "Redeliver" not in verdict.remediation
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_normalizing_without_the_validator_refuses_and_writes_no_qualification_metadata(tmp_path, monkeypatch, defect):
+    config, record, _folder = delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    reason = break_validator_package(monkeypatch, defect)
+    arguments = NORMALIZE.parse_args(["--project-root", str(tmp_path), "--all", "--format", "json"])
+    with pytest.raises(NORMALIZE.ScriptRefusal) as refusal:
+        NORMALIZE.run_normalization(arguments)
+    assert refusal.value.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+    assert refusal.value.details == {"reason": reason}
+    assert "llm-wiki-engine==" in refusal.value.remediation
+    assert list((tmp_path / "sources/normalized").iterdir()) == []
+    monkeypatch.undo()
+    assert NORMALIZE.run_normalization(arguments) == 0
+    (written,) = (tmp_path / "sources/normalized").glob("*.md")
+    frontmatter, _body = LINT.load_frontmatter(written)
+    assert frontmatter["qualified_context"]["valid"] is True
+    assert INTAKE.normalized_issues(tmp_path, config, record, frontmatter) == []
+
+
+@pytest.mark.parametrize("defect", VALIDATOR_DEFECTS)
+def test_validating_a_packet_without_the_validator_refuses_through_the_library_and_command(tmp_path, monkeypatch, defect):
+    from evidence_wiki import Workspace, cli
+    from evidence_wiki.errors import EvidenceWikiError
+
+    delivery(tmp_path, (FIXTURES / "native-v2-current.json").read_bytes())
+    reason = break_validator_package(monkeypatch, defect)
+    with Workspace.open(tmp_path) as workspace:
+        with pytest.raises(EvidenceWikiError) as refusal:
+            workspace.normalize.validate_packet(SOURCE_ID)
+        assert refusal.value.error_code == "PACKET_VALIDATOR_UNAVAILABLE"
+        assert refusal.value.details["reason"] == reason
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert cli.main(["normalize", "packet", "--target", str(tmp_path), "--source-id", SOURCE_ID]) != 0
+
+
+def mistyped_packet(*pointer, value):
+    payload = json.loads((FIXTURES / "native-v2-current.json").read_bytes())
+    node = payload
+    for key in pointer[:-1]:
+        node = node[key]
+    node[pointer[-1]] = value
+    return (json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+
+
+# A container where the validator expects a string makes it raise a bare TypeError, which intake
+# reports as an unreadable delivery. The engine does this for the generator component too, which the
+# previously vendored validator reported as a malformed packet; that one reason is the accepted change.
+@pytest.mark.parametrize("pointer", [("basis", "generator", "component"), ("response", "knowledge", "status"),
+                                     ("response", "knowledge", "availability")])
+@pytest.mark.parametrize("value", [[], {}, ["agent-wiki-cli"], {"component": "agent-wiki-cli"}])
+def test_a_container_in_a_string_position_is_rejected_as_an_unreadable_delivery(tmp_path, pointer, value):
+    packet = mistyped_packet(*pointer, value=value)
+    config, record, folder = delivery(tmp_path, packet)
+    report = INTAKE.inspect_packet(tmp_path, config, record)
+    assert report["delivery_integrity"] == "valid"
+    assert report["valid"] is False
+    assert report["reason"] == "delivery_unreadable_or_invalid"
+    assert (folder / "packet.json").read_bytes() == packet
+    source = NORMALIZE.normalize_codebase_record(tmp_path, config, record)
+    assert source.extraction_method == "codebase_stub"
+    assert source.record["metadata"]["qualified_context"]["reason"] == "delivery_unreadable_or_invalid"
+
+
+def test_the_pinned_validator_identity_names_the_pinned_package_version(monkeypatch):
+    engine = importlib.metadata.version("llm-wiki-engine")
+    assert INTAKE.VALIDATOR == f"llm-wiki-engine/{engine}:context-packet-validation/v1"
+    assert INTAKE.ENGINE_VERSION == engine
+    assert set(INTAKE.SUPERSEDED_VALIDATORS) == {"agent-wiki-cli/1.8.0:offline-validation-closure/v1",
+                                                 "agent-wiki-cli/4.0.0:offline-validation-closure/v1"}
+
+
+def test_untracked_maintenance_targets_can_exceed_the_tracked_record_total():
+    from llm_wiki_engine import maintenance_status as validator
+
     summary = json.loads((FIXTURES / "native-v2-maintenance.json").read_bytes())["response"]["knowledge"]["maintenance"]
     summary.update(availability="unadopted", total=0, pending=0, acknowledged=0, unavailable=0, ambiguous=0, deleted=0, untracked=3)
     assert validator.validate_maintenance_summary(summary) == summary
 
 
-def test_previous_validator_generation_requires_requalification_of_original_bytes(tmp_path):
+@pytest.mark.parametrize("previous", ["agent-wiki-cli/1.8.0:offline-validation-closure/v1",
+                                      "agent-wiki-cli/4.0.0:offline-validation-closure/v1"])
+def test_previous_validator_generation_requires_requalification_of_original_bytes(tmp_path, previous):
     original = (FIXTURES / "native-v2-current.json").read_bytes()
     config, record, folder = delivery(tmp_path, original)
     report = INTAKE.inspect_packet(tmp_path, config, record)
     normalized = {"qualified_context": copy.deepcopy(report)}
-    normalized["qualified_context"]["validator"] = "agent-wiki-cli/1.8.0:offline-validation-closure/v1"
+    normalized["qualified_context"]["validator"] = previous
     assert INTAKE.normalized_issues(tmp_path, config, record, normalized) == ["packet_normalized_binding_mismatch"]
     normalized["qualified_context"] = report
     assert INTAKE.normalized_issues(tmp_path, config, record, normalized) == []

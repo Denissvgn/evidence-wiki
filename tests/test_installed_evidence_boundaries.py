@@ -27,7 +27,7 @@ def metadata_basis():
 
     expected = qualification_expectations()
     resolved = {}
-    dependencies = ("evidence-wiki", "pypdf", "pyyaml", "ruamel-yaml", "tzdata")
+    dependencies = ("evidence-wiki", "llm-wiki-engine", "pypdf", "pyyaml", "ruamel-yaml", "tzdata")
     for name in dependencies:
         item = distribution(name)
         resolved[name] = {"version": item.version, "requires_python": item.metadata.get("Requires-Python"),

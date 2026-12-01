@@ -9,8 +9,9 @@ from typing import Any
 
 from _evidence_authority import EvidenceInvalid, read_host_policy
 from _evidence_usage import UsageState, UsageView, current_view
+from _packet_engine import ENGINE_DISTRIBUTION, engine_identity
 from _qualified_packet import SUPERSEDED_VALIDATORS
-from _snapshot_qualifications import qualify_source
+from _snapshot_qualifications import VALIDATOR_UNAVAILABLE, qualify_source
 from _snapshot_verifier import (
     BOUNDS,
     CONTRACT,
@@ -50,10 +51,11 @@ def implementation_identity() -> str:
     directory = Path(__file__).resolve().parent
     stems = ("_snapshot_export", "_snapshot_verifier", "_snapshot_qualifications", "_market_evidence", "_evidence_usage",
              "_host_evidence_store", "_evidence_authority", "_record_artifacts", "_qualified_packet",
-             "_usage_materialization", "_temporal_contract", "_evidence_revision", "_market_simulation")
-    paths = [directory / (stem + ".py") for stem in stems]
-    paths.extend(sorted(directory.glob("_packet_vendor_*.py")))
-    return identifier("evidence-snapshot-implementation/v1", {path.name: binding(path.read_bytes()) for path in paths})
+             "_usage_materialization", "_temporal_contract", "_evidence_revision", "_market_simulation", "_packet_engine")
+    members: dict[str, Any] = {stem + ".py": binding((directory / (stem + ".py")).read_bytes()) for stem in stems}
+    # The validator that would run: the pinned package's recorded files, or why it cannot run here.
+    members[ENGINE_DISTRIBUTION] = engine_identity()
+    return identifier("evidence-snapshot-implementation/v1", members)
 
 
 def authority_bytes(root: Path, view: UsageView) -> bytes:
@@ -154,6 +156,8 @@ def candidate(view: UsageView, request: dict[str, Any]) -> tuple[dict[str, Any],
             all_nodes.update(closure)
             all_files.update(files)
         except (SnapshotInvalid, EvidenceInvalid) as exc:
+            if str(exc) in VALIDATOR_UNAVAILABLE:
+                raise  # the interpreter cannot qualify packets; no source is ineligible because of it
             exclusions.append({"source_revision": revision, "reason": str(exc)})
     require(examples, "snapshot_no_eligible_examples")
     blobs = {binding(raw)["content_hash"]: raw for files in all_files.values() for raw in files.values()}

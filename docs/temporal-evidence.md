@@ -144,7 +144,11 @@ keeps an earlier input corpus separate from the later result it produced.
 Generic non-source lineage nodes remain unsupported.
 
 The result binds request, analysis, implementation, authority, checkpoint,
-source revisions, lineage, cutoff, exclusions, and gaps. Repeating a request
+source revisions, lineage, cutoff, exclusions, and gaps. The implementation
+identity covers the bytes of the evaluating scripts and of every file the pinned
+`llm-wiki-engine` distribution records for its package, or, when that validator is
+unusable, the refusal reason, so results computed with and without a usable
+validator never share an implementation identity. Repeating a request
 against the same accepted checkpoint and unchanged authority yields the same
 result identity while current rights still permit the read. Returned retrieval
 permission time and current checkpoint are separate from that frozen identity.

@@ -14,6 +14,7 @@ import pytest
 
 from evidence_wiki import verify_snapshot
 from evidence_wiki.errors import SourceError
+from tests._engine_copies import UNUSABLE, make_unusable
 from tests._execution_fixture import NEXT_YEAR, authenticate, canonical, identifier
 from tests._script_loader import load_isolated_module
 from tests._temporal_fixture import TemporalFixture, clock_claim
@@ -58,6 +59,17 @@ def test_one_cutoff_across_selection_query_facets_and_grounding(host, source):
     assert not report["result"]["retrieval"]["cache_used"]
     assert {path.relative_to(host.root): path.read_bytes() for path in host.root.rglob("*") if path.is_file()} == before
     assert (host.host / "evidence-state.json").read_bytes() == state
+
+
+@pytest.mark.parametrize("defect", UNUSABLE)
+def test_evaluation_without_packets_needs_no_validator_and_records_that_it_had_none(host, monkeypatch, defect):
+    host.captured()
+    request = host.request(analysis=analysis())
+    available = host.evaluate(request)
+    make_unusable(monkeypatch, defect)
+    report = host.evaluate(request)
+    assert report["result"]["complete"] and selected(report) == selected(available)
+    assert report["result"]["implementation_id"] != available["result"]["implementation_id"]
 
 
 def test_later_correction_cannot_replace_cutoff_revision_or_leak_cached_answer(host):

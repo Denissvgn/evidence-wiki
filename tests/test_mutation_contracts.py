@@ -227,3 +227,22 @@ def test_request_requires_explicit_canonical_defaults_and_stable_json():
     raw = contracts.encode_document(REQUEST, complete)
     assert json.loads(raw)["arguments"]["scope"] is None
     assert contracts.encode_document(REQUEST, contracts.decode_document(REQUEST, raw)) == raw
+
+
+def test_serialized_bytes_equal_the_incremental_encoding_and_keep_the_byte_limit():
+    incremental = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    for value in ("plain", "é\u2028\"\\\n", 0, -7, 1.5, True, None, [], {}, {"b": [1, {"z": None, "a": "ß"}], "a": 2.0},
+            [[["deep"]]], {"k": "x" * 5000}):
+        assert contracts._serialized(value) == "".join(incremental.iterencode(value)).encode()
+    assert len(contracts._serialized("x" * (contracts.MAX_BYTES - 2))) == contracts.MAX_BYTES
+    with pytest.raises(MutationError) as caught:
+        contracts._serialized("x" * (contracts.MAX_BYTES - 1))
+    assert caught.value.error_code == "MUTATION_LIMIT"
+    over = "x" * contracts.MAX_BYTES
+    for later in (float("nan"), "\ud800", b"x"):
+        with pytest.raises(MutationError) as caught:
+            contracts._serialized([over, later])
+        assert caught.value.error_code == "MUTATION_LIMIT"
+    for invalid, error in (({"cost": float("nan")}, ValueError), ({"text": "\ud800"}, UnicodeError), ({"raw": b"x"}, TypeError)):
+        with pytest.raises(error):
+            contracts._serialized(invalid)

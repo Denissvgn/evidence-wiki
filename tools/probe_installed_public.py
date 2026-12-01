@@ -22,9 +22,9 @@ PUBLIC_CASES = (
     "exports", "contracts", "resources", "schema_documents", "core_dependencies",
     "cli_parity", "cli_research_refusal", "mcp_stdio", "legacy_vectors", "direct_host", "caller_adapter", "mcp_adapter",
 )
-CORE_DISTRIBUTIONS = ("evidence-wiki", "pypdf", "pyyaml", "ruamel-yaml", "tzdata")
+CORE_DISTRIBUTIONS = ("evidence-wiki", "llm-wiki-engine", "pypdf", "pyyaml", "ruamel-yaml", "tzdata")
 INSTALLER_DISTRIBUTIONS = ("pip", "setuptools", "wheel")
-CORE_REQUIREMENTS = ("pypdf>=6.14,<7", "PyYAML>=6.0", "ruamel.yaml>=0.19.1,<0.20", "tzdata>=2024.1")
+CORE_REQUIREMENTS = ("llm-wiki-engine==6.2.0", "pypdf>=6.14,<7", "PyYAML>=6.0", "ruamel.yaml>=0.19.1,<0.20", "tzdata>=2024.1")
 PUBLIC_STAGE_SECONDS = 5400
 PUBLIC_APPLICATIONS = ("public-direct-host", "public-current-caller", "public-mcp")
 PUBLIC_FIXED_LIMITS = {"public-pip-check": 60, "public-cli-contract": 900, "public-cli-resources": 900,

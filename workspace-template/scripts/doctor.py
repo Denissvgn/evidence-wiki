@@ -37,6 +37,13 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 from _normalization_config import NormalizationConfigError, adapter_summaries, normalization_config
 from _orchestration_config import OrchestrationConfigError, is_delegated, orchestration_config
+from _packet_engine import (
+    ENGINE_DISTRIBUTION,
+    ENGINE_PACKAGE,
+    ENGINE_VERSION,
+    PacketValidatorUnavailable,
+    packet_validator,
+)
 from _provider_plugins import (
     ACQUISITION_PHASE,
     DISCOVERY_PHASE,
@@ -79,6 +86,9 @@ class DoctorEnvironment:
         import ruamel.yaml
 
         return ruamel.yaml
+
+    def import_packet_validator(self):
+        return packet_validator()
 
     def which(self, name: str) -> str | None:
         return shutil.which(name)
@@ -245,6 +255,46 @@ def ruamel_yaml_check(env: DoctorEnvironment) -> dict[str, Any]:
         "Domain-pack refresh can preserve live YAML comments, ordering, and quoting.",
         "No action required.",
         version=str(getattr(module, "__version__", "unknown")),
+    )
+
+
+def packet_validator_check(env: DoctorEnvironment) -> dict[str, Any]:
+    pin = f"{ENGINE_DISTRIBUTION}=={ENGINE_VERSION}"
+    try:
+        env.import_packet_validator()
+    except PacketValidatorUnavailable as exc:
+        remediation = ("Install the pinned validator in the interpreter that runs the scripts, for example with "
+                       f"`python3 -m pip install {pin}`.")
+        if str(exc) == "packet_validator_code_mismatch":
+            message = (f"{ENGINE_DISTRIBUTION} {ENGINE_VERSION} is installed, but this interpreter cannot use its "
+                       f"{ENGINE_PACKAGE} package as the pinned validator: {exc.detail}.")
+            remediation = exc.remedy or (
+                "Install the package as ordinary files and remove any other copy from the interpreter's "
+                f"import path, for example with `python3 -m pip install --force-reinstall {pin}`, then "
+                "restart the process.")
+        elif exc.installed is not None:
+            message = f"{ENGINE_DISTRIBUTION} {exc.installed} is installed; this workspace requires exactly {ENGINE_VERSION}."
+        else:
+            message = f"{ENGINE_DISTRIBUTION} is not installed in this interpreter."
+        return check_item(
+            "packet_validator",
+            "Packet validator",
+            "missing",
+            True,
+            message,
+            "Qualified context packets, and snapshots that carry them, cannot be validated.",
+            remediation,
+            version=exc.installed,
+        )
+    return check_item(
+        "packet_validator",
+        "Packet validator",
+        "ok",
+        True,
+        f"{ENGINE_DISTRIBUTION} {ENGINE_VERSION} is installed.",
+        "Qualified context packets can be validated offline.",
+        "No action required.",
+        version=ENGINE_VERSION,
     )
 
 
@@ -1148,6 +1198,7 @@ def build_report(project_root: Path, env: DoctorEnvironment | None = None, *, in
     pyyaml, yaml_module = pyyaml_check(env)
     pypdf = pypdf_check(env)
     ruamel_yaml = ruamel_yaml_check(env)
+    validator = packet_validator_check(env)
     config = load_research_config(project_root, yaml_module)
     sources = config.get("sources") if isinstance(config.get("sources"), dict) else {}
     poppler_required = sources.get("pdf_extractor", "pypdf") == "poppler"
@@ -1169,6 +1220,7 @@ def build_report(project_root: Path, env: DoctorEnvironment | None = None, *, in
         pyyaml,
         ruamel_yaml,
         pypdf,
+        validator,
         poppler_check(env, required=poppler_required),
         tool_check(
             env,

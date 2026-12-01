@@ -268,6 +268,9 @@ ERROR_FAMILIES: dict[str, type[EvidenceWikiError]] = {
     "CONFIG_": ConfigError,
     "WORKSPACE_UNREADABLE": ConfigError,
     "DEPENDENCY_MISSING": ConfigError,
+    # The pinned packet validator is missing, another version, or not the installed
+    # distribution's recorded code: a refused runtime dependency, never a packet property.
+    "PACKET_VALIDATOR_UNAVAILABLE": ConfigError,
     "TOOLING_MISSING": ConfigError,
     "PLATFORM_UNSUPPORTED": ConfigError,
     # An upgrade that cannot write is a workspace-level filesystem problem, the
@@ -278,6 +281,10 @@ ERROR_FAMILIES: dict[str, type[EvidenceWikiError]] = {
     # it is registered so a host that maps CLI envelopes onto these families
     # files it with the session state it names rather than with the base class.
     "UPGRADE_PENDING_ORDER": OrchestrationError,
+    # An upgrade refused because a script the starter no longer ships is a link, a
+    # directory or differs from every shipped version. Like a write failure it is a
+    # workspace-level problem the operator resolves in the workspace; CLI-only too.
+    "UPGRADE_RETIRED_SCRIPT_CONFLICT": ConfigError,
     # A domain-pack lifecycle refusal means the workspace's tracked pack state,
     # candidate revision, or transaction cannot safely support the requested
     # CLI mutation. Keep these in the existing workspace/configuration family:

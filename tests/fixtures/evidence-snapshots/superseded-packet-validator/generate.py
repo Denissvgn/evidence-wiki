@@ -1,10 +1,15 @@
-"""Regenerate the pre-4.0.0 packet-validator snapshot with the scripts that exported it.
+"""Regenerate a superseded-packet-validator snapshot with the scripts that exported it.
 
-This is not run by the suite. Check out the last commit before the agent-wiki-cli 4.0.0
-validator upgrade (``15f8d48^``), install it into its own Python 3.14 virtual environment,
-and run from that checkout:
+This is not run by the suite. Check out the last commit whose ``_qualified_packet.VALIDATOR`` is
+the identity to be superseded, install it into its own Python 3.14 virtual environment, and run
+from that checkout with the identity and the output directory:
 
-    PYTHONPATH=. .venv/bin/python <this file> <output directory>
+    PYTHONPATH=src:. .venv/bin/python <this file> <validator identity> <output directory>
+
+Two snapshots are shipped. ``snapshot.json`` was exported by the last scripts that carried the
+``agent-wiki-cli`` 1.8.0 validator (the commit before ``15f8d48``) and ``snapshot-4.0.0.json`` by the
+last scripts that carried the vendored ``agent-wiki-cli`` 4.0.0 validator (``93a517a``). The test
+authority is deterministic, so both are checked against the one ``authority.json``.
 
 The snapshot carries both packet qualification carriers: an execution record's
 ``context-packet`` artifact and an ancestor source's qualified packet delivery. Only the
@@ -24,13 +29,12 @@ import tests._execution_fixture as execution_fixture
 import tests._usage_fixture as usage_fixture
 
 EXPIRES_AT = "2099-01-01T00:00:00Z"
-VALIDATOR = "agent-wiki-cli/1.8.0:offline-validation-closure/v1"
 
 
-def main(output: Path) -> None:
+def main(validator: str, output: Path) -> None:
     script = Path("workspace-template/scripts/_qualified_packet.py").read_text(encoding="utf-8")
-    if f'VALIDATOR = "{VALIDATOR}"' not in script:
-        raise SystemExit("run from a checkout whose packet validator is " + VALIDATOR)
+    if f'VALIDATOR = "{validator}"' not in script:
+        raise SystemExit("run from a checkout whose packet validator is " + validator)
     execution_fixture.AUTHORITY_EXPIRES_AT = usage_fixture.AUTHORITY_EXPIRES_AT = EXPIRES_AT
     from tests._execution_fixture import binding
     from tests._snapshot_fixture import SnapshotFixture
@@ -63,11 +67,13 @@ def main(output: Path) -> None:
                                  extra_parents=[delivery["source_revision"]])
     data, preparation, _, _ = host.export(host.selection(body))
     validators = [item["validator"] for item in preparation["manifest"]["qualifications"]]
-    if validators != [VALIDATOR, VALIDATOR]:
-        raise SystemExit(f"expected two {VALIDATOR} qualifications, got {validators}")
+    if validators != [validator, validator]:
+        raise SystemExit(f"expected two {validator} qualifications, got {validators}")
     (output / "snapshot.json").write_bytes(data)
     (output / "authority.json").write_bytes(host.policy_path.read_bytes())
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: generate.py <validator identity> <output directory>")
+    main(sys.argv[1], Path(sys.argv[2]).resolve())

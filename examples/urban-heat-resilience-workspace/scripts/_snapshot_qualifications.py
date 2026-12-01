@@ -9,16 +9,21 @@ import yaml
 from _evidence_authority import EvidenceInvalid
 from _market_evidence import validate_captured
 from _market_evidence import validate_closure as validate_market
-from _packet_vendor_services_context_packet import ContextPacketError, validate_context_packet
+from _packet_engine import UNAVAILABLE_REASONS, PacketValidatorUnavailable, validate_context_packet
 from _qualified_packet import VALIDATOR, IntakeInvalid, validate_delivery
 from _snapshot_verifier import ClaimLoader, SnapshotInvalid, binding, document, fields, items, require
 from _usage_gate import requires_authority
+
+# Refusals of the interpreter, not of any one source: an export cannot exclude a source for them.
+VALIDATOR_UNAVAILABLE = frozenset("snapshot_" + reason for reason in UNAVAILABLE_REASONS)
 
 
 def packet_qualification(path: str, data: bytes) -> dict[str, Any]:
     try:
         result = validate_context_packet(data)
-    except (ContextPacketError, ValueError, TypeError) as exc:
+    except PacketValidatorUnavailable as exc:
+        raise SnapshotInvalid("snapshot_" + str(exc)) from exc
+    except (ValueError, TypeError) as exc:
         raise SnapshotInvalid("snapshot_context_packet_invalid") from exc
     payload = result.packet.to_payload()
     omitted = []

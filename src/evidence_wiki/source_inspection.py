@@ -19,7 +19,7 @@ from .source_contracts import refuse
 from .source_inputs import SourceView
 from .source_probe import provider_probe, registrations, tool_probe
 
-DEPENDENCIES = ("PyYAML", "pypdf", "ruamel.yaml", "tzdata")
+DEPENDENCIES = ("PyYAML", "llm-wiki-engine", "pypdf", "ruamel.yaml", "tzdata")
 BUILTIN_CREDENTIALS = {"openalex": ("OPENALEX_API_KEY",), "github": ("GITHUB_TOKEN",)}
 TARGET_CHECKERS = ("normalize_sources", "_host_capture", "_strict_evidence", "_computation_runtime")
 

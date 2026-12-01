@@ -590,7 +590,7 @@ def installation_reports(tmp_path):
             archive.addfile(item,io.BytesIO(data))
     runtime = runtime_identity()
     resolved={}
-    dependencies = ('evidence-wiki','pypdf','pyyaml','ruamel-yaml','tzdata')
+    dependencies = ('evidence-wiki','llm-wiki-engine','pypdf','pyyaml','ruamel-yaml','tzdata')
     for name in dependencies:
         item=distribution(name)
         resolved[name]={'version':item.version,'requires_python':item.metadata.get('Requires-Python'),
@@ -598,7 +598,7 @@ def installation_reports(tmp_path):
     import hashlib
     import importlib
     from pathlib import Path
-    modules={'pypdf':'pypdf','pyyaml':'yaml','ruamel-yaml':'ruamel.yaml','tzdata':'tzdata'}
+    modules={'llm-wiki-engine':'llm_wiki_engine','pypdf':'pypdf','pyyaml':'yaml','ruamel-yaml':'ruamel.yaml','tzdata':'tzdata'}
     origins={}
     for name,module_name in modules.items():
         module=importlib.import_module(module_name); origin=Path(module.__file__).resolve(); data=origin.read_bytes()

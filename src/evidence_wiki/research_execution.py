@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import threading
 from datetime import datetime, timezone
 from inspect import getattr_static
@@ -163,6 +164,7 @@ class ResearchExecution:
         self._qualifications = qualifications
         self._review_signer = review_signer
         self._observer_key = observer_key
+        self._ledger_memo = None
         self._binding = self.identity()
 
     @property
@@ -330,7 +332,47 @@ class ResearchExecution:
             "artifact_refs": [digest(observation)], "human_observer": None, "authentication": None})
 
     def ledger(self, session, records=None):
+        """Rebuild the plan from the records; identical record bytes reuse the last rebuilt plan.
+
+        The rebuild is a function of the records, the binding and this object's frozen profile
+        and key, apart from one clock comparison per authenticated envelope, which a reuse repeats.
+        """
+        from copy import deepcopy
+
         records = self.records(session) if records is None else records
+        try:
+            # The key stands for the records only when each node is an exact JSON type, as the rebuild requires.
+            pending, nodes = [records], 0
+            while pending:
+                item = pending.pop()
+                nodes += 1
+                if nodes > 1_000_000:
+                    raise ValueError
+                if type(item) is dict:
+                    if any(type(name) is not str for name in item):
+                        raise TypeError
+                    pending.extend(item.values())
+                elif type(item) is list:
+                    pending.extend(item)
+                elif item is not None and type(item) not in (str, int, float, bool):
+                    raise TypeError
+            key = hashlib.sha256(digest(session.binding).encode() + b"\0" + json.dumps(records, ensure_ascii=False,
+                sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).digest()
+        except (Exception, SystemExit):
+            key = None
+        saved = self._ledger_memo
+        if key is not None and saved is not None and saved[0] == key:
+            now = ordered(datetime.now(timezone.utc))
+            if all(verified <= now for verified in saved[1]):
+                return deepcopy(saved[2])
+        plan = self._rebuilt_ledger(session, records)
+        if key is not None:
+            retained = [] if plan is None else plan["observations"] + ([] if plan["closure"] is None else [plan["closure"]])
+            self._ledger_memo = (key, tuple(datetime.fromisoformat(row["verification"]["verified_at"].replace("Z", "+00:00"))
+                for row in retained), deepcopy(plan))
+        return plan
+
+    def _rebuilt_ledger(self, session, records):
         plan = None
         attempts = {}
         for record in records:

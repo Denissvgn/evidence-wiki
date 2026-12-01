@@ -104,7 +104,11 @@ The matching command is `evidence-wiki normalize execution --target PATH
 failed run is still available for analysis.
 
 Context artifacts with role `context-packet` also pass the pinned native
-qualified-packet validator. Original packet bytes and all qualifications remain
+qualified-packet validator, the `llm-wiki-engine` package pinned to exactly 6.2.0; without
+that installation, or when the imported package is not the code that installation records,
+normalization refuses with `PACKET_VALIDATOR_UNAVAILABLE`, and checks report
+`packet_validator_missing`, `packet_validator_version_mismatch` or
+`packet_validator_code_mismatch`. Original packet bytes and all qualifications remain
 available; normalization explicitly omits the response body from the frontmatter
 copy. Packet integrity adds no evaluator authority and does not establish live
 freshness. Plain text context remains plain text. See

@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from _qualified_packet import inspect_packet
+from _qualified_packet import PacketValidatorUnavailable, inspect_packet, validator_refusal
 from _qualified_packet import profiles as packet_profiles
 from _script_errors import ScriptRefusal
 from _workspace_module_loader import load_workspace_module
@@ -49,14 +49,22 @@ def selected_source(project_root: Path, source_id: str) -> tuple[dict[str, Any],
 
 def validate_source(project_root: Path, source_id: str) -> dict[str, Any]:
     config, record = selected_source(project_root, source_id)
-    return inspect_packet(project_root, config, record)
+    try:
+        return inspect_packet(project_root, config, record)
+    except PacketValidatorUnavailable as exc:
+        raise validator_refusal(exc) from exc
 
 
 def validate_execution(project_root: Path, source_id: str) -> dict[str, Any]:
     """Return structural and current evaluator-authority verdicts independently."""
     config, record = selected_source(project_root, source_id)
     execution = load_workspace_module(Path(__file__).resolve().parent, "_execution_evidence")
-    report = execution.inspect_execution(project_root, config, record)
+    try:
+        report = execution.inspect_execution(project_root, config, record)
+    except execution.PacketValidatorUnavailable as exc:
+        # The loaded module validates with its own generation of the engine module, so only its own
+        # class matches; the class imported above belongs to another generation.
+        raise validator_refusal(exc) from exc
     return {**report, "verification": execution.assess_verification(report, project_root, config, source_record=record)}
 
 

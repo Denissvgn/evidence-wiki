@@ -273,6 +273,7 @@ class EmittedCodeFamilyTests(unittest.TestCase):
         "EVIDENCE_WIKI_STATE_DIR": "environment variable naming private host storage",
         "QUERY_INDEX_FALLBACK": "retrieval mode name, not a refusal",
         "QUERY_AUTHORIZED_REVISIONS_ONLY": "retrieval scope warning, not a refusal",
+        "RETIRED_SCRIPTS": "variable name the upgrader reads from the retired-script table",
     }
 
     CODE_SHAPED = re.compile(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,})"')

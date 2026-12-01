@@ -26,10 +26,78 @@
 
 ### Changed
 
+- `evidence-wiki upgrade` now removes the starter scripts that no longer ship:
+  the `_packet_vendor_services_*.py` validator modules, which the published
+  `llm-wiki-engine` package replaces (20 files in a workspace created from the
+  default branch after release 1.1.2, 13 in one created by releases 0.7.0
+  through 1.1.2). The new `scripts/_retired_scripts.py` lists each retired name
+  with the SHA-256 digest of every version released or published on the default
+  branch, and a file is removed only when its bytes match one of them; no other
+  file in `scripts/` is removed. A listed file that was edited locally, or a
+  listed path that is a symbolic link, a directory, a hard-linked file or
+  another non-regular file, is never deleted or followed: write mode and
+  `--dry-run` refuse with the new `UPGRADE_RETIRED_SCRIPT_CONFLICT`, naming each
+  path and reason, before anything is written. Move the named path out of
+  `scripts/` and rerun the upgrade. The preview lists each removal, the `log.md`
+  entry counts the files the run removed, and the journaled host recovery
+  (`recover_upgrade`) plans, resumes and verifies removals like its other rows.
+  Without this an upgraded workspace kept the old modules, and the installed
+  runtime refused it. Case-insensitive file systems are covered: a retired name
+  that differs from a shipped script only in case is refused.
+- **Breaking:** qualified context packets are now validated by the published
+  `llm-wiki-engine` package, pinned to exactly 6.2.0, instead of the validator
+  closure vendored from `agent-wiki-cli` 4.0.0. The package is a runtime
+  dependency of EvidenceWiki, and the interpreter that runs the workspace
+  scripts must have `llm-wiki-engine` 6.2.0 installed
+  (`python3 -m pip install llm-wiki-engine==6.2.0`). The scripts check it when a
+  packet is validated, so they still import without it. An absent package
+  reports `packet_validator_missing` and another installed version
+  `packet_validator_version_mismatch`. These are refusals of the environment, never
+  properties of a packet: normalization refuses with `PACKET_VALIDATOR_UNAVAILABLE`
+  and writes no qualification metadata, verification, lint and policy checks
+  report the reason instead of a binding mismatch, snapshots refuse with the
+  reason prefixed `snapshot_`, and `scripts/doctor.py` reports either as the
+  required `packet_validator` failure. The installation basis now binds the
+  package, so its recorded identity changes. The recorded validator identity
+  is now `llm-wiki-engine/6.2.0:context-packet-validation/v1`. Evidence snapshots
+  and normalized qualification metadata that record
+  `agent-wiki-cli/4.0.0:offline-validation-closure/v1`, written only by
+  unreleased builds after 1.1.2, therefore no longer
+  verify: snapshots refuse with `snapshot_packet_validator_superseded` and must
+  be exported again, and normalized metadata must be rebuilt from the retained
+  original deliveries. Compared with that unreleased 4.0.0 validator, validation
+  results are unchanged except for one reported reason: a packet whose `basis.generator.component` is a list or object is still
+  rejected, but as `delivery_unreadable_or_invalid` instead of
+  `malformed-context-packet`.
+- The packet validator is used only when the `llm_wiki_engine` package that would
+  be imported is the code the installed `llm-wiki-engine` 6.2.0 distribution
+  records: it must be the directory the distribution's RECORD names, every
+  importable file in it must have a RECORD hash, and every package file RECORD
+  lists must keep its recorded hash and size. The package must be installed as
+  ordinary files; symbolic links, as written by symlink-mode installers, are
+  accepted, and a zipped installation is refused. A copy found earlier on the
+  import path, an unrecorded or unhashed module, an installed file changed
+  afterwards, or installed files that no longer match those the running process
+  imported (restart the process) are refused with the new stable reason
+  `packet_validator_code_mismatch` (`snapshot_packet_validator_code_mismatch` for
+  snapshots), handled like the missing and version-mismatch reasons by
+  normalization, verification, lint, policy checks and `scripts/doctor.py`.
+  Each refusal names its cause and remedy, such as an import failure unrelated
+  to the package files, an unreadable file, or a needed restart. Forged
+  distribution records and code changed in memory are not detected.
+- The implementation identities recorded by evidence snapshot exports and
+  temporal evaluations now bind `_packet_engine.py` and every package file the
+  pinned `llm-wiki-engine` distribution records, read afresh on each call, in place
+  of the vendored validator files they no longer use. Without a usable validator
+  they bind its refusal reason instead, so exports and evaluations that need no
+  packet still run, and their identity differs from any computed with a usable
+  validator. Both identities therefore change for every export and evaluation.
+  Existing snapshots verify exactly as before, because verification checks only
+  the form of the recorded digest.
 - **Breaking:** evidence snapshots whose packet qualifications record the
   `agent-wiki-cli` 1.8.0 validator, as exported by releases 0.7.0 through
   1.1.2, no longer verify now that qualifications are recomputed with the
-  4.0.0 validator. When that recorded identity is the only difference and every
+  `llm-wiki-engine` 6.2.0 validator. When that recorded identity is the only difference and every
   other binding holds, `verify` and `check` refuse with
   `snapshot_packet_validator_superseded` instead of the reason used for
   tampering. Export the same selection again to obtain a new snapshot, or

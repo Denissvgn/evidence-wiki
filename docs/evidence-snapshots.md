@@ -80,7 +80,13 @@ The manifest records selection and exclusions, stable reason codes and counts,
 explicit closure coverage and bounds, source observations, captured host
 checkpoint, permitted provenance, public trust policy and its original byte
 hash, exporter contract and implementation digest, and durable episode, task,
-run, problem, and input-group identities. Declared training, validation, held-out,
+run, problem, and input-group identities. The implementation digest binds the
+bytes of the exporting scripts and of every file the pinned `llm-wiki-engine`
+distribution records for its package, read afresh for each export and required
+to equal the bytes verified when the running process imported the validator; when the
+validator is unusable it binds the refusal reason instead, so an export from such
+an interpreter never shares a digest with one from a usable installation.
+Verification checks only that the digest is well formed. Declared training, validation, held-out,
 or unspecified roles are preserved. A downstream builder must keep related
 attempts together and enforce split separation; labels alone do not do so.
 Excluded payloads are absent, so their exclusion reasons are host-attested
@@ -180,10 +186,28 @@ The report's `current_use` is always `not_evaluated`. Archived authority can
 establish historical bindings even after a later host revocation.
 
 Each packet qualification records the identity of the offline validator that
-produced it, and verification recomputes it with the installed validator. A
-snapshot whose packet qualifications record an earlier validator generation
+produced it, and verification recomputes it with the installed validator. The
+current validator is the `llm-wiki-engine` package, pinned to exactly 6.2.0 and
+recorded as `llm-wiki-engine/6.2.0:context-packet-validation/v1`; it must be
+installed in the interpreter that runs the scripts. Without it, with another
+version, or when the imported package is not the code that the installed
+distribution records (including a zipped installation, which cannot be checked),
+a snapshot that carries packet qualifications is refused with
+`snapshot_packet_validator_missing`, `snapshot_packet_validator_version_mismatch` or
+`snapshot_packet_validator_code_mismatch`. These checks, and the validator files
+bound into the implementation digest, have limits: they cannot detect a copy that
+ships matching forged distribution records, code changed in memory or through
+import hooks, or bytecode caches that differ from the recorded sources; a file
+changed between a check and an import that follows it, such as a module the
+validator imports lazily, runs before the next check refuses it; and if another
+component imported the engine before the first check and its files were replaced
+in between, the first check binds the bytes on disk, not the bytes that component
+loaded.
+A snapshot whose packet qualifications record an earlier validator generation
 therefore no longer verifies after an upgrade. Releases 0.7.0 through 1.1.2
-record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`. When every other
+record `agent-wiki-cli/1.8.0:offline-validation-closure/v1`; unreleased builds
+after 1.1.2 that validated with the vendored `agent-wiki-cli` 4.0.0 closure record
+`agent-wiki-cli/4.0.0:offline-validation-closure/v1`. When every other
 binding holds and the qualifications differ only by that recorded identity,
 verification reports `snapshot_packet_validator_superseded` instead of the
 `snapshot_packet_qualifications_mismatch` used for any other difference, and

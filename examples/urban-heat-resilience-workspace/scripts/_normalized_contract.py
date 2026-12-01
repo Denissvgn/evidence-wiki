@@ -34,6 +34,8 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 from _html_usability_profile import HTML_USABILITY_FIELD, evaluate_html_usability, valid_html_usability_version
+from _packet_engine import INSTALL_REMEDIATION as PACKET_VALIDATOR_REMEDIATION
+from _packet_engine import UNAVAILABLE_REASONS as PACKET_VALIDATOR_UNAVAILABLE
 from _workspace_module_loader import load_workspace_module
 
 try:
@@ -1303,6 +1305,11 @@ def check_host_capture(project_root, manifest_by_id, frontmatter, body) -> list[
             for reason in owner.normalized_issues(project_root, record, frontmatter, body)]
 
 
+def packet_validator_remediation(reason: str) -> str | None:
+    """An unusable validator installation is fixed in the interpreter, not by redelivering evidence."""
+    return PACKET_VALIDATOR_REMEDIATION + "." if reason in PACKET_VALIDATOR_UNAVAILABLE else None
+
+
 def check_qualified_packet(
     project_root: Path | None, config: dict[str, Any], manifest_by_id: dict[str, dict[str, Any]], frontmatter: dict[str, Any],
 ) -> list[Violation]:
@@ -1318,7 +1325,8 @@ def check_qualified_packet(
         return []
     normalized_issues = load_workspace_module(_SCRIPT_DIR, "_qualified_packet", cache=_CAPTURE_VALIDATION_MODULES).normalized_issues
     return [Violation(QUALIFIED_PACKET_INVALID, reason, field="qualified_context",
-                      remediation="Redeliver an intact supported packet and re-normalize it under the current intake policy.")
+                      remediation=packet_validator_remediation(reason) or
+                      "Redeliver an intact supported packet and re-normalize it under the current intake policy.")
             for reason in normalized_issues(project_root, config, record, frontmatter)]
 
 
@@ -1334,7 +1342,8 @@ def check_execution_evidence(
         return []
     execution = load_workspace_module(_SCRIPT_DIR, "_execution_evidence", cache=_CAPTURE_VALIDATION_MODULES)
     return [Violation(EXECUTION_EVIDENCE_INVALID, reason, field="execution_evidence",
-                      remediation="Restore the complete original execution closure and normalize it again.")
+                      remediation=packet_validator_remediation(reason) or
+                      "Restore the complete original execution closure and normalize it again.")
             for reason in execution.normalized_issues(project_root, config, record, frontmatter)]
 
 

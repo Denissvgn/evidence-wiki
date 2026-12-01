@@ -66,7 +66,7 @@ def schemas():
     observation = obj(sha256={"type": "string", "pattern": r"^[a-f0-9]{64}$"}, files_observed={"type": "integer", "minimum": 0},
                       scope={"const": "selected_local_inputs"}, atomic_host_snapshot={"const": False})
     inspection = obj(schema_version={"const": "evidence-source-inspection/v1"}, installation=facts, target=facts,
-        python=facts, dependencies=array(facts, 4), tools=array(facts, 8), tool_probes=array(facts, 2), providers=array(facts, 160), provider_inventory=facts,
+        python=facts, dependencies=array(facts, 5), tools=array(facts, 8), tool_probes=array(facts, 2), providers=array(facts, 160), provider_inventory=facts,
         normalization=facts, host_tools=array(facts, 32), strict=facts, computation=facts, frameworks=facts, sources=array(facts, 32),
         research_ready={"const": False}, providers_enabled={"const": False}, observation=observation, limitations=array(string(), 16))
     outcome = obj(requirement_id=ident, question_ids=array(ident, 32, 1), selected_route={"anyOf": [string(256), {"type": "null"}]},

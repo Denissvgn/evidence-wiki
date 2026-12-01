@@ -305,8 +305,12 @@ and [prompt-injection boundaries][prompt-injection].
 
 ## Requirements and Diagnostics
 
-Python 3.14+ is required. Installation includes PyYAML, ruamel.yaml, pypdf and
-tzdata; [package metadata][package-metadata] owns their supported version bounds.
+Python 3.14+ is required. Installation includes PyYAML, ruamel.yaml, pypdf,
+tzdata and `llm-wiki-engine` pinned to exactly 6.2.0; [package metadata][package-metadata]
+owns their supported version bounds. `llm-wiki-engine` validates qualified context
+packets, so workspace scripts need that exact version installed in the interpreter that
+runs them; `scripts/doctor.py` reports it as missing, as a different version, or as
+code that does not match the installed distribution's records.
 pypdf provides portable PDF extraction. Poppler is optional unless explicitly
 selected as the PDF backend; Git snapshots and managed model CLIs are optional.
 An installed package exposes its exact library API, operation matrix and schema
@@ -342,7 +346,9 @@ Upgrade preserves `research.yml`, `raw/`, `sources/`, `wiki/`, `index.md` and pr
 log history. Write mode uses `.locks/`, may update starter metadata, and appends
 to `log.md` only when material changes occur. `--dry-run` writes nothing.
 Pending orders or an active orchestration driver block both modes
-with `UPGRADE_PENDING_ORDER`; drain them first. Optional docs/skills have separate
+with `UPGRADE_PENDING_ORDER`; drain them first. Starter scripts that no longer ship
+are removed only when identical to a shipped version; an edited copy refuses with
+`UPGRADE_RETIRED_SCRIPT_CONFLICT`. Optional docs/skills have separate
 conflict rules. See [upgrade and adoption][upgrade].
 
 Packs have their own lifecycle. `pack revision-plan`, `revision-apply` and

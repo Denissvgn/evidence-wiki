@@ -25,7 +25,7 @@ from _evidence_authority import (
 from _evidence_revision import content_id
 from _market_simulation import inspect as inspect_market_simulation
 from _normalized_contract import safe_source_id
-from _packet_vendor_services_context_packet import ContextPacketError, validate_context_packet
+from _packet_engine import PacketValidatorUnavailable, validate_context_packet
 from _record_artifacts import (
     MAX_BYTES,
     MAX_ENTRIES,
@@ -194,7 +194,9 @@ def validate_generation(payload: Any, members: dict[str, dict[str, Any]], files:
             if packet_required or str(document.get("schema_version", "")).startswith("llm-wiki-qualified-context-packet/"):
                 try:
                     validated = validate_context_packet(files[path])
-                except (ContextPacketError, ValueError, TypeError) as exc:
+                except PacketValidatorUnavailable:
+                    raise
+                except (ValueError, TypeError) as exc:
                     raise EvidenceInvalid("execution_context_packet_invalid") from exc
                 qualified = validated.packet.to_payload()
                 omitted = []
@@ -331,6 +333,8 @@ def inspect_execution(root: Path, config: dict[str, Any], record: dict[str, Any]
         return validate_closure(record["id"], files)
     except EvidenceInvalid as exc:
         reason = str(exc)
+    except PacketValidatorUnavailable:
+        raise
     except (KeyError, ValueError, TypeError, AttributeError, OSError, RecursionError):
         reason = "invalid_execution_evidence"
     return {"schema_version": "execution-evidence-validation/v1", "profile": PROFILE, "source_id": record.get("id"),
@@ -402,7 +406,10 @@ def normalized_issues(root: Path | None, config: dict[str, Any], record: dict[st
         return [str(exc)]
     if root is None:
         return ["execution_original_context_required"]
-    report = inspect_execution(root, config, record)
+    try:
+        report = inspect_execution(root, config, record)
+    except PacketValidatorUnavailable as exc:
+        return [str(exc)]
     if report != normalized.get("execution_evidence"):
         return ["execution_normalized_binding_mismatch"]
     return [] if report["valid"] else [report["reason"]]

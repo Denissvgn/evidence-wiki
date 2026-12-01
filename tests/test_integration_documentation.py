@@ -118,7 +118,7 @@ def installed(request,distributions):
     assert result.returncode==0,result.stderr
     interpreter=environment/'bin/python'
     site=Path(subprocess.check_output([str(interpreter),'-I','-c','import sysconfig;print(sysconfig.get_path("purelib"))'],text=True).strip())
-    dependencies = ('PyYAML','pypdf','ruamel.yaml','tzdata')
+    dependencies = ('PyYAML','llm-wiki-engine','pypdf','ruamel.yaml','tzdata')
     for name in dependencies:
         distribution=importlib.metadata.distribution(name)
         for relative in distribution.files:

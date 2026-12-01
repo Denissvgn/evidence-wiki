@@ -1,4 +1,5 @@
 import contextlib
+import importlib.metadata
 import io
 import json
 import os
@@ -8,6 +9,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
+from tests._engine_copies import put_first, shadow_site
 from tests._provider_plugin_fixture import (
     ACQUISITION_PROVIDER_ID,
     DISCOVERY_PROVIDER_ID,
@@ -78,6 +82,9 @@ class FakeEnvironment:
             raise self.ruamel_yaml_error
         return mock.Mock(__version__="0.19.1")
 
+    def import_packet_validator(self):
+        return mock.Mock()
+
     def which(self, name: str) -> str | None:
         return f"/usr/bin/{name}"
 
@@ -112,6 +119,8 @@ class DoctorScriptTests(unittest.TestCase):
         self.assertTrue(checks["ruamel_yaml"]["required"])
         self.assertEqual("ok", checks["pypdf"]["status"])
         self.assertTrue(checks["pypdf"]["required"])
+        self.assertEqual("ok", checks["packet_validator"]["status"])
+        self.assertTrue(checks["packet_validator"]["required"])
         self.assertEqual("ok", checks["pdftotext"]["status"])
         self.assertEqual("ok", checks["git"]["status"])
         self.assertEqual("ok", checks["workspace_write"]["status"])
@@ -305,6 +314,71 @@ class DoctorScriptTests(unittest.TestCase):
         self.assertTrue(checks["ruamel_yaml"]["required"])
         self.assertIn("ruamel.yaml", checks["ruamel_yaml"]["remediation"])
 
+    def packet_validator_report(self):
+        class InstalledPackageEnvironment(FakeEnvironment):
+            """Everything faked except the packet validator, which is checked against the real installation."""
+
+            def import_packet_validator(self):
+                return self.doctor.DoctorEnvironment.import_packet_validator(self)
+
+        env = InstalledPackageEnvironment()
+        env.doctor = self.doctor
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = make_workspace(Path(tmpdir))
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                exit_code = self.doctor.main(["--project-root", str(workspace), "--format", "json"], env=env)
+        report = json.loads(stdout.getvalue())
+        return exit_code, report, {check["id"]: check for check in report["checks"]}
+
+    def test_installed_packet_validator_passes_the_real_check(self):
+        exit_code, report, checks = self.packet_validator_report()
+
+        self.assertEqual(0, exit_code)
+        self.assertEqual("ok", checks["packet_validator"]["status"])
+        self.assertEqual(self.doctor.ENGINE_VERSION, checks["packet_validator"]["version"])
+
+    def test_missing_packet_validator_is_required_failure(self):
+        with mock.patch.dict(sys.modules, {"llm_wiki_engine.context_packet": None}):
+            exit_code, report, checks = self.packet_validator_report()
+
+        self.assertEqual(1, exit_code)
+        self.assertEqual("missing", report["verdict"])
+        self.assertEqual("missing", checks["packet_validator"]["status"])
+        self.assertTrue(checks["packet_validator"]["required"])
+        self.assertIn("is not installed", checks["packet_validator"]["message"])
+        self.assertIn("llm-wiki-engine==6.2.0", checks["packet_validator"]["remediation"])
+        self.assertNotIn("version", checks["packet_validator"])
+
+    def test_packet_validator_of_another_version_is_required_failure(self):
+        real = importlib.metadata.version
+
+        def version(name):
+            return "6.1.0" if name == "llm-wiki-engine" else real(name)
+
+        with mock.patch.object(importlib.metadata, "version", version):
+            exit_code, report, checks = self.packet_validator_report()
+
+        self.assertEqual(1, exit_code)
+        self.assertEqual("missing", checks["packet_validator"]["status"])
+        self.assertTrue(checks["packet_validator"]["required"])
+        self.assertEqual("6.1.0", checks["packet_validator"]["version"])
+        self.assertIn("requires exactly 6.2.0", checks["packet_validator"]["message"])
+        self.assertIn("llm-wiki-engine==6.2.0", checks["packet_validator"]["remediation"])
+
+    def test_packet_validator_code_the_distribution_does_not_record_is_required_failure(self):
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            put_first(monkeypatch, shadow_site())
+            exit_code, report, checks = self.packet_validator_report()
+
+        self.assertEqual(1, exit_code)
+        self.assertEqual("missing", checks["packet_validator"]["status"])
+        self.assertTrue(checks["packet_validator"]["required"])
+        self.assertEqual("6.2.0", checks["packet_validator"]["version"])
+        self.assertIn("cannot use its llm_wiki_engine package as the pinned validator", checks["packet_validator"]["message"])
+        self.assertIn("is not the one the installed distribution records", checks["packet_validator"]["message"])
+        self.assertIn("--force-reinstall llm-wiki-engine==6.2.0", checks["packet_validator"]["remediation"])
+
     def test_python_too_old_is_required_failure(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = make_workspace(Path(tmpdir))
@@ -449,6 +523,7 @@ class RegisteredProviderDoctorTests(unittest.TestCase):
         "pyyaml",
         "ruamel_yaml",
         "pypdf",
+        "packet_validator",
         "pdftotext",
         "git",
         "workspace_write",

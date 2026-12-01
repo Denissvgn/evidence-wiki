@@ -20,11 +20,21 @@ content, its entry must record the source work, version, origin and terms URLs,
 retrieval date, rights holder where known, redistribution permission,
 attribution, transformations, and every shipped path before the content lands.
 
+`tests/fixtures/retired-scripts/shipped-versions.tar.xz` is the one exception. It
+holds every shipped version of the retired `_packet_vendor_services_*.py` workspace
+scripts, which contained the offline packet validation closure of `agent-wiki-cli`
+1.8.0 and 4.0.0, copyright 2026 Denis Sivagin, under the MIT license, as adapted
+for EvidenceWiki. Each archived module carries the complete permission and
+copyright notice, which is also in `tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt`.
+These bytes serve only to confirm that an upgrade removes exactly those
+versions from a workspace; no workspace script imports them.
+
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.
 
-The Python distribution declares PyYAML (MIT), ruamel.yaml (MIT), and pypdf
-(BSD-3-Clause) as runtime dependencies. They are resolved and installed by the
+The Python distribution declares PyYAML (MIT), ruamel.yaml (MIT), pypdf
+(BSD-3-Clause), and llm-wiki-engine (MIT, Denis Sivagin) as runtime
+dependencies. They are resolved and installed by the
 user's Python package installer; their source code is not vendored into this
 repository.
 
@@ -33,12 +43,3 @@ Poppler is an optional system dependency used only by the explicit
 bundle or install Poppler; the repository Containerfile installs Debian's
 `poppler-utils` package into the runtime image. Poppler and that
 operating-system package retain their own upstream copyright and license terms.
-
-The `_packet_vendor_services_*.py` modules contain the offline qualified-context
-packet validation closure from `agent-wiki-cli` 4.0.0, copyright 2026 Denis
-Sivagin, under the MIT license. Each module carries the complete permission and
-copyright notice and the original source digest. Local adaptation removes
-unreachable producer operations, binds imports within the isolated module
-generation, and normalizes redundant deferred self-reference annotations;
-the selected validation logic is preserved. The pinned source and
-symbol inventory is `tools/packet-validator-spec.json`.

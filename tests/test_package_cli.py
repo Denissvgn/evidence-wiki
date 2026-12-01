@@ -1356,6 +1356,11 @@ class PackageCliTests(unittest.TestCase):
 
         self.assertIn('"pypdf>=6.14,<7"', pyproject)
 
+    def test_pyproject_pins_the_packet_validator_exactly(self):
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text()
+
+        self.assertIn('"llm-wiki-engine==6.2.0"', pyproject)
+
     def test_pyproject_publishes_public_repository_metadata(self):
         pyproject = (REPO_ROOT / "pyproject.toml").read_text()
 
