@@ -10,8 +10,9 @@ A vector file records behaviour; these checks tie it to the source that behaved:
   when it is removed; a line off that path is a declared setup line, checked for the
   same effect;
 * executed lines -- every statement line inside the stem's functions is executed by some
-  vector, and every lambda and one-line function is called, or the cases file declares
-  it unreached, so a thin vector set cannot pass as a complete one;
+  vector run on a freshly loaded stem, and every lambda and one-line function is called,
+  or the cases file declares it unreached, so a thin vector set cannot pass as a
+  complete one;
 * own source -- the basis stem defines what the vectors cover and imports only the
   standard library, its sibling scripts and the project's declared dependencies.
 
@@ -30,6 +31,7 @@ import shutil
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -462,11 +464,20 @@ def executed(module: ModuleType, vectors: list[dict]) -> tuple[set[int], set[tup
 
 
 def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unreached: list[tuple], source: str,
-                    module: ModuleType) -> tuple[dict, list[str]]:
-    """The ``coverage`` header for these vectors, and what keeps it from being complete."""
+                    fresh: Callable[[], ModuleType]) -> tuple[dict, list[str]]:
+    """The ``coverage`` header for these vectors, and what keeps it from being complete.
+
+    ``fresh`` loads the stem anew. The vectors are traced in file order on that load and
+    on no other, so a line that fills a module-level cache on first use is executed the
+    same way wherever the record is made or checked.
+    """
     index = SourceIndex(source)
     statements, callables = statement_lines(index, excluded), called_lines(index, excluded)
-    hit, calls = executed(module, document_vectors)
+    definitions = {node.lineno: node for node in ast.walk(index.tree)
+                   if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    skipped = [name for name, reason in excluded.items()
+               if reason.partition(": ")[0] in conformance.UNEXECUTED_EXCLUSIONS]
+    hit, calls = executed(fresh(), document_vectors)
     uncalled = {line for line, key in callables.items() if key not in calls}
     ran = {line for line, node in statements.items()
            if any(item in hit for item in range(line, _header_end(node) + 1))}
@@ -479,12 +490,22 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
         except BasisProblem as problem:
             problems.append(f"unreached {problem}")
             continue
-        if line not in required:
+        if line not in required and line not in definitions:
             problems.append(f"unreached {text!r} (line {line}) does not start a statement inside a function the "
-                            "vectors must execute")
+                            "vectors must execute, nor a def or class")
             continue
-        last = statements[line].end_lineno if line in statements else line
+        if reason.startswith("excluded: ") and not any(re.search(rf"\b{re.escape(name)}\b", reason)
+                                                       for name in skipped):
+            problems.append(f"unreached {text!r}: an 'excluded:' reason names the excluded callers, and none of "
+                            f"{sorted(skipped)} is named")
+            continue
+        # A def or class line stands for the whole definition; any other line for the statement it starts.
+        last = (definitions[line].end_lineno if line in definitions
+                else statements[line].end_lineno if line in statements else line)
         lines = sorted(item for item in required if line <= item <= last)
+        if not lines:
+            problems.append(f"unreached {text!r} (line {line}) holds no statement line the vectors must execute")
+            continue
         running = [item for item in lines if item in done]
         if running or declared & set(lines):
             problems.append(f"unreached {text!r} (lines {lines[0]}-{lines[-1]}): "
@@ -505,11 +526,11 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
     return {"statements": len(required), "executed": len(done & required), "unreached": entries}, problems
 
 
-def coverage_problems(document: dict, source: str, module: ModuleType) -> list[str]:
-    """Does the stored ``coverage`` header describe these vectors run against ``source``?"""
+def coverage_problems(document: dict, source: str, fresh: Callable[[], ModuleType]) -> list[str]:
+    """Does the stored ``coverage`` header describe these vectors run against a fresh load of ``source``?"""
     unreached = [(entry["text"], entry["occurrence"], entry["reason"]) for entry in document["coverage"]["unreached"]]
     record, problems = coverage_record(document["vectors"], document["surface"]["excluded"], unreached, source,
-                                       module)
+                                       fresh)
     if not problems and conformance.canonical(record) != conformance.canonical(document["coverage"]):
         problems.append(f"coverage header {conformance.canonical(document['coverage'])[:200]} is not what the "
                         f"vectors execute: {conformance.canonical(record)[:200]}")
@@ -577,11 +598,22 @@ def import_problems(stem: str, source: str, scripts: Path, pyproject: Path) -> l
                "an installed dependency that pyproject.toml declares" for names in foreign.values()])
 
 
-def used_dependencies(source: str, pyproject: Path) -> list[list[str]]:
-    """The declared dependencies the stem imports, with the versions installed here."""
-    dependencies = project_modules(pyproject)[0]
-    used = {dependencies[name.split(".")[0]] for name in imported_modules(source) if name.split(".")[0] in dependencies}
-    return [[name, importlib.metadata.version(name)] for name in sorted(used)]
+def loaded_distributions(modules: set[str], pyproject: Path) -> tuple[list[list[str]], list[str]]:
+    """What a replay of the vectors imported from outside the standard library and the scripts.
+
+    ``modules`` are the top-level modules a clean process gained while it loaded the stem
+    and ran every vector, siblings and their imports included. Returned are the
+    distributions behind them with the versions installed here -- declared dependencies
+    and, when a sibling reaches into it, the project's own package -- and the modules
+    of distributions that ``pyproject`` does not declare.
+    """
+    dependencies, itself = project_modules(pyproject)
+    installed = importlib.metadata.packages_distributions()
+    used = {dependencies[name] for name in modules if name in dependencies}
+    used |= {distribution for name in modules if name in itself for distribution in installed.get(name, [])}
+    undeclared = sorted(name for name in modules if name in installed and name not in dependencies
+                        and name not in itself)
+    return [[name, importlib.metadata.version(name)] for name in sorted(used)], undeclared
 
 
 def own_source_problems(document: dict, source: str) -> list[str]:

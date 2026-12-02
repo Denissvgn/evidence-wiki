@@ -34,3 +34,6 @@ CASES.value("Counter.bump", "one", receiver=new(count=1))
 CASES.refusal("Counter.bump", "over-limit", receiver=new(count=3), raises=ERROR, message="sample_limit",
               guard="self.count > LIMIT", setup=("self.count += amount", "the limit is checked after the amount is added"))
 CASES.value("Counter.peek", "unchanged-receiver", receiver=new(count=2))
+# The sibling is loaded by the first call of a process and kept; the second call finds it.
+CASES.value("shout", "first-call-loads-the-sibling", args=["a"])
+CASES.value("shout", "later-call-finds-it-loaded", args=["b"])
