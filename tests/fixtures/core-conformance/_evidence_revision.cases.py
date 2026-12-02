@@ -148,7 +148,7 @@ CASES.refusal("canonical_bytes", "key-bytes", args=[{b"a": 1}], raises="builtins
 CASES.refusal("canonical_bytes", "key-tuple", args=[{(1, 2): 1}], raises="builtins.TypeError",
               message="keys must be str, int, float, bool or None, not tuple", guard=DUMPS)
 # 1 and True are one dict key, so only one entry survives to be written.
-CASES.value("canonical_bytes", "keys-one-and-true-collapse", args=[{1: "first", True: "second"}])
+CASES.value("canonical_bytes", "keys-one-and-true-collapse", args=[dict([(1, "first"), (True, "second")])])
 # Nesting.
 CASES.value("canonical_bytes", "nested-mixed", args=[{"z": [1, {"y": [True, None, 1.5, "é"]}], "a": {"b": {"c": []}}}])
 CASES.value("canonical_bytes", "nested-list-written-out", args=[NESTED])
