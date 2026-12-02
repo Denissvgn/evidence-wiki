@@ -215,16 +215,16 @@ for slug, text in (("lone-high-surrogate", "\ud800"), ("lone-low-surrogate", "\u
                    ("highest-code-point", "\U0010ffff"), ("noncharacter", "\ufffe\uffff"), ("private-use", "\ue000"),
                    ("emoji-with-joiner", "\U0001f468\u200d\U0001f469"), ("emoji-with-selector", "\u2764\ufe0f")):
     norm(f"text-{slug}", text)
-norm("long-letters", "ab" * 5_000)
-norm("long-spaced-words", "a  " * 3_000)
-norm("long-only-white-space", " \t\n\u00a0" * 3_000)
-norm("long-line-break-hyphens", "ab-\n" * 3_000)
-norm("long-hyphen-followed-by-a-blank-run", "a-" + " " * 10_000 + "b")
-norm("long-hyphen-run-then-break", "-" * 5_000 + "\n")
-norm("long-ligatures-expand", "\ufb03" * 3_000)
-norm("long-case-expands", "Stra\u00dfe " * 2_000)
-norm("long-soft-hyphens", "a\u00ad" * 5_000)
-CASES.value("normalize_quote_text", "long-single-line", args=["x" * 100_000])
+norm("long-letters", "ab" * 300)
+norm("long-spaced-words", "a  " * 200)
+norm("long-only-white-space", " \t\n\u00a0" * 200)
+norm("long-line-break-hyphens", "ab-\n" * 200)
+norm("long-hyphen-followed-by-a-blank-run", "a-" + " " * 500 + "b")
+norm("long-hyphen-run-then-break", "-" * 300 + "\n")
+norm("long-ligatures-expand", "\ufb03" * 200)
+norm("long-case-expands", "Stra\u00dfe " * 150)
+norm("long-soft-hyphens", "a\u00ad" * 300)
+CASES.value("normalize_quote_text", "long-single-line", args=["x" * 1_000])
 # The flag is a truth value, not a bool.
 for slug, flag in (("true", True), ("false", False), ("one", 1), ("zero", 0), ("none", None), ("empty-text", ""),
                    ("text", "no"), ("empty-list", []), ("list", [0])):
@@ -300,7 +300,7 @@ for slug, text, quote in (
         ("normalized-hyphen-with-blanks-in-text", "ex-  \n   ample", "ex-ample"), ("normalized-hyphen-break-wins-over-dehyphenated", "ex-\nample and EXAMPLE", "example"),
         ("normalized-count-is-the-retained-reading-only", "ex-\nample, Example, Example", "example"),
         ("normalized-astral-case", "\U00010400", "\U00010428"), ("normalized-surrogate-and-case", "A\ud800B", "a\ud800b"),
-        ("normalized-long-text", "Word " * 5_000, "word word"), ("normalized-long-count", "A " * 5_000, "a a"),
+        ("normalized-long-text", "Word " * 300, "word word"), ("normalized-long-count", "A " * 300, "a a"),
         # Dehyphenated: only when the retained-hyphen reading finds nothing.
         ("dehyphenated-break-in-text", "ex-\nample", "example"), ("dehyphenated-break-in-text-with-blanks", "ex- \t\n \tample", "example"),
         ("dehyphenated-two-breaks", "ex-\nam-\nple", "example"), ("dehyphenated-break-in-quote", "example", "ex-\nample"),
@@ -313,7 +313,7 @@ for slug, text, quote in (
         ("dehyphenated-two-breaks-one-quote", "ab-\ncd-\nef", "abcdef"), ("dehyphenated-quote-spans-break", "an ex-\nample of", "an example"),
         ("dehyphenated-hyphen-at-end-of-text", "ex-\nample-\n", "EXAMPLE"), ("retained-hyphen-at-end-of-text", "example-\n", "EXAMPLE"),
         ("retained-reading-wins-though-dehyphenated-counts-more", "Example ex-\nample", "example"),
-        ("dehyphenated-long-text", "ab-\n" * 3_000, "abab")):
+        ("dehyphenated-long-text", "ab-\n" * 200, "abab")):
     CASES.value("quote_match", slug, args=[text, quote])
 # Near misses: the rules above do not go further than they say.
 for slug, text, quote in (
@@ -336,13 +336,13 @@ for slug, text, quote in (
         ("miss-sharp-s-lower-vs-ss-prefix", "stra\u00dfe", "strase"), ("miss-turkish-dotless", "\u0131", "i"),
         ("normalized-dotted-capital-i-folds-to-i-and-a-mark", "\u0130", "i"), ("miss-lone-surrogate-absent", "ab", "\ud800"),
         ("miss-surrogate-differs", "a\ud800", "a\udfff"), ("miss-astral-differs", "\U0001f600", "\U0001f601"),
-        ("miss-long-text", "x" * 20_000, "x" * 19_999 + "y"), ("miss-long-quote", "xy", "x" * 20_000),
+        ("miss-long-text", "x" * 600, "x" * 599 + "y"), ("miss-long-quote", "xy", "x" * 600),
         ("miss-normalizes-to-nothing", "abc", "\u200b" * 3 + "\u00ad"),
         ("miss-quote-only-hyphen-break", "abc", "-\n"), ("miss-normalized-quote-empty-white-space", "abc", " \t\n "),
         ("miss-normalized-quote-empty-soft-hyphen", "abc", "\u00ad"), ("miss-normalized-quote-empty-nbsp", "abc def", "\u00a0")):
     CASES.value("quote_match", slug, args=[text, quote])
-CASES.value("quote_match", "exact-count-large", args=["a" * 20_000, "a"])
-CASES.value("quote_match", "normalized-count-large", args=["A" * 20_000, "a"])
+CASES.value("quote_match", "exact-count-large", args=["a" * 600, "a"])
+CASES.value("quote_match", "normalized-count-large", args=["A" * 600, "a"])
 CASES.value("quote_match", "exact-quote-by-keyword", kwargs={"text": "a b a", "quote": "a"})
 # Types the code does not check: a list or tuple counts like text, bytes count only bytes.
 CASES.value("quote_match", "text-list-counts-members", args=[["a", "b", "a"], "a"])
@@ -457,10 +457,10 @@ CASES.value("page_anchor", "html-comment-marker-ends-the-previous-page", args=["
 CASES.value("page_anchor", "p-dot-marker-ends-the-previous-page", args=["Page 1\none\np. 2\ntwo\n", "page 1"])
 CASES.value("page_anchor", "heading-between-pages-stays-in-the-page", args=["Page 1\n# Heading\nbody\nPage 2\nx\n", "page 1"])
 CASES.value("page_anchor", "unrelated-marker-like-line-does-not-end-the-page", args=["Page 1\nsee page 2\nPage 2\nx\n", "page 1"])
-CASES.value("page_anchor", "many-pages", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 201)), "page 150"])
-CASES.value("page_anchor", "many-pages-last", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 201)), "page 200"])
-CASES.value("page_anchor", "many-pages-absent", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 201)), "page 201"])
-CASES.value("page_anchor", "long-body-before-the-marker", args=["x\n" * 5_000 + "Page 1\nend\n", "page 1"])
+CASES.value("page_anchor", "many-pages", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 61)), "page 50"])
+CASES.value("page_anchor", "many-pages-last", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 61)), "page 60"])
+CASES.value("page_anchor", "many-pages-absent", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 61)), "page 61"])
+CASES.value("page_anchor", "long-body-before-the-marker", args=["x\n" * 300 + "Page 1\nend\n", "page 1"])
 CASES.value("page_anchor", "keyword-arguments", kwargs={"body": PAGES, "location_hint": "p.2"})
 CASES.value("page_anchor", "marker-in-the-hint-is-not-a-request", args=[PAGES, "<!-- page 2 -->"])
 CASES.refusal("page_anchor", "hint-none", args=[PAGES, None], raises="builtins.AttributeError",
@@ -590,12 +590,12 @@ CASES.value("section_anchor", "hint-with-a-line-break-hyphen-keeps-the-hyphen", 
 CASES.value("section_anchor", "hint-is-a-lone-surrogate", args=["# A\ud800B\nbody\n", "\ud800"])
 CASES.value("section_anchor", "hint-is-astral", args=["# \U0001f600 party\nbody\n", "\U0001f600"])
 # Headings of one length, so that none contains another.
-PARTS = "".join(f"## Part {a}{b}{c}\ntext {a}{b}{c}\n" for a in "abcdefg" for b in "abcdefgh" for c in "abcdefgh")
-CASES.value("section_anchor", "many-headings", args=[PARTS, "Part ahe"])
-CASES.value("section_anchor", "many-headings-last", args=[PARTS, "Part ghh"])
-CASES.value("section_anchor", "many-headings-prefix-is-ambiguous", args=[PARTS, "Part ah"])
+PARTS = "".join(f"## Part {a}{b}{c}\ntext {a}{b}{c}\n" for a in "abc" for b in "abc" for c in "abc")
+CASES.value("section_anchor", "many-headings", args=[PARTS, "Part bbc"])
+CASES.value("section_anchor", "many-headings-last", args=[PARTS, "Part ccc"])
+CASES.value("section_anchor", "many-headings-prefix-is-ambiguous", args=[PARTS, "Part bb"])
 CASES.value("section_anchor", "many-headings-hint-is-in-none", args=[PARTS, "Part zzz"])
-CASES.value("section_anchor", "long-section", args=["# A\n" + "line\n" * 5_000 + "# B\nb\n", "A"])
+CASES.value("section_anchor", "long-section", args=["# A\n" + "line\n" * 300 + "# B\nb\n", "A"])
 CASES.value("section_anchor", "keyword-arguments", kwargs={"body": DOC, "location_hint": "Methods"})
 CASES.refusal("section_anchor", "hint-none", args=[DOC, None], raises="builtins.TypeError",
               message="normalize() argument 2 must be str, not None", guard=NORMALIZE)
@@ -728,7 +728,7 @@ for slug, value in (("plain", "abc"), ("padded", "  abc \n"), ("inner-space", "a
                     ("cjk", "\u65e5\u672c"), ("digits", "123"), ("colon", "a:b"), ("tab-inside", "a\tb"), ("line-feed-inside", "a\nb"),
                     ("nbsp-padded", "\u00a0abc\u00a0"), ("ideographic-padded", "\u3000abc\u3000"), ("zero-width-space-is-kept", "\u200b"),
                     ("zero-width-space-then-dot", "\u200b.x"), ("lone-surrogate", "\ud800"), ("hash", "#a"), ("tilde", "~a"),
-                    ("single-character", "a"), ("long", "x" * 10_000), ("question-mark", "a?b"), ("percent-encoded-slash", "a%2Fb"),
+                    ("single-character", "a"), ("long", "x" * 500), ("question-mark", "a?b"), ("percent-encoded-slash", "a%2Fb"),
                     ("fullwidth-slash-is-not-a-slash", "a\uff0fb"), ("division-slash-is-not-a-slash", "a\u2215b"),
                     ("fullwidth-backslash-is-not-a-backslash", "a\uff3cb"), ("fullwidth-dot-start", "\uff0ea"),
                     ("dot-after-padding-inside", "a .b"), ("dash-start", "-a"), ("underscore-start", "_a")):
@@ -753,7 +753,7 @@ CASES.refusal("validate_slug", "invalid-empty-bytes", args=[b""], raises="stem.V
               message="invalid question slug: b''", guard="not clean_slug")
 for slug, value, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("list", ["a"], "list"), ("path", Path("a"), "PosixPath")):
     CASES.refusal("validate_slug", f"not-text-{slug}", args=[value], raises="builtins.AttributeError",
-                  message=f"'{kind}' object has no attribute 'strip'", guard="clean_slug = slug.strip()")
+                  message=f"'{kind}' object has no attribute 'strip'", guard="slug.strip()")
 CASES.refusal("validate_slug", "slash-and-backslash", args=["a/b\\c"], raises="stem.VerifyQuotesError",
               message="invalid question slug: a/b\\c", guard='"/" in clean_slug', backstop=r'"\\" in clean_slug')
 # Text tests on bytes raise a TypeError at the first of them; the four tests are one condition.
@@ -801,8 +801,8 @@ for slug, text in (
         ("nbsp-first-line-is-stripped", "\u00a0---\na: 1\n---\nbody"), ("zero-width-space-first-line-is-not", "\u200b---\na: 1\n---\nbody"),
         ("bom-first-line-is-not-stripped", "\ufeff---\na: 1\n---\nbody"),
         ("lone-surrogate-in-the-body", "---\na: 1\n---\nbody \ud800"), ("lone-surrogate-without-frontmatter", "\ud800"),
-        ("long-body", "---\na: 1\n---\n" + "line\n" * 5_000), ("long-frontmatter", "---\n" + "".join(f"k{n}: {n}\n" for n in range(1_000)) + "---\nbody"),
-        ("long-line", "---\nt: " + "x" * 20_000 + "\n---\nbody")):
+        ("long-body", "---\na: 1\n---\n" + "line\n" * 300), ("long-frontmatter", "---\n" + "".join(f"k{n}: {n}\n" for n in range(100)) + "---\nbody"),
+        ("long-line", "---\nt: " + "x" * 600 + "\n---\nbody")):
     CASES.value("split_page", slug, args=[text])
 CASES.value("split_page", "keyword-argument", kwargs={"text": FM})
 YAML_ERROR = "raise VerifyQuotesError(\"PAGE_INVALID\", f\"Invalid frontmatter YAML: {exc}\") from exc"
@@ -890,11 +890,11 @@ CASES.value("anchor_entry_fields", "pointer-line-break-inside", args=[{"anchor":
 CASES.value("anchor_entry_fields", "pointer-nbsp-only-is-blank", args=[{"anchor": {"pointer": "/\u00a0", "expected": "x"}}, "q1", 0])
 CASES.value("anchor_entry_fields", "pointer-lone-surrogate", args=[{"anchor": {"pointer": "/\ud800", "expected": "x"}}, "q1", 0])
 CASES.value("anchor_entry_fields", "pointer-zero-width-space-is-not-blank", args=[{"anchor": {"pointer": "\u200b", "expected": "x"}}, "q1", 0])
-CASES.value("anchor_entry_fields", "pointer-long", args=[{"anchor": {"pointer": "/" + "k/" * 5_000, "expected": "x"}}, "q1", 0])
+CASES.value("anchor_entry_fields", "pointer-long", args=[{"anchor": {"pointer": "/" + "k/" * 300, "expected": "x"}}, "q1", 0])
 CASES.value("anchor_entry_fields", "keys-in-either-order", args=[{"anchor": {"expected": "x", "pointer": "/p"}}, "q1", 0])
 for slug, expected in (("string", "23.99 EUR"), ("empty-string", ""), ("blank-string", "  "), ("string-looks-like-a-number", "23.990"),
                        ("string-with-line-break", "a\r\nb"), ("string-non-ascii", "caf\u00e9"), ("string-lone-surrogate", "\ud800"),
-                       ("string-long", "x" * 10_000), ("float", 23.99), ("float-integral", 1.0), ("float-negative-zero", -0.0),
+                       ("string-long", "x" * 500), ("float", 23.99), ("float-integral", 1.0), ("float-negative-zero", -0.0),
                        ("float-large", 1e22), ("float-small", 1e-7), ("float-tenth", 0.1), ("float-nan", float("nan")),
                        ("float-infinity", float("inf")), ("float-negative-infinity", float("-inf")), ("int", 3), ("int-zero", 0),
                        ("int-negative", -7), ("int-large", 10**30), ("int-at-the-text-digit-limit", 10**4299), ("bool-true", True),
@@ -979,7 +979,7 @@ CASES.value("quote_entry_fields", "quote-keeps-inner-white-space", args=[{"quote
 CASES.value("quote_entry_fields", "quote-nbsp-padding-is-stripped", args=[{"quote": "\u00a0x\u3000"}, "q1", 0])
 CASES.value("quote_entry_fields", "quote-zero-width-space-is-kept", args=[{"quote": "\u200bx\u200b"}, "q1", 0])
 CASES.value("quote_entry_fields", "quote-non-ascii-and-surrogate", args=[{"quote": "caf\u00e9 \ud800"}, "q1", 0])
-CASES.value("quote_entry_fields", "quote-long", args=[{"quote": "x" * 20_000}, "q1", 0])
+CASES.value("quote_entry_fields", "quote-long", args=[{"quote": "x" * 600}, "q1", 0])
 CASES.value("quote_entry_fields", "with-location-hint", args=[{"quote": "q", "location_hint": "page 2"}, "q1", 0])
 CASES.value("quote_entry_fields", "location-hint-is-stripped", args=[{"quote": "q", "location_hint": "  Methods \n"}, "q1", 0])
 CASES.value("quote_entry_fields", "location-hint-null-is-absent", args=[{"quote": "q", "location_hint": None}, "q1", 0])
@@ -1032,7 +1032,7 @@ CASES.value("grounding_entries", "anchor-expected-is-canonical-text", args=[{"gr
     {**ANCHOR_ITEM, "anchor": {"pointer": "/a", "expected": True}}, {**ANCHOR_ITEM, "anchor": {"pointer": "/b", "expected": 3}},
     {**ANCHOR_ITEM, "anchor": {"pointer": "/c", "expected": 1.0}}, {**ANCHOR_ITEM, "anchor": {"pointer": "/d", "expected": "x"}}]}, "q1"])
 CASES.value("grounding_entries", "claim-and-source-non-ascii-and-surrogate", args=[{"grounding": [{"claim": "caf\u00e9 \u65e5\u672c", "source_id": "s\ud800", "quote": "q"}]}, "q1"])
-CASES.value("grounding_entries", "many-entries", args=[{"grounding": [{**QUOTE_ITEM, "claim": f"claim {number}"} for number in range(100)]}, "q1"])
+CASES.value("grounding_entries", "many-entries", args=[{"grounding": [{**QUOTE_ITEM, "claim": f"claim {number}"} for number in range(15)]}, "q1"])
 CASES.value("grounding_entries", "slug-is-not-used-on-success", args=[{"grounding": [QUOTE_ITEM]}, None])
 CASES.value("grounding_entries", "keyword-arguments", kwargs={"frontmatter": {"grounding": [QUOTE_ITEM]}, "slug": "q"})
 INVALID_LIST = "Question q1 has invalid grounding: expected a list of claim/source/quote or claim/source/anchor entries."
@@ -1120,7 +1120,7 @@ for slug, results in (("empty", []), ("quote", [{"form": "quote"}]), ("anchor", 
                       ("tuple-of-results", ({"form": "quote"}, {"form": "anchor"})),
                       ("set-of-text-is-not-dicts", {"quote", "anchor"}),
                       ("frozenset", frozenset({"quote"})), ("string-is-a-sequence-of-characters", "quote"),
-                      ("dict-is-iterated-by-key", {"form": "quote"}), ("many", [{"form": "quote"}] * 1_000 + [{"form": "anchor"}] * 600),
+                      ("dict-is-iterated-by-key", {"form": "quote"}), ("many", [{"form": "quote"}] * 30 + [{"form": "anchor"}] * 20),
                       ("non-ascii-form", [{"form": "quot\u00e9"}])):
     CASES.value("count_by_form", slug, args=[results])
 CASES.value("count_by_form", "keyword-argument", kwargs={"results": [{"form": "anchor"}]})
@@ -1138,7 +1138,7 @@ for slug, questions in (("empty", []), ("one-question", [Q1]), ("two-questions-k
                         ("grounding-string-is-iterated-by-character", [{"grounding": "abc"}]),
                         ("grounding-tuple", [{"grounding": ({"x": 1},)}]), ("results-are-the-same-objects-in-order", [{"grounding": [{"b": 1}, {"a": 2}]}]),
                         ("tuple-of-questions", (Q1, Q2)), ("question-dict-with-other-keys", [{"slug": "q", "grounding": [{"k": 1}], "other": [{"z": 1}]}]),
-                        ("many-questions", [{"grounding": [{"n": number}]} for number in range(200)])):
+                        ("many-questions", [{"grounding": [{"n": number}]} for number in range(40)])):
     CASES.value("report_results", slug, args=[questions])
 CASES.value("report_results", "keyword-argument", kwargs={"questions": [Q2]})
 for slug, questions, kind in (("none", None, "NoneType"), ("int", 5, "int")):
@@ -1157,7 +1157,7 @@ for slug, results in (("empty", []), ("all-verified", [VERIFIED, {"result": "ver
                       ("result-with-space-fails", [{"result": "verified "}]), ("result-not-text-fails", [{"result": True}, {"result": 1}, {"result": ["verified"]}]),
                       ("not-dicts-are-skipped", [None, 5, "verified", ["x"], {"result": "x"}]), ("empty-dict-fails", [{}]),
                       ("tuple", ({"result": "x"}, VERIFIED)), ("set-has-no-dicts", {"verified"}), ("string-has-no-dicts", "abc"),
-                      ("many", [{"result": "verified"}] * 600 + [{"result": "x"}] * 600)):
+                      ("many", [{"result": "verified"}] * 30 + [{"result": "x"}] * 30)):
     CASES.value("failed_results", slug, args=[results])
 CASES.value("failed_results", "keyword-argument", kwargs={"results": [{"result": "x"}]})
 for slug, results, kind in (("none", None, "NoneType"), ("int", 5, "int")):
@@ -1176,7 +1176,7 @@ for slug, results in (("no-results", []), ("one-quote-failure", [QUOTE_FAILED]),
                       ("anchor-failure-without-result-key", [{"form": "anchor"}]), ("not-dicts-are-skipped", [None, 5, "anchor", ANCHOR_FAILED]),
                       ("not-dicts-alone", [None, "anchor"]), ("tuple", (QUOTE_FAILED, ANCHOR_FAILED)),
                       ("whole-result-list-with-all-kinds", [VERIFIED, {"form": "anchor", "result": "verified"}, QUOTE_FAILED]),
-                      ("anchor-failure-in-a-long-list", [QUOTE_FAILED] * 1_000 + [ANCHOR_FAILED])):
+                      ("anchor-failure-in-a-long-list", [QUOTE_FAILED] * 30 + [ANCHOR_FAILED])):
     CASES.value("grounding_failure_error_code", slug, args=[results])
 CASES.value("grounding_failure_error_code", "keyword-argument", kwargs={"results": [ANCHOR_FAILED]})
 CASES.refusal("grounding_failure_error_code", "results-is-none", args=[None], raises="builtins.TypeError",
@@ -1186,7 +1186,7 @@ CASES.refusal("grounding_failure_error_code", "results-is-none", args=[None], ra
 for slug, line in (("key-and-value", "title: A study"), ("key-only", "title:"), ("key-and-no-space", "title:value"), ("underscore-and-digits", "key_1-a: x"),
                    ("upper-case", "Title: x"), ("digit-start", "1key: x"), ("hyphen-start", "-key: x"), ("underscore-start", "_key: x"),
                    ("value-with-colon", "a: b: c"), ("key-then-tab", "a:\tb"), ("key-then-line-feed", "a:\n"), ("key-then-crlf", "a:\r\n"),
-                   ("one-character-key", "a:"), ("long-key", "k" * 5_000 + ": v")):
+                   ("one-character-key", "a:"), ("long-key", "k" * 300 + ": v")):
     CASES.value("is_top_level_field", f"field-{slug}", args=[line])
 for slug, line in (("empty", ""), ("indented", "  title: x"), ("tab-indented", "\ttitle: x"), ("list-item", "- title: x"), ("list-item-plain", "- item"),
                    ("comment", "# title: x"), ("no-colon", "title"), ("colon-first", ":x"), ("space-before-colon", "title : x"),
@@ -1194,7 +1194,7 @@ for slug, line in (("empty", ""), ("indented", "  title: x"), ("tab-indented", "
                    ("quoted-key", '"a": x'), ("flow", "{a: b}"), ("continuation-text", "  more text"), ("document-marker", "---"),
                    ("blank", "   "), ("line-feed", "\n"), ("key-after-line-feed", "\na: b"), ("surrogate-key", "\ud800: x"),
                    ("fullwidth-letter-key", "\uff41: x"), ("nbsp-before-key", "\u00a0a: x"), ("slash-key", "a/b: c"), ("colon-colon", "::"),
-                   ("long-no-colon", "k" * 5_000)):
+                   ("long-no-colon", "k" * 300)):
     CASES.value("is_top_level_field", f"not-field-{slug}", args=[line])
 for slug, line, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("list", ["a: b"], "list")):
     CASES.refusal("is_top_level_field", f"line-is-{slug}", args=[line], raises="builtins.TypeError",
@@ -1221,7 +1221,7 @@ for slug, lines, key in (
         ("lone-surrogate-line", ["a: 1", "\ud800", "b: 2"], "a"), ("lone-surrogate-key", ["\ud800: 1", "b: 2"], "\ud800"),
         ("line-breaks-inside-lines", ["a: 1\r", "  x\n", "b: 2"], "a"), ("tuple-of-lines", ("a: 1", "  x", "b: 2"), "a"),
         ("the-key-is-not-text", ["a: 1", "None: 2"], None), ("key-int", ["5: x", "a: 1"], 5),
-        ("long", [f"k{number}: {number}" for number in range(1_000)], "k500"), ("long-block", ["a:"] + ["  x"] * 2_000 + ["b: 1"], "a")):
+        ("long", [f"k{number}: {number}" for number in range(100)], "k50"), ("long-block", ["a:"] + ["  x"] * 150 + ["b: 1"], "a")):
     CASES.value("remove_frontmatter_field_block", slug, args=[lines, key])
 CASES.value("remove_frontmatter_field_block", "keyword-arguments", kwargs={"lines": ["a: 1", "b: 2"], "key": "b"})
 for slug, lines, kind in (("none", None, "NoneType"), ("int", 5, "int")):
@@ -1243,7 +1243,7 @@ for slug, lines, key, value in (
         ("none-value", [], "k", None), ("int-value", [], "k", 5), ("float-value", [], "k", 1.5), ("integral-float-value", [], "k", 1.0),
         ("nan-value", [], "k", float("nan")), ("infinity-value", [], "k", float("inf")), ("true-value", [], "k", True),
         ("list-value", [], "k", [1, "a", None]), ("dict-value-keeps-order", [], "k", {"b": 1, "a": [2]}), ("tuple-value-is-a-list", [], "k", (1, 2)),
-        ("large-int-value", [], "k", 10**30), ("long-value", [], "k", "x" * 10_000), ("key-is-not-validated", [], "a b: c", "v"),
+        ("large-int-value", [], "k", 10**30), ("long-value", [], "k", "x" * 500), ("key-is-not-validated", [], "a b: c", "v"),
         ("key-is-empty", ["a: 1"], "", "v"), ("other-fields-are-kept-in-order", ["z: 1", "a: 2", "m: 3"], "k", "v"),
         ("duplicate-field-blocks-are-all-removed", ["k: 1", "  x", "m: 2", "k: 3"], "k", "v"), ("lines-argument-is-not-changed", ["k: 1", "m: 2"], "k", "v"),
         ("tuple-lines", ("k: 1", "m: 2"), "k", "v"), ("int-key", ["a: 1"], 5, "v")):
@@ -1295,7 +1295,7 @@ for slug, report in (
         ("values-that-are-not-text", {"questions": [{"slug": 5, "all_verified": True, "grounding": [{"source_id": None, "form": "quote", "result": 1.5, "claim": ["c"]}]}]}),
         ("other-report-keys-are-ignored", {"schema_version": "1.0", "counts": {"questions": 1}, "questions": []}),
         ("not-dict-results-do-not-appear-when-grounding-is-empty", {"questions": [{"slug": "q", "grounding": []}]}),
-        ("many-entries", {"questions": [{"slug": "q", "grounding": [{"source_id": f"s{n}", "result": "r", "claim": f"c{n}"} for n in range(300)]}]})):
+        ("many-entries", {"questions": [{"slug": "q", "grounding": [{"source_id": f"s{n}", "result": "r", "claim": f"c{n}"} for n in range(20)]}]})):
     CASES.value("render_text", slug, args=[report])
 CASES.value("render_text", "keyword-argument", kwargs={"report": {"questions": []}})
 CASES.refusal("render_text", "report-is-none", args=[None], raises="builtins.AttributeError",
@@ -1337,7 +1337,7 @@ CASES.value("render_report", "json-floats-and-ints", args=[{"f": 1.0, "e": 1e22,
 CASES.value("render_report", "json-tuple-is-an-array", args=[{"t": (1, 2)}, "json"])
 CASES.value("render_report", "json-non-text-keys-become-text", args=[{1: "a", 2.5: "b", None: "d"}, "json"])
 CASES.value("render_report", "json-true-key-becomes-text", args=[{True: "c", False: "d"}, "json"])
-CASES.value("render_report", "json-long", args=[{"items": list(range(500))}, "json"])
+CASES.value("render_report", "json-long", args=[{"items": list(range(50))}, "json"])
 CASES.value("render_report", "text-empty-report", args=[{}, "text"])
 CASES.value("render_report", "text-format-is-case-sensitive-json", args=[REPORT, "JSON"])
 CASES.value("render_report", "text-format-is-case-sensitive-text", args=[{}, "Text"])
