@@ -337,10 +337,19 @@ CASES.refusal("capture_workspace", "root-is-not-looked-at-first", args=[None], k
               message=ATTEMPTS, guard=NOT_AN_INT,
               beyond=BEYOND)
 
+# ----------------------------------------------------------------------------- observe_tree
+# Only the conversion of the root to text runs before the tree is read: a root that is not a path is refused there,
+# and every path goes on to read the directory tree. No root named here is ever opened.
+FSPATH = "os.fspath(root)"
+FSPATH_BEYOND = "effectful: every root that is a path goes on to read the directory tree"
+for slug, root, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("list", ["a"], "list"), ("dict", {}, "dict"),
+                         ("bool", True, "bool"), ("float", 1.5, "float")):
+    CASES.refusal("observe_tree", f"root-{slug}-is-not-a-path", args=[root], raises="builtins.TypeError",
+                  message=f"expected str, bytes or os.PathLike object, not {kind}", guard=FSPATH, beyond=FSPATH_BEYOND)
 # ----------------------------------------------------------------------------- names without vectors
+CASES.refusal_only("observe_tree", "every root that is a path goes on to read the directory tree from disk")
 CASES.refusal_only("capture_workspace", "every call that passes the argument check goes on to read a directory tree from disk")
 CASES.exclude("observation", "unencodable: takes an os.stat_result, which has no encoding")
-CASES.exclude("observe_tree", "effectful: reads the directory tree under the root from disk")
 CASES.exclude("read_observed_file", "effectful: reads one file from disk through directory descriptors and compares it with a stat observation")
 CASES.exclude("capture_windows_files", "effectful: reads and pins every file of a directory tree on disk and loads a platform module")
 CASES.exclude("WorkspaceRevision.materialize", "unencodable: returns a context manager, which has no encoding, and writes a temporary directory tree")
@@ -349,6 +358,11 @@ CASES.unreached("root = Path(root).expanduser().resolve()", "effectful: resolves
 CASES.unreached("for attempt in range(max_attempts):", "effectful: every attempt captures the directory tree from disk")
 CASES.unreached('raise AssertionError("bounded capture loop must return or refuse")',
                 "effectful: reached only after attempts that capture the directory tree from disk")
+CASES.unreached("file_count = 0", "effectful: reached only by roots that are paths, which go on to read the directory tree")
+CASES.unreached("byte_count = 0", "effectful: reached only by roots that are paths, which go on to read the directory tree")
+CASES.unreached("entry_count = 0", "effectful: reached only by roots that are paths, which go on to read the directory tree")
+CASES.unreached("while pending:", "effectful: every pass lists and stats a directory on disk")
+CASES.unreached(("return result", 2), "effectful: reached only after the directory tree was read")
 # Private helpers that only the excluded names use.
 CASES.unreached("class _DirectoryPins", "excluded: read_observed_file, an effectful name, uses it; capture_workspace builds it only in attempts declared effectful")
 CASES.unreached("def _write_read_only(", "excluded: WorkspaceRevision.materialize, an unencodable name, is its only caller")
