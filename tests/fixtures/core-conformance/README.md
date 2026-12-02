@@ -54,10 +54,13 @@ conformance.define_tests(__file__, globals())
    - `kwargs={...}` reaches the function in the order you write it, and that order is
      recorded: for a function that takes `**details`, the order is part of the vector.
      Any Python identifier is a valid name, non-ASCII ones included.
-   - A slug is lowercase words joined by `-`, at most 64 characters; `<target>:<slug>`
-     is the vector's id, unique and never reused.
-4. Capture (next section). It lists what is missing: add vectors until every statement
-   line is executed, and fix each guard it names.
+   - A slug is lowercase ASCII letters and digits in words joined by `-` and by nothing
+     else (no `_`, no `.`, no capitals), at most 64 characters; `<target>:<slug>` is the
+     vector's id, unique and never reused.
+4. Capture (next section). It lists what is missing: public names that are neither
+   covered nor excluded (said together with whatever it reports first), statement lines
+   no vector executes, and each guard that breaks a rule. Add vectors until every
+   statement line is executed, and fix each guard it names.
 5. Run the family module and `tests/test_conformance_harness.py`.
 6. Run the verify command.
 
@@ -67,7 +70,10 @@ the basis does something else, go back to the stem and find out why before you c
 the case: the mismatch report is not a source to copy messages from until you have
 checked the message against the code that produces it. A message worded by the
 interpreter (`object of type 'int' has no len()`, `Exceeds the limit (4300 digits)`)
-is not in the stem at all; it is CPython's wording and frozen as such.
+is not in the stem at all; it is CPython's wording and frozen as such. The same holds
+for a **value** a function returns: a result that carries `str(error)`, a list of
+problems that quotes a parser's message, a report built from an exception are frozen
+with that wording, although no `message=` in the cases file shows it.
 
 **A function that takes a path.** A `Path` is a value like any other and is recorded by
 its text; recording it touches no file. Cover the calls that only compute on the path
@@ -84,6 +90,20 @@ whole function: that would leave its argument checks without vectors. The rule i
 - exclude the whole function as `effectful` only when its first statement already
   reads outside state.
 
+**Loading a sibling script is not an outside read.** A function that loads another
+script of the same directory, through the workspace loader or lazily on first use, and
+calls into it stays inside what the basis freezes: capture reads the whole scripts
+directory from the basis commit, the replay lets every path inside it through, and
+the vectors run that code. Cover such a function. It is `effectful` only where the
+sibling's code, or the stem's, goes on to read something outside the scripts directory.
+
+**Keep the vector file small.** An input is written out in its vector, and again in
+every result that carries it, so a 100,000-character argument costs 200 kB and five of
+them a megabyte. Aim for a file under 1 MB: use the smallest input that reaches the
+line (a bound of 65,536 bytes needs one vector at the bound and one over it, not a
+megabyte "far over"), and one vector per behaviour, not per value. Capture prints a
+warning with the five largest vectors when the file it wrote is over 1,000,000 bytes.
+
 ## Names without vectors
 
 `CASES.exclude(name, "<category>: <reason>")`. The category is one of:
@@ -91,14 +111,21 @@ whole function: that would leave its argument checks without vectors. The rule i
 | Category | Use it for | Checked |
 | --- | --- | --- |
 | `effectful: reads <what>` | a function whose result depends on, or that changes, something outside its arguments: files, the environment, the clock, random numbers, the network, another process | its body is not counted for executed lines |
-| `stateful: <what state>` | a function whose result depends on earlier calls in the same process (a counter, a registry, a cache whose content shows in the result), so one call cannot be frozen | its body is not counted |
+| `stateful: <what state>` | a function whose result depends on earlier calls in the same process (a counter, a registry, a cache whose content shows in the result, a `ContextVar` that an earlier call set: a scope "left open" by another function), so one call cannot be frozen | its body is not counted |
 | `unencodable: <what value>` | a function that takes or returns a value with no encoding, or a constant that is one (see *Values that can be recorded*) | its body is not counted |
 | `covered-through: <covered name> ...` | a name whose behaviour other covered names show in full | the reason names a covered target; its body still counts and must be executed through them |
-| `defined-in: <stem>` | a function or class the stem only passes on from a sibling script (`content_hash = _normalized_contract.content_hash`) | the object is defined in `<stem>.py` beside this stem. The vectors of that stem freeze it; nothing here does, and nothing checks that that stem has vectors yet |
+| `defined-in: <stem>` | a function, class or constant the stem only passes on from a sibling script (`content_hash = _normalized_contract.content_hash`, `from _evidence_usage import CLAIM_KEYS`) | a function or class is defined in `<stem>.py` beside this stem; a constant is the very object that script holds under the same name, and this stem imports it or assigns it from a name, attribute or subscript without computing anything. The vectors of that stem freeze it; nothing here does, and nothing checks that that stem has vectors yet |
 | `exception-class: <reason>` | an exception class of the stem | some vector raises or returns it (itself or a subclass), which records its attributes |
 
 A function that reads a lazily filled module cache is neither stateful nor effectful
 as long as its result does not depend on the cache: cover it.
+
+A name the stem imports is not a public definition and needs no entry. It may be listed
+all the same, as `defined-in:` and in no other way, to say where its vectors belong.
+
+Every vector starts with an empty `contextvars` context. A function that reads a
+context variable therefore sees its default in every vector, and the calls that would
+see anything else are `stateful`: declare their lines `unreached` as such.
 
 ## Capturing
 
@@ -117,8 +144,14 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
 
 - a declared intent differs from the basis, or a refusal never entered the stem;
 - an input cannot be built or an outcome has no encoding (reported under the case id);
+- the stem lets a `RecursionError` or a `MemoryError` out, or an outcome quotes how
+  much stack the interpreter had used (see *Values that can be recorded*);
 - an outcome differs between two runs, in reverse order on a fresh load, or in new
   processes under eight `PYTHONHASHSEED` values;
+- in those processes a vector's call reaches outside its arguments: it opens, lists
+  or stats a path outside the scripts directory, asks for the working directory or
+  looks up an environment variable (see *Known blind spots* for what this tripwire
+  cannot see);
 - the function list is incomplete (see *Function-list rules*);
 - a statement line is neither executed nor declared (see *Executed lines*);
 - a guard or setup line breaks its rule (see *Refusals and guards*);
@@ -127,8 +160,10 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
   `pyproject.toml` declares. A stem that imports `evidence_wiki` cannot be captured:
   only the scripts directory is read from the basis, so that package's behaviour would
   come from the checkout. What the stem and the siblings it loads actually import
-  while the vectors run is taken from the replay processes and recorded, with
-  versions, as `capture.dependencies`;
+  while the vectors run is taken from the replay processes and recorded as
+  `capture.dependencies`: each distribution with its version and, where its build is
+  known to matter, with that fact (for PyYAML whether the C parser is there:
+  `["PyYAML", "6.0.3", {"with_libyaml": true}]`);
 - a vector line at the tip of `origin/main` would change or disappear, or `origin/main`
   has changed the vector file since your branch was cut (merge it, then capture).
 
@@ -152,7 +187,12 @@ Each refusal case names its **guard**: where in the stem this input is refused.
    Not a prefix, not an `if ...:` header (name its condition), not a comment, and
    nothing that contains `yield` or `await`.
 2. The fragment occurs **once** in the file. If it occurs more often, write
-   `guard=("fragment", n)` for its n-th occurrence, counting from 1.
+   `guard=("fragment", n)` for its n-th occurrence, counting from 1. Occurrences are
+   counted as plain text over the whole file, top to bottom, wherever the text stands:
+   `parse(text)` occurs in `def parse(text):`, in a comment and in a docstring too, so
+   the call in the function you mean may be the third. Capture lists the lines.
+   A statement that spans several lines can be a guard: the fragment is then its exact
+   text, line breaks and indentation included (`"raise Invalid(\n        code,\n    )"`).
 3. The guard **runs in the refusing call**: when the vector is run as it is, the
    statement is reached or the expression is evaluated. A line that would only come
    into play if something else were different is not a guard.
@@ -163,7 +203,16 @@ Each refusal case names its **guard**: where in the stem this input is refused.
 5. **Removed, the vector goes red.** Capture runs the vector against a copy of the basis
    stem in which a statement is skipped, an expression that took a value is replaced by
    the opposite truth value, and an expression that raised is replaced by `True` and
-   then by `False`, red both times.
+   then by `False`, red both times. `True` or `False` can happen to be what the input
+   itself is further on (a call on `documents=True` replaced by `True` fails in the
+   next line as the call did), so before a raising guard is reported it is replaced
+   once more, by an object of no known type; only if the vector is green then too does
+   another check refuse the input. The limit of this: a stem that treats every unknown
+   object exactly as it treats the input still looks like a second check.
+6. **Red for a reason.** A skipped statement that binds a name (`number = parse(text)`)
+   turns any vector red, through the unbound name alone. Capture refuses such a guard
+   when that `NameError` or `UnboundLocalError` is what makes the vector red: name
+   the expression that refuses (`parse(text)`), which is replaced and not skipped.
 
 `guard=` may be a list when several fragments run and decide together (`if a and b:
 raise`): each follows rules 1 to 4, and removing any one of them alone must turn the
@@ -178,6 +227,7 @@ What to name:
 | a helper in the same stem, which raises | the condition inside the helper |
 | a function of a sibling script, which raises | the stem's own call of it, as an expression or statement. A guard is always source of this stem; the check itself is held by the sibling's vectors, if it has any |
 | a built-in call or lookup that raises (`int(text)`, `row["upper"]`, `text.encode()`) | that expression |
+| an assignment whose right-hand side raises (`number = parse(text)`) | the right-hand side, `parse(text)`; never the assignment (rule 6) |
 | `try: ... except KeyError: raise Error(...)` | the `raise` statement, or the expression that raised inside the `try` |
 
 **When another check would refuse the same input.** If rule 5 fails, the input is
@@ -190,11 +240,17 @@ number 1 it is also out of range -- name the second check as a backstop:
 CASES.refusal(..., guard='type(value["precision"]) is int', backstop='8 <= value["precision"] <= MAX_DIGITS')
 ```
 
+Capture says where the identical refusal now comes from (`now at line 304 'value =
+frontmatter.get(name)'`). A value of the wrong type is often refused by every lookup
+that follows the first; each of them is then a backstop, listed in the order they run.
+
 A backstop is not a guard: it does not have to run in the refusing call. Capture
 removes the guard and requires the vector to stay refused identically, with the
 backstop now running and on the path; then removes the backstop too and requires red.
-`backstop=` takes one fragment or a list in the order they take over. An expression
-that raises cannot stand beside a backstop; name the statement it is in.
+`backstop=` takes one fragment or a list in the order they take over. A guard or a
+backstop may be an expression that raises (two lookups in a row that fail the same way
+on a wrong type: the first is the guard, the second its backstop); removed, it is
+replaced by an object of no known type.
 
 **A line the refusal depends on that is not on its path** -- a trap set when an object
 is built, a flag cleared before the operation, an early `return` that was not taken -- is
@@ -228,19 +284,28 @@ CASES.refusal("capture_workspace", "attempts-zero", ..., guard="not 1 <= max_att
 CASES.unreached("for attempt in range(max_attempts):", "effectful: every attempt reads the tree from disk")
 ```
 
-With `beyond=` rules 1 to 4 are checked on the unchanged call and rule 5 is skipped;
-the guard is attributed by the traceback alone, and a backstop cannot be declared.
-Capture enforces both directions before it removes anything: a refusal that passes
-through a function with a line declared unreached as `effectful` must carry `beyond=`,
-and `beyond=` on any other refusal is refused.
+With `beyond=` rules 1 to 4 are checked on the unchanged call and rules 5 and 6 are
+skipped; the guard is attributed by the traceback alone, and a backstop cannot be
+declared. Capture enforces both directions before it removes anything: a refusal that
+passes through a function with a line declared unreached as `effectful` must carry
+`beyond=`, and `beyond=` on any other refusal is refused. This is deliberately
+coarse: capture does not work out whether the effectful line comes after the guard.
+Any such line in any function on the refusal's traceback rules removal out, also when
+the guard is the last thing the function does, and the message says so. The price is
+that rule 5 is not checked for those vectors.
 
 **What the check proves.** For every refusal vector: each guard ran in the refusing
 call and lies on the path of the exception; unless `beyond=` is declared, removing it
 changes the outcome; each backstop refuses identically once what comes before it is
 removed; each setup line ran, lies off that path, and changes the outcome when removed.
 It does not prove that the guard is the most specific fragment on that path (a whole
-`raise` statement passes where its condition would say more), and skipping a statement
-that binds a name turns a vector red through the missing name.
+`raise` statement passes where its condition would say more). Nor does replacing a
+raising guard always show anything: where the code around it fails at once on the
+replacement in another way (the attribute `mapping.get`, replaced and then called), red
+only says that the guard raised first. Name the whole call, `mapping.get("key")`, so
+that the stem runs on and the next check is seen. A `setup=` line that
+binds a name is needed in the trivial sense only; it records context, and the guard
+carries the proof.
 
 The same check runs by hand, against the basis the vector file records:
 
@@ -250,8 +315,10 @@ The same check runs by hand, against the basis the vector file records:
 
 ## Executed lines
 
-Capture loads the basis stem afresh and traces it while the vectors run in file order;
-the tests do exactly the same, so both always count the same lines. A line that fills a
+Capture loads the basis stem afresh and records the lines that run while the vectors
+do, in file order; the tests do exactly the same, so both always count the same lines.
+The record does not depend on that order: a vector that exhausts the recursion limit
+may come first. A line that fills a
 module-level cache on first use is executed by the first vector that reaches it. Every
 statement line inside a function of the stem must be executed by at least one vector,
 and every lambda and every function written on one line
@@ -272,7 +339,11 @@ The fragment (unique, or `("fragment", n)`) names one of:
 - the line of an uncalled lambda;
 - a whole function or class, by the start of its definition (`"def _write_read_only("`,
   `"class _DirectoryPins"`): the declaration covers every statement line in it. This is
-  how a private helper that only excluded names call is declared, in one line.
+  how a private helper that no vector can reach is declared, in one line: one that only
+  excluded names call, and equally a pure helper that a covered function calls only on
+  lines declared unreached (`_check_fingerprint`, called after the manifest check has
+  read a file). Its category is `excluded:` and its reason names a function that
+  uses it.
 
 Capture checks the claim: it refuses the declaration if any vector executes any of
 those lines. The category is one of:
@@ -283,7 +354,7 @@ those lines. The category is one of:
 | `unencodable: <what value>` | reaching it needs an argument or produces an outcome with no encoding |
 | `effectful: <what it reads>` | reaching it needs a file, the environment, the clock or another effect |
 | `stateful: <what state>` | reaching it needs state left by an earlier call |
-| `excluded: <excluded names> ...` | only excluded names call it; the reason must name at least one name excluded as `effectful`, `stateful` or `unencodable` |
+| `excluded: <a function that uses it> ...` | a whole definition: every use of it in the stem lies inside a name excluded as `effectful`, `stateful` or `unencodable` or on a line declared unreached, and the reason names a function one of those uses is in. Capture checks every use (annotations aside) and refuses the declaration when one is on a line the vectors may run, or when nothing uses the definition (that is `unreachable:`). A single statement: only excluded names reach it, and the reason names one of them |
 
 ## Function-list rules
 
@@ -316,7 +387,10 @@ order.
 Recorded exactly, as arguments and as results:
 
 - `None`, `bool`, `str` (any code point, lone surrogates included), `int` of any size,
-  `float` (`nan`, `inf`, `-0.0`), `decimal.Decimal`, `bytes`, `bytearray`;
+  `float` (`nan`, `inf`, `-0.0`), `decimal.Decimal`, `bytes`, `bytearray`. A high
+  surrogate directly followed by a low one stays two code points and is never read
+  back as the astral character they would spell. In a cases file write such a pair as
+  `"\ud83d" + "\ude00"`: the literal `"\ud83d\ude00"` is already the one character;
 - `tuple`, `list`, `dict` (in insertion order), `set`, `frozenset`;
 - instances of the stem's own dataclasses (every field);
 - `pathlib.PurePosixPath`, `pathlib.Path` (a `PosixPath`) and `pathlib.PureWindowsPath`,
@@ -343,10 +417,30 @@ Exact types only: a subclass (an `IntEnum`, a named tuple) has no encoding. Nor 
 `range`, generators, context managers, functions and classes. Capture names the case
 and the value's type.
 
+**Depth.** A recorded value nests at most 200 containers deep: a list in a dict in a
+tuple is three, and so is an exception in a list in a set. This holds for arguments,
+receivers and results alike, and it is this number, not what the interpreter's stack
+happens to allow. A deeper input or result is refused under the case id. Deep *text*
+(`"[" * 100_000` handed to a parser) is a string and has no such limit.
+
 Every vector runs under the same interpreter settings, whatever the process was
 started with: a fully spelled-out default decimal context, an integer-to-text limit of
 4,300 digits (so `PYTHONINTMAXSTRDIGITS` decides nothing) and a recursion limit of
-1,000. The file records them as `capture.pinned`.
+1,000. The file records them as `capture.pinned`. Each vector also runs on a thread of
+its own, started for it: the stem is called with exactly three harness frames below
+it, an empty `contextvars` context and a C stack of 16 MiB, whether pytest, the capture
+tool or a bare interpreter runs it. So where a recursion limit is met depends on the
+stem and its input, and not on who calls.
+
+**Running out of stack or memory is not a behaviour to freeze.** How deep the stem
+gets before a `RecursionError` depends on its own call depth, which a refactoring may
+change by a frame, and for recursion in C code on the build of the interpreter (the
+same 100,000 brackets overflow one CPython 3.14 build's JSON parser and not
+another's). Capture therefore refuses a vector whose refusal is a `RecursionError` or
+a `MemoryError`, and one whose outcome quotes the interpreter's `Stack overflow (used
+N kB)`. A stem that catches the error and refuses or returns in its own words is
+recorded like any other, cause included; choose inputs far beyond the limit, never
+near it.
 
 A missing encoding is fixed in the harness, never worked around in a cases file (no
 converting the value to text, no wrapper): see *Harness internals*. Until then exclude
@@ -357,7 +451,7 @@ the name as `unencodable: ...`.
 | Test | Fails when |
 | --- | --- |
 | `test_this_module_owns_vector_files` | no vector file belongs to the family module |
-| `test_vector_file_is_well_formed` | the file is not exactly what the capture tool writes, or the Python major.minor differs from the capture |
+| `test_vector_file_is_well_formed` | the file is not exactly what the capture tool writes; the Python major.minor differs from the capture, or a distribution it names is not installed; or a distribution's version or recorded build differs (PyYAML with or without its C parser) **and** some vector's outcome differs under it. In that last case this one test runs every vector of the file and names the difference and the first vector; the file's `test_vector` cases are skipped, so a different build shows as one failure and not as hundreds |
 | `test_vector_file_matches_its_cases` | ids, order, inputs, guards, setup lines, surface, unreached lines or ledger differ from the cases file, or a stored outcome contradicts the declared kind, class or message |
 | `test_vectors_on_the_default_branch_are_unchanged` | a vector line at the tip of `origin/main` changed or vanished here without a ledger entry that names it. Skipped, with the reason, when git or `origin/main` is not available. |
 | `test_function_list_matches_stem` | see the function-list rules |
@@ -424,7 +518,9 @@ repository) and exits 0 or 1. For every stem with a cases file or a vector file 
 and every vector file at the tip of `origin/main`, it checks: the history and ledger
 against that tip; that the recorded basis is an ancestor of `origin/main`; that
 `capture.tree`, `capture.source_sha256`, the Python version line and the dependency
-versions are those of the basis and this environment; that every stored vector is what
+versions and builds are those of the basis and this environment (a file captured
+before builds were recorded is told to capture again, which changes its capture line
+and no vector); that every stored vector is what
 the basis does; and every capture check again (cases, function list, executed lines,
 guards, hash seeds). On a branch behind `origin/main` it exits 1 and says to merge.
 
@@ -446,10 +542,19 @@ and the arguments, all by value. It does not see:
 - class-level attributes, of exception classes and others, and attributes a built-in
   exception keeps outside `vars()` and `__slots__` (`AttributeError.name`);
 - output to files, logs or the environment;
-- anything that depends on how deep the call stack already is when the stem is called
-  (a `RecursionError` exactly at the limit: keep nesting well inside it or far beyond),
-  on the locale, the time zone, the working directory or environment variables. These
-  are not pinned.
+- anything that depends on the locale, the time zone, the clock or random numbers.
+  These are not pinned and nothing detects a vector that reads them;
+- reads of the file system, the working directory and the environment are caught only
+  by the replay's tripwire, and only so far as it sees: audited events (`open`,
+  `os.listdir`, `os.scandir`, `os.mkdir`, `os.remove`, `subprocess.Popen`,
+  `socket.connect` and their kin) and calls of `os.stat`, `os.lstat`, `os.access`,
+  `os.readlink`, `os.getcwd` and lookups in `os.environ`, when code of the scripts
+  directory is on the stack and no import is under way. It lets every path inside the
+  scripts directory through, and a `stat` of the directories above it (a loader
+  resolving the directory's own path), and it does not see what an extension module does without
+  an audit event, `stat` results taken from a directory entry, the top-level code of a
+  sibling that the call loads, or reads through a file object handed in as an argument.
+  It runs at capture and verify, not in the tests.
 
 Mutants that differ only there are equivalent for these vectors. The mechanical checks
 have limits of their own: executed lines are counted per line, so a one-line
@@ -481,7 +586,9 @@ line, one vector per line. `parse_document` refuses any other byte, duplicate ke
 floats, unknown or missing fields, unknown tags and any other layout; it never repairs.
 `.gitattributes` (`* text=auto eol=lf`) keeps the bytes through a CRLF checkout. The
 header has `format`, `format_version`, `stem`, `module`, `capture` (`commit`, `tree`,
-`python`, `implementation`, `pinned`, `dependencies`, `source`, `source_sha256`), `coverage`
+`python`, `implementation`, `pinned`, `dependencies` (`[distribution, version]`, or
+`[distribution, version, {fact: value}]` for a distribution in `BUILD_FACTS`), `source`,
+`source_sha256`), `coverage`
 (`statements`, `executed`, `unreached`), `surface`, `ledger` and `vectors`. A vector has
 `id`, `kind` (`call`, `method`, `constant`), `target`, `receiver`, `args`, `kwargs`
 (`[[name, value], ...]` in call order), `guards` and `backstops` (`[[fragment,
@@ -494,7 +601,10 @@ under its own name), `stem-private.<qualname>` or `<module>.<qualname>`, with mo
 names passed through `MODULE_ALIASES` so a behaviour-preserving move keeps the reference.
 A ledger entry is `{"action", "id", "reason", "previous_sha256"}`.
 
-**Encodings.** `VALUE_TAGS` and `OUTPUT_ONLY_TAGS`: `{"$int": hex}` beyond 4,096 bits,
+**Encodings.** `VALUE_TAGS` and `OUTPUT_ONLY_TAGS`: `{"$str": [piece, piece, ...]}` for a
+string that holds a high surrogate directly before a low one, cut between the two (any
+other string is plain JSON; a refusal's `message` and a path's text use the same form),
+`{"$int": hex}` beyond 4,096 bits,
 `{"$float": repr}`, `{"$decimal": str}`, `{"$bytes": hex}`, `{"$bytearray": hex}`,
 `{"$tuple": [...]}`, `{"$dict": [[key, value], ...]}`, `{"$set": [...]}` and
 `{"$frozenset": [...]}` (sorted by canonical text), `{"$object": ["Class", [[field,
@@ -505,7 +615,18 @@ value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": is
 [name, index, line, column]}`. To add a type: one tag in `encode`,
 `check_value` and `_decode`, a round-trip and a refusal case in
 `tests/test_conformance_harness.py`, a mention under *Values that can be recorded*, and
-a new `FORMAT_VERSION` if existing files change.
+a new `FORMAT_VERSION` if existing files change. A container type also counts its
+depth (`_deeper` in `encode`, `_inside` in `check_value`) and costs at most two call
+frames per level there, which is what lets `MAX_DEPTH` be a fixed number.
+
+**Running a vector.** `run_vector` hands the call to `on_fresh_stack`, which starts a
+thread through `_thread` (no `threading.Thread` frames below the stem) with
+`STACK_BYTES` of C stack and waits for it. Executed lines are recorded through
+`sys.monitoring` on a free tool id, for all threads, and each line once; a trace
+function would be per thread and is switched off for good by the first
+`RecursionError` raised while the interpreter calls it. Guard probes are ordinary calls
+compiled into the instrumented copy and cannot be switched off. `BUILD_FACTS` maps a
+distribution to a function that reads what else about its build decides outcomes.
 
 **Size.** Hosted CI runs a module in its own process group with 1,800 seconds and never
 splits one. `_computation_expression` has 305 vectors: 610 vector tests over two trees

@@ -157,6 +157,39 @@ class SourceIndex:
             raise BasisProblem(f"{text!r} (line {line}) is an assignment target, not a value")
         return Site("expression", start, end, line, text)
 
+    def bound_names(self, site: Site) -> set[str]:
+        """The names a statement site binds: those left unbound when it is skipped."""
+        node = self._nodes[site.start, site.end]
+        stored = {item.id for item in ast.walk(node) if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)}
+        return stored | {(alias.asname or alias.name).split(".")[0] for item in ast.walk(node)
+                         if isinstance(item, (ast.Import, ast.ImportFrom)) for alias in item.names}
+
+    def uses(self, definition: ast.AST) -> list[tuple[int, list[str]]]:
+        """Where the source uses what ``definition`` defines, outside it: the line, and the scopes around it.
+
+        A method is found by attribute name, anything else by its bare name. Annotations
+        do not count: nothing runs them.
+        """
+        method = isinstance(self._parents.get(definition), ast.ClassDef)
+        found = []
+        for node in ast.walk(self.tree):
+            if not (isinstance(node, ast.Attribute) and node.attr == definition.name if method
+                    else isinstance(node, ast.Name) and node.id == definition.name
+                    and isinstance(node.ctx, ast.Load)):
+                continue
+            scopes, child, parent, counts = [], node, self._parents.get(node), True
+            while parent is not None:
+                if child is getattr(parent, "annotation", None) or child is getattr(parent, "returns", None):
+                    counts = False
+                if parent is definition:
+                    counts = False
+                if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    scopes.append(parent.name)
+                child, parent = parent, self._parents.get(parent)
+            if counts:
+                found.append((node.lineno, scopes))
+        return sorted(found)
+
     def on_path(self, site: Site, lines: list[int]) -> bool:
         """Does ``site`` lie where an exception with these traceback lines came from?
 
@@ -280,6 +313,32 @@ class GuardProbe:
         return self.removed[number]
 
 
+class _Opaque:
+    """What a raising guard is replaced by when ``True`` or ``False`` may be the vector's own input."""
+
+    def __repr__(self) -> str:
+        return "<an object of no known type>"
+
+
+class _OnlyUnbound(Exception):
+    """A removal turned the vector red through nothing but a name the skipped statement binds."""
+
+
+def _unbound(error: BaseException | None, names: set[str]) -> str | None:
+    """The one of ``names`` that ``error``, or an exception it replaced, reports as not bound."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, NameError):
+            # An unbound local carries its name in the message alone.
+            quoted = re.search(r"'([^']+)'", str(error))
+            name = error.name or (quoted.group(1) if quoted else None)
+            if name in names:
+                return name
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: SourceIndex, vector: dict,
                              guards: list[tuple[int, Site]], backstops: list[tuple[int, Site]],
                              setup: list[tuple[int, Site]], effectful: set[int]) -> list[str]:
@@ -289,6 +348,15 @@ def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: Sourc
     from. Only then, and only when no function on that path goes on to code declared
     effectful, is anything removed.
     """
+    binds = {number: (site, index.bound_names(site)) for number, site in [*guards, *backstops]
+             if site.kind == "statement"}
+    latest: dict = {}
+
+    def now_at() -> str:
+        """Where in the stem the latest run raised, as a clause for a message."""
+        lines = conformance.stem_lines(latest.get("error"), module, chained=False)
+        return f", now at line {lines[-1]} {index.lines[lines[-1] - 1].strip()[:80]!r}" if lines else ""
+
     def run(removed: dict[int, Any]) -> tuple[list[str], list[int]]:
         probe.start(removed)
         trace: dict = {}
@@ -296,8 +364,31 @@ def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: Sourc
             found = conformance.differences(vector["expect"], conformance.run_vector(module, vector, trace))
         except Exception as error:  # the harness itself could not run or encode the outcome
             found = [f"{type(error).__name__}: {error}"]
+        latest.clear()
+        latest.update(trace)
+        for site, names in [binds[number] for number in removed if number in binds] if found else []:
+            unbound = _unbound(trace.get("error"), names)
+            if unbound is not None:
+                raise _OnlyUnbound(
+                    f"{vector['id']}: with the statement at {site} skipped the vector turns red only because "
+                    f"{unbound!r}, which that statement binds, is then not bound "
+                    f"({type(trace['error']).__name__}). Skipping any assignment does that, so it shows nothing "
+                    "about the refusal. Name the expression that refuses instead -- the call or condition inside "
+                    "the statement -- which is replaced by a value and not skipped. If the code after it reads or "
+                    "changes anything outside the arguments, declare that code effectful and give the vector "
+                    "beyond=: the guard is then attributed by the traceback of the unchanged call alone")
         return found, trace.get("lines", [])
 
+    try:
+        return _removal_problems(index, probe, vector, guards, backstops, setup, effectful, run, now_at)
+    except _OnlyUnbound as problem:
+        return [str(problem)]
+
+
+def _removal_problems(index: SourceIndex, probe: GuardProbe, vector: dict, guards: list[tuple[int, Site]],
+                      backstops: list[tuple[int, Site]], setup: list[tuple[int, Site]], effectful: set[int],
+                      run: Callable[[dict[int, Any]], tuple[list[str], list[int]]],
+                      now_at: Callable[[], str]) -> list[str]:
     name, beyond = vector["id"], vector.get("beyond")
     found, lines = run({})
     seen = dict(probe.seen)
@@ -324,26 +415,32 @@ def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: Sourc
                                  "refusal passes through has a line declared unreached as effectful; declare that "
                                  "line, or drop beyond= and let the guard be removed"]
     if risky:
-        return [f"{name}: its guard is not removed, because the refusal passes through a function that goes on to "
-                f"code declared effectful (line {risky[0]}) and removing the guard would run it. Say so on the "
-                'vector with beyond="effectful: <what that code reads or changes>"; the guard is then attributed '
-                "by the traceback alone"]
+        return [f"{name}: its guard is not removed, because the refusal passes through a function with a line "
+                f"declared unreached as effectful (line {risky[0]}), and removing the guard might run it. Whether "
+                "that line comes after the guard is not worked out: any such line in a function on the refusal's "
+                "path rules removal out, also when the guard is the later of the two. Say so on the vector with "
+                'beyond="effectful: <what that code reads or changes>"; the guard is then attributed by the '
+                "traceback alone"]
+
+    def gone(value: bool | None) -> Any:
+        """What a removed site yields: the truth it did not have, or an object nothing knows where it raised."""
+        return _Opaque() if value is None else not value
 
     raising = [site for number, site in guards if seen[number] is None]
-    if raising:
+    if raising and len(guards) == 1 and not backstops:
         # It raised, so no value is its opposite: any constant removes it, and none may leave the vector green.
-        if len(guards) > 1 or backstops:
-            return [f"{name}: guard at {raising[0]} raises instead of taking a value; such a guard is declared "
-                    "alone. Beside other guards or backstops, name the statement it is in"]
-        problems = [f"{name}: still refused identically with the raising guard at {raising[0]} replaced by "
-                    f"{constant}: another check refuses this input the same way. Choose an input that only "
-                    "the guard refuses, or name the statements involved"
-                    for constant in (True, False) if not run({guards[0][0]: constant})[0]]
-        if problems:
-            return problems
+        green = [constant for constant in (True, False) if not run({guards[0][0]: constant})[0]]
+        # The constant may be the very value this input has further on (a call replaced by True that goes on
+        # to fail on True as the input did). An object nothing knows cannot be: it settles which it is.
+        if green and not run({guards[0][0]: _Opaque()})[0]:
+            return [f"{name}: still refused identically with the raising guard at {raising[0]} replaced by "
+                    f"{green[0]} and by an object of no known type: another check refuses this input the same "
+                    f"way{now_at()}. Choose an input that only the guard refuses, or declare that check as a "
+                    "backstop="]
     else:
-        # A removed condition takes the value it did not have; a removed statement is skipped.
-        removed = {number: not seen[number] for number, _ in guards}
+        # A removed condition takes the value it did not have, a removed statement is skipped, and an
+        # expression that raised is replaced by an object nothing knows.
+        removed = {number: gone(seen[number]) for number, _ in guards}
         if len(guards) > 1 and not backstops:
             for number, site in guards:
                 if not run({number: removed[number]})[0]:
@@ -355,17 +452,16 @@ def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: Sourc
                 return [f"{name}: already red with its guard" + (f" and first {position} backstop(s)" if position
                                                                  else "") + f" removed; the backstop at {site} "
                         "refuses nothing here, so do not declare it"]
-            if probe.seen.get(number) is None or not index.on_path(site, path):
-                return [f"{name}: backstop at {site} " + ("raises" if number in probe.seen and probe.seen[number]
-                                                          is None else "does not run")
-                        + " or is off the path of the refusal once what comes before it is removed; a backstop is "
-                        "the check that then refuses the input identically"]
-            removed[number] = not probe.seen[number]
+            if number not in probe.seen or not index.on_path(site, path):
+                return [f"{name}: backstop at {site} does not run or is off the path of the refusal once what "
+                        "comes before it is removed; a backstop is the check that then refuses the input "
+                        "identically"]
+            removed[number] = gone(probe.seen[number])
         if not run(removed)[0]:
             return [f"{name}: still refused identically with its guard" + ("s and backstops" if backstops else "(s)")
                     + f" removed ({'; '.join(str(site) for _, site in [*guards, *backstops])}): another check "
-                    "refuses this input the same way. Choose an input that only the guard refuses, or find that "
-                    "check and declare it as a backstop="]
+                    f"refuses this input the same way{now_at()}. Choose an input that only the guard refuses, or "
+                    "declare that check as a backstop="]
         for number, site in backstops:
             if run({key: item for key, item in removed.items() if key != number})[0]:
                 return [f"{name}: backstop at {site} does not refuse this input on its own (the vector is red when "
@@ -496,31 +592,57 @@ def called_lines(index: SourceIndex, excluded: dict[str, str]) -> dict[int, tupl
     return found
 
 
+def _free_tool() -> int:
+    """A ``sys.monitoring`` tool id nobody holds, the two without a reserved purpose first."""
+    for number in (4, 3, 5, 2, 1, 0):
+        if sys.monitoring.get_tool(number) is None:
+            return number
+    raise RuntimeError("every sys.monitoring tool id is taken, so executed lines cannot be recorded")
+
+
 def executed(module: ModuleType, vectors: list[dict]) -> tuple[set[int], set[tuple[int, str]]]:
-    """The lines of ``module``'s own file that running ``vectors`` executes, and the code it calls there."""
+    """The lines of ``module``'s own file that running ``vectors`` executes, and the code it calls there.
+
+    Recorded through ``sys.monitoring``, which sees every thread. A trace function
+    would not do: it belongs to one thread, and the first ``RecursionError`` raised
+    while the interpreter calls it switches it off for good, after which every line of
+    every later vector looks unexecuted. A monitoring callback that cannot be called
+    at the recursion limit raises in the monitored code instead and stays registered,
+    so the record does not depend on the order of the vectors.
+    """
     path, lines, calls = module.__file__, set(), set()
+    monitoring = sys.monitoring
+    wanted = monitoring.events.LINE | monitoring.events.PY_START
 
-    def local(frame: Any, event: str, argument: Any) -> Any:
-        if event == "line":
-            lines.add(frame.f_lineno)
-        return local
+    def on_line(code: Any, line: int) -> Any:
+        if code.co_filename == path:
+            lines.add(line)
+        return monitoring.DISABLE  # one sighting of a line is all that is asked
 
-    def tracer(frame: Any, event: str, argument: Any) -> Any:
-        if frame.f_code.co_filename != path:
-            return None
-        calls.add((frame.f_code.co_firstlineno, frame.f_code.co_name))
-        return local
+    def on_start(code: Any, offset: int) -> Any:
+        if code.co_filename == path:
+            calls.add((code.co_firstlineno, code.co_name))
+        return monitoring.DISABLE
 
-    previous = sys.gettrace()
-    sys.settrace(tracer)
+    tool = _free_tool()
+    monitoring.use_tool_id(tool, "conformance-executed-lines")
     try:
+        monitoring.register_callback(tool, monitoring.events.LINE, on_line)
+        monitoring.register_callback(tool, monitoring.events.PY_START, on_start)
+        monitoring.set_events(tool, wanted)
+        monitoring.restart_events()  # what an earlier recording has already seen counts again
         for vector in vectors:
             try:
                 conformance.run_vector(module, vector)
             except conformance.Unencodable:
                 pass  # the lines still ran; what cannot be recorded is reported where outcomes are compared
+            if monitoring.get_tool(tool) != "conformance-executed-lines" or monitoring.get_events(tool) != wanted:
+                raise RuntimeError(f"{vector['id']}: the recording of executed lines was switched off while it ran")
     finally:
-        sys.settrace(previous)
+        monitoring.set_events(tool, 0)
+        monitoring.register_callback(tool, monitoring.events.LINE, None)
+        monitoring.register_callback(tool, monitoring.events.PY_START, None)
+        monitoring.free_tool_id(tool)
     return lines, calls
 
 
@@ -545,6 +667,7 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
     required = set(statements) | set(callables)
     done = (ran | set(callables)) - uncalled
     problems, declared, entries = [], set(), []
+    spans, whole = _unexecuted_ranges(index, excluded), []
     for text, occurrence, reason in unreached:
         try:
             line = index.line_of(index.find(text, occurrence))
@@ -555,8 +678,10 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
             problems.append(f"unreached {text!r} (line {line}) does not start a statement inside a function the "
                             "vectors must execute, nor a def or class")
             continue
-        if reason.startswith("excluded: ") and not any(re.search(rf"\b{re.escape(name)}\b", reason)
-                                                       for name in skipped):
+        if reason.startswith("excluded: ") and line in definitions:
+            whole.append((text, reason, definitions[line]))  # checked below, once every declaration is known
+        elif reason.startswith("excluded: ") and not any(re.search(rf"\b{re.escape(name)}\b", reason)
+                                                         for name in skipped):
             problems.append(f"unreached {text!r}: an 'excluded:' reason names the excluded callers, and none of "
                             f"{sorted(skipped)} is named")
             continue
@@ -574,7 +699,25 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
                             + "; declare only statements no vector runs")
             continue
         declared |= set(lines)
+        spans.append((line, last))
         entries.append({"text": text, "occurrence": occurrence, "reason": reason, "lines": lines})
+    for text, reason, definition in whole:
+        # A definition is out of the vectors' reach when every use of it is: in an excluded name, or declared.
+        uses = index.uses(definition)
+        open_uses = [line for line, _ in uses if not any(low <= line <= high for low, high in spans)]
+        users = sorted({name for _, scopes in uses for name in scopes})
+        if open_uses:
+            shown = "; ".join(f"line {line}: {index.lines[line - 1].strip()[:80]}" for line in open_uses[:5])
+            problems.append(f"unreached {text!r}: {definition.name} is used where the vectors may run it ({shown}). "
+                            "'excluded:' is for a definition whose every use lies inside an excluded name or in "
+                            "lines declared unreached; declare those lines with their own reason, or cover "
+                            f"{definition.name} through its caller")
+        elif not uses:
+            problems.append(f"unreached {text!r}: nothing in the stem uses {definition.name}; a definition nothing "
+                            "calls is declared 'unreachable:'")
+        elif not any(re.search(rf"\b{re.escape(name)}\b", reason) for name in users):
+            problems.append(f"unreached {text!r}: an 'excluded:' reason names a function that uses "
+                            f"{definition.name}, and none of {users} is named")
     missed = sorted(required - done - declared)
     if missed:
         shown = [f"line {line}: {index.lines[line - 1].strip()[:100]}"
@@ -664,7 +807,8 @@ def loaded_distributions(modules: set[str], pyproject: Path) -> tuple[list[list[
 
     ``modules`` are the top-level modules a clean process gained while it loaded the stem
     and ran every vector, siblings and their imports included. Returned are the
-    distributions behind them with the versions installed here -- declared dependencies
+    distributions behind them with the versions installed here, and with what else is
+    known to matter about their build -- declared dependencies
     and, when a sibling reaches into it, the project's own package -- and the modules
     of distributions that ``pyproject`` does not declare.
     """
@@ -674,13 +818,17 @@ def loaded_distributions(modules: set[str], pyproject: Path) -> tuple[list[list[
     used |= {distribution for name in modules if name in itself for distribution in installed.get(name, [])}
     undeclared = sorted(name for name in modules if name in installed and name not in dependencies
                         and name not in itself)
-    return [[name, importlib.metadata.version(name)] for name in sorted(used)], undeclared
+    return [conformance.dependency_entry(name) for name in sorted(used)], undeclared
 
 
 def own_source_problems(document: dict, source: str) -> list[str]:
     """Listed names the basis stem does not define itself."""
     surface, stem = document["surface"], document["stem"]
     defined = conformance.public_surface(source)
+    # A name excluded as defined in a sibling is by its own account not defined here; that claim is checked
+    # against the loaded stem, where the function list is.
+    elsewhere = {name for name, reason in surface["excluded"].items() if reason.startswith("defined-in: ")}
     problems = [f"{name} is not defined in {stem}.py at the basis (it is imported or re-exported there)"
-                for name in sorted(set(surface["covered"]) | set(surface["excluded"])) if name not in defined]
+                for name in sorted((set(surface["covered"]) | set(surface["excluded"])) - elsewhere)
+                if name not in defined]
     return [*problems, OWN_SOURCE_RULE] if problems else []

@@ -11,10 +11,13 @@ nothing when:
 * it runs inside pytest (a test must never be able to regenerate an expectation);
 * the basis is not an ancestor of ``origin/main`` (a branch commit can vanish), the stem
   does not define its listed names there, or it imports the project's own package;
-* a case's declared intent differs from the basis, a refusal never entered the stem, or
-  a case gives different outcomes on two runs, in another order, or under another
-  ``PYTHONHASHSEED``; those replays run in new processes, which also report what the
-  stem and its siblings import from outside the standard library;
+* a case's declared intent differs from the basis, a refusal never entered the stem, the
+  stem lets a ``RecursionError`` or ``MemoryError`` out, or a case gives different
+  outcomes on two runs, in another order, or under another ``PYTHONHASHSEED``; those
+  replays run in new processes, which also report what the stem and its siblings
+  import from outside the standard library, and refuse a vector whose call opens,
+  lists or stats a path outside the scripts directory, asks for the working
+  directory or looks up an environment variable (``Tripwire`` says what that misses);
 * the function list is incomplete, a statement line inside the stem's functions is
   executed by no vector and not declared, or a guard is off the refusal's path or
   leaves its vector green when removed. Guards are removed in a child process with a
@@ -63,6 +66,8 @@ REPLAY_TIMEOUT = 120
 REMOVAL_TIMEOUT = 20
 #: What marks a line of the guard-removal process as its report rather than something the stem printed.
 REPORT = "conformance-report "
+#: Bytes above which a written vector file gets a warning: reviews and merges of larger files are slow.
+SIZE_WARNING = 1_000_000
 
 
 class CaptureRefused(RuntimeError):
@@ -136,13 +141,106 @@ def basis_module(scripts: Path, stem: str, pyproject: Path) -> ModuleType:
         raise CaptureRefused(f"{stem}.py does not load at the basis: {type(error).__name__}: {error}") from None
 
 
-def replay_problems(scripts: Path, stem: str, vectors: list[dict]) -> list[str]:
+class Tripwire:
+    """Notes what a vector's call reaches outside its arguments. Installed in a replay process only.
+
+    Seen, when code of the scripts directory is on the stack and no import is under
+    way: every audited file, process and network event (``open``, ``os.listdir``,
+    ``os.scandir``, ``os.mkdir``, ``os.remove``, ``subprocess.Popen``,
+    ``socket.connect`` and their kin), and calls of ``os.stat``, ``os.lstat``,
+    ``os.access``, ``os.readlink`` and ``os.getcwd`` and lookups in ``os.environ``,
+    which are replaced for the purpose. A path inside the scripts directory is let
+    through: loading a sibling script is no outside read. So is a ``stat`` of a
+    directory above it, which is how a loader finds the real path of the scripts
+    directory itself.
+
+    Not seen: the clock, randomness, the locale and other state without an audit
+    event; what an extension module does without raising one; ``stat`` results
+    taken from a directory entry; the top-level code of a sibling the call loads;
+    and reads through a file object or descriptor handed in as an argument.
+    """
+
+    AUDITED = ("os.", "shutil.", "glob.", "pathlib.", "tempfile.", "subprocess.", "socket.", "urllib.", "http.",
+               "sqlite3.", "ftplib.", "smtplib.", "webbrowser.")
+    REPLACED = ("stat", "lstat", "access", "readlink", "getcwd")
+    #: What only looks at a path: allowed on the directories above the scripts directory as well.
+    LOOKS = ("os.stat", "os.lstat", "os.access", "os.readlink")
+
+    def __init__(self, scripts: Path) -> None:
+        self.roots = tuple(sorted({os.path.join(str(root), "") for root in (scripts, os.path.realpath(scripts))}))
+        self.vector: str | None = None
+        self.reached: dict[str, list[str]] = {}
+        self.busy = False
+
+    def install(self) -> None:
+        sys.addaudithook(self.audit)
+        for name in self.REPLACED:
+            original, watched = getattr(os, name), self.watching(f"os.{name}", getattr(os, name))
+            setattr(os, name, watched)
+            # Code that asks what a function supports must get the answer it got for the original.
+            for supported in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks,
+                              os.supports_effective_ids):
+                if original in supported:
+                    supported.add(watched)
+        os._Environ.__getitem__ = self.watching("os.environ", os._Environ.__getitem__, skip=1)
+
+    def watching(self, what: str, function, skip: int = 0):
+        def watched(*args, **kwargs):
+            self.note(what, args[skip] if len(args) > skip else None)
+            return function(*args, **kwargs)
+        return watched
+
+    def audit(self, event: str, args: tuple) -> None:
+        if event == "open" or event.startswith(self.AUDITED):
+            self.note(event, args[0] if args else None)
+
+    def from_scripts(self) -> bool:
+        """Is code of the scripts directory running, outside any import?"""
+        frame, found = sys._getframe(2), False
+        while frame is not None:
+            name = frame.f_code.co_filename
+            if name.startswith("<frozen importlib"):
+                return False
+            found = found or name.startswith(self.roots)
+            frame = frame.f_back
+        return found
+
+    def note(self, what: str, subject) -> None:
+        if self.vector is None or self.busy:
+            return
+        self.busy = True  # what the checks below touch themselves is not the vector's doing
+        try:
+            if not self.from_scripts():
+                return
+            if isinstance(subject, (str, bytes, os.PathLike)) and what != "os.environ":
+                path = os.path.join(os.path.abspath(os.fsdecode(subject)), "")
+                if path.startswith(self.roots) or os.path.join(os.path.realpath(path), "").startswith(self.roots):
+                    return
+                if what in self.LOOKS and any(root.startswith(path) for root in self.roots):
+                    return
+            elif isinstance(subject, int) and what in ("open", *(f"os.{name}" for name in self.REPLACED)):
+                return  # a descriptor: whatever opened it was seen then, or it was handed in
+            said = f"{what} {os.fsdecode(subject)!r}" if isinstance(subject, (str, bytes, os.PathLike)) else what
+            found = self.reached.setdefault(self.vector, [])
+            if said not in found:
+                found.append(said)
+        finally:
+            self.busy = False
+
+
+def replay_problems(scripts: Path, stem: str, vectors: list[dict], tripwire: Tripwire | None = None) -> list[str]:
     """Run every vector in a fresh load, in file order and reversed; a stateful stem disagrees."""
     problems = []
     for order in (vectors, list(reversed(vectors))):
         module = fresh_module(scripts, stem)
         for vector in order:
-            found = conformance.observed_differences(module, vector)
+            if tripwire is not None:
+                tripwire.vector = vector["id"]
+            try:
+                found = conformance.observed_differences(module, vector)
+            finally:
+                if tripwire is not None:
+                    tripwire.vector = None
             if found:
                 problems.append(f"{vector['id']}: a fresh load disagrees ({found[0]})")
     return problems
@@ -163,6 +261,7 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
             cwd=conformance.REPO_ROOT, env={**os.environ, "PYTHONHASHSEED": seed}, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT)) for seed in HASH_SEEDS]
         problems, modules, deadline = [], set(), time.monotonic() + REPLAY_TIMEOUT
+        reached: dict[str, list[str]] = {}
         for seed, child in children:
             try:
                 output = child.communicate(timeout=max(0.0, deadline - time.monotonic()))[0]
@@ -179,9 +278,16 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
                 report = {"problems": [text[-600:] or f"the replay ended with status {child.returncode}"],
                           "modules": []}
             modules.update(report["modules"])
+            for name, found in report.get("reached", {}).items():
+                reached.setdefault(name, found)
             if report["problems"]:
                 problems.append(f"under PYTHONHASHSEED={seed} the basis gives other outcomes; the stem depends on "
                                 f"hash order or keeps state: {' '.join(report['problems'])[:600]}")
+    problems += [f"{name}: its call reaches outside its arguments ({'; '.join(found[:3])}"
+                 + (f"; and {len(found) - 3} more" if len(found) > 3 else "") + "). What a vector records may "
+                 "depend on its arguments and on the scripts beside the stem, and on nothing else: use an input "
+                 "that is refused before that code, declare the code unreached as effectful, or exclude the function"
+                 for name, found in reached.items()]
     return problems, modules
 
 
@@ -190,6 +296,18 @@ def dependency_report(modules: set[str], pyproject: Path, stem: str) -> tuple[li
     used, undeclared = basis.loaded_distributions(modules, pyproject)
     return used, [f"running {stem} imports {', '.join(undeclared)}, directly or through a sibling script, from a "
                   "distribution that pyproject.toml does not declare"] if undeclared else []
+
+
+def dependency_difference(recorded: list[list], used: list[list]) -> str:
+    """What to say about a file whose recorded dependencies are not what a replay finds here."""
+    if [entry[:2] for entry in recorded] == [entry[:2] for entry in used]:
+        pairs = list(zip(recorded, used, strict=True))
+        unrecorded = [f"{now[0]} ({now[2]} here)" for entry, now in pairs if len(entry) < len(now)]
+        if unrecorded and all(entry == now for entry, now in pairs if len(entry) == len(now)):
+            return (f"the capture does not record the build of {', '.join(unrecorded)}; capture again, which "
+                    "changes the capture line and no vector")
+    return (f"captured with dependencies {recorded}, verifying with {used}; verify with the versions and builds "
+            "the capture names")
 
 
 def build_ledger(cases: cases_api.Cases, baseline: bytes | None, vectors: list[dict]) -> list[dict]:
@@ -338,18 +456,20 @@ def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = 
         module = basis_module(scripts, stem, pyproject)
         source_path = scripts / f"{stem}.py"
         source = source_path.read_text(encoding="utf-8")
+        # Said together with whatever comes first, so that a name without vectors is never found last.
+        unlisted = conformance.unlisted_names({case.target for case in cases.cases} | set(cases.excluded), source)
         vectors, problems = [], []
         for case in cases.cases:
             vector, found = cases_api.build_vector(case, module)
             vectors.append(vector)
             problems += found
         if problems:
-            raise refused(problems)
+            raise refused(unlisted + problems)
         # Traced on a load of its own: the module the vectors were just built on has its caches filled.
         coverage, problems = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source,
                                                    lambda: fresh_module(scripts, stem))
-        if problems:
-            raise refused(problems)
+        if unlisted or problems:
+            raise refused(unlisted + problems)
         document = {
             "format": conformance.FORMAT, "format_version": conformance.FORMAT_VERSION,
             "stem": stem, "module": cases.module,
@@ -425,8 +545,7 @@ def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HER
                 used, undeclared = dependency_report(modules, pyproject, stem)
                 problems += undeclared
                 if recorded["dependencies"] != used:
-                    problems.append(f"captured with dependencies {recorded['dependencies']}, verifying with {used}; "
-                                    "verify with the versions the capture names")
+                    problems.append(dependency_difference(recorded["dependencies"], used))
         return list(dict.fromkeys(problems))
     except (CaptureRefused, conformance.VectorFormatError) as refusal:
         return [str(refusal)]
@@ -461,7 +580,9 @@ def replay_child(stem: str, scripts: str, vector_file: str) -> int:
     path = Path(vector_file)
     document = conformance.parse_document(path.read_bytes(), name=path.name)
     before, root = set(sys.modules), Path(scripts).resolve()
-    problems = replay_problems(Path(scripts), stem, document["vectors"])
+    tripwire = Tripwire(Path(scripts))
+    tripwire.install()
+    problems = replay_problems(Path(scripts), stem, document["vectors"], tripwire)
 
     def elsewhere(name: str) -> bool:
         """Is this module something other than the stem and its sibling scripts?"""
@@ -469,8 +590,20 @@ def replay_child(stem: str, scripts: str, vector_file: str) -> int:
         return file is None or not Path(file).resolve().is_relative_to(root)
 
     gained = {name.split(".")[0] for name in set(sys.modules) - before if elsewhere(name)}
-    print(json.dumps({"problems": problems[:5], "modules": sorted(gained - sys.stdlib_module_names)}))
+    print(json.dumps({"problems": problems[:5], "modules": sorted(gained - sys.stdlib_module_names),
+                      "reached": tripwire.reached}))
     return 1 if problems else 0
+
+
+def size_warning(raw: bytes) -> str | None:
+    """What to say about a vector file that has grown large, with the vectors that weigh most."""
+    if len(raw) <= SIZE_WARNING:
+        return None
+    lines = sorted(conformance.vector_lines(raw).items(), key=lambda item: -len(item[1]))
+    return (f"the file is {len(raw):,} bytes, over the {SIZE_WARNING:,} a vector file should stay under. The largest "
+            "vectors: " + ", ".join(f"{name} ({len(line):,})" for name, line in lines[:5]) + ". An input repeats "
+            "in its vector and in every result that carries it: use the smallest input that reaches the line, "
+            "and one vector for each behaviour, not for each value")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -505,6 +638,9 @@ def main(argv: list[str] | None = None) -> int:
                   f"({len(document['vectors']) - refusals} value, {refusals} refusal) from "
                   f"{document['capture']['commit']}; {document['coverage']['executed']} of "
                   f"{document['coverage']['statements']} statement lines executed")
+            warning = size_warning(path.read_bytes())
+            if warning:
+                print(f"warning: {path.name}: {warning}", file=sys.stderr)
             return 0
         ref = options.verify_against or options.ref
         stems = [options.stem] if options.stem else all_stems(ref) if options.verify_against else local_stems()
