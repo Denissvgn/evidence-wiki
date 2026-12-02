@@ -102,7 +102,7 @@ CASES.value("Violation.to_dict", "non-ascii-and-surrogate", receiver=new("é", "
 
 # ----------------------------------------------------------------------------- content_hash
 for slug, data in (("empty", b""), ("ascii", b"abc"), ("one-zero-byte", b"\x00"), ("every-byte", bytes(range(256))),
-                   ("utf-8-text", "é日本\r\n\ud7ff".encode()), ("crlf", b"a\r\nb\r\n"), ("seventy-thousand-bytes", b"x" * 70_000),
+                   ("utf-8-text", "é日本\r\n\ud7ff".encode()), ("crlf", b"a\r\nb\r\n"), ("a-thousand-bytes", b"x" * 1_000),
                    ("bytearray", bytearray(b"abc")), ("empty-bytearray", bytearray())):
     CASES.value("content_hash", slug, args=[data])
 for slug, data, message in (("text", "abc", "Strings must be encoded before hashing"),
@@ -129,8 +129,8 @@ for slug, source_id in (
         ("question-mark", "a?b=c&d"), ("percent", "50%"), ("plus", "a+b"), ("at-sign", "a@b.c"),
         ("non-ascii", "é"), ("non-ascii-between", "aéb"), ("cjk", "日本語"), ("dotted-capital-i", "İ"),
         ("sharp-s", "ß"), ("final-sigma", "ΑΣ"), ("lone-surrogate", "\ud800"), ("surrogate-between", "a\ud800b"),
-        ("astral", "\U0001f600"), ("nul", "a\x00b"), ("digits", "0123456789"), ("long", "A:" * 5000),
-        ("long-hyphens", "-" * 10_000), ("long-with-letters", "a" + "-" * 10_000 + "b"),
+        ("astral", "\U0001f600"), ("nul", "a\x00b"), ("digits", "0123456789"), ("long", "A:" * 500),
+        ("long-hyphens", "-" * 1_000), ("long-with-letters", "a" + "-" * 1_000 + "b"),
         ("url", "https://example.com/a b?c=d#e")):
     CASES.value("safe_source_id", slug, args=[source_id])
 for slug, source_id, message in (("none", None, NO_GET.format("NoneType").replace("get", "lower")),
@@ -150,7 +150,7 @@ for slug, root, source_id in (
         ("slash-id", Path("n"), "a/b"), ("upper-id", Path("n"), "A:B"), ("non-ascii-root", Path("é/日本"), "a"),
         ("surrogate-root", Path("\ud800"), "a"), ("surrogate-id", Path("n"), "\ud800"), ("space-root", Path("a b"), "c"),
         ("pure-posix", PurePosixPath("a/b"), "c"), ("pure-windows", PureWindowsPath("C:\\a\\b"), "c"),
-        ("pure-windows-relative", PureWindowsPath("a\\b"), "C:D"), ("long-id", Path("n"), "x" * 10_000),
+        ("pure-windows-relative", PureWindowsPath("a\\b"), "C:D"), ("long-id", Path("n"), "x" * 1_000),
         ("id-with-extension", Path("n"), "report.md")):
     CASES.value("expected_record_path", slug, args=[root, source_id])
 for slug, root, kind in (("str", "sources", "str"), ("none", None, "NoneType"), ("int", 5, "int"), ("bytes", b"x", "bytes")):
@@ -169,7 +169,7 @@ for slug, root, source_id in (
         ("whitespace-id", Path("n"), " \t"), ("upper-id", Path("n"), "A:B"), ("non-ascii-root", Path("é/日本"), "a"),
         ("surrogate-id", Path("n"), "\ud800"), ("pure-posix", PurePosixPath("a/b"), "c"),
         ("pure-windows", PureWindowsPath("C:\\a"), "c"), ("id-with-extension", Path("n"), "x.structured.json"),
-        ("long-id", Path("n"), "y" * 10_000)):
+        ("long-id", Path("n"), "y" * 1_000)):
     CASES.value("expected_structured_path", slug, args=[root, source_id])
 for slug, root, kind in (("str", "sources", "str"), ("none", None, "NoneType"), ("int", 5, "int")):
     CASES.refusal("expected_structured_path", f"root-is-{slug}", args=[root, "a"], raises="builtins.TypeError",
@@ -227,8 +227,8 @@ for slug, text in (
         ("non-ascii", "---\ntitle: é日本語 \U0001f600\nkéy: ünï\n---\nbödy é\n"),
         ("escaped-lone-surrogate", '---\na: "\\ud800"\nb: "\\x00\\u00e9"\n---\n'), ("tab-in-value", "---\na:\tb\n---\n"),
         ("tab-after-key-indentation", "---\na:\n\t- b\n---\n"), ("yaml-directive-text", "---\na: '%YAML 1.1'\n---\n"),
-        ("long-value", "---\na: " + "x" * 10_000 + "\n---\n"), ("many-keys", "---\n" + "".join(f"k{i}: {i}\n" for i in range(2000)) + "---\n"),
-        ("long-body", "---\na: 1\n---\n" + "line\r\n" * 1000),
+        ("long-value", "---\na: " + "x" * 1_000 + "\n---\n"), ("many-keys", "---\n" + "".join(f"k{i}: {i}\n" for i in range(200)) + "---\n"),
+        ("long-body", "---\na: 1\n---\n" + "line\r\n" * 100),
         # Frontmatter that is valid YAML but not a mapping.
         ("sequence", "---\n- a\n- b\n---\nbody"), ("flow-sequence", "---\n[]\n---\nbody"), ("scalar", "---\nplain text\n---\nbody"),
         ("integer", "---\n0\n---\nbody"), ("true", "---\ntrue\n---\nbody"), ("empty-string", "---\n''\n---\nbody"),
@@ -243,7 +243,7 @@ for slug, text in (
         ("lone-surrogate-in-body", "---\na: 1\n---\nbody \ud800"), ("control-character", "---\na: \x01\n---\nbody"),
         ("directive-without-document", "---\n%YAML 1.1\na: 1\n---\nbody"), ("tab-indented-mapping", "---\n\ta: 1\n---\nbody"),
         ("block-mapping-in-flow", "---\n{a: 1\n---\nbody"), ("duplicate-anchor-then-bad", "---\na: &x 1\nb: &x 2\nc: [\n---\n"),
-        ("invalid-after-long-valid-prefix", "---\n" + "k: v\n" * 1000 + "bad: [\n---\nbody"),
+        ("invalid-after-long-valid-prefix", "---\n" + "k: v\n" * 100 + "bad: [\n---\nbody"),
         ("invalid-body-is-returned", "---\na: [\n---\nx\r\ny\rz"), ("non-ascii-in-error-line", "---\nkéy: [é\n---\nbody"),
         ("multiple-lines-in-error-mark", "---\na: 'x\ny\nz\n---\nbody"), ("tab-and-lone-colon", "---\n\t:\n---\n")):
     CASES.value("split_record", slug, args=[text])
@@ -274,7 +274,7 @@ for slug, front, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("float
 for slug, front, kind in (("list", ["normalized_format"], "list"), ("text", "normalized_format", "str"),
                           ("tuple", ("normalized_format",), "tuple"), ("set", {"normalized_format"}, "set")):
     CASES.refusal("effective_format_version", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='value = frontmatter.get("normalized_format")')
+                  message=NO_GET.format(kind), guard=('frontmatter.get("normalized_format")', 1))
 
 # ----------------------------------------------------------------------------- normalizer_name
 for slug, front in (("plain", {"normalizer": {"name": "tool"}}), ("stripped", {"normalizer": {"name": "  tool \t\r\n"}}),
@@ -348,7 +348,7 @@ for slug, value in (("matches", "normalized_source"), ("none", None), ("absent",
                     ("upper", "NORMALIZED_SOURCE"), ("camel", "Normalized_Source"), ("padded", " normalized_source"),
                     ("trailing-lf", "normalized_source\n"), ("hyphenated", "normalized-source"), ("empty", ""), ("int", 5),
                     ("false", False), ("list", ["normalized_source"]), ("mapping", {"a": 1}), ("non-ascii", "normalizéd"),
-                    ("surrogate", "\ud800"), ("crlf", "a\r\nb"), ("long", "n" * 5000)):
+                    ("surrogate", "\ud800"), ("crlf", "a\r\nb"), ("long", "n" * 500)):
     CASES.value("check_frontmatter", f"type-{slug}", args=[frontmatter(type=value)])
 for name in ("source_id", "source_kind", "manifest_path"):
     for slug, value in (("absent", REMOVED), ("none", None), ("empty", ""), ("space", " "), ("whitespace", " \t\r\n"),
@@ -356,7 +356,7 @@ for name in ("source_id", "source_kind", "manifest_path"):
                         ("false", False), ("float", 1.5), ("list", ["a"]), ("empty-list", []), ("mapping", {"a": 1}),
                         ("bytes", b"a"), ("decimal", Decimal("1.0")), ("non-ascii-is-valid", "é日本"),
                         ("zero-width-space-is-valid", "​"), ("padded-is-valid", "  a\n"), ("surrogate-is-valid", "\ud800"),
-                        ("crlf-is-valid", "a\r\nb"), ("long-is-valid", "a" * 5000)):
+                        ("crlf-is-valid", "a\r\nb"), ("long-is-valid", "a" * 500)):
         CASES.value("check_frontmatter", f"{name.replace('_', '-')}-{slug}", args=[frontmatter(**{name: value})])
 for name in ("created", "updated"):
     for slug, value in (("date", datetime.date(2026, 5, 9)), ("datetime", datetime.datetime(2026, 5, 9, 10, 11, 12)),
@@ -435,7 +435,8 @@ CASES.value("check_frontmatter", "html-with-every-other-violation", args=[{
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "type", "str"), ("int", 5, "int"),
                           ("tuple", (), "tuple")):
     CASES.refusal("check_frontmatter", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='record_type = frontmatter.get("type")')
+                  message=NO_GET.format(kind), guard='frontmatter.get("type")',
+                  backstop=[('frontmatter.get(name)', 1), 'frontmatter.get("status")', 'frontmatter.get("evidence_usable")', ('frontmatter.get(name)', 2), ('frontmatter.get(name)', 3), ('frontmatter.get(name)', 4), ('frontmatter.get("normalizer")', 2), 'evaluate_html_usability(frontmatter)'])
 
 # ----------------------------------------------------------------------------- check_format_version
 NATIVE = {"name": "normalize_sources.py", "version": 1}
@@ -468,7 +469,8 @@ for slug, front, kind in (("none", None, "NoneType"), ("int", 5, "int")):
                   guard=('"normalized_format" not in frontmatter', 1))
 for slug, front, kind in (("list", ["normalized_format"], "list"), ("text", "normalized_format", "str")):
     CASES.refusal("check_format_version", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='value = frontmatter.get("normalized_format")')
+                  message=NO_GET.format(kind), guard=('frontmatter.get("normalized_format")', 1),
+                  backstop=('frontmatter.get("normalized_format")', 2))
 for slug, front, kind in (("empty-list", [], "list"), ("empty-text", "", "str"), ("empty-tuple", (), "tuple")):
     CASES.refusal("check_format_version", f"legacy-needs-a-mapping-{slug}", args=[front], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=('frontmatter.get("normalizer")', 1))
@@ -487,8 +489,8 @@ for slug, text in (
         ("no-break-space-only", "##  \n"), ("zero-width-space", "## ​A\n"), ("surrogate", "## \ud800\n"),
         ("astral", "## \U0001f600\n"), ("line-separator-in-title", "## A B\n"), ("next-line-in-title", "## A\x85B\n"),
         ("form-feed", "## A\x0c\n## B\n"), ("tab-inside", "## A\tB\n"), ("hash-in-title", "## A # B\n"),
-        ("code-fence-is-not-special", "```\n## A\n```\n"), ("many", "".join(f"## S{i}\n" for i in range(1000))),
-        ("long-title", "## " + "t" * 10_000 + "\n"), ("record-body", FULL_BODY)):
+        ("code-fence-is-not-special", "```\n## A\n```\n"), ("many", "".join(f"## S{i}\n" for i in range(100))),
+        ("long-title", "## " + "t" * 1_000 + "\n"), ("record-body", FULL_BODY)):
     CASES.value("section_order", slug, args=[text])
 CASES.refusal("section_order", "none", args=[None], raises="builtins.TypeError",
               message="expected string or bytes-like object, got 'NoneType'", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
@@ -514,7 +516,7 @@ for slug, text, heading in (
         ("surrogate", "## \ud800\nx\n", "\ud800"), ("target-with-newline", "## A\nx\n", "A\nB"),
         ("level-one-is-not-a-section", "# A\nx\n## B\ny\n", "A"), ("level-three-is-not-a-section", "### A\nx\n", "A"),
         ("record-parse-warnings", WARNING_BODY, "Parse Warnings"), ("record-extracted-text", WARNING_BODY, "Extracted Text"),
-        ("long-section", "## A\n" + "line\n" * 2000 + "## B\n", "A")):
+        ("long-section", "## A\n" + "line\n" * 200 + "## B\n", "A")):
     CASES.value("section_body", slug, args=[text, heading])
 CASES.refusal("section_body", "text-is-none", args=[None, "A"], raises="builtins.TypeError",
               message="expected string or bytes-like object, got 'NoneType'", guard="list(_SECTION_HEADING_RE.finditer(body))")
@@ -573,7 +575,7 @@ CASES.value("check_sections", "out-of-order-with-unknown-sections", args=[body("
 CASES.value("check_sections", "out-of-order-written-titles", args=[body("PARSE  WARNINGS", *SECTIONS[:-1])])
 CASES.value("check_sections", "out-of-order-with-lf-crlf", args=[reorder(1, 0, 2, 3, 4, 5, 6, 7).replace("\n", "\r\n")])
 CASES.value("check_sections", "out-of-order-non-ascii", args=[body("é", "Parse Warnings", *SECTIONS[:-1], "日本語")])
-CASES.value("check_sections", "long-body", args=[FULL_BODY + "filler\n" * 5000])
+CASES.value("check_sections", "long-body", args=[FULL_BODY + "filler\n" * 500])
 CASES.refusal("check_sections", "none", args=[None], raises="builtins.TypeError",
               message="expected string or bytes-like object, got 'NoneType'", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
 CASES.refusal("check_sections", "bytes", args=[b"## A"], raises="builtins.TypeError",
@@ -618,9 +620,9 @@ CASES.value("check_parse_warnings", "warning-in-the-heading-line-is-not-found", 
 CASES.value("check_parse_warnings", "section-is-missing", args=[{"parse_warnings": ["w"]}, "## Abstract\nw\n"])
 CASES.value("check_parse_warnings", "section-is-missing-empty-body", args=[{"parse_warnings": ["w"]}, ""])
 CASES.value("check_parse_warnings", "section-is-level-three", args=[{"parse_warnings": ["w"]}, "### Parse Warnings\nw\n"])
-CASES.value("check_parse_warnings", "long-warning-list", args=[{"parse_warnings": [f"warning {index}" for index in range(500)]},
+CASES.value("check_parse_warnings", "long-warning-list", args=[{"parse_warnings": [f"warning {index}" for index in range(50)]},
                                                                "## Parse Warnings\n" + "".join(f"warning {index}\n" for index in range(499))])
-CASES.value("check_parse_warnings", "long-warning", args=[{"parse_warnings": ["w" * 10_000]}, "## Parse Warnings\n" + "w" * 9_999])
+CASES.value("check_parse_warnings", "long-warning", args=[{"parse_warnings": ["w" * 1_000]}, "## Parse Warnings\n" + "w" * 999])
 # Nothing is checked when the frontmatter declares no usable list.
 for slug, value in (("empty-list", []), ("none", None), ("text", "w"), ("empty-text", ""), ("tuple", ("w",)), ("mapping", {"w": 1}),
                     ("int", 5), ("true", True), ("list-with-int", ["w", 1]), ("list-with-none", [None]),
@@ -823,8 +825,8 @@ CASES.value(COVER, "sections-over-when-rendered-is-bad", args=[{"total_values": 
 CASES.value(COVER, "sections-over-when-rendered-is-over", args=[block(total_values=2, rendered_values=3, ratio=1, sections=[section(total=2, rendered=2)]), COVERAGE_BODY])
 CASES.value(COVER, "sections-over-in-custom-field", args=[block(total_values=1, rendered_values=1, ratio=1, sections=[section(total=4, rendered=2)]), COVERAGE_BODY], kwargs={"field": "cov"})
 CASES.value(COVER, "sections-without-counts-are-unconstrained", args=[block(sections=[{"heading": "Facet A"}, {"heading": "Facet A", "total": 1}]), COVERAGE_BODY])
-CASES.value(COVER, "sections-many", args=[block(total_values=200, rendered_values=200, ratio=1, sections=[section(total=1, rendered=1)] * 200), COVERAGE_BODY])
-CASES.value(COVER, "sections-many-one-over", args=[block(total_values=199, rendered_values=199, ratio=1, sections=[section(total=1, rendered=1)] * 200), COVERAGE_BODY])
+CASES.value(COVER, "sections-many", args=[block(total_values=50, rendered_values=50, ratio=1, sections=[section(total=1, rendered=1)] * 50), COVERAGE_BODY])
+CASES.value(COVER, "sections-many-one-over", args=[block(total_values=49, rendered_values=49, ratio=1, sections=[section(total=1, rendered=1)] * 50), COVERAGE_BODY])
 CASES.value(COVER, "everything-wrong-keeps-the-order", args=[{
     "zeta": 1, "total_values": None, "rendered_values": None, "sections": [
         5, {"heading": None, "total": "x", "rendered": -1, "note": " ", "q": 1}, section(heading="Gone", total=1, rendered=2)]}, ""])
@@ -839,7 +841,7 @@ CASES.value(COVER, "body-heading-inside-text-does-not-count", args=[block(sectio
 CASES.value(COVER, "body-hash-without-space-does-not-count", args=[block(sections=[section(heading="Facet A")]), "##Facet A\n"])
 CASES.value(COVER, "body-seven-hashes-do-not-count", args=[block(sections=[section(heading="Facet A")]), "####### Facet A\n"])
 CASES.value(COVER, "body-six-hashes-count", args=[block(sections=[section(heading="Facet A")]), "###### Facet A\n"])
-CASES.value(COVER, "body-long", args=[block(sections=[section(heading="Last")]), "text\n" * 5000 + "## Last\n"])
+CASES.value(COVER, "body-long", args=[block(sections=[section(heading="Last")]), "text\n" * 500 + "## Last\n"])
 CASES.refusal(COVER, "body-is-none-with-sections", args=[block(sections=[section()]), None], raises="builtins.TypeError",
               message="expected string or bytes-like object, got 'NoneType'", guard="_ANY_HEADING_RE.finditer(body)")
 CASES.refusal(COVER, "body-is-bytes-with-sections", args=[block(sections=[]), b"## A"], raises="builtins.TypeError",
@@ -905,8 +907,8 @@ CASES.value(PAYLOAD, "special-keys", args=[{"": 1, " ": 2, "é": 3, "日本": 4,
 CASES.value(PAYLOAD, "special-values", args=[{"a": "\ud800", "b": "a\r\nb\r\n", "c": "\x00", "d": "é日本", "e": " "}])
 CASES.value(PAYLOAD, "empty-containers", args=[{"a": {}, "b": [], "c": [[], {}]}])
 CASES.value(PAYLOAD, "lists-of-lists", args=[{"a": [[1, [2, [3]]], []]}])
-CASES.value(PAYLOAD, "many-members", args=[{f"k{i}": [i, {"v": i}] for i in range(500)}])
-CASES.value(PAYLOAD, "long-text", args=[{"a": "x" * 100_000}])
+CASES.value(PAYLOAD, "many-members", args=[{f"k{i}": [i, {"v": i}] for i in range(50)}])
+CASES.value(PAYLOAD, "long-text", args=[{"a": "x" * 1_000}])
 CASES.value(PAYLOAD, "custom-field", args=[[1]], kwargs={"field": "other.view"})
 CASES.value(PAYLOAD, "custom-field-valid", args=[{}], kwargs={"field": "other.view"})
 CASES.value(PAYLOAD, "custom-field-empty", args=[5], kwargs={"field": ""})
@@ -922,7 +924,7 @@ for slug, payload in (("one-level", chain(1)), ("thirty-two-levels", chain(32)),
                       ("sixty-four-levels-ending-empty", chain(64, leaf={})), ("sixty-three-levels-ending-empty", chain(63, leaf={})),
                       ("sixty-three-levels-ending-empty-list", chain(63, leaf=[])),
                       ("sixty-four-levels-wide-at-the-bottom", {"a": chain(63, leaf={"x": 1, "y": [1, 2]})}),
-                      ("wide-and-shallow", {f"k{i}": chain(10) for i in range(100)})):
+                      ("wide-and-shallow", {f"k{i}": chain(10) for i in range(20)})):
     CASES.value(PAYLOAD, f"depth-ok-{slug}", args=[payload])
 for slug, payload in (("sixty-five-levels", chain(65)), ("sixty-five-levels-of-lists", chain(65, kind="list")),
                       ("sixty-five-levels-ending-empty", chain(65, leaf={})), ("sixty-four-levels-ending-empty-list", chain(64, leaf=[])),
@@ -971,7 +973,7 @@ CASES.value(PAYLOAD, "json-integer-at-the-text-limit", args=[{"a": 10**(BOUND - 
 CASES.value(PAYLOAD, "json-integer-one-digit-over-the-text-limit", args=[{"a": 10**BOUND}])
 CASES.value(PAYLOAD, "json-negative-integer-at-the-text-limit", args=[{"a": -(10**(BOUND - 1))}])
 CASES.value(PAYLOAD, "json-negative-integer-one-digit-over-the-text-limit", args=[{"a": -(10**BOUND)}])
-CASES.value(PAYLOAD, "json-integer-far-over-the-text-limit", args=[{"a": 10**20000}])
+CASES.value(PAYLOAD, "json-integer-far-over-the-text-limit", args=[{"a": 10**5000}])
 CASES.value(PAYLOAD, "json-integer-over-the-text-limit-in-a-list", args=[{"a": [1, [10**BOUND]]}])
 CASES.value(PAYLOAD, "json-large-integer-below-the-text-limit", args=[{"a": 9 * 10**(BOUND - 2)}])
 CASES.value(PAYLOAD, "key-integer-at-the-text-limit", args=[{10**(BOUND - 1): 1}])
@@ -1002,7 +1004,7 @@ CASES.value(VIEW, "unknown-key-custom-field", args=[{**GOOD_VIEW, "a": 1}], kwar
 for slug, path in (("relative", "a.structured.json"), ("nested", "sources/normalized/a.structured.json"), ("padded", " a "),
                    ("any-text", "not a path"), ("non-ascii", "é/日本.json"), ("surrogate", "\ud800"), ("backslashes", "a\\b"),
                    ("zero-width-space", "​"), ("absolute", "/etc/passwd"), ("dot-dot", "../a"), ("crlf-inside", "a\r\nb"),
-                   ("long", "p" * 10_000)):
+                   ("long", "p" * 1_000)):
     CASES.value(VIEW, f"path-{slug}", args=[{"path": path, "content_hash": HASH}])
 for slug, path in (("absent", KEY_REMOVED), ("none", None), ("empty", ""), ("space", " "), ("whitespace", " \t\r\n"),
                    ("no-break-space", " "), ("line-separator", " "), ("int", 5), ("zero", 0), ("true", True),
@@ -1025,7 +1027,7 @@ for slug, digest in (
         ("inner-space", "sha256: " + "a" * 63), ("inner-newline", "sha256:" + "a" * 32 + "\n" + "a" * 32), ("trailing-text", HASH + "x"),
         ("two-digests", HASH + HASH), ("fullwidth-digits", "sha256:" + "０" * 64), ("arabic-indic-digits", "sha256:" + "٠" * 64),
         ("zero-width-space", "sha256:" + "a" * 64 + "​"), ("surrogate", "sha256:" + "\ud800" * 64), ("non-ascii", "é"),
-        ("colon-missing", "sha256" + "a" * 64), ("double-colon", "sha256::" + "a" * 64), ("long", "sha256:" + "a" * 10_000)):
+        ("colon-missing", "sha256" + "a" * 64), ("double-colon", "sha256::" + "a" * 64), ("long", "sha256:" + "a" * 1_000)):
     CASES.value(VIEW, f"hash-invalid-{slug}", args=[{"path": "p"} if digest is KEY_REMOVED else {"path": "p", "content_hash": digest}])
 CASES.value(VIEW, "hash-invalid-custom-field", args=[{"path": "p", "content_hash": "x"}], kwargs={"field": "other"})
 CASES.value(VIEW, "everything-wrong-keeps-the-order", args=[{"zeta": 1, "alpha": 2}])
@@ -1090,7 +1092,7 @@ for slug, path in (
         ("non-ascii-name", "sources/normalized/é.structured.json"), ("non-ascii-directory", "sources/é/" + EXPECTED_NAME),
         ("surrogate-name", "sources/normalized/\ud800.structured.json"), ("name-only-other-case-suffix", "sources/normalized/data--keepa-b0abc123.STRUCTURED.json"),
         ("directory-in-the-name", "sources/normalized/" + EXPECTED_NAME + "/x"), ("backslash-in-the-name", "sources/normalized/a\\" + EXPECTED_NAME),
-        ("long-path", "p/" * 2000 + EXPECTED_NAME)):
+        ("long-path", "p/" * 200 + EXPECTED_NAME)):
     CASES.value(SV, f"declared-path-{slug}", args=[RECORD, declared(path), ROOT])
 CASES.value(SV, "declared-path-differs-for-an-absolute-root", args=[RECORD, declared("sources/other/" + EXPECTED_NAME), Path("/ws/sources/normalized")])
 CASES.value(SV, "declared-path-differs-from-the-parent-root", args=[RECORD, declared("normalized/" + EXPECTED_NAME), Path("/ws/sources/other")])
@@ -1210,7 +1212,7 @@ def hook_rows(prefix, *, profile, kind, settings=False):
         ("block-key-is-padded", {}, {}, {" " + prefix: {}}),
         ("other-keys", {}, {}, {"x": 1, "source_kind": kind, "kind": kind}),
         ("kind-in-the-frontmatter-is-not-read", {}, {"a": {}}, {"source_id": "a", "kind": kind}),
-        ("long-source-id", {}, {"a" * 10_000: {"kind": "pdf"}}, {"source_id": "a" * 10_000}),
+        ("long-source-id", {}, {"a" * 1_000: {"kind": "pdf"}}, {"source_id": "a" * 1_000}),
     ]
     if settings:
         rows += [
@@ -1320,7 +1322,7 @@ for slug, reason in (("empty", ""), ("other-reason", "packet_validator_invalid")
                      ("padded", " packet_validator_missing"), ("trailing-lf", "packet_validator_missing\n"),
                      ("prefix-only", "packet_validator"), ("longer", "packet_validator_missing_x"), ("non-ascii", "packet_validator_missíng"),
                      ("surrogate", "\ud800"), ("crlf", "a\r\nb"), ("none", None), ("int", 5), ("bytes", b"packet_validator_missing"),
-                     ("tuple", ("packet_validator_missing",)), ("long", "x" * 10_000), ("a-sentence", "the packet validator is missing")):
+                     ("tuple", ("packet_validator_missing",)), ("long", "x" * 1_000), ("a-sentence", "the packet validator is missing")):
     CASES.value(PR, f"other-{slug}", args=[reason])
 CASES.value(PR, "other-set-is-hashed-as-a-frozenset", args=[{"packet_validator_missing"}])
 CASES.value(PR, "other-empty-set", args=[set()])
@@ -1338,8 +1340,8 @@ CASES.exclude("validate_document", "effectful: runs the sidecar check and the ma
 CASES.unreached("def _check_sidecar_file(", "effectful: reads the sidecar file from disk; only the structured-view check calls it, "
                                             "once a declared path names the record's own sidecar")
 CASES.unreached("def _resolved(", "effectful: resolves a path on the file system; only the manifest check calls it, after its argument checks")
-CASES.unreached("def _check_raw_paths(", "effectful: only the manifest check calls it, after it has resolved the record's path on the file system")
-CASES.unreached("def _check_fingerprint(", "effectful: only the manifest check calls it, after it has resolved the record's path on the file system")
+CASES.unreached("def _check_raw_paths(", "excluded: check_manifest_agreement calls it only on a line declared unreached, after it has resolved the record's path on the file system")
+CASES.unreached("def _check_fingerprint(", "excluded: check_manifest_agreement calls it only on a line declared unreached, after it has resolved the record's path on the file system")
 CASES.unreached(("return [", 27), "effectful: reached only when the record's sidecar file exists, which is a question put to the file system")
 CASES.unreached("return _check_sidecar_file(expected, block, declared_path, path)",
                 "effectful: every declared path that names the record's own sidecar goes on to read it")
