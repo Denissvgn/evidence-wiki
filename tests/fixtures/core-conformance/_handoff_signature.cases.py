@@ -3,8 +3,9 @@
 Signing and verifying a handoff block are pure functions of the block, the signature and
 the secret. A value case names no value; capture stores what the basis returns. A refusal
 case names the class reference and message it expects and, as ``guard``, the expression
-or statement of the stem the exception comes from. The two functions that read the
-environment or the project directory are excluded. Signatures a case needs as input are
+or statement of the stem the exception comes from. The function that reads the secret
+from the environment or the project directory is excluded, and the one that calls it is
+covered only up to the point where it does. Signatures a case needs as input are
 built here with ``hmac`` from the bytes the stem documents, never copied from a vector.
 Comments say why an input was chosen.
 """
@@ -12,6 +13,7 @@ Comments say why an input was chosen.
 import hashlib
 import hmac
 import json
+from pathlib import Path
 
 from tests._conformance_cases import Cases
 
@@ -256,5 +258,23 @@ CASES.value("verify_handoff_signature", "unsigned-handoff-list-is-not-used", arg
 CASES.value("verify_handoff_signature", "unconfigured-handoff-string-is-not-used", args=["task", GOOD, None])
 
 # ----------------------------------------------------------------------------- everything else
-CASES.exclude("handoff_secret", "stateful: its result depends on an environment variable and on a file in the project directory")
-CASES.exclude("project_handoff_verification", "unencodable: takes a pathlib.Path and reads the environment and a file through handoff_secret")
+# ----------------------------------------------------------------------------- project_handoff_verification
+# A project that is not a mapping is refused by the first lookups, before the secret is read. Everything else
+# goes on to read the secret from the environment and the project directory, which the vectors cannot hold
+# still; the directory named here is never opened.
+PROJECT_ROOT = Path("/conformance-project-that-is-never-read")
+HANDOFF_LOOKUP = 'handoff = project.get("handoff") if isinstance(project.get("handoff"), dict) else None'
+SIGNATURE_LOOKUP = 'signature = project.get("handoff_signature") if isinstance(project.get("handoff_signature"), str) else None'
+for slug, project, kind in (("none", None, "NoneType"), ("list", [], "list"), ("string", "handoff", "str"),
+                            ("int", 5, "int"), ("tuple", (), "tuple"), ("bytes", b"x", "bytes")):
+    # Each of the two lookups refuses it the same way.
+    CASES.refusal("project_handoff_verification", f"project-not-a-mapping-{slug}", args=[PROJECT_ROOT, project],
+                  raises="builtins.AttributeError", message=HAS_NO_GET.format(kind),
+                  guard=[HANDOFF_LOOKUP, SIGNATURE_LOOKUP])
+
+# ----------------------------------------------------------------------------- names without vectors
+CASES.refusal_only("project_handoff_verification", "every project that is a mapping goes on to read the secret from the environment and a file")
+CASES.exclude("handoff_secret", "effectful: reads the secret from an environment variable and from a file in the project directory")
+CASES.unreached("return verify_handoff_signature(handoff, signature, handoff_secret(project_root))",
+                "effectful: reads the secret through handoff_secret, from the environment and a file in the project directory")
+CASES.unreached(SIGNATURE_LOOKUP, "effectful: a project that gets past the handoff lookup is a mapping, and goes on to read the secret")
