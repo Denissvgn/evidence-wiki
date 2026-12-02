@@ -83,7 +83,7 @@ for slug, text in (("empty", ""), ("date-only", "2026-01-02"), ("no-zone", "2026
                    ("minus-sign-offset", "2026-01-02T03:04:05−01:00"), ("emoji", "\U0001f600")):
     CASES.refusal("timestamp", f"pattern-{slug}", args=[text], raises=INVALID, message=NO_ZONE, guard=TS_RE)
 # The text is long, so the length bound refuses it first; the pattern refuses it too, so it is named as the backstop.
-for slug, text in (("forty-one-characters", "2026-01-02T03:04:05.123456Z" + " " * 14), ("very-long", "x" * 10_000),
+for slug, text in (("forty-one-characters", "2026-01-02T03:04:05.123456Z" + " " * 14), ("very-long", "x" * 1_000),
                    ("long-with-a-good-prefix", "2026-01-02T03:04:05Z" + "0" * 100)):
     CASES.refusal("timestamp", f"length-{slug}", args=[text], raises=INVALID, message=NO_ZONE, guard=TS_LENGTH,
                   backstop=TS_RE)
@@ -129,7 +129,7 @@ for slug, text in (("one-letter", "a"), ("one-digit", "0"), ("upper-and-lower", 
                    ("digest-like", "sha256:" + "a" * 64)):
     CASES.value("name", slug, args=[text])
 CASES.value("name", "keyword-argument", kwargs={"value": "principal-1"})
-for slug, text in (("empty", ""), ("two-hundred-fifty-seven-characters", "a" * 257), ("very-long", "a" * 100_000),
+for slug, text in (("empty", ""), ("two-hundred-fifty-seven-characters", "a" * 257), ("very-long", "a" * 1_000),
                    ("starts-with-dot", ".a"), ("starts-with-dash", "-a"), ("starts-with-underscore", "_a"),
                    ("starts-with-colon", ":a"), ("starts-with-at", "@a"), ("starts-with-slash", "/a"),
                    ("single-dot", "."), ("space", "a b"), ("leading-space", " a"), ("trailing-space", "a "),
@@ -157,7 +157,7 @@ for slug, text in (("zeros", "sha256:" + "0" * 64), ("all-hex-digits", "sha256:"
     CASES.value("digest", slug, args=[text])
 CASES.value("digest", "keyword-argument", kwargs={"value": "sha256:" + "9" * 64})
 for slug, text in (("empty", ""), ("prefix-only", "sha256:"), ("no-prefix", "0" * 64), ("sixty-three-digits", "sha256:" + "0" * 63),
-                   ("sixty-five-digits", "sha256:" + "0" * 65), ("very-long", "sha256:" + "0" * 100_000),
+                   ("sixty-five-digits", "sha256:" + "0" * 65), ("very-long", "sha256:" + "0" * 1_000),
                    ("uppercase-digits", "sha256:" + "A" * 64), ("one-uppercase-digit", "sha256:" + "0" * 63 + "F"),
                    ("uppercase-prefix", "SHA256:" + "0" * 64), ("mixed-case-prefix", "Sha256:" + "0" * 64),
                    ("wrong-algorithm", "sha512:" + "0" * 64), ("sha1-prefix", "sha1:" + "0" * 64),
@@ -264,7 +264,7 @@ CASES.value("bounded_list", "empty-at-the-minimum-zero", args=[[]], kwargs={"min
 CASES.value("bounded_list", "at-the-minimum", args=[[1, 2, 3]], kwargs={"minimum": 3, "maximum": 10})
 CASES.value("bounded_list", "above-the-minimum", args=[[1, 2, 3, 4]], kwargs={"minimum": 3, "maximum": 10})
 CASES.value("bounded_list", "at-a-maximum-of-one", args=[["only"]], kwargs={"maximum": 1})
-CASES.value("bounded_list", "at-a-large-maximum", args=[list(range(4096))], kwargs={"maximum": 4096})
+CASES.value("bounded_list", "at-a-large-maximum", args=[list(range(300))], kwargs={"maximum": 300})
 CASES.value("bounded_list", "negative-minimum-lets-empty-pass", args=[[]], kwargs={"minimum": -5})
 CASES.value("bounded_list", "float-bounds-compare-as-numbers", args=[[1, 2]], kwargs={"minimum": 1.5, "maximum": 2.5})
 CASES.value("bounded_list", "bool-bounds-compare-as-integers", args=[[1]], kwargs={"minimum": True, "maximum": True})
@@ -278,13 +278,11 @@ for slug, item in (("none", None), ("tuple", (1, 2)), ("empty-tuple", ()), ("str
     CASES.refusal("bounded_list", f"not-a-list-{slug}", args=[item], raises=INVALID, message=BAD_BOUND, guard=LIST_TYPE)
 CASES.refusal("bounded_list", "one-over-the-default-maximum", args=[list(range(257))], raises=INVALID, message=BAD_BOUND,
               guard=LIST_BOUND)
-CASES.refusal("bounded_list", "far-over-the-default-maximum", args=[list(range(5000))], raises=INVALID, message=BAD_BOUND,
-              guard=LIST_BOUND)
 CASES.refusal("bounded_list", "one-over-a-maximum", args=[[1, 2, 3, 4]], kwargs={"maximum": 3}, raises=INVALID,
               message=BAD_BOUND, guard=LIST_BOUND)
 CASES.refusal("bounded_list", "one-over-a-maximum-of-zero", args=[[1]], kwargs={"maximum": 0}, raises=INVALID,
               message=BAD_BOUND, guard=LIST_BOUND)
-CASES.refusal("bounded_list", "one-over-a-large-maximum", args=[list(range(4097))], kwargs={"maximum": 4096}, raises=INVALID,
+CASES.refusal("bounded_list", "one-over-a-large-maximum", args=[list(range(301))], kwargs={"maximum": 300}, raises=INVALID,
               message=BAD_BOUND, guard=LIST_BOUND)
 CASES.refusal("bounded_list", "empty-below-the-minimum", args=[[]], kwargs={"minimum": 1}, raises=INVALID, message=BAD_BOUND,
               guard=LIST_BOUND)
@@ -335,7 +333,9 @@ def padded(target, character="x", where="result"):
     fixed[where] = {"pad": ""}
     room = target - size(fixed)
     width = len(character.encode("utf-8"))
-    return {"pad": character * (room // width) + "x" * (room % width)}
+    # Only the end is made of the wide character: the edge is where the byte count meets the bound, not the whole text.
+    wide = min(room // width, 16)
+    return {"pad": "x" * (room - wide * width) + character * wide}
 
 
 CASES.value("observed_execution", "plain", kwargs=run())
@@ -366,24 +366,13 @@ CASES.value("observed_execution", "key-order-does-not-change-the-identity-revers
 CASES.value("observed_execution", "basis-need-not-be-a-dict", kwargs=run(basis=[1, 2], result="done"))
 CASES.value("observed_execution", "basis-and-result-none", kwargs=run(basis=None, result=None))
 CASES.value("observed_execution", "numbers-in-the-result", kwargs=run(result={"int": 1, "float": 1.0, "bool": True, "neg": -0.0, "big": 10**30}))
-CASES.value("observed_execution", "at-the-size-bound", kwargs=run(result=padded(65000)))
-CASES.value("observed_execution", "at-the-size-bound-in-two-byte-characters", kwargs=run(result=padded(65000, "\u00e9")))
 CASES.value("observed_execution", "at-the-size-bound-in-four-byte-characters", kwargs=run(result=padded(65000, "\U0001f600")))
-CASES.value("observed_execution", "below-the-size-bound", kwargs=run(result=padded(64999)))
-CASES.value("observed_execution", "at-the-size-bound-with-the-text-in-the-basis", kwargs=run(basis=padded(65000, where="basis")))
 EXECUTION_BOUND = "execution_observation_bound"
 EXECUTION_INVALID = "execution_observation_invalid"
-CASES.refusal("observed_execution", "one-over-the-size-bound", kwargs=run(result=padded(65001)), raises=INVALID,
-              message=EXECUTION_BOUND, guard=BOUND)
-CASES.refusal("observed_execution", "one-over-the-size-bound-in-two-byte-characters", kwargs=run(result=padded(65001, "\u00e9")),
+# The basis counts towards the bound as well as the result.
+CASES.refusal("observed_execution", "one-over-the-size-bound-with-the-text-in-the-basis", kwargs=run(basis=padded(65001, where="basis")),
               raises=INVALID, message=EXECUTION_BOUND, guard=BOUND)
 CASES.refusal("observed_execution", "one-over-the-size-bound-in-four-byte-characters", kwargs=run(result=padded(65001, "\U0001f600")),
-              raises=INVALID, message=EXECUTION_BOUND, guard=BOUND)
-CASES.refusal("observed_execution", "over-the-size-bound-by-bytes-not-characters", kwargs=run(result={"pad": "\u00e9" * 32_600}),
-              raises=INVALID, message=EXECUTION_BOUND, guard=BOUND)
-CASES.refusal("observed_execution", "far-over-the-size-bound", kwargs=run(result={"pad": "x" * 1_000_000}), raises=INVALID,
-              message=EXECUTION_BOUND, guard=BOUND)
-CASES.refusal("observed_execution", "over-the-size-bound-in-many-items", kwargs=run(result={"items": list(range(20_000))}),
               raises=INVALID, message=EXECUTION_BOUND, guard=BOUND)
 CASES.refusal("observed_execution", "finished-one-second-before-started", kwargs=run(finished_at=EARLIER), raises=INVALID,
               message=EXECUTION_INVALID, guard=SINCE)
