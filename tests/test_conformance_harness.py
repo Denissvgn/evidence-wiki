@@ -1,9 +1,11 @@
 """The conformance-vector harness refuses what it should, so a green vector run means something.
 
-These tests drive ``tests/_conformance.py`` and ``tests/_conformance_cases.py`` with a
-small synthetic stem (``tests/fixtures/conformance-harness/``) whose vectors are built in
-memory, so they do not depend on any shipped vector file's bytes or ids. Only the tree
-isolation tests load a real shipped stem.
+These tests drive the harness (``tests/_conformance.py``, ``_conformance_cases.py``,
+``_conformance_basis.py`` and the binding logic of ``_conformance_capture.py``) with a
+small synthetic stem (``tests/fixtures/conformance-harness/``). Its vectors are built in
+memory, and the binding tests commit it to a scratch git repository, so nothing here
+depends on a shipped vector file's bytes or ids. Only the tree isolation tests load a
+real shipped stem, and only the last section reads the shipped vector files.
 """
 
 from __future__ import annotations
@@ -12,17 +14,21 @@ import ast
 import copy
 import decimal
 import hashlib
-import importlib
 import json
 import re
+import shutil
+import subprocess
 import sys
 from collections import namedtuple
 from enum import IntEnum
+from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 from tests import _conformance as conformance
+from tests import _conformance_basis as basis
+from tests import _conformance_capture as capture
 from tests import _conformance_cases as cases_api
 
 SAMPLE_DIR = conformance.REPO_ROOT / "tests" / "fixtures" / "conformance-harness"
@@ -31,6 +37,7 @@ STEM = "_sample_stem"
 NAME = f"{STEM}.json"
 SHIPPED_STEM = "_computation_expression"
 PLAIN = ModuleType("plain_values")
+ERROR = "stem.SampleError"
 
 
 def sample_module() -> ModuleType:
@@ -41,18 +48,24 @@ def sample_cases() -> cases_api.Cases:
     return cases_api.load_cases(STEM, SAMPLE_DIR / f"{STEM}.cases.py")
 
 
-def sample_document() -> dict:
-    cases, module, source = sample_cases(), sample_module(), SAMPLE.source(STEM)
+def document_for(cases: cases_api.Cases, module: ModuleType, source: str) -> dict:
     vectors = []
     for case in cases.cases:
-        vector, problems = cases_api.build_vector(case, module, source)
+        vector, problems = cases_api.build_vector(case, module)
         assert problems == []
         vectors.append(vector)
-    return {"format": conformance.FORMAT, "format_version": conformance.FORMAT_VERSION, "stem": STEM,
+    coverage, problems = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source, module)
+    assert problems == []
+    return {"format": conformance.FORMAT, "format_version": conformance.FORMAT_VERSION, "stem": cases.stem,
             "module": cases.module, "ledger": [], "vectors": vectors, "surface": cases_api.surface_record(cases),
+            "coverage": coverage,
             "capture": {"commit": "0" * 40, "tree": "1" * 40, "python": "3.14.0", "implementation": "cpython",
-                        "source": f"tests/fixtures/conformance-harness/{STEM}.py",
+                        "source": f"tests/fixtures/conformance-harness/{cases.stem}.py",
                         "source_sha256": hashlib.sha256(source.encode()).hexdigest()}}
+
+
+def sample_document() -> dict:
+    return document_for(sample_cases(), sample_module(), SAMPLE.source(STEM))
 
 
 def sample_bytes() -> bytes:
@@ -77,7 +90,7 @@ def refused_document(change, pattern: str) -> None:
 # ------------------------------------------------------------------------- codec
 
 ROUND_TRIP = [
-    0, -7, True, False, None, "", "a\r\nb\tcé \ud800\U0001f600", 1.5, -0.0, float("nan"), float("-inf"),
+    0, -7, True, False, None, "", "a\r\nb\tcé \ud800\U0001f600", 1.5, -0.0, float("nan"), float("-inf"),
     decimal.Decimal("1.0"), decimal.Decimal("1.00"), decimal.Decimal("-0"), decimal.Decimal("1E+2"),
     decimal.Decimal("NaN"), decimal.Decimal("sNaN"), decimal.Decimal("-Infinity"), b"\x00\r\n\xff", bytearray(b"x"),
     (1, (2,)), [1, [2]], {"b": 1, 1: (2,), (3,): None}, {3, 1, 2}, frozenset({"x", "y"}), 10**5000, -(10**5000),
@@ -108,8 +121,9 @@ class Small(IntEnum):
     ONE = 1
 
 
-@pytest.mark.parametrize("value", [Small.ONE, namedtuple("Pair", "a b")(1, 2), object(), 1j],
-                         ids=["int-subclass", "namedtuple", "object", "complex"])
+@pytest.mark.parametrize("value", [Small.ONE, namedtuple("Pair", "a b")(1, 2), object(), 1j, Path("a"),
+                                   ValueError("an exception instance")],
+                         ids=["int-subclass", "namedtuple", "object", "complex", "path", "exception"])
 def test_values_without_a_lossless_encoding_are_refused(value):
     with pytest.raises(conformance.Unencodable):
         conformance.encode(value, PLAIN)
@@ -163,17 +177,19 @@ def test_sample_document_parses():
 
 
 @pytest.mark.parametrize("old,new,pattern", [
-    (b'"format_version": 2,\n', b'"format_version": 2,\n"format_version": 2,\n', "duplicate key"),
+    (b'"format_version": 3,\n', b'"format_version": 3,\n"format_version": 3,\n', "duplicate key"),
     (b'{"$object": [', b'{"$objekt": [', "unknown tag"),
     (b'"expect": {"value": 3}', b'"expect": {"value": 3.0}', "floats are spelled"),
     (b'"expect": {"value": 3}', b'"expect": {"value": NaN}', "JSON constant NaN"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"9" * 5000 + b"}", "not a readable vector file"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 3000 + b"]" * 3000 + b"}",
      "not a readable vector file"),
-    (b'"format_version": 2,', b'"format_version":  2,', "layout the capture tool writes"),
-    (b'"format_version": 2,', b'"format_version":\t2,', "byte 0x09"),
+    (b'"format_version": 3,', b'"format_version":  3,', "layout the capture tool writes"),
+    (b'"ledger": [\n],', b'"ledger": [],', "layout the capture tool writes"),
+    (b'"format_version": 3,', b'"format_version":\t3,', "byte 0x09"),
     (b'"stem": "_sample_stem"', '"stem": "_sample_stém"'.encode(), "byte 0xc3"),
-], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "deep", "layout", "tab", "non-ascii"])
+], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "deep", "layout", "ledger-on-one-line", "tab",
+        "non-ascii"])
 def test_file_level_corruption_is_refused(old, new, pattern):
     raw = sample_bytes()
     assert old in raw
@@ -202,25 +218,35 @@ def _value(document: dict) -> dict:
     return vector(document, "double:two")
 
 
+LEDGER_ENTRY = {"action": "restate", "id": "double:two", "reason": "a reason long enough", "previous_sha256": "0" * 64}
+
+
 @pytest.mark.parametrize("change,pattern", [
     (lambda d: _value(d).update(note="x"), r"unknown fields \['note'\]"),
-    (lambda d: _value(d).pop("guard"), r"missing fields \['guard'\]"),
+    (lambda d: _value(d).pop("guards"), r"missing fields \['guards'\]"),
     (lambda d: d.update(extra=1), r"unknown fields \['extra'\]"),
     (lambda d: d["capture"].pop("tree"), r"missing fields \['tree'\]"),
     (lambda d: d["capture"].update(commit="HEAD"), "capture.commit: malformed"),
     (lambda d: d.update(vectors=[]), "non-empty list"),
+    (lambda d: d.update(module="tests/test_core_conformance_other.py"), "the family module of _sample_stem"),
     (lambda d: _value(d).update(kind="lambda"), "is not one of"),
     (lambda d: _value(d).update(id="other:two"), "must be"),
     (lambda d: _value(d).update(id="double:Two"), "must be"),
     (lambda d: _value(d).update(id="double:" + "a" * 65), "at most 64"),
     (lambda d: d["vectors"].append(copy.deepcopy(_value(d))), "duplicate id"),
-    (lambda d: _refusal(d).update(guard=None), "quotes the basis source"),
-    (lambda d: _refusal(d).update(guard="  "), "quotes the basis source"),
-    (lambda d: _value(d).update(guard="raise SampleError"), "only a refusal vector"),
+    (lambda d: _refusal(d).update(guards=[]), "names the basis source that refuses"),
+    (lambda d: _refusal(d).update(guards=[["  ", None]]), "without surrounding whitespace"),
+    (lambda d: _refusal(d).update(guards=[["type(value)", 0]]), "a count from 1"),
+    (lambda d: _refusal(d).update(guards=[["type(value)", 1], ["type(value)", 1]]), "the same guard twice"),
+    (lambda d: _refusal(d).update(guards="type(value) is not int"), r"a list of \[fragment, occurrence\]"),
+    (lambda d: _value(d).update(guards=[["value * 2", None]]), "only a refusal vector"),
     (lambda d: _refusal(d)["expect"]["refusal"].update(mro=["builtins.ValueError", "builtins.BaseException"]),
      "mro"),
     (lambda d: _refusal(d)["expect"]["refusal"].update(**{"class": "SampleError"}), "class references"),
     (lambda d: _refusal(d)["expect"]["refusal"].pop("suppress_context"), r"missing fields \['suppress_context'\]"),
+    (lambda d: _refusal(d)["expect"]["refusal"].pop("attributes"), r"missing fields \['attributes'\]"),
+    (lambda d: _refusal(d)["expect"]["refusal"].update(attributes=[["b", 1], ["a", 2]]), "sorted by name"),
+    (lambda d: _refusal(d)["expect"]["refusal"].update(notes={"$nope": 1}), "unknown tag"),
     (lambda d: _value(d)["expect"].update(refusal=None), "unknown fields"),
     (lambda d: _value(d)["expect"].update(receiver_changes=[["count", 1]]), "unknown fields"),
     (lambda d: vector(d, "Counter.bump:one")["expect"].update(receiver_changes=[]), "non-empty list"),
@@ -232,13 +258,35 @@ def _value(document: dict) -> dict:
     (lambda d: d["surface"]["covered"].reverse(), "sorted unique"),
     (lambda d: _value(d)["args"].append({"$ast": "x"}), "describes a result"),
     (lambda d: d.update(stem="_other"), "must name the file"),
-    (lambda d: d["ledger"].append({"action": "retire", "id": "double:two", "reason": "a reason long enough",
-                                   "previous_sha256": "0" * 64}), "retired in the ledger"),
-    (lambda d: d["ledger"].append({"action": "rename", "id": "double:two", "reason": "a reason long enough",
-                                   "previous_sha256": "0" * 64}), "retire or restate"),
+    (lambda d: d["coverage"].update(executed=d["coverage"]["executed"] + 1), "executed or declared unreached"),
+    (lambda d: d["coverage"].update(unreached=[]), "executed or declared unreached"),
+    (lambda d: d["coverage"]["unreached"][0].update(reason="judgement: a long enough reason"), "starts with one of"),
+    (lambda d: d["coverage"]["unreached"][0].update(lines=[]), "the statement lines"),
+    (lambda d: d["ledger"].append(dict(LEDGER_ENTRY, action="retire")), "retired in the ledger"),
+    (lambda d: d["ledger"].append(dict(LEDGER_ENTRY, action="rename")), "retire or restate"),
+    (lambda d: d["ledger"].append(dict(LEDGER_ENTRY, id="double:gone")), "the vector is absent"),
+    (lambda d: d["ledger"].append(dict(LEDGER_ENTRY, previous_sha256=conformance.vector_sha256(_value(d)))),
+     "still the line the entry replaced"),
+    (lambda d: d["ledger"].extend([LEDGER_ENTRY, LEDGER_ENTRY]), "two entries replace the same line"),
 ])
 def test_document_level_corruption_is_refused(change, pattern):
     refused_document(change, pattern)
+
+
+def test_the_ledger_is_one_entry_per_line():
+    document = sample_document()
+    document["ledger"] = [LEDGER_ENTRY, dict(LEDGER_ENTRY, id="double:text", previous_sha256="1" * 64)]
+    raw = conformance.render_file(document)
+    assert conformance.ledger_of(raw) == document["ledger"]
+    assert len(conformance.section_lines(raw, "ledger")) == 2
+    assert conformance.parse_document(raw, name=NAME)["ledger"] == document["ledger"]
+
+
+def test_a_stem_belongs_to_the_family_module_its_name_gives():
+    assert conformance.module_for("_computation_expression") == "tests/test_core_conformance_computation.py"
+    assert conformance.module_for("_review_config") == "tests/test_core_conformance_review.py"
+    assert conformance.module_for("slugs") == "tests/test_core_conformance_slugs.py"
+    assert sample_cases().module == "tests/test_core_conformance_sample.py"
 
 
 # ------------------------------------------------------------------------- cases cross-check
@@ -256,7 +304,7 @@ def test_the_sample_document_matches_its_cases():
 def test_a_pasted_value_where_a_refusal_was_declared_is_caught():
     def paste(document):
         _refusal(document)["expect"] = {"value": 4}
-        _refusal(document)["guard"] = None
+        _refusal(document)["guards"] = []
     assert any("declared a refusal" in item for item in cross_check(paste))
 
 
@@ -266,60 +314,371 @@ def test_a_reworded_refusal_message_is_caught():
     assert any("declared stem.SampleError 'sample_int_required'" in item for item in cross_check(reword))
 
 
-def test_changed_inputs_or_guard_are_caught():
-    assert any("inputs or guard" in item for item in cross_check(lambda d: _value(d).update(args=[3])))
-    assert any("inputs or guard" in item for item in cross_check(lambda d: _refusal(d).update(guard="if type(")))
+def test_changed_inputs_or_guards_are_caught():
+    assert any("inputs or guards" in item for item in cross_check(lambda d: _value(d).update(args=[3])))
+    assert any("inputs or guards" in item
+               for item in cross_check(lambda d: _refusal(d).update(guards=[["value * 2", None]])))
 
 
-def test_a_dropped_or_extra_vector_is_caught():
-    assert any("missing ['double:two']" in item
-               for item in cross_check(lambda d: d["vectors"].remove(_value(d))))
+def test_a_dropped_or_extra_vector_is_caught_and_the_message_says_what_to_do():
+    problems = cross_check(lambda d: d["vectors"].remove(_value(d)))
+    assert any("cases without a vector: ['double:two']" in item and "Run the capture command" in item
+               for item in problems)
     assert any("surface" in item for item in cross_check(lambda d: d["surface"]["covered"].append("zzz")))
 
 
-# ------------------------------------------------------------------------- capture-time refusals
+def test_changed_unreached_declarations_are_caught():
+    def reword(document):
+        document["coverage"]["unreached"][0]["reason"] = "unreachable: some other reason entirely"
+    assert cross_check(reword) == ["coverage.unreached differs from the cases file's unreached declarations"]
+
+
+def test_loading_a_cases_file_leaves_no_module_behind():
+    sample_cases()
+    assert f"conformance_cases_{STEM}" not in sys.modules
+
+
+# ------------------------------------------------------------------------- building a vector
+
+def new_cases() -> cases_api.Cases:
+    return cases_api.Cases(STEM)
+
 
 def test_a_refusal_raised_before_the_stem_runs_is_not_a_vector():
-    cases = cases_api.Cases(STEM, module="tests/test_conformance_harness.py")
+    cases = new_cases()
     cases.refusal("double", "missing-argument", raises="builtins.TypeError",
                   message="double() missing 1 required positional argument: 'value'",
-                  guard="if type(value) is not int:")
-    _, problems = cases_api.build_vector(cases.cases[0], sample_module(), SAMPLE.source(STEM))
+                  guard=("type(value) is not int", 1))
+    _, problems = cases_api.build_vector(cases.cases[0], sample_module())
     assert problems == ["double:missing-argument: the refusal was raised before the stem ran "
                         "(a call error, not stem behaviour)"]
 
 
-def test_a_guard_that_is_not_in_the_source_is_refused():
-    cases = cases_api.Cases(STEM, module="tests/test_conformance_harness.py")
-    cases.refusal("double", "paraphrased-guard", args=["2"], raises="stem.SampleError",
-                  message="sample_int_required", guard="double: value must be an int")
-    _, problems = cases_api.build_vector(cases.cases[0], sample_module(), SAMPLE.source(STEM))
-    assert problems == ["double:paraphrased-guard: guard 'double: value must be an int' is not verbatim in the "
-                        "basis source"]
-
-
 def test_declared_intent_must_match_the_outcome():
-    cases = cases_api.Cases(STEM, module="tests/test_conformance_harness.py")
+    cases = new_cases()
     cases.value("double", "declared-value", args=["2"])
-    _, problems = cases_api.build_vector(cases.cases[0], sample_module(), SAMPLE.source(STEM))
+    _, problems = cases_api.build_vector(cases.cases[0], sample_module())
     assert problems == ["double:declared-value: declared a value but the outcome is a refusal stem.SampleError "
                         "'sample_int_required'"]
 
 
-def test_exclusion_reasons_need_a_known_category():
-    cases = cases_api.Cases(STEM, module="tests/test_conformance_harness.py")
+def test_declarations_are_checked_when_they_are_made():
+    cases = new_cases()
     with pytest.raises(conformance.VectorFormatError, match="a reason of at least 12"):
         cases.exclude("double", "n/a")
     with pytest.raises(conformance.VectorFormatError, match="starts with one of"):
         cases.exclude("double", "not applicable to this stem at all")
+    with pytest.raises(conformance.VectorFormatError, match="starts with one of"):
+        cases.unreached("return None", "too hard to reach from here")
+    with pytest.raises(ValueError, match="without surrounding whitespace"):
+        cases.refusal("double", "padded", raises=ERROR, message="m", guard="value * 2\n")
+    with pytest.raises(ValueError, match="a count from 1"):
+        cases.refusal("double", "zeroth", raises=ERROR, message="m", guard=("value * 2", 0))
+    with pytest.raises(ValueError, match="at least one guard"):
+        cases.refusal("double", "unguarded", raises=ERROR, message="m", guard=[])
 
 
-def test_guards_are_checked_against_source():
+# ------------------------------------------------------------------------- refusal record
+
+def test_a_refusal_records_instance_attributes_and_notes():
+    refusal = vector(sample_document(), "Counter.bump:over-limit")["expect"]["refusal"]
+    assert refusal["attributes"] == [["detail", {"$dict": [["limit", 3]]}]]
+    assert refusal["notes"] == ["detail: {'limit': 3}"]
+    plain = _refusal(sample_document())["expect"]["refusal"]
+    assert (plain["attributes"], plain["notes"]) == ([["detail", None]], None)
+
+
+@pytest.mark.parametrize("old,new", [
+    ('raise SampleError("sample_limit", {"limit": LIMIT})', 'raise SampleError("sample_limit", {"limit": 4})'),
+    ("        self.detail = detail\n", "        self.detail = None\n"),
+    ("        self.detail = detail\n", ""),
+    ('self.add_note(f"detail: {detail}")', "pass"),
+    ('self.add_note(f"detail: {detail}")', 'self.add_note(f"detail {detail}")'),
+], ids=["attribute-value", "attribute-dropped", "attribute-unset", "note-dropped", "note-reworded"])
+def test_a_changed_exception_attribute_or_note_turns_a_vector_red(tmp_path, old, new):
+    source = SAMPLE.source(STEM)
+    assert source.count(old) == 1
+    (tmp_path / f"{STEM}.py").write_text(source.replace(old, new), encoding="utf-8")
+    module = conformance.ScriptTree("attribute-mutant", tmp_path).load(STEM)
+    stored = vector(sample_document(), "Counter.bump:over-limit")
+    assert conformance.differences(stored["expect"], conformance.run_vector(module, stored))
+
+
+def test_an_exception_class_exclusion_needs_a_refusal_that_raises_it():
     document = sample_document()
-    assert conformance.guard_problems(document, SAMPLE.source(STEM)) == []
-    source = SAMPLE.source(STEM).replace('raise SampleError("sample_limit")', "pass")
-    assert conformance.guard_problems(document, source) == [
-        "Counter.bump:over-limit: guard 'raise SampleError(\"sample_limit\")' is not verbatim in the stem source"]
+    document["vectors"] = [item for item in document["vectors"]
+                           if ERROR not in item["expect"].get("refusal", {}).get("mro", ())]
+    problems = conformance.surface_problems(document, SAMPLE.source(STEM), sample_module())
+    assert "excluded SampleError: no refusal vector raises it or a subclass, so nothing records its attributes; " \
+        "add a refusal vector that raises it" in problems
+    document = sample_document()
+    document["surface"]["excluded"]["Plain"] = "exception-class: every refusal records it"
+    assert "excluded Plain: 'exception-class' is for exception classes" in \
+        conformance.surface_problems(document, SAMPLE.source(STEM), sample_module())
+
+
+# ------------------------------------------------------------------------- guard sites
+
+def site(text, occurrence=None, source=None):
+    return basis.SourceIndex(source or SAMPLE.source(STEM)).site(text, occurrence)
+
+
+def test_a_guard_is_one_whole_expression_or_statement_at_one_place():
+    assert (site("value > LIMIT").kind, site("value > LIMIT").line) == ("expression", 48)
+    assert site('raise SampleError("sample_missing") from None').kind == "statement"
+    assert site("type(value) is not int", 2).line == 46
+    assert site("items.append(1)").kind == "statement"
+
+
+@pytest.mark.parametrize("text,occurrence,pattern", [
+    ("value must be an int", None, "is not verbatim in the basis source"),
+    ("raise SampleError(", None, r"occurs 5 times \(lines \[26, 40, 47, 49, 61\]\); name one as"),
+    ("type(value) is not int", None, "occurs 2 times"),
+    ("type(value) is not int", 3, "occurs 2 times .*, not 3"),
+    ("value > LIMIT", 1, "occurs once; write it without an occurrence number"),
+    ("if value > LIMIT:", None, "not one whole expression or one whole statement; the largest one inside it is "
+                                "'value > LIMIT'"),
+    ("(value) is not int or value", None, "not one whole expression"),
+    ("self.count += amount\n        if self.count > LIMIT:", None, "not one whole expression"),
+    ("self.count", 1, "is an assignment target"),
+], ids=["paraphrase", "ubiquitous", "ambiguous", "too-few", "needless-index", "if-header", "partial", "two-lines",
+        "target"])
+def test_a_fragment_that_names_no_single_guard_is_refused(text, occurrence, pattern):
+    with pytest.raises(basis.BasisProblem, match=pattern):
+        site(text, occurrence)
+
+
+def test_compound_statements_and_shared_lines_are_not_guards():
+    source = "def f(x):\n    if x: raise ValueError(x)\n    for item in x: pass\n    return x\n"
+    with pytest.raises(basis.BasisProblem, match="shares its line with other code"):
+        site("raise ValueError(x)", source=source)
+    with pytest.raises(basis.BasisProblem, match="is a compound statement"):
+        site("for item in x: pass", source=source)
+
+
+def test_offsets_follow_characters_not_utf8_bytes():
+    source = 'def f(value):\n    return "é" if value > 0 else "è"\n'
+    found = site("value > 0", source=source)
+    assert source[found.start:found.end] == "value > 0"
+
+
+def test_guard_sites_report_each_missing_guard_once():
+    document = sample_document()
+    for item in document["vectors"]:
+        if item["guards"]:
+            item["guards"] = [["value must be an int", None]]
+    assert basis.guard_site_problems(document, SAMPLE.source(STEM)) == [
+        "double:text: guard 'value must be an int' is not verbatim in the basis source"]
+    assert basis.guard_site_problems(sample_document(), SAMPLE.source(STEM)) == []
+
+
+# ------------------------------------------------------------------------- guard removal
+
+def removal(change=None) -> list[str]:
+    document = sample_document()
+    if change:
+        change(document)
+    return basis.guard_removal_problems(document, SAMPLE_DIR)
+
+
+def test_every_sample_refusal_goes_red_without_its_guards():
+    assert removal() == []
+    assert not hasattr(__builtins__, basis.PROBE) and basis.PROBE not in vars(sys.modules["builtins"])
+
+
+def test_instrumenting_changes_no_line_and_nests_guards():
+    source = "def f(a, b):\n    if a and not b:\n        raise ValueError(a)\n    return a\n"
+    index = basis.SourceIndex(source)
+    sites = [index.site("a and not b", None), index.site("not b", None), index.site("raise ValueError(a)", None)]
+    instrumented = basis.instrument(source, sites)
+    assert instrumented.count("\n") == source.count("\n")
+    assert f"if {basis.PROBE}.value(0, lambda: (a and {basis.PROBE}.value(1, lambda: (not b)))):" in instrumented
+    assert f"        if {basis.PROBE}.reached(2): raise ValueError(a)" in instrumented
+    compile(instrumented, "instrumented", "exec")
+
+
+def test_a_refusal_another_check_repeats_stays_green_and_is_reported():
+    def single(document):
+        vector(document, "small:negative-fraction")["guards"] = [["type(value) is not int", 2]]
+    problems = removal(single)
+    assert len(problems) == 1 and problems[0].startswith(
+        "small:negative-fraction: still refused identically with its guard(s) removed (line 46 "
+        "'type(value) is not int'): another check refuses this input the same way")
+
+
+NOTED_STEM = '''def check(value):
+    long = len(str(value)) > 3
+    if value < 0:
+        raise ValueError("negative")
+    return long
+'''
+
+
+def test_a_guard_that_refuses_nothing_is_not_a_second_guard(tmp_path):
+    def extra(document):
+        vector(document, "small:over-limit")["guards"] = [["value > LIMIT", None], ["return value", 2]]
+    assert removal(extra) == ["small:over-limit: already red once its first 1 guard(s) are removed; the guards "
+                              "after them refuse nothing here, so do not declare them (line 50 'return value')"]
+
+    def before(document):
+        vector(document, "small:over-limit")["guards"] = [["value < 0", 1], ["value > LIMIT", None]]
+    assert removal(before) == ["small:over-limit: guard at line 48 'value > LIMIT' is not executed while the "
+                               "vector is refused (with the guards before it removed)"]
+
+    (tmp_path / "_noted_stem.py").write_text(NOTED_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_noted_stem")
+    cases.value("check", "long", args=[12345])
+    cases.refusal("check", "negative", args=[-1], raises="builtins.ValueError", message="negative",
+                  guard=["len(str(value)) > 3", "value < 0"])
+    document = document_for(cases, conformance.ScriptTree("noted", tmp_path).load("_noted_stem"), NOTED_STEM)
+    assert basis.guard_removal_problems(document, tmp_path) == [
+        "check:negative: guard at line 2 'len(str(value)) > 3' does not refuse this input on its own (the vector "
+        "is red when only the others are removed); it is not a second guard"]
+
+
+def test_a_guard_the_refusal_never_runs_is_reported():
+    def elsewhere(document):
+        vector(document, "double:text")["guards"] = [["value > LIMIT", None]]
+    assert removal(elsewhere) == ["double:text: guard at line 48 'value > LIMIT' is not executed while the vector "
+                                  "is refused"]
+
+
+RAISING_STEM = '''def check(value, table):
+    if value > 3:
+        raise ValueError("large")
+    return table[value] if table[value] else None
+'''
+
+
+def test_a_guard_expression_that_raises_is_removed_by_either_constant(tmp_path):
+    def raising(document):
+        vector(document, "explain:unknown")["guards"] = [['{"a": 1}[key]', None]]
+    assert removal(raising) == []
+
+    def statement(document):
+        vector(document, "explain:unknown")["guards"] = [['return {"a": 1}[key]', None]]
+    assert removal(statement) == []  # without the return the function ends with None: red, as required
+
+    def listed(document):
+        vector(document, "explain:unknown")["guards"] = [['{"a": 1}[key]', None], ["return value * 2", None]]
+    assert removal(listed) == ["explain:unknown: guard at line 59 '{\"a\": 1}[key]' raises instead of taking a "
+                               "value; such a guard is declared alone. In a list, name the statement it is in"]
+
+    (tmp_path / "_raising_stem.py").write_text(RAISING_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_raising_stem")
+    cases.value("check", "found", args=[1, {1: "one"}])
+    cases.value("check", "empty", args=[1, {1: ""}])
+    cases.refusal("check", "large", args=[4, {}], raises="builtins.ValueError", message="large", guard="value > 3")
+    # The condition of the if raises: a compound statement is no guard, its condition is.
+    cases.refusal("check", "text", args=["4", {}], raises="builtins.TypeError",
+                  message="'>' not supported between instances of 'str' and 'int'", guard="value > 3")
+    # The same lookup follows it: with the first replaced by True the second raises the same KeyError.
+    cases.refusal("check", "missing", args=[2, {}], raises="builtins.KeyError", message="2",
+                  guard=("table[value]", 2))
+    document = document_for(cases, conformance.ScriptTree("raising", tmp_path).load("_raising_stem"), RAISING_STEM)
+    assert basis.guard_removal_problems(document, tmp_path) == [
+        "check:missing: still refused identically with the raising guard at line 4 'table[value]' replaced by "
+        "True: another check refuses this input the same way. Choose an input that only the guard refuses, or name "
+        "the statements involved"]
+
+
+def test_guard_removal_reports_unlocatable_guards_instead_of_running():
+    def paraphrased(document):
+        _refusal(document)["guards"] = [["value must be an int", None]]
+    assert removal(paraphrased) == ["double:text: guard 'value must be an int' is not verbatim in the basis source"]
+
+
+# ------------------------------------------------------------------------- executed lines
+
+def coverage(cases=None, source=None, module=None) -> tuple[dict, list[str]]:
+    cases = cases or sample_cases()
+    vectors = [cases_api.build_vector(case, module or sample_module())[0] for case in cases.cases]
+    return basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source or SAMPLE.source(STEM),
+                                 module or sample_module())
+
+
+def test_the_sample_vectors_execute_every_statement_line_but_the_declared_one():
+    record, problems = coverage()
+    assert problems == []
+    assert record == {"statements": 31, "executed": 30, "unreached": [
+        {"text": "return None", "occurrence": None, "lines": [71],
+         "reason": "unreachable: every number is above, below or equal to zero"}]}
+    assert basis.coverage_problems(sample_document(), SAMPLE.source(STEM), sample_module()) == []
+
+
+def test_excluded_bodies_and_docstrings_are_not_statement_lines():
+    lines = basis.statement_lines(basis.SourceIndex(SAMPLE.source(STEM)), sample_cases().excluded)
+    assert 35 not in lines  # Plain.run, excluded as stateful
+    assert 45 not in lines  # a docstring
+    assert {12, 13, 14, 15} <= set(lines)  # SampleError.__init__: an exception class is executed by refusals
+    assert 35 in basis.statement_lines(basis.SourceIndex(SAMPLE.source(STEM)), {})
+
+
+def test_a_thin_vector_set_is_refused_with_the_lines_it_never_runs():
+    cases = sample_cases()
+    cases.cases = [case for case in cases.cases if case.target not in ("sign", "small", "explain")]
+    _, problems = coverage(cases)
+    assert len(problems) == 1
+    assert problems[0].startswith("14 of 31 statement lines are executed by no vector; add vectors that run them")
+    assert "line 46: if type(value) is not int or value < 0:" in problems[0]
+    assert "line 71" not in problems[0]  # declared unreached
+
+
+def test_an_unreached_declaration_must_name_lines_no_vector_runs():
+    cases = sample_cases()
+    cases.unreached("return value * 2", "unreachable: claimed, but double:two runs it")
+    assert coverage(cases)[1] == ["unreached 'return value * 2' (lines 41-41): lines [41] are executed by the "
+                                  "vectors; declare only statements no vector runs"]
+    cases = sample_cases()
+    cases.unreached("LIMIT = 3", "unreachable: a module-level line is never counted")
+    assert coverage(cases)[1] == ["unreached 'LIMIT = 3' (line 5) does not start a statement inside a function the "
+                                  "vectors must execute"]
+    cases = sample_cases()
+    cases.unreached("return None", "unreachable: said a second time for the same line")
+    assert "declared twice" in coverage(cases)[1][0]
+
+
+def test_an_unreached_declaration_covers_the_whole_statement_it_starts():
+    cases = sample_cases()
+    cases.cases = [case for case in cases.cases if case.target != "small"]
+    cases.unreached(("if type(value) is not int", 2), "unreachable: stands in for a block no vector enters")
+    record, problems = coverage(cases)
+    assert record["unreached"][1]["lines"] == [46, 47]
+    assert problems[0].startswith("3 of 31 statement lines")  # 48, 49 and 50 are separate statements
+
+
+def test_a_stale_coverage_header_is_caught():
+    document = sample_document()
+    document["vectors"] = [item for item in document["vectors"] if item["id"] != "sign:zero"]
+    problems = basis.coverage_problems(document, SAMPLE.source(STEM), sample_module())
+    assert len(problems) == 1 and "line 69: if value == 0:; line 70: return 0" in problems[0]
+
+
+def test_tracing_restores_the_previous_trace_function():
+    def marker(frame, event, argument):
+        return None
+
+    previous = sys.gettrace()
+    sys.settrace(marker)
+    try:
+        basis.executed_lines(sample_module(), sample_document()["vectors"])
+        assert sys.gettrace() is marker
+    finally:
+        sys.settrace(previous)
+
+
+# ------------------------------------------------------------------------- own source
+
+def test_the_basis_stem_must_define_what_the_vectors_cover(tmp_path):
+    document = sample_document()
+    assert basis.own_source_problems(document, SAMPLE.source(STEM), SAMPLE_DIR) == []
+    facade = "from library_core.sample import *  # noqa: F403\nimport _sibling\nimport json\nLIMIT = 3\n"
+    (tmp_path / "_sibling.py").write_text("", encoding="utf-8")
+    problems = basis.own_source_problems(document, facade, tmp_path)
+    assert "double is not defined in _sample_stem.py at the basis (it is imported or re-exported there)" in problems
+    assert "_sample_stem.py imports library_core.sample at the basis, from outside the scripts directory" in problems
+    assert not [item for item in problems if "_sibling" in item or "json" in item or "LIMIT" in item]
+    assert "only from a commit where the stem holds its own source" in problems[-1]
 
 
 # ------------------------------------------------------------------------- function list
@@ -380,7 +739,7 @@ def test_a_listed_name_the_stem_no_longer_provides_fails_the_guard():
 def test_a_re_exporting_stem_satisfies_listed_names():
     module = ModuleType("reexport")
     module.__dict__.update(vars(sample_module()))
-    source = "from elsewhere import LIMIT, SampleError, Counter, Plain, double, append_one, explain, hidden\n"
+    source = "from elsewhere import *\n"
     assert surface(source=source, module=module) == []
 
 
@@ -422,7 +781,7 @@ def run(target: str, *args, receiver=None, kind="call", module=None) -> dict:
     module = module or sample_module()
     return conformance.run_vector(module, {"id": f"{target}:x", "kind": kind, "target": target,
                                            "receiver": receiver, "args": [conformance.encode(a, module) for a in args],
-                                           "kwargs": {}, "guard": None, "expect": None})
+                                           "kwargs": {}, "guards": [], "expect": None})
 
 
 def test_argument_mutation_is_observed():
@@ -469,7 +828,7 @@ def test_vectors_ignore_the_ambient_and_default_decimal_context(monkeypatch):
     assert conformance.fresh_context().prec == 28
     module = conformance.target_module(conformance.TARGETS[0], SHIPPED_STEM)
     probe = {"id": "decimal_text:x", "kind": "call", "target": "decimal_text", "receiver": None,
-             "args": [{"$decimal": "1.23456789"}], "kwargs": {}, "guard": None, "expect": None}
+             "args": [{"$decimal": "1.23456789"}], "kwargs": {}, "guards": [], "expect": None}
     with decimal.localcontext() as ambient:
         ambient.prec = 1
         assert conformance.run_vector(module, probe) == {"value": "1.23456789"}
@@ -488,13 +847,19 @@ def test_differences_are_readable_paths_not_a_line_to_paste():
 # ------------------------------------------------------------------------- history
 
 def line_hash(raw: bytes, vector_id: str) -> str:
-    return hashlib.sha256(conformance.vector_lines(raw)[vector_id].encode("ascii")).hexdigest()
+    return conformance.line_sha256(conformance.vector_lines(raw)[vector_id])
 
 
 def edited(change) -> bytes:
     document = sample_document()
     change(document)
     return conformance.render_file(document)
+
+
+def restated(document, digest):
+    vector(document, "double:two")["expect"].update(value=5)
+    document["ledger"].append({"action": "restate", "id": "double:two", "reason": "a deliberate correction",
+                               "previous_sha256": digest})
 
 
 def test_unchanged_and_added_vectors_keep_history():
@@ -504,43 +869,369 @@ def test_unchanged_and_added_vectors_keep_history():
     assert conformance.history_problems(smaller, base) == []
 
 
-def test_a_changed_or_removed_committed_vector_needs_a_ledger_entry():
+def test_a_changed_or_removed_committed_vector_is_reported_without_naming_a_way_around():
     base = sample_bytes()
     changed = edited(lambda d: vector(d, "double:two")["expect"].update(value=5))
-    assert conformance.history_problems(base, changed) == [
-        "double:two: changed without a retire or restate entry in the ledger"]
     removed = edited(lambda d: d["vectors"].remove(vector(d, "double:two")))
-    assert conformance.history_problems(base, removed) == [
-        "double:two: removed without a retire or restate entry in the ledger"]
+    problems = (conformance.history_problems(base, changed, "origin/main (0123)")
+                + conformance.history_problems(base, removed, "origin/main (0123)"))
+    assert problems == [
+        "double:two: differs from its line on origin/main (0123); vectors there are frozen, and a stem that now "
+        "behaves differently is the defect they exist to catch",
+        "double:two: is on origin/main (0123) and missing here; vectors there are frozen"]
+    assert not [item for item in problems if "restate" in item or "retire" in item or "ledger" in item]
 
 
 def test_ledger_entries_admit_exactly_the_change_they_record():
     base = sample_bytes()
     digest = line_hash(base, "double:two")
-    restate = {"action": "restate", "id": "double:two", "reason": "a deliberate correction", "previous_sha256": digest}
-
-    def restated(document):
-        vector(document, "double:two")["expect"].update(value=5)
-        document["ledger"].append(restate)
-    assert conformance.history_problems(base, edited(restated)) == []
+    assert conformance.history_problems(base, edited(lambda d: restated(d, digest))) == []
 
     def retired(document):
+        restated(document, digest)
         document["vectors"].remove(vector(document, "double:two"))
-        document["ledger"].append(dict(restate, action="retire"))
+        document["ledger"][-1]["action"] = "retire"
     assert conformance.history_problems(base, edited(retired)) == []
 
-    def wrong_hash(document):
-        restated(document)
-        document["ledger"][-1]["previous_sha256"] = "0" * 64
-    assert conformance.history_problems(base, edited(wrong_hash))[0].startswith("double:two: changed without")
+
+def test_a_hand_written_ledger_entry_does_not_name_the_committed_line():
+    base = sample_bytes()
+    problems = conformance.history_problems(base, edited(lambda d: restated(d, "0" * 64)))
+    assert problems == ["ledger entry for double:two: previous_sha256 is not the line on the default branch; the "
+                        "capture tool writes ledger entries, never a person"]
+
+
+def test_a_ledger_entry_for_an_unchanged_or_unknown_vector_is_refused():
+    base = sample_bytes()
+    digest = line_hash(base, "double:two")
+
+    def unchanged(document):
+        restated(document, digest)
+        vector(document, "double:two")["expect"].update(value=4)
+    # The file format already refuses this one: the vector is still the line the entry replaced.
+    refused(edited(unchanged), "still the line the entry replaced")
+    document = sample_document()
+    unchanged(document)
+    raw = conformance.render_file(document)
+    assert conformance.history_problems(base, raw) == ["double:two: restated in the ledger but unchanged"]
+
+    def unknown(document):
+        document["vectors"].append(dict(copy.deepcopy(vector(document, "double:two")), id="double:newer"))
+        vector(document, "double:newer")["expect"].update(value=5)
+        document["ledger"].append({"action": "restate", "id": "double:newer", "reason": "a deliberate correction",
+                                   "previous_sha256": "0" * 64})
+    assert conformance.history_problems(base, edited(unknown)) == [
+        "ledger entry for double:newer: there is no such vector on the default branch"]
+
+
+def test_a_file_that_is_not_on_the_default_branch_has_no_ledger():
+    assert conformance.history_problems(None, sample_bytes()) == []
+    assert conformance.history_problems(None, edited(lambda d: restated(d, "0" * 64)), "origin/main (0123)") == [
+        "the ledger has entries, but the file is not on origin/main (0123); an entry records the replacement of a "
+        "vector that is"]
 
 
 def test_committed_ledger_entries_are_permanent():
-    entry = {"action": "restate", "id": "double:two", "reason": "a deliberate correction",
-             "previous_sha256": "0" * 64}
-    base = edited(lambda d: d["ledger"].append(entry))
-    assert "ledger entries already on the default branch were changed or removed; they are permanent" in \
-        conformance.history_problems(base, sample_bytes())
+    base = edited(lambda d: restated(d, "0" * 64))
+    assert conformance.history_problems(base, sample_bytes())[0] == (
+        "the ledger entries on the default branch are not all here, first and unchanged; they are permanent")
+
+
+# ------------------------------------------------------------------------- binding to the default branch
+
+GIT = shutil.which("git")
+needs_git = pytest.mark.skipif(GIT is None, reason="git is not installed")
+
+
+class Scratch:
+    """A git repository holding the sample stem where a real stem lives, with an ``origin/main``."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.checkout = conformance.Checkout(root)
+        self.scripts = root / conformance.SOURCE_TREE
+        self.vectors = self.checkout.vector_dir
+        self.scripts.mkdir(parents=True)
+        self.vectors.mkdir(parents=True)
+        self.git("init", "--quiet", "--initial-branch", "work")
+        shutil.copy(SAMPLE_DIR / f"{STEM}.py", self.scripts)
+        shutil.copy(SAMPLE_DIR / f"{STEM}.cases.py", self.vectors)
+        self.first = self.commit("add the stem")
+        self.publish()
+
+    def git(self, *args: str) -> str:
+        completed = subprocess.run(
+            [GIT, "-C", str(self.root), "-c", "user.name=harness", "-c", "user.email=harness@example.invalid",
+             "-c", "commit.gpgsign=false", *args], capture_output=True, check=True)
+        return completed.stdout.decode("utf-8").strip()
+
+    def commit(self, message: str) -> str:
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--allow-empty", "--message", message)
+        return self.git("rev-parse", "HEAD")
+
+    def publish(self, commit: str = "HEAD") -> None:
+        self.git("update-ref", "refs/remotes/origin/main", commit)
+
+    @property
+    def cases(self) -> Path:
+        return self.vectors / f"{STEM}.cases.py"
+
+    @property
+    def file(self) -> Path:
+        return self.vectors / NAME
+
+    def build(self, basis_ref: str = "origin/main") -> bytes:
+        return capture.build(STEM, basis_ref, "origin/main", self.checkout)
+
+    def land(self) -> bytes:
+        """Build the vector file, commit it and make that commit the default branch tip."""
+        raw = self.build(self.first)
+        self.file.write_bytes(raw)
+        self.commit("add vectors")
+        self.publish()
+        return raw
+
+    def edit_cases(self, old: str, new: str) -> None:
+        text = self.cases.read_text(encoding="utf-8")
+        assert text.count(old) == 1, old
+        self.cases.write_text(text.replace(old, new), encoding="utf-8")
+
+    def edit_file(self, change) -> None:
+        document = json.loads(self.file.read_bytes())
+        change(document)
+        self.file.write_bytes(conformance.render_file(document))
+
+    def verify(self) -> list[str]:
+        return capture.verify(STEM, "origin/main", self.checkout)
+
+
+@pytest.fixture
+def scratch(tmp_path, monkeypatch) -> Scratch:
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1", "2"))
+    return Scratch(tmp_path / "repo")
+
+
+TWO = 'CASES.value("double", "two", args=[2])'
+
+
+@needs_git
+def test_a_build_is_a_valid_vector_file_bound_to_its_basis(scratch):
+    raw = scratch.build()
+    document = conformance.parse_document(raw, name=NAME)
+    assert document["capture"]["commit"] == scratch.first
+    assert document["capture"]["source"] == f"{conformance.SOURCE_TREE}/{STEM}.py"
+    assert document["coverage"]["executed"] == 30 and document["ledger"] == []
+    assert not scratch.file.exists()
+
+
+@needs_git
+def test_capture_never_writes_inside_pytest(scratch):
+    with pytest.raises(capture.CaptureRefused, match="never writes inside pytest"):
+        capture.capture(STEM, "origin/main", "origin/main", scratch.checkout)
+    assert not scratch.file.exists()
+
+
+@needs_git
+def test_only_the_default_branch_ref_binds_vectors(scratch):
+    scratch.git("branch", "main")
+    scratch.git("update-ref", "refs/heads/elsewhere", "HEAD")
+    for ref in ("main", "elsewhere", "HEAD", scratch.first):
+        with pytest.raises(capture.CaptureRefused, match="is not a default-branch ref"):
+            capture.build(STEM, scratch.first, ref, scratch.checkout)
+        with pytest.raises(capture.CaptureRefused, match="is not a default-branch ref"):
+            capture.baseline_of(scratch.checkout, scratch.file, ref)
+        assert capture.verify(STEM, ref, scratch.checkout) == [
+            f"{ref!r} is not a default-branch ref; vectors are bound to origin/main and to nothing a checkout "
+            "can move"]
+
+
+@needs_git
+def test_the_basis_must_be_on_the_default_branch(scratch):
+    (scratch.scripts / f"{STEM}.py").write_text(SAMPLE.source(STEM).replace("value * 2", "value * 3"),
+                                                encoding="utf-8")
+    branch = scratch.commit("a behaviour change on a branch")
+    with pytest.raises(capture.CaptureRefused, match="is not an ancestor of origin/main"):
+        scratch.build(branch)
+    capture.require_ancestor(scratch.checkout, scratch.first, "origin/main")
+    with pytest.raises(capture.CaptureRefused, match="does not name a commit here"):
+        scratch.build("no-such-ref")
+
+
+@needs_git
+def test_the_baseline_is_the_default_branch_tip_even_when_this_branch_never_had_the_file(scratch):
+    raw = scratch.land()
+    scratch.git("checkout", "--quiet", "--detach", scratch.first)
+    assert not scratch.file.exists()
+    baseline, where = capture.baseline_of(scratch.checkout, scratch.file, "origin/main")
+    assert baseline == raw and where.startswith("origin/main (")
+    scratch.file.write_bytes(raw.replace(b'"expect": {"value": 4}', b'"expect": {"value": 5}'))
+    problems = conformance.history_problems(baseline, scratch.file.read_bytes(), where)
+    assert len(problems) == 1 and problems[0].startswith("double:two: differs from its line on origin/main (")
+
+
+@needs_git
+def test_without_the_default_branch_there_is_no_baseline_and_capture_refuses(scratch):
+    scratch.git("update-ref", "-d", "refs/remotes/origin/main")
+    scratch.git("branch", "main")
+    with pytest.raises(conformance.HistoryUnavailable, match="none of .'origin/main'. is in this checkout"):
+        scratch.checkout.baseline(scratch.file)
+    with pytest.raises(capture.CaptureRefused, match="does not name a commit here"):
+        scratch.build(scratch.first)
+
+
+@needs_git
+def test_a_committed_vector_cannot_change_or_vanish_through_a_new_capture(scratch):
+    scratch.land()
+    scratch.edit_cases(TWO, 'CASES.value("double", "two", args=[5])')
+    with pytest.raises(capture.CaptureRefused, match="double:two: differs from its line on origin/main"):
+        scratch.build(scratch.first)
+    scratch.edit_cases('CASES.value("double", "two", args=[5])', 'CASES.value("double", "four", args=[4])')
+    with pytest.raises(capture.CaptureRefused, match="double:two: is on origin/main .* and missing here"):
+        scratch.build(scratch.first)
+    scratch.file.unlink()  # the working copy is not the baseline
+    with pytest.raises(capture.CaptureRefused, match="double:two: is on origin/main .* and missing here"):
+        scratch.build(scratch.first)
+
+
+@needs_git
+def test_a_ledger_entry_is_written_by_capture_and_must_record_a_real_change(scratch):
+    base = scratch.land()
+    scratch.edit_cases(TWO, 'CASES.value("double", "two", args=[5])\n'
+                            'CASES.restate("double:two", "the input was meant to be five")')
+    document = conformance.parse_document(scratch.build(scratch.first), name=NAME)
+    assert document["ledger"] == [{"action": "restate", "id": "double:two",
+                                   "reason": "the input was meant to be five",
+                                   "previous_sha256": line_hash(base, "double:two")}]
+    scratch.edit_cases('args=[5])\nCASES.restate', 'args=[2])\nCASES.restate')
+    with pytest.raises(capture.CaptureRefused, match=r"restate\(double:two\): the vector is unchanged"):
+        scratch.build(scratch.first)
+    scratch.edit_cases('CASES.restate("double:two"', 'CASES.retire("double:two"')
+    with pytest.raises(capture.CaptureRefused, match=r"retire\(double:two\): its case is still in the cases file"):
+        scratch.build(scratch.first)
+    scratch.edit_cases('CASES.retire("double:two"', 'CASES.retire("double:never"')
+    with pytest.raises(capture.CaptureRefused, match=r"retire\(double:never\): there is no such vector"):
+        scratch.build(scratch.first)
+
+
+@needs_git
+def test_verify_accepts_a_capture_and_names_every_tampered_binding(scratch):
+    scratch.land()
+    assert scratch.verify() == []
+    original = scratch.file.read_bytes()
+    tampered = {
+        "capture.tree": lambda d: d["capture"].update(tree="2" * 40),
+        "capture.source_sha256 is not the sha256": lambda d: d["capture"].update(source_sha256="3" * 64),
+        "captured under Python 3.1.0": lambda d: d["capture"].update(python="3.1.0"),
+        "is not an ancestor of origin/main": lambda d: d["capture"].update(commit="4" * 40),
+        "double:two: is not what": lambda d: vector(d, "double:two")["expect"].update(value=5),
+        "coverage header": lambda d: (d["coverage"].update(executed=29, statements=30)),
+    }
+    for expected, change in tampered.items():
+        scratch.edit_file(change)
+        assert any(expected in problem for problem in scratch.verify()), expected
+        scratch.file.write_bytes(original)
+    assert scratch.verify() == []
+
+
+@needs_git
+def test_verify_catches_an_expectation_changed_together_with_the_stem(scratch):
+    scratch.land()
+    stem_path = scratch.scripts / f"{STEM}.py"
+    stem_path.write_text(stem_path.read_text(encoding="utf-8").replace("value * 2", "value * 3"), encoding="utf-8")
+    digest = line_hash(scratch.file.read_bytes(), "double:two")
+    scratch.edit_cases(TWO, TWO + '\nCASES.restate("double:two", "the stem now triples its argument")')
+    scratch.edit_file(lambda d: restated(d, digest) or vector(d, "double:two")["expect"].update(value=6)
+                      or d["ledger"][-1].update(reason="the stem now triples its argument"))
+    # History, format and the cases cross-check all accept this: the ledger is consistent by hand.
+    document = conformance.parse_document(scratch.file.read_bytes(), name=NAME)
+    baseline, where = scratch.checkout.baseline(scratch.file)
+    assert conformance.history_problems(baseline, scratch.file.read_bytes(), where) == []
+    module = conformance.ScriptTree("tripled", scratch.scripts).load(STEM)
+    assert cases_api.cases_problems(document, cases_api.load_cases(STEM, scratch.cases), module) == []
+    assert not conformance.differences(vector(document, "double:two")["expect"],
+                                       conformance.run_vector(module, vector(document, "double:two")))
+    # Only the recorded basis knows what the stem did.
+    assert any("double:two: is not what" in problem and "expected 6, observed 4" in problem
+               for problem in scratch.verify())
+
+
+@needs_git
+def test_verify_all_covers_every_stem_here_and_on_the_default_branch(scratch):
+    scratch.land()
+    assert capture.all_stems("origin/main", scratch.checkout) == [STEM]
+    scratch.file.unlink()
+    scratch.cases.unlink()
+    assert capture.all_stems("origin/main", scratch.checkout) == [STEM]
+    problems = scratch.verify()
+    assert len(problems) == 1 and problems[0].startswith(f"{NAME} is missing although it is on origin/main (")
+
+
+@needs_git
+def test_capture_refuses_a_basis_where_the_stem_does_not_hold_its_source(scratch):
+    (scratch.scripts / f"{STEM}.py").write_text("from library_core.sample import *  # noqa: F403\n", encoding="utf-8")
+    scratch.commit("the stem becomes a re-export")
+    scratch.publish()
+    with pytest.raises(capture.CaptureRefused, match="imports library_core.sample at the basis, from outside the "
+                                                     "scripts directory(.|\n)*holds its own source"):
+        scratch.build()
+    assert scratch.build(scratch.first)  # the last commit where it did is still a basis
+
+
+@needs_git
+def test_capture_refuses_a_thin_cases_file_and_a_guard_that_does_not_matter(scratch):
+    text = scratch.cases.read_text(encoding="utf-8")
+    scratch.cases.write_text("\n".join(line for line in text.splitlines() if '"sign", "zero"' not in line) + "\n",
+                             encoding="utf-8")
+    with pytest.raises(capture.CaptureRefused, match="2 of 31 statement lines are executed by no vector"):
+        scratch.build()
+    scratch.cases.write_text(text.replace('guard=[("type(value) is not int", 2), ("value < 0", 1)]',
+                                          'guard=("type(value) is not int", 2)'), encoding="utf-8")
+    with pytest.raises(capture.CaptureRefused, match="small:negative-fraction: still refused identically"):
+        scratch.build()
+
+
+ORDER_STEM = '''"""A stem whose result depends on string hashing."""
+
+
+def members():
+    return list({"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"})
+
+
+def steady():
+    return sorted({"alpha", "beta"})
+'''
+
+
+def test_a_hash_order_dependent_outcome_is_refused_before_anything_is_written(tmp_path):
+    (tmp_path / "_order_stem.py").write_text(ORDER_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("order", tmp_path).load("_order_stem")
+    cases = cases_api.Cases("_order_stem")
+    cases.value("members", "all")
+    cases.value("steady", "all")
+    document = document_for(cases, module, ORDER_STEM)
+    document["capture"]["source"] = "scripts/_order_stem.py"
+    problems = capture.hash_seed_problems(tmp_path, "_order_stem", conformance.render_file(document))
+    assert problems and all("the stem depends on hash order or keeps state" in item and "members:all" in item
+                            and "steady:all" not in item for item in problems)
+    assert len(capture.HASH_SEEDS) >= 2 and len(set(capture.HASH_SEEDS)) == len(capture.HASH_SEEDS)
+    document["vectors"] = [item for item in document["vectors"] if item["id"] == "steady:all"]
+    document["surface"]["covered"] = ["steady"]
+    document["coverage"].update(statements=1, executed=1)
+    assert capture.hash_seed_problems(tmp_path, "_order_stem", conformance.render_file(document)) == []
+
+
+def test_a_stem_that_keeps_state_between_calls_is_refused_on_replay(tmp_path):
+    (tmp_path / "_state_stem.py").write_text("SEEN = []\n\n\ndef count(value):\n    SEEN.append(value)\n"
+                                             "    return len(SEEN)\n", encoding="utf-8")
+    module = conformance.ScriptTree("state", tmp_path).load("_state_stem")
+    cases = cases_api.Cases("_state_stem")
+    cases.value("count", "first", args=[1])
+    vectors = [cases_api.build_vector(cases.cases[0], capture.fresh_module(tmp_path, "_state_stem"))[0]]
+    assert module is not None and "two runs disagree" in cases_api.build_vector(cases.cases[0], module)[1][0]
+    vectors.append(dict(vectors[0], id="count:second", expect={"value": 2}))
+    problems = capture.replay_problems(tmp_path, "_state_stem", vectors)
+    assert problems and all("a fresh load disagrees" in item for item in problems)
 
 
 # ------------------------------------------------------------------------- trees
@@ -562,21 +1253,67 @@ def test_a_refusal_raised_by_another_tree_does_not_match():
     assert own["class"] == "stem.ComputationInvalid" and foreign["class"] != own["class"]
 
 
-def test_a_failing_vector_names_tree_stem_and_vector():
+def test_a_failing_vector_names_tree_stem_and_vector_and_no_way_to_edit_it():
     probe = {"id": "MAX_DIGITS:value", "kind": "constant", "target": "MAX_DIGITS", "receiver": None, "args": [],
-             "kwargs": {}, "guard": None, "expect": {"value": 129}}
+             "kwargs": {}, "guards": [], "expect": {"value": 129}}
     check = conformance.VectorCheck(conformance.TARGETS[1], SHIPPED_STEM, probe)
-    with pytest.raises(AssertionError, match=re.escape(f"{conformance.TARGETS[1].name}/{SHIPPED_STEM}/MAX_DIGITS:value")):
+    with pytest.raises(AssertionError) as failure:
         check.check()
+    message = str(failure.value)
+    assert f"{conformance.TARGETS[1].name}/{SHIPPED_STEM}/MAX_DIGITS:value" in message
+    assert "The vector is the reference; the behaviour change is in the stem." in message
+    assert not re.search(r"restate|retire|ledger|recapture|capture", message)
+
+
+# ------------------------------------------------------------------------- family modules
+
+def test_define_tests_gives_a_module_every_test_at_once():
+    namespace: dict = {"__name__": "tests.test_core_conformance_computation"}
+    module_file = str(conformance.REPO_ROOT / conformance.module_for(SHIPPED_STEM))
+    suite = conformance.define_tests(module_file, namespace)
+    names = {conformance.OWNERSHIP_TEST, *conformance.TESTS}
+    assert names == {name for name in namespace if name.startswith("test_")}
+    assert [item.stem for item in suite.files] == [SHIPPED_STEM]
+    for name in conformance.TESTS:
+        (mark,) = namespace[name].pytestmark
+        assert mark.name == "parametrize" and mark.args[1], name
+    document = suite.files[0].document
+    assert len(namespace["test_vector"].pytestmark[0].args[1]) == len(document["vectors"]) * len(conformance.TARGETS)
+
+
+TRUNCATED = '''"""A family module that keeps the suite and drops the tests."""
+
+from tests import _conformance as conformance
+
+SUITE = conformance.Suite.for_module(__file__)
+
+
+def test_this_module_owns_vector_files():
+    assert SUITE.files
+'''
+
+
+@pytest.mark.parametrize("source", [
+    TRUNCATED,
+    '"""Docstring."""\nfrom tests import _conformance as conformance\n',
+    '"""Docstring."""\nfrom tests import _conformance as conformance\n'
+    'conformance.define_tests(__file__, globals())\ndel test_vector\n',
+    '"""Docstring."""\nfrom tests import _conformance as conformance\n'
+    'conformance.define_tests(__file__, {})\n',
+    '"""Docstring."""\nfrom tests import _conformance as conformance\nif False:\n'
+    '    conformance.define_tests(__file__, globals())\n',
+], ids=["hand-written-tests", "no-call", "deletes-a-test", "other-namespace", "conditional"])
+def test_a_family_module_that_could_omit_a_test_is_refused(source):
+    assert conformance.family_module_problems(source)
+
+
+def test_a_family_module_is_a_docstring_the_import_and_the_one_call():
+    assert conformance.family_module_problems(
+        '"""Docstring."""\n\nfrom tests import _conformance as conformance\n\n'
+        'conformance.define_tests(__file__, globals())\n') == []
 
 
 # ------------------------------------------------------------------------- capture stays out of tests
-
-def test_capture_cannot_be_imported_inside_pytest():
-    with pytest.raises(RuntimeError, match="never runs inside pytest"):
-        importlib.import_module("tests._conformance_capture")
-    assert "tests._conformance_capture" not in sys.modules
-
 
 def _imports(path) -> set[str]:
     names = set()
@@ -590,24 +1327,38 @@ def _imports(path) -> set[str]:
 
 def test_the_checking_path_never_reaches_the_capture_tool():
     root = conformance.REPO_ROOT / "tests"
-    paths = [root / "_conformance.py", root / "_conformance_cases.py", *sorted(root.glob("test_core_conformance*.py")),
-             *sorted(conformance.VECTOR_DIR.glob("*.cases.py"))]
+    paths = [root / "_conformance.py", root / "_conformance_cases.py", root / "_conformance_basis.py",
+             *sorted(root.glob("test_core_conformance*.py")), *sorted(conformance.VECTOR_DIR.glob("*.cases.py"))]
     for path in paths:
         assert not [name for name in _imports(path) if "capture" in name], path.name
 
 
-# ------------------------------------------------------------------------- ownership and history of shipped files
+def test_the_harness_does_not_load_pytest_until_it_defines_tests():
+    for name in ("_conformance.py", "_conformance_cases.py", "_conformance_basis.py", "_conformance_capture.py"):
+        tree = ast.parse((conformance.REPO_ROOT / "tests" / name).read_text(encoding="utf-8"))
+        assert not [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))
+                    and "pytest" in ast.unparse(node)], name
 
-def test_every_vector_file_parses_and_is_owned_by_a_conformance_module():
+
+# ------------------------------------------------------------------------- shipped files
+
+def test_every_vector_file_parses_and_its_family_module_defines_every_test():
     files = conformance.read_vector_files()
     assert files
     for item in files:
         assert item.error is None, item.error
-        module = item.document["module"]
-        assert conformance.claimed_module(item.path) == module
-        source = (conformance.REPO_ROOT / module).read_text(encoding="utf-8")
-        assert "Suite.for_module(__file__)" in source, f"{module} does not run the vectors it is named for"
+        module = conformance.REPO_ROOT / conformance.module_for(item.stem)
+        assert module.is_file(), f"{item.stem}: its family module {module.name} does not exist"
+        problems = conformance.family_module_problems(module.read_text(encoding="utf-8"))
+        assert not problems, f"{module.name}: {problems[0]}"
         assert conformance.cases_path(item.stem).is_file(), f"{item.stem}.cases.py is missing"
+
+
+def test_every_family_module_owns_a_vector_file():
+    owned = {conformance.module_for(item.stem) for item in conformance.read_vector_files()}
+    present = {path.relative_to(conformance.REPO_ROOT).as_posix()
+               for path in (conformance.REPO_ROOT / "tests").glob("test_core_conformance_*.py")}
+    assert present == owned
 
 
 def test_every_cases_file_has_a_vector_file():
@@ -616,12 +1367,13 @@ def test_every_cases_file_has_a_vector_file():
 
 
 def test_no_vector_file_on_the_default_branch_was_deleted():
-    base, reference = conformance.history_base()
-    if base is None:
-        pytest.skip(f"history not checked: {reference}")
+    try:
+        commit, ref = conformance.HERE.default_tip()
+    except conformance.HistoryUnavailable as reason:
+        pytest.skip(f"history not checked: {reason}")
     present = {path.name for path in conformance.VECTOR_DIR.glob("*.json")}
-    missing = sorted(set(conformance.committed_vector_names(base)) - present)
-    assert not missing, f"vector files on {reference} were deleted: {missing}; retire vectors instead"
+    missing = sorted(set(conformance.HERE.vector_names(commit)) - present)
+    assert not missing, f"vector files on {ref} are missing here: {missing}"
 
 
 def test_json_reader_limits_are_what_the_codec_assumes():

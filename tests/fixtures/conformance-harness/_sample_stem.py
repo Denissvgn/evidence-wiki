@@ -6,7 +6,13 @@ LIMIT = 3
 
 
 class SampleError(ValueError):
-    """The stem's refusal."""
+    """The stem's refusal: a reason code, with a machine-readable detail and a note."""
+
+    def __init__(self, reason, detail=None):
+        super().__init__(reason)
+        self.detail = detail
+        if detail is not None:
+            self.add_note(f"detail: {detail}")
 
 
 @dataclass
@@ -17,7 +23,7 @@ class Counter:
     def bump(self, amount=1):
         self.count += amount
         if self.count > LIMIT:
-            raise SampleError("sample_limit")
+            raise SampleError("sample_limit", {"limit": LIMIT})
         return self.count
 
     def peek(self):
@@ -35,6 +41,15 @@ def double(value):
     return value * 2
 
 
+def small(value):
+    """A negative fraction is refused twice over: it is not an int, and it is below zero."""
+    if type(value) is not int or value < 0:
+        raise SampleError("sample_small_required")
+    if value > LIMIT:
+        raise SampleError("sample_small_required")
+    return value
+
+
 def append_one(items):
     items.append(1)
 
@@ -44,6 +59,16 @@ def explain(key):
         return {"a": 1}[key]
     except KeyError:
         raise SampleError("sample_missing") from None
+
+
+def sign(value):
+    if value > 0:
+        return 1
+    if value < 0:
+        return -1
+    if value == 0:
+        return 0
+    return None
 
 
 def hidden():

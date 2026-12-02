@@ -3,19 +3,21 @@
 The rules a vector author follows are in ``tests/fixtures/core-conformance/README.md``.
 This module reads and checks vector files; it never computes an expected value.
 Expectations come from ``tests/_conformance_capture.py``, which a person runs by hand
-against a named basis commit, and which refuses to run inside pytest. The cases API
-that both the capture tool and the tests read lives in ``tests/_conformance_cases.py``.
+against a named basis commit and which never writes inside pytest. The cases API is
+``tests/_conformance_cases.py``; what only the basis source can answer (guards,
+executed lines) is ``tests/_conformance_basis.py``.
 
 Parts, in order:
 
 * the value codec -- lossless, type-tagged JSON for every value a vector carries;
 * the file format -- a strict loader that refuses unknown tags, duplicate keys,
   unknown fields, any byte outside printable ASCII and LF, and any other layout;
-* history -- every vector line already on the default branch stays byte-identical
-  unless the file's ledger retires or restates it;
+* history -- every vector line on the default branch stays byte-identical unless the
+  file's ledger records its replacement;
 * the function-list guard -- every public definition is covered or excluded;
 * the runner -- loads a stem from each target tree the way the package loads flat
-  scripts, executes one vector, and returns the observed outcome in stored form.
+  scripts, executes one vector, and returns the observed outcome in stored form;
+* the pytest suite -- ``define_tests`` gives a family module every test at once.
 """
 
 from __future__ import annotations
@@ -38,13 +40,70 @@ from typing import Any
 from tests._script_loader import load_isolated_module
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-VECTOR_DIR = REPO_ROOT / "tests" / "fixtures" / "core-conformance"
 FORMAT = "evidence-wiki-conformance-vectors"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 #: The tree expectations are captured from. The other targets must agree with it.
 SOURCE_TREE = "workspace-template/scripts"
-#: The branch whose history freezes vectors, tried in order.
-DEFAULT_REFS = ("origin/main", "main")
+#: The only refs whose tip freezes vectors. A local branch is never one: anyone can move it.
+DEFAULT_REFS = ("origin/main",)
+
+
+class HistoryUnavailable(RuntimeError):
+    """The default branch is not in this checkout, so nothing can be compared with it."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Checkout:
+    """A working tree with its git history: where vector files live and what is committed."""
+
+    root: Path
+
+    @property
+    def vector_dir(self) -> Path:
+        return self.root / "tests" / "fixtures" / "core-conformance"
+
+    def git(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, check=False)
+
+    def commit(self, ref: str) -> str | None:
+        try:
+            completed = self.git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}")
+        except OSError:
+            return None
+        return completed.stdout.decode("ascii").strip() if completed.returncode == 0 else None
+
+    def default_tip(self) -> tuple[str, str]:
+        """The commit at the tip of the default branch and the ref that named it."""
+        for ref in DEFAULT_REFS:
+            commit = self.commit(ref)
+            if commit is not None:
+                return commit, ref
+        raise HistoryUnavailable(f"none of {list(DEFAULT_REFS)} is in this checkout")
+
+    def blob(self, commit: str, path: Path) -> bytes | None:
+        relative = path.resolve().relative_to(self.root.resolve()).as_posix()
+        completed = self.git("cat-file", "blob", f"{commit}:{relative}")
+        return completed.stdout if completed.returncode == 0 else None
+
+    def baseline(self, path: Path) -> tuple[bytes | None, str]:
+        """The copy of ``path`` at the tip of the default branch, and a name for that place.
+
+        The tip, not the merge base: a branch cut before the file landed, or stacked on
+        the branch that added it, is still held to what the default branch has now.
+        """
+        commit, ref = self.default_tip()
+        return self.blob(commit, path), f"{ref} ({commit[:12]})"
+
+    def vector_names(self, commit: str) -> list[str]:
+        """The vector file names committed under the vector directory at ``commit``."""
+        relative = self.vector_dir.resolve().relative_to(self.root.resolve()).as_posix()
+        completed = self.git("ls-tree", "--name-only", commit, f"{relative}/")
+        names = completed.stdout.decode("utf-8").splitlines() if completed.returncode == 0 else []
+        return sorted(Path(name).name for name in names if name.endswith(".json"))
+
+
+HERE = Checkout(REPO_ROOT)
+VECTOR_DIR = HERE.vector_dir
 
 
 @dataclasses.dataclass(frozen=True)
@@ -284,16 +343,24 @@ def _decode(tree: Any, module: ModuleType) -> Any:
 
 # --------------------------------------------------------------------------- file format
 
-HEADER_KEYS = frozenset({"capture", "format", "format_version", "ledger", "module", "stem", "surface", "vectors"})
+HEADER_KEYS = frozenset({"capture", "coverage", "format", "format_version", "ledger", "module", "stem", "surface",
+                         "vectors"})
 CAPTURE_KEYS = frozenset({"commit", "implementation", "python", "source", "source_sha256", "tree"})
+COVERAGE_KEYS = frozenset({"executed", "statements", "unreached"})
+UNREACHED_KEYS = frozenset({"lines", "occurrence", "reason", "text"})
 SURFACE_KEYS = frozenset({"covered", "excluded", "refusal_only"})
-VECTOR_KEYS = frozenset({"args", "expect", "guard", "id", "kind", "kwargs", "receiver", "target"})
-REFUSAL_KEYS = frozenset({"args", "cause", "class", "context", "message", "mro", "suppress_context"})
+VECTOR_KEYS = frozenset({"args", "expect", "guards", "id", "kind", "kwargs", "receiver", "target"})
+REFUSAL_KEYS = frozenset({"args", "attributes", "cause", "class", "context", "message", "mro", "notes",
+                          "suppress_context"})
 OBSERVED_AFTER = frozenset({"receiver_changes", "args_after", "kwargs_after"})
 LEDGER_KEYS = frozenset({"action", "id", "previous_sha256", "reason"})
 KINDS = frozenset({"call", "method", "constant"})
 #: The closed set of reasons a public name may be left without vectors.
 EXCLUSION_CATEGORIES = ("exception-class", "unencodable", "stateful", "covered-through")
+#: The exclusions whose function bodies the vectors need not execute.
+UNEXECUTED_EXCLUSIONS = ("unencodable", "stateful")
+#: The closed set of reasons a statement line may be left unexecuted by every vector.
+UNREACHED_CATEGORIES = ("unreachable", "unencodable", "stateful", "excluded")
 TARGET = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?\Z")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 MAX_SLUG = 64
@@ -301,22 +368,26 @@ CLASS_REF = re.compile(r"(?:builtins|stem|stem-private|[A-Za-z_][A-Za-z0-9_.]*)\
 STEM = re.compile(r"_?[a-z][a-z0-9_]*\Z")
 OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-MIN_GUARD = 8
 MIN_REASON = 12
 #: Bytes a vector file may contain: printable ASCII and LF. Everything else is escaped.
 ALLOWED_BYTES = frozenset(range(0x20, 0x7F)) | {0x0A}
 
 
+def _list_lines(key: str, items: list, end: str) -> list[str]:
+    rendered = [canonical(item) for item in items]
+    return [f'"{key}": [', *(line + "," for line in rendered[:-1]), *rendered[-1:], "]" + end]
+
+
 def render_file(document: dict) -> bytes:
-    """The only layout a vector file may have: header lines, then one vector per line."""
+    """The only layout a vector file may have: one header key, ledger entry or vector per line."""
     lines = ["{"]
     for key in sorted(set(document) - {"vectors"}):
-        lines.append(f"{canonical(key)}: {canonical(document[key])},")
-    lines.append('"vectors": [')
-    vectors = [canonical(vector) for vector in document["vectors"]]
-    lines.extend(line + "," for line in vectors[:-1])
-    lines.extend(vectors[-1:])
-    lines.extend(["]", "}"])
+        if key == "ledger":
+            lines += _list_lines(key, document[key], ",")
+        else:
+            lines.append(f"{canonical(key)}: {canonical(document[key])},")
+    lines += _list_lines("vectors", document["vectors"], "")
+    lines.append("}")
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -383,9 +454,8 @@ def validate_document(document: Any, *, name: str) -> None:
     stem = document["stem"]
     if type(stem) is not str or STEM.fullmatch(stem) is None or name != f"{stem}.json":
         raise VectorFormatError(f"header: stem {stem!r} must name the file {name!r}")
-    module = document["module"]
-    if type(module) is not str or re.fullmatch(r"tests/test_[a-z0-9_]+\.py", module) is None:
-        raise VectorFormatError(f"header: module {module!r} must be a tests/test_*.py path")
+    if document["module"] != module_for(stem):
+        raise VectorFormatError(f"header: module must be {module_for(stem)!r}, the family module of {stem}")
     capture = document["capture"]
     _exact_keys(capture, CAPTURE_KEYS, "capture")
     for key, pattern in (("commit", OBJECT_ID), ("tree", OBJECT_ID), ("source_sha256", SHA256),
@@ -395,6 +465,7 @@ def validate_document(document: Any, *, name: str) -> None:
     if (capture["implementation"] != "cpython" or type(capture["source"]) is not str
             or not capture["source"].endswith(f"/{stem}.py")):
         raise VectorFormatError("capture: implementation must be cpython and source the stem's path")
+    _validate_coverage(document["coverage"])
     surface = document["surface"]
     _exact_keys(surface, SURFACE_KEYS, "surface")
     covered, excluded, refusal_only = surface["covered"], surface["excluded"], surface["refusal_only"]
@@ -427,7 +498,7 @@ def validate_document(document: Any, *, name: str) -> None:
     vectors = document["vectors"]
     if type(vectors) is not list or not vectors:
         raise VectorFormatError("vectors: expected a non-empty list")
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
     for index, vector in enumerate(vectors):
         where = f"vectors[{index}]"
         _validate_vector(vector, where, set(covered))
@@ -435,7 +506,49 @@ def validate_document(document: Any, *, name: str) -> None:
             raise VectorFormatError(f"{where}: duplicate id {vector['id']!r}")
         if vector["id"] in retired:
             raise VectorFormatError(f"{where}: id {vector['id']!r} is retired in the ledger and cannot return")
-        seen.add(vector["id"])
+        seen[vector["id"]] = vector_sha256(vector)
+    # What a ledger must satisfy even where no history is available to compare it with.
+    last: dict[str, dict] = {}
+    for index, entry in enumerate(ledger):
+        earlier = last.get(entry["id"])
+        if earlier is not None and (earlier["action"] == "retire"
+                                    or earlier["previous_sha256"] == entry["previous_sha256"]):
+            raise VectorFormatError(f"ledger[{index}]: {entry['id']!r} is already retired, or two entries replace "
+                                    "the same line")
+        last[entry["id"]] = entry
+    for vector_id, entry in last.items():
+        if entry["action"] == "restate" and seen.get(vector_id) in (None, entry["previous_sha256"]):
+            raise VectorFormatError(f"ledger: {vector_id!r} is recorded as restated, but the vector is absent or is "
+                                    "still the line the entry replaced")
+
+
+def _validate_site(text: Any, occurrence: Any, where: str) -> None:
+    if type(text) is not str or not text or text != text.strip():
+        raise VectorFormatError(f"{where}: a source fragment is non-empty text without surrounding whitespace")
+    if occurrence is not None and (type(occurrence) is not int or occurrence < 1):
+        raise VectorFormatError(f"{where}: an occurrence is null (the only one) or a count from 1")
+
+
+def _validate_coverage(coverage: Any) -> None:
+    _exact_keys(coverage, COVERAGE_KEYS, "coverage")
+    unreached = coverage["unreached"]
+    if (type(coverage["statements"]) is not int or type(coverage["executed"]) is not int
+            or type(unreached) is not list):
+        raise VectorFormatError("coverage: statements and executed are integers, unreached a list")
+    declared: list[int] = []
+    for index, entry in enumerate(unreached):
+        where = f"coverage.unreached[{index}]"
+        _exact_keys(entry, UNREACHED_KEYS, where)
+        _validate_site(entry["text"], entry["occurrence"], where)
+        check_reason(entry["reason"], f"{where}.reason", categories=UNREACHED_CATEGORIES)
+        lines = entry["lines"]
+        if type(lines) is not list or not lines or not all(type(line) is int for line in lines):
+            raise VectorFormatError(f"{where}.lines: expected the statement lines the declaration covers")
+        declared += lines
+    if len(set(declared)) != len(declared) or coverage["executed"] + len(declared) != coverage["statements"]:
+        raise VectorFormatError("coverage: every statement line is executed or declared unreached exactly once "
+                                f"({coverage['executed']} executed + {len(declared)} unreached is not "
+                                f"{coverage['statements']})")
 
 
 def _validate_arguments(args: Any, kwargs: Any, where: str) -> None:
@@ -488,10 +601,17 @@ def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
     if changes is not None and (not changes or not all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str
                                                        and IDENTIFIER.fullmatch(pair[0]) for pair in changes)):
         raise VectorFormatError(f"{where}.expect.receiver_changes: expected a non-empty list of [field, value]")
+    guards = vector["guards"]
+    if type(guards) is not list or not all(type(guard) is list and len(guard) == 2 for guard in guards):
+        raise VectorFormatError(f"{where}.guards: expected a list of [fragment, occurrence]")
+    for guard in guards:
+        _validate_site(*guard, f"{where}.guards")
+    if len({canonical(guard) for guard in guards}) != len(guards):
+        raise VectorFormatError(f"{where}.guards: the same guard twice")
     if outcome == "value":
         check_value(expect["value"], f"{where}.expect.value", output=True)
-        if vector["guard"] is not None:
-            raise VectorFormatError(f"{where}.guard: only a refusal vector names a guard")
+        if guards:
+            raise VectorFormatError(f"{where}.guards: only a refusal vector names a guard")
         return
     refusal = expect["refusal"]
     _exact_keys(refusal, REFUSAL_KEYS, f"{where}.expect.refusal")
@@ -506,104 +626,89 @@ def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
             or type(refusal["suppress_context"]) is not bool):
         raise VectorFormatError(f"{where}.expect.refusal: message is a string, args a list, suppress_context a bool")
     check_value(refusal["args"], f"{where}.expect.refusal.args", output=True)
-    if type(vector["guard"]) is not str or len(vector["guard"].strip()) < MIN_GUARD:
-        raise VectorFormatError(f"{where}.guard: a refusal vector quotes the basis source line that must break "
-                                "for it to fail")
+    attributes = refusal["attributes"]
+    if (type(attributes) is not list or not all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str
+                                                for pair in attributes)
+            or [pair[0] for pair in attributes] != sorted({pair[0] for pair in attributes})):
+        raise VectorFormatError(f"{where}.expect.refusal.attributes: expected [[name, value], ...] sorted by name")
+    for name, item in attributes:
+        check_value(item, f"{where}.expect.refusal.attributes.{name}", output=True)
+    check_value(refusal["notes"], f"{where}.expect.refusal.notes", output=True)
+    if not guards:
+        raise VectorFormatError(f"{where}.guards: a refusal vector names the basis source that refuses its input")
 
 
 def vector_sha256(vector: dict) -> str:
     return hashlib.sha256(canonical(vector).encode("ascii")).hexdigest()
 
 
+def module_for(stem: str) -> str:
+    """A stem's family module. The family is the first word of the stem's name."""
+    return f"tests/test_core_conformance_{stem.lstrip('_').split('_')[0]}.py"
+
+
 # --------------------------------------------------------------------------- history
 
-def vector_lines(raw: bytes) -> dict[str, str]:
-    """Every stored vector line by id, read by layout alone so any format version works."""
-    lines = raw.decode("ascii").split("\n")
+def section_lines(raw: bytes, key: str) -> list[str]:
+    """The lines of a one-item-per-line list, read by layout alone so any content works."""
     try:
-        start = lines.index('"vectors": [')
-    except ValueError:
-        raise VectorFormatError("no vectors section") from None
-    result = {}
-    for line in lines[start + 1:]:
-        if line == "]":
-            break
-        text = line.removesuffix(",")
-        result[json.loads(text)["id"]] = text
-    return result
+        lines = raw.decode("ascii").split("\n")
+        start = lines.index(f'"{key}": [')
+        end = next(index for index in range(start + 1, len(lines)) if lines[index] in ("]", "],"))
+    except (ValueError, StopIteration):
+        raise VectorFormatError(f"no {key} section in the vector file layout") from None
+    return [line.removesuffix(",") for line in lines[start + 1:end]]
+
+
+def vector_lines(raw: bytes) -> dict[str, str]:
+    """Every stored vector line by id."""
+    return {json.loads(line)["id"]: line for line in section_lines(raw, "vectors")}
 
 
 def ledger_of(raw: bytes) -> list[dict]:
-    for line in raw.decode("ascii").split("\n"):
-        if line.startswith('"ledger": '):
-            return json.loads(line.removeprefix('"ledger": ').removesuffix(","))
-    return []
+    return [json.loads(line) for line in section_lines(raw, "ledger")]
 
 
-def history_problems(base: bytes, work: bytes) -> list[str]:
-    """What keeps ``work`` from being ``base`` plus additions and ledger-recorded changes."""
+def line_sha256(line: str) -> str:
+    return hashlib.sha256(line.encode("ascii")).hexdigest()
+
+
+def history_problems(base: bytes | None, work: bytes, where: str = "the default branch") -> list[str]:
+    """What keeps ``work`` from being ``base`` plus new vectors and ledger-recorded replacements.
+
+    ``base`` is ``None`` for a file that is not on the default branch yet: all of it is new.
+    """
+    if base is None:
+        return ([f"the ledger has entries, but the file is not on {where}; an entry records the replacement of a "
+                 "vector that is"] if ledger_of(work) else [])
     base_lines, work_lines = vector_lines(base), vector_lines(work)
     base_ledger, work_ledger = ledger_of(base), ledger_of(work)
     problems = []
     if [canonical(entry) for entry in work_ledger[:len(base_ledger)]] != [canonical(entry) for entry in base_ledger]:
-        problems.append("ledger entries already on the default branch were changed or removed; they are permanent")
-    new_entries = work_ledger[len(base_ledger):]
+        problems.append(f"the ledger entries on {where} are not all here, first and unchanged; they are permanent")
+    new: dict[str, dict] = {}
+    for entry in work_ledger[len(base_ledger):]:
+        vector_id = entry["id"]
+        if vector_id in new:
+            problems.append(f"{vector_id}: more than one new ledger entry")
+        elif vector_id not in base_lines:
+            problems.append(f"ledger entry for {vector_id}: there is no such vector on {where}")
+        elif entry["previous_sha256"] != line_sha256(base_lines[vector_id]):
+            problems.append(f"ledger entry for {vector_id}: previous_sha256 is not the line on {where}; the "
+                            "capture tool writes ledger entries, never a person")
+        new[vector_id] = entry
     for vector_id, text in base_lines.items():
-        if work_lines.get(vector_id) == text:
-            continue
-        digest = hashlib.sha256(text.encode("ascii")).hexdigest()
-        entries = [entry for entry in new_entries if entry["id"] == vector_id and entry["previous_sha256"] == digest]
-        if not entries:
-            state = "changed" if vector_id in work_lines else "removed"
-            problems.append(f"{vector_id}: {state} without a retire or restate entry in the ledger")
-        elif entries[-1]["action"] == "retire" and vector_id in work_lines:
-            problems.append(f"{vector_id}: retired but still present")
-        elif entries[-1]["action"] == "restate" and vector_id not in work_lines:
-            problems.append(f"{vector_id}: restated but removed; retire it instead")
-    for entry in new_entries:
-        if entry["id"] not in base_lines:
-            problems.append(f"ledger entry for {entry['id']}: no such vector on the default branch")
+        current, entry = work_lines.get(vector_id), new.get(vector_id)
+        if entry is None and current is None:
+            problems.append(f"{vector_id}: is on {where} and missing here; vectors there are frozen")
+        elif entry is None and current != text:
+            problems.append(f"{vector_id}: differs from its line on {where}; vectors there are frozen, and a stem "
+                            "that now behaves differently is the defect they exist to catch")
+        elif entry is not None and entry["action"] == "retire" and current is not None:
+            problems.append(f"{vector_id}: retired in the ledger but still present")
+        elif entry is not None and entry["action"] == "restate" and current in (None, text):
+            problems.append(f"{vector_id}: restated in the ledger but {'absent' if current is None else 'unchanged'}")
     return problems
-
-
-def git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(REPO_ROOT), *args], capture_output=True, check=False)
-
-
-def resolve_commit(ref: str) -> str | None:
-    try:
-        completed = git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}")
-    except OSError:
-        return None
-    return completed.stdout.decode("ascii").strip() if completed.returncode == 0 else None
-
-
-def history_base(ref: str | None = None) -> tuple[str | None, str]:
-    """The merge base of HEAD with the default branch, or ``None`` and why it is unknown."""
-    refs = (ref,) if ref else DEFAULT_REFS
-    for candidate in refs:
-        commit = resolve_commit(candidate)
-        if commit is None:
-            continue
-        completed = git("merge-base", "HEAD", commit)
-        if completed.returncode == 0:
-            return completed.stdout.decode("ascii").strip(), candidate
-        return None, f"no merge base between HEAD and {candidate} in this checkout (shallow history?)"
-    return None, f"none of {list(refs)} resolves in this checkout"
-
-
-def committed_vector_names(commit: str, directory: Path = VECTOR_DIR) -> list[str]:
-    """The vector file names committed under ``directory`` at ``commit``."""
-    relative = directory.resolve().relative_to(REPO_ROOT).as_posix()
-    completed = git("ls-tree", "--name-only", commit, f"{relative}/")
-    names = completed.stdout.decode("utf-8").splitlines() if completed.returncode == 0 else []
-    return sorted(Path(name).name for name in names if name.endswith(".json"))
-
-
-def committed_file(commit: str, path: Path) -> bytes | None:
-    relative = path.resolve().relative_to(REPO_ROOT).as_posix()
-    completed = git("cat-file", "blob", f"{commit}:{relative}")
-    return completed.stdout if completed.returncode == 0 else None
 
 
 # --------------------------------------------------------------------------- surface
@@ -700,17 +805,19 @@ def surface_problems(document: dict, source: str | None, module: ModuleType) -> 
                  if provided.get(name) and found != {KIND_FOR_SURFACE[provided[name]]}]
     problems += [f"covered {name} has no value vector; add one or declare it refusal-only with a reason"
                  for name in sorted(covered) if name in kinds and name not in values and name not in refusal_only]
+    raised = {ref for vector in document["vectors"] for ref in vector["expect"].get("refusal", {}).get("mro", ())}
     for name, reason in excluded.items():
         category, _, text = reason.partition(": ")
         if category == "covered-through" and not any(re.search(rf"\b{re.escape(item)}\b", text) for item in covered):
             problems.append(f"excluded {name}: 'covered-through' must name a covered target")
+        if category == "exception-class" and provided.get(name) is not None:
+            cls = getattr(module, name)
+            if not (isinstance(cls, type) and issubclass(cls, BaseException)):
+                problems.append(f"excluded {name}: 'exception-class' is for exception classes")
+            elif f"stem.{name}" not in raised:
+                problems.append(f"excluded {name}: no refusal vector raises it or a subclass, so nothing records "
+                                "its attributes; add a refusal vector that raises it")
     return problems
-
-
-def guard_problems(document: dict, source: str) -> list[str]:
-    """Refusal guards that do not quote ``source`` verbatim."""
-    return [f"{vector['id']}: guard {vector['guard']!r} is not verbatim in the stem source"
-            for vector in document["vectors"] if vector["guard"] is not None and vector["guard"] not in source]
 
 
 # --------------------------------------------------------------------------- runner
@@ -729,8 +836,13 @@ def class_ref(cls: type, module: ModuleType) -> str:
 def describe_refusal(error: BaseException, module: ModuleType) -> dict:
     cls = type(error)
     ref = class_ref(cls, module)
+    # ``add_note`` keeps its list in the instance dictionary, beside the attributes.
+    attributes = {name: item for name, item in vars(error).items() if name != "__notes__"}
+    notes = vars(error).get("__notes__")
     return {"class": ref, "mro": [class_ref(base, module) for base in cls.__mro__ if base is not object],
             "args": [encode(item, module) for item in error.args], "message": str(error),
+            "attributes": [[name, encode(attributes[name], module)] for name in sorted(attributes)],
+            "notes": None if notes is None else encode(notes, module),
             "cause": None if error.__cause__ is None else class_ref(type(error.__cause__), module),
             "context": None if error.__context__ is None else class_ref(type(error.__context__), module),
             "suppress_context": error.__suppress_context__}
@@ -878,12 +990,6 @@ def read_vector_files(directory: Path = VECTOR_DIR) -> list[VectorFile]:
     return files
 
 
-def claimed_module(path: Path) -> str | None:
-    """The ``module`` a vector file names, read leniently so a broken file is still owned."""
-    match = re.search(rb'^"module": "(tests/test_[a-z0-9_]+\.py)",\r?$', path.read_bytes(), re.MULTILINE)
-    return match.group(1).decode("ascii") if match else None
-
-
 def cases_path(stem: str) -> Path:
     return VECTOR_DIR / f"{stem}.cases.py"
 
@@ -912,7 +1018,7 @@ class FileCheck:
         running = [str(part) for part in sys.version_info[:2]]
         assert captured == running, (
             f"{self.file.path.name}: captured under Python {self.file.document['capture']['python']}, running "
-            f"{sys.version.split()[0]}; restate the vectors from a capture under this Python")
+            f"{sys.version.split()[0]}; vectors are only checked under the Python version line that produced them")
 
 
 @dataclasses.dataclass
@@ -935,7 +1041,7 @@ class CasesCheck:
 
 @dataclasses.dataclass
 class HistoryCheck:
-    """Lines already on the default branch survive unless the ledger records why not."""
+    """Lines on the default branch survive unless the ledger records their replacement."""
 
     file: VectorFile
 
@@ -944,14 +1050,13 @@ class HistoryCheck:
 
     def check(self) -> str | None:
         """Returns a reason when history is unavailable here; raises when it is broken."""
-        base, reference = history_base()
-        if base is None:
-            return f"history not checked: {reference}"
-        committed = committed_file(base, self.file.path)
-        if committed is None:
-            return None
-        problems = history_problems(committed, self.file.path.read_bytes())
-        assert not problems, f"{self.file.stem} against {reference} ({base[:12]}): " + "; ".join(problems)
+        try:
+            committed, where = HERE.baseline(self.file.path)
+        except HistoryUnavailable as reason:
+            return f"history not checked: {reason}"
+        problems = history_problems(committed, self.file.path.read_bytes(), where)
+        assert not problems, (f"{self.file.stem} against {where}: " + "; ".join(problems)
+                              + ". If the default branch gained vectors since this branch was cut, merge it.")
         return None
 
 
@@ -973,7 +1078,9 @@ class SurfaceCheck:
 
 
 @dataclasses.dataclass
-class GuardCheck:
+class BasisCheck:
+    """While a target's stem is byte-for-byte the basis: guards name it and the vectors execute it."""
+
     target: Any
     file: VectorFile
 
@@ -981,12 +1088,15 @@ class GuardCheck:
         return f"{self.target.name}/{self.file.stem}"
 
     def check(self) -> str | None:
+        from tests import _conformance_basis as basis
+
         source = self.target.source(self.file.stem)
         if source is None:
-            return f"{self}: no source to quote"
+            return f"{self}: no source to compare with the basis"
         if hashlib.sha256(source.encode("utf-8")).hexdigest() != self.file.document["capture"]["source_sha256"]:
-            return f"{self}: source differs from the basis; guards quote the basis"
-        problems = guard_problems(self.file.document, source)
+            return f"{self}: the stem is no longer the basis source; guards and executed lines describe the basis"
+        problems = (basis.guard_site_problems(self.file.document, source)
+                    + basis.coverage_problems(self.file.document, source, target_module(self.target, self.file.stem)))
         assert not problems, f"{self}: " + "; ".join(problems)
         return None
 
@@ -1003,12 +1113,14 @@ class VectorCheck:
     def check(self) -> None:
         observed = run_vector(target_module(self.target, self.stem), self.vector)
         found = differences(self.vector["expect"], observed)
-        assert not found, f"{self}: outcome differs\n  " + "\n  ".join(found) + f"\n  guard: {self.vector['guard']}"
+        assert not found, (f"{self}: the stem no longer does what the vector records\n  " + "\n  ".join(found)
+                           + f"\n  guards: {_show(self.vector['guards'])}\n  The vector is the reference; the "
+                           "behaviour change is in the stem.")
 
 
 @dataclasses.dataclass
 class Suite:
-    """The vector files one test module owns: those whose header names that module."""
+    """The vector files one family module owns: those whose stem belongs to that family."""
 
     module: str
     files: list[VectorFile]
@@ -1016,7 +1128,7 @@ class Suite:
     @classmethod
     def for_module(cls, module_file: str) -> Suite:
         module = Path(module_file).resolve().relative_to(REPO_ROOT).as_posix()
-        return cls(module, [item for item in read_vector_files() if claimed_module(item.path) == module])
+        return cls(module, [item for item in read_vector_files() if module_for(item.stem) == module])
 
     def file_checks(self) -> list[FileCheck]:
         return [FileCheck(item) for item in self.files]
@@ -1030,10 +1142,57 @@ class Suite:
     def surface_checks(self) -> list[SurfaceCheck]:
         return [SurfaceCheck(target, item) for item in self.files if item.document for target in TARGETS]
 
-    def guard_checks(self) -> list[GuardCheck]:
-        return [GuardCheck(target, item) for item in self.files if item.document for target in TARGETS]
+    def basis_checks(self) -> list[BasisCheck]:
+        return [BasisCheck(target, item) for item in self.files if item.document for target in TARGETS]
 
     def vector_checks(self) -> list[VectorCheck]:
         return [VectorCheck(target, item.stem, vector)
                 for item in self.files if item.document
                 for target in TARGETS for vector in item.document["vectors"]]
+
+
+#: Every test a family module has, by name, with the ``Suite`` method that lists its cases.
+TESTS = {"test_vector_file_is_well_formed": "file_checks",
+         "test_vector_file_matches_its_cases": "cases_checks",
+         "test_vectors_on_the_default_branch_are_unchanged": "history_checks",
+         "test_function_list_matches_stem": "surface_checks",
+         "test_guards_and_executed_lines_match_the_basis": "basis_checks",
+         "test_vector": "vector_checks"}
+OWNERSHIP_TEST = "test_this_module_owns_vector_files"
+#: The whole body of a family module after its docstring.
+FAMILY_MODULE = ("from tests import _conformance as conformance", "conformance.define_tests(__file__, globals())")
+
+
+def define_tests(module_file: str, namespace: dict) -> Suite:
+    """Give a family module all of its tests. It defines none itself, so it can omit none."""
+    import pytest  # here, so the capture tool never loads pytest
+
+    suite = Suite.for_module(module_file)
+
+    def owns() -> None:
+        assert suite.files, f"no vector file belongs to {suite.module}"
+
+    def defined(name: str, checks: list) -> None:
+        def test(check: Any) -> None:
+            reason = check.check()
+            if reason:
+                pytest.skip(reason)
+
+        test.__name__ = test.__qualname__ = name
+        namespace[name] = pytest.mark.parametrize("check", checks, ids=str)(test)
+
+    owns.__name__ = owns.__qualname__ = OWNERSHIP_TEST
+    namespace[OWNERSHIP_TEST] = owns
+    for name, method in TESTS.items():
+        defined(name, getattr(suite, method)())
+    return suite
+
+
+def family_module_problems(source: str) -> list[str]:
+    """What keeps a family module from being a docstring, the harness import and the one call."""
+    body = ast.parse(source).body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]
+    found = tuple(ast.unparse(node) for node in body)
+    return [] if found == FAMILY_MODULE else [f"its statements must be exactly {list(FAMILY_MODULE)}, found "
+                                              f"{[text[:80] for text in found]}"]

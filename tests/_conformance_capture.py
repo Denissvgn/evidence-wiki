@@ -1,71 +1,94 @@
-"""Capture or verify a stem's conformance vectors. Run by hand, never from a test.
+"""Capture or verify conformance vectors against the default branch. Run by hand, never from a test.
 
-    .venv/bin/python -m tests._conformance_capture --stem <stem> --basis <commit> [--ref origin/main]
-    .venv/bin/python -m tests._conformance_capture --stem <stem> --verify-against origin/main
+    .venv/bin/python -m tests._conformance_capture --stem <stem> --basis <commit>
+    .venv/bin/python -m tests._conformance_capture --all --verify-against origin/main
+    .venv/bin/python -m tests._conformance_capture --stem <stem> --check-guards
 
 Capture reads the stem from ``git archive <basis> workspace-template/scripts`` -- never
-from the working tree -- and the inputs and intent from ``<stem>.cases.py``. It refuses,
-and writes nothing, when:
+from the working tree -- and the inputs and intent from ``<stem>.cases.py``. It writes
+nothing when:
 
-* it is imported inside a pytest process (a test must never be able to regenerate);
-* the basis is not an ancestor of the default branch ref (a branch commit can vanish);
-* a case's declared intent (value, or refusal class and message) differs from the basis,
-  a refusal never entered the stem, a guard is not verbatim in the basis source, or a
-  case gives different outcomes on two runs;
-* the function list is incomplete;
-* a fresh load of the basis, run in file order and in reverse, disagrees with a vector;
-* a vector line committed at the merge base with the default branch would change or
-  disappear without a ``retire``/``restate`` entry in the cases file. The working copy of
-  the vector file is never the baseline, so deleting it overrides nothing.
+* it runs inside pytest (a test must never be able to regenerate an expectation);
+* the basis is not an ancestor of ``origin/main`` (a branch commit can vanish), or the
+  stem does not hold its own source there;
+* a case's declared intent differs from the basis, a refusal never entered the stem, or
+  a case gives different outcomes on two runs, in another order, or under another
+  ``PYTHONHASHSEED``;
+* the function list is incomplete, a statement line inside the stem's functions is
+  executed by no vector and not declared, or a refusal vector stays green with its
+  guards removed;
+* a vector line at the tip of ``origin/main`` would change or disappear without a
+  ledger entry. The working copy of the vector file is never the baseline.
 
-``--verify-against`` writes nothing. It checks the file's history against the ref,
-that the recorded basis is an ancestor of the ref, that the cases file agrees, and
-recomputes every vector from the recorded basis.
+``--verify-against`` and ``--check-guards`` write nothing, need no network and exit 0 or
+1. Verifying repeats every capture check against the recorded basis and compares each
+stored vector with what that basis does; ``--all`` covers every stem and every vector
+file on the ref. Checking guards runs the guard removal alone.
 """
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import hashlib
+import io
 import os
+import platform
+import subprocess
 import sys
+import tarfile
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from types import ModuleType
 
-if "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ:
-    raise RuntimeError("conformance capture never runs inside pytest; tests compare against stored vectors only")
+from tests import _conformance as conformance
+from tests import _conformance_basis as basis
+from tests import _conformance_cases as cases_api
 
-import argparse  # noqa: E402
-import contextlib  # noqa: E402
-import hashlib  # noqa: E402
-import io  # noqa: E402
-import platform  # noqa: E402
-import tarfile  # noqa: E402
-import tempfile  # noqa: E402
-from collections.abc import Iterator  # noqa: E402
-from pathlib import Path  # noqa: E402
-from types import ModuleType  # noqa: E402
-
-from tests import _conformance as conformance  # noqa: E402
-from tests import _conformance_cases as cases_api  # noqa: E402
+#: Hash seeds every vector is replayed under, each in a process of its own.
+HASH_SEEDS = tuple(str(seed) for seed in range(8))
 
 
 class CaptureRefused(RuntimeError):
     pass
 
 
-def commit_of(ref: str) -> str:
-    commit = conformance.resolve_commit(ref)
+def require_default_ref(ref: str) -> None:
+    if ref not in conformance.DEFAULT_REFS:
+        raise CaptureRefused(f"{ref!r} is not a default-branch ref; vectors are bound to "
+                             f"{' or '.join(conformance.DEFAULT_REFS)} and to nothing a checkout can move")
+
+
+def commit_of(checkout: conformance.Checkout, ref: str) -> str:
+    commit = checkout.commit(ref)
     if commit is None:
         raise CaptureRefused(f"{ref!r} does not name a commit here")
     return commit
 
 
-def require_ancestor(basis: str, ref: str) -> None:
-    if conformance.git("merge-base", "--is-ancestor", basis, commit_of(ref)).returncode != 0:
-        raise CaptureRefused(f"basis {basis[:12]} is not an ancestor of {ref}; capture from a commit on the default "
-                             "branch so the recorded commit survives a squash merge")
+def require_ancestor(checkout: conformance.Checkout, basis_commit: str, ref: str) -> None:
+    require_default_ref(ref)
+    if checkout.git("merge-base", "--is-ancestor", basis_commit, commit_of(checkout, ref)).returncode != 0:
+        shallow = checkout.git("rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
+        raise CaptureRefused(f"basis {basis_commit[:12]} is not an ancestor of {ref} in this checkout; vectors are "
+                             "captured from a commit on the default branch, which survives a squash merge"
+                             + (" (this checkout is shallow: fetch the default branch with its history)"
+                                if shallow else ""))
+
+
+def baseline_of(checkout: conformance.Checkout, path: Path, ref: str) -> tuple[bytes | None, str]:
+    """The vector file at the tip of ``ref`` (``None`` when it is not there yet), and that place's name."""
+    require_default_ref(ref)
+    try:
+        return checkout.baseline(path)
+    except conformance.HistoryUnavailable as reason:
+        raise CaptureRefused(f"cannot read the committed baseline: {reason}") from None
 
 
 @contextlib.contextmanager
-def basis_tree(commit: str) -> Iterator[Path]:
-    archive = conformance.git("archive", "--format=tar", commit, "--", conformance.SOURCE_TREE)
+def basis_tree(checkout: conformance.Checkout, commit: str) -> Iterator[Path]:
+    archive = checkout.git("archive", "--format=tar", commit, "--", conformance.SOURCE_TREE)
     if archive.returncode != 0:
         raise CaptureRefused(f"git archive of {commit[:12]} failed: {archive.stderr.decode(errors='replace')}")
     with tempfile.TemporaryDirectory(prefix="conformance-basis-") as scratch:
@@ -79,6 +102,20 @@ def fresh_module(scripts: Path, stem: str) -> ModuleType:
     return conformance.ScriptTree("basis", scripts).load(stem)
 
 
+def basis_module(scripts: Path, stem: str) -> ModuleType:
+    """The basis stem, loaded only once its imports are known to stay inside the basis."""
+    path = scripts / f"{stem}.py"
+    if not path.is_file():
+        raise CaptureRefused(f"{stem}.py does not exist at the basis")
+    found = basis.import_problems(stem, path.read_text(encoding="utf-8"), scripts)
+    if found:
+        raise CaptureRefused("\n  ".join([*found, basis.OWN_SOURCE_RULE]))
+    try:
+        return fresh_module(scripts, stem)
+    except (Exception, SystemExit) as error:
+        raise CaptureRefused(f"{stem}.py does not load at the basis: {type(error).__name__}: {error}") from None
+
+
 def replay_problems(scripts: Path, stem: str, vectors: list[dict]) -> list[str]:
     """Run every vector in a fresh load, in file order and reversed; a stateful stem disagrees."""
     problems = []
@@ -87,56 +124,95 @@ def replay_problems(scripts: Path, stem: str, vectors: list[dict]) -> list[str]:
         for vector in order:
             found = conformance.differences(vector["expect"], conformance.run_vector(module, vector))
             if found:
-                problems.append(f"{vector['id']}: a fresh load disagrees ({found[0]}); the stem keeps state")
+                problems.append(f"{vector['id']}: a fresh load disagrees ({found[0]})")
     return problems
 
 
-def build_ledger(cases: cases_api.Cases, baseline: bytes | None) -> list[dict]:
-    """Ledger entries already committed stay as they are; new ones record the line they replace."""
+def hash_seed_problems(scripts: Path, stem: str, raw: bytes) -> list[str]:
+    """Replay the vector file ``raw`` in one new process per hash seed; an order-dependent outcome disagrees."""
+    with tempfile.TemporaryDirectory(prefix="conformance-replay-") as scratch:
+        path = Path(scratch) / f"{stem}.json"
+        path.write_bytes(raw)
+        children = [(seed, subprocess.Popen(
+            [sys.executable, "-m", "tests._conformance_capture", "--stem", stem, "--replay", str(scripts), str(path)],
+            cwd=conformance.REPO_ROOT, env={**os.environ, "PYTHONHASHSEED": seed}, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)) for seed in HASH_SEEDS]
+        problems = []
+        for seed, child in children:
+            output = child.communicate()[0].decode("utf-8", errors="replace").strip()
+            if child.returncode != 0:
+                problems.append(f"under PYTHONHASHSEED={seed} the basis gives other outcomes; the stem depends on "
+                                f"hash order or keeps state: {output[:600]}")
+    return problems
+
+
+def build_ledger(cases: cases_api.Cases, baseline: bytes | None, vectors: list[dict]) -> list[dict]:
+    """Committed entries stay as they are; a new one must replace a committed line that really changed."""
     committed = conformance.ledger_of(baseline) if baseline else []
     lines = conformance.vector_lines(baseline) if baseline else {}
+    current = {vector["id"]: conformance.canonical(vector) for vector in vectors}
+    if len(cases.ledger) < len(committed):
+        raise CaptureRefused("ledger entries on the default branch are missing from the cases file; they are permanent")
     ledger = []
     for index, (action, vector_id, reason) in enumerate(cases.ledger):
         if index < len(committed):
             entry = committed[index]
             if (entry["action"], entry["id"], entry["reason"]) != (action, vector_id, reason):
-                raise CaptureRefused(f"ledger entry {index} differs from the committed one; entries are permanent")
+                raise CaptureRefused(f"ledger entry {index} differs from the one on the default branch; they are "
+                                     "permanent")
             ledger.append(entry)
             continue
         if vector_id not in lines:
-            raise CaptureRefused(f"{action}({vector_id}): no such vector at the merge base")
+            raise CaptureRefused(f"{action}({vector_id}): there is no such vector on the default branch; a vector "
+                                 "that is not there yet needs no ledger entry")
+        if action == "restate" and current.get(vector_id) in (None, lines[vector_id]):
+            raise CaptureRefused(f"restate({vector_id}): the vector is "
+                                 f"{'absent' if vector_id not in current else 'unchanged'}; the entry records nothing")
+        if action == "retire" and vector_id in current:
+            raise CaptureRefused(f"retire({vector_id}): its case is still in the cases file")
         ledger.append({"action": action, "id": vector_id, "reason": reason,
-                       "previous_sha256": hashlib.sha256(lines[vector_id].encode("ascii")).hexdigest()})
-    if len(cases.ledger) < len(committed):
-        raise CaptureRefused("committed ledger entries were removed from the cases file; entries are permanent")
+                       "previous_sha256": conformance.line_sha256(lines[vector_id])})
     return ledger
 
 
-def baseline_of(path: Path, ref: str) -> tuple[bytes | None, str]:
-    base, reason = conformance.history_base(ref)
-    if base is None:
-        raise CaptureRefused(f"cannot find the committed baseline: {reason}")
-    return conformance.committed_file(base, path), base
+def basis_problems(document: dict, raw: bytes, scripts: Path, module: ModuleType, cases: cases_api.Cases,
+                   found: list[str] | None = None) -> list[str]:
+    """Everything the basis tree has to confirm about a vector file, for capture and verify alike.
+
+    Guard removal and the hash-seed replay run only on a file with no problem so far
+    (``found`` included): on any other they would repeat that problem once per vector.
+    """
+    stem = document["stem"]
+    source = (scripts / f"{stem}.py").read_text(encoding="utf-8")
+    problems = (basis.own_source_problems(document, source, scripts)
+                + conformance.surface_problems(document, source, module)
+                + cases_api.cases_problems(document, cases, module)
+                + basis.coverage_problems(document, source, module))
+    if problems or found:
+        return problems
+    return basis.guard_removal_problems(document, scripts) + hash_seed_problems(scripts, stem, raw)
 
 
-def capture(stem: str, basis: str, ref: str) -> Path:
-    commit = commit_of(basis)
-    require_ancestor(commit, ref)
-    tree = conformance.git("rev-parse", "--verify", f"{commit}^{{tree}}").stdout.decode("ascii").strip()
-    path = conformance.VECTOR_DIR / f"{stem}.json"
-    baseline, base_commit = baseline_of(path, ref)
-    cases = cases_api.load_cases(stem)
-    with basis_tree(commit) as scripts:
+def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = conformance.HERE) -> bytes:
+    """The vector file capture would write for ``stem``, or the reason there is none."""
+    commit = commit_of(checkout, basis_ref)
+    require_ancestor(checkout, commit, ref)
+    tree = checkout.git("rev-parse", "--verify", f"{commit}^{{tree}}").stdout.decode("ascii").strip()
+    path = checkout.vector_dir / f"{stem}.json"
+    baseline, where = baseline_of(checkout, path, ref)
+    cases = cases_api.load_cases(stem, checkout.vector_dir / f"{stem}.cases.py")
+    with basis_tree(checkout, commit) as scripts:
+        module = basis_module(scripts, stem)
         source_path = scripts / f"{stem}.py"
-        if not source_path.is_file():
-            raise CaptureRefused(f"{stem}.py does not exist at {commit}")
-        source = source_path.read_text(encoding="utf-8")
-        module = fresh_module(scripts, stem)
         vectors, problems = [], []
         for case in cases.cases:
-            vector, found = cases_api.build_vector(case, module, source)
+            vector, found = cases_api.build_vector(case, module)
             vectors.append(vector)
             problems += found
+        if problems:
+            raise CaptureRefused("\n  " + "\n  ".join(problems))
+        coverage, problems = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines,
+                                                   source_path.read_text(encoding="utf-8"), module)
         if problems:
             raise CaptureRefused("\n  " + "\n  ".join(problems))
         document = {
@@ -146,68 +222,138 @@ def capture(stem: str, basis: str, ref: str) -> Path:
                         "implementation": sys.implementation.name,
                         "source": f"{conformance.SOURCE_TREE}/{stem}.py",
                         "source_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest()},
+            "coverage": coverage,
             "surface": cases_api.surface_record(cases),
-            "ledger": build_ledger(cases, baseline),
+            "ledger": build_ledger(cases, baseline, vectors),
             "vectors": vectors,
         }
         raw = conformance.render_file(document)
-        parsed = conformance.parse_document(raw, name=path.name)
-        problems = (conformance.surface_problems(parsed, source, module)
-                    + cases_api.cases_problems(parsed, cases, module)
-                    + replay_problems(scripts, stem, vectors))
-    if baseline is not None:
-        problems += conformance.history_problems(baseline, raw)
+        problems = basis_problems(conformance.parse_document(raw, name=path.name), raw, scripts, module, cases)
+    problems += conformance.history_problems(baseline, raw, where)
     if problems:
-        raise CaptureRefused(f"against merge base {base_commit[:12]}:\n  " + "\n  ".join(problems))
-    path.write_bytes(raw)
+        raise CaptureRefused("\n  " + "\n  ".join(problems))
+    return raw
+
+
+def capture(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = conformance.HERE) -> Path:
+    """Write ``stem``'s vector file. The one place a vector file is written, and never inside pytest."""
+    if "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ:
+        raise CaptureRefused("capture never writes inside pytest; tests compare against stored vectors only")
+    path = checkout.vector_dir / f"{stem}.json"
+    path.write_bytes(build(stem, basis_ref, ref, checkout))
     return path
 
 
-def verify(stem: str, ref: str) -> list[str]:
-    path = conformance.VECTOR_DIR / f"{stem}.json"
+def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HERE) -> list[str]:
+    """Everything that keeps ``stem``'s vector file from being a capture of its recorded basis."""
+    path = checkout.vector_dir / f"{stem}.json"
+    try:
+        baseline, where = baseline_of(checkout, path, ref)
+        if not path.is_file():
+            return [f"{path.name} is missing" + (f" although it is on {where}" if baseline is not None else "")]
+        raw = path.read_bytes()
+        document = conformance.parse_document(raw, name=path.name)
+        recorded = document["capture"]
+        commit = recorded["commit"]
+        require_ancestor(checkout, commit, ref)
+        problems = conformance.history_problems(baseline, raw, where)
+        tree = checkout.git("rev-parse", "--verify", f"{commit}^{{tree}}").stdout.decode("ascii").strip()
+        if recorded["tree"] != tree:
+            problems.append(f"capture.tree {recorded['tree'][:12]} is not the tree of {commit[:12]} ({tree[:12]})")
+        if recorded["python"].split(".")[:2] != platform.python_version().split(".")[:2]:
+            problems.append(f"captured under Python {recorded['python']}, verifying under "
+                            f"{platform.python_version()}; verify under the same version line")
+        cases = cases_api.load_cases(stem, checkout.vector_dir / f"{stem}.cases.py")
+        with basis_tree(checkout, commit) as scripts:
+            module = basis_module(scripts, stem)
+            source_path = scripts / f"{stem}.py"
+            if recorded["source_sha256"] != hashlib.sha256(source_path.read_bytes()).hexdigest():
+                problems.append(f"capture.source_sha256 is not the sha256 of {recorded['source']} at {commit[:12]}")
+            for vector in document["vectors"]:
+                found = conformance.differences(vector["expect"], conformance.run_vector(module, vector))
+                problems += [f"{vector['id']}: is not what {commit[:12]} does: {item}" for item in found[:1]]
+            problems += basis_problems(document, raw, scripts, module, cases, problems)
+        return problems
+    except (CaptureRefused, conformance.VectorFormatError) as refusal:
+        return [str(refusal)]
+
+
+def local_stems(checkout: conformance.Checkout = conformance.HERE) -> list[str]:
+    """Every stem with a vector file or a cases file in the working tree."""
+    return sorted({path.name.removesuffix(suffix) for suffix in (".json", ".cases.py")
+                   for path in checkout.vector_dir.glob(f"*{suffix}")})
+
+
+def all_stems(ref: str, checkout: conformance.Checkout = conformance.HERE) -> list[str]:
+    """Every stem here, and every stem with a vector file at the tip of ``ref``: a deleted file is still checked."""
+    require_default_ref(ref)
+    there = {name.removesuffix(".json") for name in checkout.vector_names(commit_of(checkout, ref))}
+    return sorted(there | set(local_stems(checkout)))
+
+
+def check_guards(stem: str, checkout: conformance.Checkout = conformance.HERE) -> list[str]:
+    """Guard removal alone, against the basis the vector file records."""
+    path = checkout.vector_dir / f"{stem}.json"
+    try:
+        document = conformance.parse_document(path.read_bytes(), name=path.name)
+        with basis_tree(checkout, document["capture"]["commit"]) as scripts:
+            return basis.guard_removal_problems(document, scripts)
+    except (OSError, CaptureRefused, conformance.VectorFormatError) as refusal:
+        return [str(refusal)]
+
+
+def replay_child(stem: str, scripts: str, vector_file: str) -> int:
+    """The body of one ``hash_seed_problems`` process."""
+    path = Path(vector_file)
     document = conformance.parse_document(path.read_bytes(), name=path.name)
-    commit = document["capture"]["commit"]
-    require_ancestor(commit, ref)
-    baseline, base_commit = baseline_of(path, ref)
-    problems = conformance.history_problems(baseline, path.read_bytes()) if baseline is not None else []
-    cases = cases_api.load_cases(stem)
-    with basis_tree(commit) as scripts:
-        source = (scripts / f"{stem}.py").read_text(encoding="utf-8")
-        module = fresh_module(scripts, stem)
-        problems += conformance.surface_problems(document, source, module)
-        problems += conformance.guard_problems(document, source)
-        problems += cases_api.cases_problems(document, cases, module)
-        for vector in document["vectors"]:
-            found = conformance.differences(vector["expect"], conformance.run_vector(module, vector))
-            problems += [f"{vector['id']}: recomputed from {commit[:12]}: {item}" for item in found[:1]]
-    return problems
+    problems = replay_problems(Path(scripts), stem, document["vectors"])
+    print("\n".join(problems[:5]))
+    return 1 if problems else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--stem", required=True)
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--stem")
+    which.add_argument("--all", action="store_true", help="every stem (with --verify-against or --check-guards)")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--basis", help="commit on the default branch the expectations are captured from")
-    action.add_argument("--verify-against", metavar="REF", help="check the vector file against REF; write nothing")
-    parser.add_argument("--ref", default=conformance.DEFAULT_REFS[0], help="the default branch ref (capture)")
+    action.add_argument("--verify-against", metavar="REF", choices=conformance.DEFAULT_REFS,
+                        help="check vector files against REF and their recorded basis; write nothing")
+    action.add_argument("--check-guards", action="store_true",
+                        help="remove each refusal vector's guards in a copy of the basis; write nothing")
+    action.add_argument("--replay", nargs=2, help=argparse.SUPPRESS)
+    parser.add_argument("--ref", default=conformance.DEFAULT_REFS[0], choices=conformance.DEFAULT_REFS,
+                        help="the default-branch ref a capture is bound to")
     options = parser.parse_args(argv)
+    if options.replay:
+        return replay_child(options.stem, *options.replay)
     try:
-        if options.verify_against:
-            problems = verify(options.stem, options.verify_against)
-            for problem in problems:
-                print(f"problem: {problem}", file=sys.stderr)
-            print(f"{options.stem}: {'verified' if not problems else f'{len(problems)} problems'} against "
-                  f"{options.verify_against}")
-            return 1 if problems else 0
-        path = capture(options.stem, options.basis, options.ref)
+        if options.basis:
+            if options.all:
+                parser.error("--basis captures one stem; name it with --stem")
+            path = capture(options.stem, options.basis, options.ref)
+            document = conformance.parse_document(path.read_bytes(), name=path.name)
+            refusals = sum("refusal" in vector["expect"] for vector in document["vectors"])
+            print(f"wrote {path.relative_to(conformance.REPO_ROOT)}: {len(document['vectors'])} vectors "
+                  f"({len(document['vectors']) - refusals} value, {refusals} refusal) from "
+                  f"{document['capture']['commit']}; {document['coverage']['executed']} of "
+                  f"{document['coverage']['statements']} statement lines executed")
+            return 0
+        ref = options.verify_against or options.ref
+        stems = [options.stem] if options.stem else all_stems(ref) if options.verify_against else local_stems()
     except (CaptureRefused, conformance.VectorFormatError) as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
         return 1
-    document = conformance.parse_document(path.read_bytes(), name=path.name)
-    refusals = sum("refusal" in vector["expect"] for vector in document["vectors"])
-    print(f"wrote {path.relative_to(conformance.REPO_ROOT)}: {len(document['vectors'])} vectors "
-          f"({len(document['vectors']) - refusals} value, {refusals} refusal) from {document['capture']['commit']}")
-    return 0
+    failed = 0
+    for stem in stems:
+        problems = verify(stem, ref) if options.verify_against else check_guards(stem)
+        for problem in problems:
+            print(f"problem: {stem}: {problem}", file=sys.stderr)
+        done = f"verified against {ref}" if options.verify_against else "every refusal vector goes red without its guards"
+        print(f"{stem}: {done if not problems else f'{len(problems)} problems'}")
+        failed += bool(problems)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
