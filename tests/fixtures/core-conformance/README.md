@@ -34,25 +34,60 @@ conformance.define_tests(__file__, globals())
 
 ## Adding a stem
 
-1. Read the stem and its existing tests. Exclude a public name that keeps state between
-   calls (`stateful: ...`).
+1. Read the stem and its existing tests. Every public name gets vectors or an exclusion
+   with one of the categories under *Names without vectors*.
 2. If the stem's family has no module yet, create it with the body shown above.
 3. Write `<stem>.cases.py` (copy `_computation_expression.cases.py`):
    - `CASES = Cases("<stem>")`
-   - `CASES.value(target, slug, args=..., kwargs=..., receiver=...)`
+   - `CASES.value(target, slug, args=..., kwargs=..., receiver=...)` for a function, and
+     for a public class: a class is covered by vectors that call its constructor
+     (`CASES.value("Budget", "defaults")`), its public methods each by their own
+     (`target="Budget.tick"`).
+   - `CASES.constant(name)` for every public module-level constant.
    - `CASES.refusal(target, slug, ..., raises="stem.Error", message="...", guard=...)`;
      `raises=` is a full class reference (`stem.X`, `builtins.KeyError`).
-   - `CASES.constant(name)`, `CASES.exclude(name, "<category>: <reason>")`,
-     `CASES.refusal_only(name, reason)`, `CASES.unreached(fragment, "<category>: <reason>")`.
+   - `CASES.exclude(name, "<category>: <reason>")`, `CASES.refusal_only(name, reason)`,
+     `CASES.unreached(fragment, "<category>: <reason>")`.
    - `obj("Class", **fields)` for a stem dataclass argument; `new(*args, **kwargs)` for a
-     method's receiver, or `ON_CLASS` to call on the class.
+     method's receiver, or `ON_CLASS` to call on the class. Paths, dates and built-in
+     exception instances are written as themselves (`Path("a/b")`, `ValueError("x")`).
    - A slug is lowercase words joined by `-`, at most 64 characters; `<target>:<slug>`
      is the vector's id, unique and never reused.
 4. Capture (next section). It lists what is missing: add vectors until every statement
-   line is executed, and fix each guard it names. A mismatch between a declared outcome
-   and the basis means your reading of the stem was wrong, not the stem.
+   line is executed, and fix each guard it names.
 5. Run the family module and `tests/test_conformance_harness.py`.
 6. Run the verify command.
+
+**Declared outcomes are your reading of the source.** `raises=` and `message=` say what
+you expect; a value case says only that you expect a value. When capture reports that
+the basis does something else, go back to the stem and find out why before you change
+the case: the mismatch report is not a source to copy messages from until you have
+checked the message against the code that produces it. A message worded by the
+interpreter (`object of type 'int' has no len()`, `Exceeds the limit (4300 digits)`)
+is not in the stem at all; it is CPython's wording and frozen as such.
+
+**A function that takes a path.** A `Path` is a value like any other and is recorded by
+its text; recording it touches no file. Cover the calls that only compute on the path
+(joining, naming, refusing a bad argument before any file is opened) with vectors.
+Where the function goes on to read or write, exclude it as `effectful`, or, when some
+of its paths are pure and some are not, keep the vectors for the pure ones and declare
+the statements that touch the file system `unreached` as `effectful`.
+
+## Names without vectors
+
+`CASES.exclude(name, "<category>: <reason>")`. The category is one of:
+
+| Category | Use it for | Checked |
+| --- | --- | --- |
+| `effectful: reads <what>` | a function whose result depends on, or that changes, something outside its arguments: files, the environment, the clock, random numbers, the network, another process | its body is not counted for executed lines |
+| `stateful: <what state>` | a function whose result depends on earlier calls in the same process (a counter, a registry, a cache whose content shows in the result), so one call cannot be frozen | its body is not counted |
+| `unencodable: <what value>` | a function that takes or returns a value with no encoding (see *Values that can be recorded*) | its body is not counted |
+| `covered-through: <covered name> ...` | a name whose behaviour other covered names show in full | the reason names a covered target; its body still counts and must be executed through them |
+| `defined-in: <stem>` | a function or class the stem only passes on from a sibling script (`content_hash = _normalized_contract.content_hash`) | the object is defined in `<stem>.py` beside this stem. The vectors of that stem freeze it; nothing here does, and nothing checks that that stem has vectors yet |
+| `exception-class: <reason>` | an exception class of the stem | some vector raises or returns it (itself or a subclass), which records its attributes |
+
+A function that reads a lazily filled module cache is neither stateful nor effectful
+as long as its result does not depend on the cache: cover it.
 
 ## Capturing
 
@@ -80,7 +115,9 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
   other than the standard library, a sibling script or an installed dependency that
   `pyproject.toml` declares. A stem that imports `evidence_wiki` cannot be captured:
   only the scripts directory is read from the basis, so that package's behaviour would
-  come from the checkout;
+  come from the checkout. What the stem and the siblings it loads actually import
+  while the vectors run is taken from the replay processes and recorded, with
+  versions, as `capture.dependencies`;
 - a vector line at the tip of `origin/main` would change or disappear, or `origin/main`
   has changed the vector file since your branch was cut (merge it, then capture).
 
@@ -162,26 +199,40 @@ The same check runs by hand, against the basis the vector file records:
 
 ## Executed lines
 
-Capture traces the basis stem while the vectors run. Every statement line inside a
-function of the stem must be executed by at least one vector, and every lambda and every
-function written on one line (`def pick(item): return item * 2`) must be called, since
-its line runs when it is merely defined. Outside the count are module-level and
-class-level statements, docstrings, and the bodies of names excluded as `unencodable` or
-`stateful`. A private helper counts: it is executed through the public names that call
-it.
+Capture loads the basis stem afresh and traces it while the vectors run in file order;
+the tests do exactly the same, so both always count the same lines. A line that fills a
+module-level cache on first use is executed by the first vector that reaches it. Every
+statement line inside a function of the stem must be executed by at least one vector,
+and every lambda and every function written on one line
+(`def pick(item): return item * 2`) must be called, since its line runs when it is
+merely defined. Outside the count are module-level and class-level statements,
+docstrings, and the bodies of names excluded as `effectful`, `stateful` or
+`unencodable`. A private helper counts, whoever calls it.
 
-A statement no vector can execute is declared in the cases file:
+What no vector can execute is declared in the cases file:
 
 ```python
 CASES.unreached("<fragment>", "<category>: <reason>")
 ```
 
-The fragment (unique, or `("fragment", n)`) must start a statement or be on the line of
-an uncalled lambda; the declaration covers that statement and everything inside it, and
-capture refuses it if any of those lines is in fact executed. Categories: `unreachable`
-(no input reaches it), `unencodable` (reaching it needs a value with no encoding),
-`stateful` (reaching it needs state from an earlier call or from outside the process),
-`excluded` (only an excluded name calls it).
+The fragment (unique, or `("fragment", n)`) names one of:
+
+- a statement inside a function: the declaration covers it and everything inside it;
+- the line of an uncalled lambda;
+- a whole function or class, by the start of its definition (`"def _write_read_only("`,
+  `"class _DirectoryPins"`): the declaration covers every statement line in it. This is
+  how a private helper that only excluded names call is declared, in one line.
+
+Capture checks the claim: it refuses the declaration if any vector executes any of
+those lines. The category is one of:
+
+| Category | Use it for |
+| --- | --- |
+| `unreachable: <why>` | no input reaches the line |
+| `unencodable: <what value>` | reaching it needs an argument or produces an outcome with no encoding |
+| `effectful: <what it reads>` | reaching it needs a file, the environment, the clock or another effect |
+| `stateful: <what state>` | reaching it needs state left by an earlier call |
+| `excluded: <excluded names> ...` | only excluded names call it; the reason must name at least one name excluded as `effectful`, `stateful` or `unencodable` |
 
 ## Function-list rules
 
@@ -192,11 +243,8 @@ Listed names are checked against the loaded stem, so a name a stem imports or re
 still counts. The test fails when a public definition is neither covered nor excluded, a
 listed name is not provided, a covered name has no vectors, a vector's kind does not fit
 its target, or a covered callable has no value vector and is not declared
-`refusal_only`. Exclusion reasons start with one of `exception-class`, `unencodable`,
-`stateful`, `covered-through` (which must name a covered target), then `: ` and at least
-12 characters. `exception-class` is accepted only for an exception class that some
-refusal vector raises (itself or a subclass), because that vector is what records its
-attributes.
+`refusal_only`. An exclusion carries one of the categories under *Names without
+vectors*, then `: ` and the reason.
 
 ## Vector rules
 
@@ -212,18 +260,39 @@ attributes.
 
 Outcomes are compared as canonical JSON text, so `1`, `1.0` and `True` differ, as do
 `(1,)` and `[1]`, `Decimal("1.0")` and `Decimal("1.00")`, `0.0` and `-0.0`, and dict key
-order. Every vector runs under a fully spelled-out default decimal context.
+order.
 
-Recorded exactly: `None`, `bool`, `str` (any code point, lone surrogates included),
-`int` of any size, `float` (`nan`, `inf`, `-0.0`), `decimal.Decimal`, `bytes`,
-`bytearray`, `tuple`, `list`, `dict` (in insertion order), `set`, `frozenset`, and
-instances of the stem's own dataclasses (every field). As results only: `re.Pattern`
-and `ast.AST`.
+Recorded exactly, as arguments and as results:
 
-Exact types only: a subclass (an `IntEnum`, a named tuple) has no encoding. Nor, so far,
-have `datetime` and `date` values, `pathlib.Path`, exception instances, modules,
-`complex`, `range`, functions and classes -- also not as an attribute of a raised
-exception. Capture names the case and the value's type.
+- `None`, `bool`, `str` (any code point, lone surrogates included), `int` of any size,
+  `float` (`nan`, `inf`, `-0.0`), `decimal.Decimal`, `bytes`, `bytearray`;
+- `tuple`, `list`, `dict` (in insertion order), `set`, `frozenset`;
+- instances of the stem's own dataclasses (every field);
+- `pathlib.PurePosixPath`, `pathlib.Path` (a `PosixPath`) and `pathlib.PureWindowsPath`,
+  by class and text. A path is a value: recording one reads no file system, and says
+  nothing about whether the path exists;
+- `datetime.date`, and `datetime.datetime` that is naive or carries a plain
+  `datetime.timezone` offset;
+- exception instances, with the same record as a refusal: class and MRO, arguments,
+  message, attributes, notes. So a function that builds and returns an error is covered
+  by a value vector. As an argument, a cases file can write an instance of a built-in
+  class (`ValueError("x")`), without cause or context; there is no way yet to write an
+  instance of one of the stem's own exception classes as an argument.
+
+As results only: `re.Pattern`, `ast.AST`, and the `Mark` objects PyYAML puts into its
+errors, which are recorded as name, index, line and column; the copy of the parsed
+text a mark points into is left out, since the input already holds it.
+
+Exact types only: a subclass (an `IntEnum`, a named tuple) has no encoding. Nor have
+`datetime.time`, `timedelta`, a datetime with a named or `zoneinfo` zone or with
+`fold=1` (their ISO text does not keep those), `os.stat_result`, modules, `complex`,
+`range`, generators, context managers, functions and classes. Capture names the case
+and the value's type.
+
+Every vector runs under the same interpreter settings, whatever the process was
+started with: a fully spelled-out default decimal context, an integer-to-text limit of
+4,300 digits (so `PYTHONINTMAXSTRDIGITS` decides nothing) and a recursion limit of
+1,000. The file records them as `capture.pinned`.
 
 A missing encoding is fixed in the harness, never worked around in a cases file (no
 converting the value to text, no wrapper): see *Harness internals*. Until then exclude
@@ -322,7 +391,11 @@ and the arguments, all by value. It does not see:
 - the receiver's non-field attributes (such as `Evaluator.context`);
 - class-level attributes, of exception classes and others, and attributes a built-in
   exception keeps outside `vars()` and `__slots__` (`AttributeError.name`);
-- output to files, logs or the environment.
+- output to files, logs or the environment;
+- anything that depends on how deep the call stack already is when the stem is called
+  (a `RecursionError` exactly at the limit: keep nesting well inside it or far beyond),
+  on the locale, the time zone, the working directory or environment variables. These
+  are not pinned.
 
 Mutants that differ only there are equivalent for these vectors. The mechanical checks
 have limits of their own: executed lines are counted per line, so a one-line
@@ -345,15 +418,16 @@ sample stem under `tests/fixtures/conformance-harness/`.
 **Targets.** `TARGETS` in `tests/_conformance.py` lists what the vectors run against;
 adding a script tree is one `ScriptTree(name, dir)` line. Another kind of target (a
 library facade, an installed package) is an object with `name`, `load(stem)` and
-`source(stem)` (which may return `None`) added to the same tuple.
+`fresh(stem)` (the stem loaded again from scratch, with empty caches) and `source(stem)`
+(which may return `None`) added to the same tuple.
 
-**File format (version 4).** One JSON object, printable ASCII plus LF only, in exactly
+**File format (version 5).** One JSON object, printable ASCII plus LF only, in exactly
 the layout `render_file` writes: header keys one per line, the ledger one entry per
 line, one vector per line. `parse_document` refuses any other byte, duplicate keys, JSON
 floats, unknown or missing fields, unknown tags and any other layout; it never repairs.
 `.gitattributes` (`* text=auto eol=lf`) keeps the bytes through a CRLF checkout. The
 header has `format`, `format_version`, `stem`, `module`, `capture` (`commit`, `tree`,
-`python`, `implementation`, `dependencies`, `source`, `source_sha256`), `coverage`
+`python`, `implementation`, `pinned`, `dependencies`, `source`, `source_sha256`), `coverage`
 (`statements`, `executed`, `unreached`), `surface`, `ledger` and `vectors`. A vector has
 `id`, `kind` (`call`, `method`, `constant`), `target`, `receiver`, `args`, `kwargs`,
 `guards` (`[[fragment, occurrence], ...]`), `setup` (`[[fragment, occurrence, reason],
@@ -369,8 +443,10 @@ A ledger entry is `{"action", "id", "reason", "previous_sha256"}`.
 `{"$float": repr}`, `{"$decimal": str}`, `{"$bytes": hex}`, `{"$bytearray": hex}`,
 `{"$tuple": [...]}`, `{"$dict": [[key, value], ...]}`, `{"$set": [...]}` and
 `{"$frozenset": [...]}` (sorted by canonical text), `{"$object": ["Class", [[field,
-value], ...]]}`, and for results `{"$pattern": [pattern, flags]}` and `{"$ast":
-ast.dump(node, include_attributes=True)}`. To add a type: one tag in `encode`,
+value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": iso}`,
+`{"$exception": {refusal record}}`, and for results `{"$pattern": [pattern, flags]}`,
+`{"$ast": ast.dump(node, include_attributes=True)}` and `{"$mark": [name, index, line,
+column]}`. To add a type: one tag in `encode`,
 `check_value` and `_decode`, a round-trip and a refusal case in
 `tests/test_conformance_harness.py`, a mention under *Values that can be recorded*, and
 a new `FORMAT_VERSION` if existing files change.

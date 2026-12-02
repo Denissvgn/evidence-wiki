@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import datetime
 import decimal
 import hashlib
 import json
@@ -22,7 +23,7 @@ import subprocess
 import sys
 from collections import namedtuple
 from enum import IntEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import ModuleType
 
 import pytest
@@ -49,24 +50,31 @@ def sample_cases() -> cases_api.Cases:
     return cases_api.load_cases(STEM, SAMPLE_DIR / f"{STEM}.cases.py")
 
 
-def document_for(cases: cases_api.Cases, module: ModuleType, source: str) -> dict:
+def document_for(cases: cases_api.Cases, module, source: str) -> dict:
+    """A document for ``cases``. ``module`` is the stem, or a function that loads it afresh."""
+    fresh = module if callable(module) else (lambda: module)
+    built = fresh()
     vectors = []
     for case in cases.cases:
-        vector, problems = cases_api.build_vector(case, module)
+        vector, problems = cases_api.build_vector(case, built)
         assert problems == []
         vectors.append(vector)
-    coverage, problems = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source, module)
+    coverage, problems = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source, fresh)
     assert problems == []
     return {"format": conformance.FORMAT, "format_version": conformance.FORMAT_VERSION, "stem": cases.stem,
             "module": cases.module, "ledger": [], "vectors": vectors, "surface": cases_api.surface_record(cases),
             "coverage": coverage,
             "capture": {"commit": "0" * 40, "tree": "1" * 40, "python": "3.14.0", "implementation": "cpython",
-                        "dependencies": [], "source": f"tests/fixtures/conformance-harness/{cases.stem}.py",
+                        "dependencies": [], "pinned": dict(conformance.PINNED), "source": f"tests/fixtures/conformance-harness/{cases.stem}.py",
                         "source_sha256": hashlib.sha256(source.encode()).hexdigest()}}
 
 
+def sample_fresh() -> ModuleType:
+    return SAMPLE.fresh(STEM)
+
+
 def sample_document() -> dict:
-    return document_for(sample_cases(), sample_module(), SAMPLE.source(STEM))
+    return document_for(sample_cases(), sample_fresh, SAMPLE.source(STEM))
 
 
 def sample_bytes() -> bytes:
@@ -95,6 +103,11 @@ ROUND_TRIP = [
     decimal.Decimal("1.0"), decimal.Decimal("1.00"), decimal.Decimal("-0"), decimal.Decimal("1E+2"),
     decimal.Decimal("NaN"), decimal.Decimal("sNaN"), decimal.Decimal("-Infinity"), b"\x00\r\n\xff", bytearray(b"x"),
     (1, (2,)), [1, [2]], {"b": 1, 1: (2,), (3,): None}, {3, 1, 2}, frozenset({"x", "y"}), 10**5000, -(10**5000),
+    PurePosixPath("a/b.txt"), Path("/abs/é"), PureWindowsPath("C:/x/y"), datetime.date(2024, 2, 29),
+    datetime.datetime(2024, 2, 29, 23, 59, 59, 123456),
+    datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone.utc),
+    datetime.datetime(2024, 1, 1, 12, tzinfo=datetime.timezone(datetime.timedelta(hours=-5, minutes=-30))),
+    ValueError("plain"), KeyError("k", 2), [OSError(2, "gone")],
 ]
 
 
@@ -122,12 +135,52 @@ class Small(IntEnum):
     ONE = 1
 
 
-@pytest.mark.parametrize("value", [Small.ONE, namedtuple("Pair", "a b")(1, 2), object(), 1j, Path("a"),
-                                   ValueError("an exception instance")],
-                         ids=["int-subclass", "namedtuple", "object", "complex", "path", "exception"])
+@pytest.mark.parametrize("value", [
+    Small.ONE, namedtuple("Pair", "a b")(1, 2), object(), 1j, datetime.time(1), datetime.timedelta(1), re,
+    datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone(datetime.timedelta(hours=1), "CET")),
+    datetime.datetime(2024, 10, 27, 1, 30, fold=1), ValueError("carries", object()),
+], ids=["int-subclass", "namedtuple", "object", "complex", "time", "timedelta", "module", "named-zone", "fold",
+        "exception-with-unencodable-argument"])
 def test_values_without_a_lossless_encoding_are_refused(value):
     with pytest.raises(conformance.Unencodable):
         conformance.encode(value, PLAIN)
+
+
+def test_an_exception_instance_is_recorded_like_a_refusal_and_rebuilt_as_an_argument():
+    error = ValueError("bad", 3)
+    error.code = "E1"
+    error.add_note("seen twice")
+    encoded = conformance.encode(error, PLAIN)
+    assert encoded == {"$exception": {
+        "class": "builtins.ValueError", "mro": ["builtins.ValueError", "builtins.Exception", "builtins.BaseException"],
+        "args": ["bad", 3], "message": "('bad', 3)", "attributes": [["code", "E1"]], "notes": ["seen twice"],
+        "cause": None, "context": None, "suppress_context": False}}
+    rebuilt = conformance.decode(encoded, PLAIN)
+    assert type(rebuilt) is ValueError and rebuilt.args == ("bad", 3) and rebuilt.code == "E1"
+    assert rebuilt.__notes__ == ["seen twice"]
+    module = sample_module()
+    stem_error = conformance.decode(conformance.encode(module.SampleError("sample_limit", {"limit": 3}), module),
+                                    module)
+    assert type(stem_error) is module.SampleError and stem_error.detail == {"limit": 3}
+    chained = dict(encoded["$exception"], context="builtins.KeyError")
+    with pytest.raises(conformance.VectorFormatError, match="has no cause and no context"):
+        conformance.decode({"$exception": chained}, PLAIN)
+    foreign = dict(encoded["$exception"], **{"class": "decimal.Inexact"},
+                   mro=["decimal.Inexact", "builtins.BaseException"])
+    with pytest.raises(conformance.VectorFormatError, match="is not an exception class of builtins or the stem"):
+        conformance.decode({"$exception": foreign}, PLAIN)
+
+
+def test_a_yaml_mark_is_recorded_by_position_and_only_as_a_result():
+    yaml = pytest.importorskip("yaml")
+    with pytest.raises(yaml.YAMLError) as failure:
+        yaml.load("a: [1", Loader=yaml.SafeLoader)
+    record = conformance.encode(failure.value, PLAIN)["$exception"]
+    assert record["class"] == "yaml.parser.ParserError"
+    assert dict(record["attributes"])["problem_mark"] == {"$mark": ["<unicode string>", 5, 0, 5]}
+    conformance.check_value({"$exception": record}, "value", output=True)
+    with pytest.raises(conformance.VectorFormatError, match=r"\$mark describes a result"):
+        conformance.check_value({"$exception": record}, "value", output=False)
 
 
 @pytest.mark.parametrize("tree,pattern", [
@@ -153,6 +206,11 @@ def test_values_without_a_lossless_encoding_are_refused(value):
     ({"$object": ["Value", [["a", 1], ["a", 2]]]}, "unique field names"),
     ({"$ast": "Expression()"}, "describes a result"),
     ({"$pattern": ["a", 0]}, "describes a result"),
+    ({"$path": ["Path", "a"]}, "one of"),
+    ({"$path": ["PurePosixPath", "a//b/"]}, "the path's own spelling"),
+    ({"$date": "2024-2-9"}, "ISO 8601 text as isoformat"),
+    ({"$datetime": "2024-02-09 10:00:00"}, "ISO 8601 text as isoformat"),
+    ({"$exception": {"class": "builtins.ValueError"}}, "missing fields"),
 ], ids=lambda value: value if type(value) is str else "tree")
 def test_decoder_refuses_malformed_values(tree, pattern):
     with pytest.raises(conformance.VectorFormatError, match=pattern):
@@ -178,16 +236,16 @@ def test_sample_document_parses():
 
 
 @pytest.mark.parametrize("old,new,pattern", [
-    (b'"format_version": 4,\n', b'"format_version": 4,\n"format_version": 4,\n', "duplicate key"),
+    (b'"format_version": 5,\n', b'"format_version": 5,\n"format_version": 5,\n', "duplicate key"),
     (b'{"$object": [', b'{"$objekt": [', "unknown tag"),
     (b'"expect": {"value": 3}', b'"expect": {"value": 3.0}', "floats are spelled"),
     (b'"expect": {"value": 3}', b'"expect": {"value": NaN}', "JSON constant NaN"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"9" * 5000 + b"}", "not a readable vector file"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 3000 + b"]" * 3000 + b"}",
      "not a readable vector file"),
-    (b'"format_version": 4,', b'"format_version":  4,', "layout the capture tool writes"),
+    (b'"format_version": 5,', b'"format_version":  5,', "layout the capture tool writes"),
     (b'"ledger": [\n],', b'"ledger": [],', "layout the capture tool writes"),
-    (b'"format_version": 4,', b'"format_version":\t4,', "byte 0x09"),
+    (b'"format_version": 5,', b'"format_version":\t5,', "byte 0x09"),
     (b'"stem": "_sample_stem"', '"stem": "_sample_stém"'.encode(), "byte 0xc3"),
 ], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "deep", "layout", "ledger-on-one-line", "tab",
         "non-ascii"])
@@ -249,6 +307,8 @@ LEDGER_ENTRY = {"action": "restate", "id": "double:two", "reason": "a reason lon
      "named twice among guards and setup"),
     (lambda d: d["capture"].update(dependencies=[["b", "1"], ["a", "2"]]), "capture.dependencies"),
     (lambda d: d["capture"].pop("dependencies"), r"missing fields \['dependencies'\]"),
+    (lambda d: d["capture"].update(pinned={"int_max_str_digits": 9999, "recursion_limit": 1000}), "capture.pinned"),
+    (lambda d: d["surface"]["excluded"].update(Zzz="defined-in: Not A Stem"), "the stem that defines the name"),
     (lambda d: _refusal(d)["expect"]["refusal"].update(mro=["builtins.ValueError", "builtins.BaseException"]),
      "mro"),
     (lambda d: _refusal(d)["expect"]["refusal"].update(**{"class": "SampleError"}), "class references"),
@@ -428,6 +488,10 @@ def path_value(text):
     return Path(text)
 
 
+def module_value(text):
+    return re
+
+
 def slot_refusal(text):
     raise SlotError("slot", text)
 '''
@@ -439,13 +503,9 @@ def unrecordable(tmp_path):
 
 
 @pytest.mark.parametrize("target,pattern", [
-    ("path_refusal", r"path_refusal:x: its outcome cannot be recorded: exception attribute 'path': no lossless "
-                     r"encoding for pathlib\S*PosixPath\. Give the harness an encoding"),
-    ("chained_refusal", "chained_refusal:x: its outcome cannot be recorded: exception attribute 'path': no lossless "
-                        "encoding for builtins.KeyError"),
-    ("module_refusal", "module_refusal:x: its outcome cannot be recorded: exception argument 1: no lossless "
-                       "encoding for builtins.module"),
-    ("path_value", "path_value:x: its outcome cannot be recorded: no lossless encoding for pathlib"),
+    ("module_refusal", r"module_refusal:x: its outcome cannot be recorded: exception argument 1: no lossless "
+                       r"encoding for builtins.module\. Give the harness an encoding"),
+    ("module_value", "module_value:x: its outcome cannot be recorded: no lossless encoding for builtins.module"),
 ])
 def test_an_outcome_without_an_encoding_is_refused_under_the_case_id(tmp_path, target, pattern):
     cases = cases_api.Cases("_unrecordable_stem")
@@ -456,21 +516,30 @@ def test_an_outcome_without_an_encoding_is_refused_under_the_case_id(tmp_path, t
 
 def test_an_input_that_cannot_be_built_is_refused_under_the_case_id(tmp_path):
     cases = cases_api.Cases("_unrecordable_stem")
-    cases.value("path_value", "path-input", args=[Path("a")])
+    cases.value("path_value", "module-input", args=[re])
     cases.value("path_value", "no-such-class", args=[cases_api.obj("Missing", value=1)])
     module = unrecordable(tmp_path)
     assert [cases_api.build_vector(case, module)[1][0].split(" (")[0] for case in cases.cases] == [
-        "path_value:path-input: its inputs cannot be built or recorded",
+        "path_value:module-input: its inputs cannot be built or recorded",
         "path_value:no-such-class: its inputs cannot be built or recorded"]
+
+
+def test_paths_and_exceptions_inside_a_refusal_are_recorded(tmp_path):
+    module = unrecordable(tmp_path)
+    assert run("path_refusal", "a/b", module=module)["refusal"]["attributes"] == [
+        ["path", {"$path": ["PosixPath", "a/b"]}]]
+    inner = run("chained_refusal", "k", module=module)["refusal"]["attributes"][0][1]["$exception"]
+    assert (inner["class"], inner["args"]) == ("builtins.KeyError", ["k"])
+    assert run("path_value", "a", module=module) == {"value": {"$path": ["PosixPath", "a"]}}
 
 
 def test_an_outcome_that_became_unrecordable_is_a_difference_not_an_error(tmp_path):
     module = unrecordable(tmp_path)
-    stored = {"id": "path_value:x", "kind": "call", "target": "path_value", "receiver": None, "args": ["a"],
+    stored = {"id": "module_value:x", "kind": "call", "target": "module_value", "receiver": None, "args": ["a"],
               "kwargs": {}, "guards": [], "setup": [], "expect": {"value": "a"}}
     found = conformance.observed_differences(module, stored)
     assert len(found) == 1 and found[0].startswith(
-        "expect: the stem now produces an outcome that cannot be recorded (no lossless encoding for pathlib")
+        "expect: the stem now produces an outcome that cannot be recorded (no lossless encoding for builtins.module")
     check = conformance.VectorCheck(conformance.ScriptTree("unrecordable", tmp_path), "_unrecordable_stem", stored)
     with pytest.raises(AssertionError, match="the stem now produces an outcome that cannot be recorded"):
         check.check()
@@ -844,20 +913,37 @@ def test_a_guard_with_a_yield_or_an_await_is_refused_by_name():
 
 # ------------------------------------------------------------------------- executed lines
 
-def coverage(cases=None, source=None, module=None) -> tuple[dict, list[str]]:
-    cases = cases or sample_cases()
-    vectors = [cases_api.build_vector(case, module or sample_module())[0] for case in cases.cases]
-    return basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source or SAMPLE.source(STEM),
-                                 module or sample_module())
+def coverage(cases=None, source=None, fresh=None) -> tuple[dict, list[str]]:
+    cases, fresh = cases or sample_cases(), fresh or sample_fresh
+    module = fresh()
+    vectors = [cases_api.build_vector(case, module)[0] for case in cases.cases]
+    return basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source or SAMPLE.source(STEM), fresh)
 
 
 def test_the_sample_vectors_execute_every_statement_line_but_the_declared_one():
     record, problems = coverage()
     assert problems == []
-    assert record == {"statements": 31, "executed": 30, "unreached": [
+    assert record == {"statements": 37, "executed": 36, "unreached": [
         {"text": "return None", "occurrence": None, "lines": [71],
          "reason": "unreachable: every number is above, below or equal to zero"}]}
-    assert basis.coverage_problems(sample_document(), SAMPLE.source(STEM), sample_module()) == []
+    assert basis.coverage_problems(sample_document(), SAMPLE.source(STEM), sample_fresh) == []
+
+
+def test_lines_are_traced_on_a_fresh_load_so_a_lazily_filled_cache_counts_the_same_everywhere():
+    document, source = sample_document(), SAMPLE.source(STEM)
+    fill = source.split("\n").index("        _SIBLINGS[stem] = runpy.run_path(str(Path(__file__).with_name(f\"{stem}.py\")))") + 1
+    # The shared module has run the vectors before: its cache is full and the lines that fill it do not run again.
+    warm = sample_module()
+    conformance.run_vector(warm, vector(document, "shout:first-call-loads-the-sibling"))
+    assert warm._SIBLINGS and fill not in basis.executed(warm, document["vectors"])[0]
+    stale = basis.coverage_problems(document, source, lambda: warm)
+    assert len(stale) == 1 and f"line {fill}: _SIBLINGS[stem]" in stale[0]
+    # A fresh load starts empty every time, so the record made at capture is the one every check finds.
+    assert sample_fresh() is not sample_fresh() and not sample_fresh()._SIBLINGS
+    assert basis.coverage_problems(document, source, sample_fresh) == []
+    assert basis.coverage_problems(document, source, sample_fresh) == []
+    check = conformance.BasisCheck(SAMPLE, conformance.VectorFile(SAMPLE_DIR / NAME, document, None))
+    assert check.check() is None and warm._SIBLINGS
 
 
 def test_excluded_bodies_and_docstrings_are_not_statement_lines():
@@ -873,7 +959,7 @@ def test_a_thin_vector_set_is_refused_with_the_lines_it_never_runs():
     cases.cases = [case for case in cases.cases if case.target not in ("sign", "small", "explain")]
     _, problems = coverage(cases)
     assert len(problems) == 1
-    assert problems[0].startswith("14 of 31 statement lines are executed by no vector; add vectors that run them")
+    assert problems[0].startswith("14 of 37 statement lines are executed by no vector; add vectors that run them")
     assert "line 46: if type(value) is not int or value < 0:" in problems[0]
     assert "line 71" not in problems[0]  # declared unreached
 
@@ -886,7 +972,7 @@ def test_an_unreached_declaration_must_name_lines_no_vector_runs():
     cases = sample_cases()
     cases.unreached("LIMIT = 3", "unreachable: a module-level line is never counted")
     assert coverage(cases)[1] == ["unreached 'LIMIT = 3' (line 5) does not start a statement inside a function the "
-                                  "vectors must execute"]
+                                  "vectors must execute, nor a def or class"]
     cases = sample_cases()
     cases.unreached("return None", "unreachable: said a second time for the same line")
     assert "declared twice" in coverage(cases)[1][0]
@@ -898,13 +984,13 @@ def test_an_unreached_declaration_covers_the_whole_statement_it_starts():
     cases.unreached(("if type(value) is not int", 2), "unreachable: stands in for a block no vector enters")
     record, problems = coverage(cases)
     assert record["unreached"][1]["lines"] == [46, 47]
-    assert problems[0].startswith("3 of 31 statement lines")  # 48, 49 and 50 are separate statements
+    assert problems[0].startswith("3 of 37 statement lines")  # 48, 49 and 50 are separate statements
 
 
 def test_a_stale_coverage_header_is_caught():
     document = sample_document()
     document["vectors"] = [item for item in document["vectors"] if item["id"] != "sign:zero"]
-    problems = basis.coverage_problems(document, SAMPLE.source(STEM), sample_module())
+    problems = basis.coverage_problems(document, SAMPLE.source(STEM), sample_fresh)
     assert len(problems) == 1 and "line 69: if value == 0:; line 70: return 0" in problems[0]
 
 
@@ -941,7 +1027,7 @@ def test_a_lambda_or_one_line_function_must_be_called_not_just_defined(tmp_path)
     cases.value("used", "two", args=[[1, 2]])
     assert basis.called_lines(basis.SourceIndex(CALLED_STEM), {}) == {
         2: (2, "pick"), 3: (3, "<lambda>"), 8: (8, "pick"), 9: (9, "<lambda>")}
-    record, problems = coverage(cases, CALLED_STEM, module)
+    record, problems = coverage(cases, CALLED_STEM, lambda: module)
     assert record == {"statements": 5, "executed": 3, "unreached": []}
     assert problems == [
         "2 of 5 statement lines are executed by no vector; add vectors that run them (a line no input can reach is "
@@ -949,8 +1035,84 @@ def test_a_lambda_or_one_line_function_must_be_called_not_just_defined(tmp_path)
         "line 3: helper = lambda item: item + 100  # noqa: E731 (<lambda> is defined but never called)"]
     cases.unreached(("def pick(item): return item * 2", 1), "unreachable: nothing in the function calls it")
     cases.unreached("helper = lambda item: item + 100", "unreachable: nothing in the function calls it")
-    record, problems = coverage(cases, CALLED_STEM, module)
+    record, problems = coverage(cases, CALLED_STEM, lambda: module)
     assert problems == [] and [entry["lines"] for entry in record["unreached"]] == [[2], [3]]
+
+
+HELPERS_STEM = '''import os
+
+
+class _Pins:
+    def __init__(self, root):
+        self.root = root
+        self.handle = os.open(root, os.O_RDONLY)
+
+    def close(self):
+        os.close(self.handle)
+
+
+def _write(path, data):
+    with open(path, "wb") as stream:
+        stream.write(data)
+
+
+def _shared(value):
+    return value + 1
+
+
+def read_tree(root):
+    pins = _Pins(root)
+    pins.close()
+    return _shared(len(os.listdir(root)))
+
+
+def save(path, data):
+    _write(path, data)
+
+
+def count(value):
+    return _shared(value)
+'''
+
+
+def helpers(tmp_path, declare):
+    (tmp_path / "_helpers_stem.py").write_text(HELPERS_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_helpers_stem")
+    cases.exclude("read_tree", "effectful: reads the directory tree under its argument")
+    cases.exclude("save", "effectful: writes the file its argument names")
+    cases.value("count", "one", args=[1])
+    declare(cases)
+    return coverage(cases, HELPERS_STEM, lambda: conformance.ScriptTree("helpers", tmp_path).load("_helpers_stem"))
+
+
+def test_a_helper_only_excluded_names_reach_is_declared_whole_and_the_claim_is_checked(tmp_path):
+    # Nothing is exempt on its own: the helpers of excluded names are statement lines like any other.
+    _, problems = helpers(tmp_path, lambda cases: None)
+    assert problems[0].startswith("5 of 7 statement lines are executed by no vector")
+
+    def declared(cases):
+        cases.unreached("class _Pins", "excluded: read_tree is the only caller of the class")
+        cases.unreached("def _write(", "excluded: only save writes through it")
+    record, problems = helpers(tmp_path, declared)
+    assert problems == [] and [entry["lines"] for entry in record["unreached"]] == [[6, 7, 10], [14, 15]]
+    assert record["statements"] == 7 and record["executed"] == 2
+
+    def unnamed(cases):
+        cases.unreached("class _Pins", "excluded: only the directory reader uses it")
+    assert helpers(tmp_path, unnamed)[1][0] == (
+        "unreached 'class _Pins': an 'excluded:' reason names the excluded callers, and none of ['read_tree', "
+        "'save'] is named")
+
+    def reached(cases):
+        cases.unreached("def _shared(", "excluded: read_tree is its caller")
+    assert helpers(tmp_path, reached)[1][0] == (
+        "unreached 'def _shared(' (lines 19-19): lines [19] are executed by the vectors; declare only statements "
+        "no vector runs")
+
+    def empty(cases):
+        cases.unreached("def read_tree(", "excluded: read_tree is excluded itself")
+    assert helpers(tmp_path, empty)[1][0] == (
+        "unreached 'def read_tree(' (line 22) holds no statement line the vectors must execute")
 
 
 # ------------------------------------------------------------------------- own source
@@ -1003,8 +1165,12 @@ def test_imports_may_reach_the_standard_library_siblings_and_declared_dependenci
         "the basis; a stem that calls into it cannot be captured",
         "_stem.py imports requests, which is neither the standard library, a sibling script nor an installed "
         "dependency that pyproject.toml declares"]
-    assert basis.used_dependencies(IMPORTING, tmp_path / "pyproject.toml") == [["PyYAML", "6.0.2"],
-                                                                                 ["dotted_name", "1.0"]]
+    loaded = {"yaml", "_yaml", "dotted", "sample_project", "requests", "_cython_3_1_4", "_sibling"}
+    assert basis.loaded_distributions(loaded, tmp_path / "pyproject.toml") == (
+        [["PyYAML", "6.0.2"], ["dotted_name", "1.0"], ["sample-project", "1.0"]], ["requests"])
+    assert capture.dependency_report({"requests"}, tmp_path / "pyproject.toml", "_stem") == ([], [
+        "running _stem imports requests, directly or through a sibling script, from a distribution that "
+        "pyproject.toml does not declare"])
     assert basis.project_modules(tmp_path / "missing.toml") == ({}, set())
 
 
@@ -1177,6 +1343,89 @@ def test_differences_are_readable_paths_not_a_line_to_paste():
                      'expect.value: expected {"$decimal": "1"}, observed nothing']
 
 
+PINNED_STEM = '''def text(number):
+    return len(str(number))
+
+
+def nest(depth):
+    return 0 if depth == 0 else 1 + nest(depth - 1)
+'''
+
+
+def test_vectors_run_under_the_pinned_digit_and_recursion_limits(tmp_path):
+    (tmp_path / "_pinned_stem.py").write_text(PINNED_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("pinned", tmp_path).load("_pinned_stem")
+    digits, depth = sys.get_int_max_str_digits(), sys.getrecursionlimit()
+    try:
+        # Neither a raised nor a lowered limit of the process decides an outcome.
+        for ambient in (0, 640):
+            sys.set_int_max_str_digits(ambient)
+            assert run("text", 10**4299, module=module) == {"value": 4300}
+            assert run("text", 10**4300, module=module)["refusal"]["class"] == "builtins.ValueError"
+            assert sys.get_int_max_str_digits() == ambient
+        sys.setrecursionlimit(50_000)
+        assert run("nest", 2_000, module=module)["refusal"]["class"] == "builtins.RecursionError"
+        assert run("nest", 100, module=module) == {"value": 100}
+        assert sys.getrecursionlimit() == 50_000
+    finally:
+        sys.set_int_max_str_digits(digits)
+        sys.setrecursionlimit(depth)
+    assert conformance.PINNED == {"int_max_str_digits": 4300, "recursion_limit": 1000}
+
+
+OWNER_STEM = "def helper(value):\n    return value\n\n\nclass Tool:\n    def use(self):\n        return 1\n"
+USER_STEM = '''import runpy
+from pathlib import Path
+
+_owner = runpy.run_path(str(Path(__file__).with_name("_owner_stem.py")))
+helper = _owner["helper"]
+Tool = _owner["Tool"]
+
+
+def own(value):
+    return helper(value)
+
+
+alias = own
+'''
+
+
+def test_a_name_passed_on_from_a_sibling_is_excluded_as_defined_there_and_that_is_checked(tmp_path):
+    (tmp_path / "_owner_stem.py").write_text(OWNER_STEM, encoding="utf-8")
+    (tmp_path / "_user_stem.py").write_text(USER_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("user", tmp_path).load("_user_stem")
+    assert conformance.defining_stem(module.helper, module) == "_owner_stem"
+    assert conformance.defining_stem(module.Tool, module) == "_owner_stem"
+    assert conformance.defining_stem(module.own, module) == "_user_stem"
+    assert conformance.defining_stem(len, module) is None
+
+    def problems(**excluded):
+        cases = cases_api.Cases("_user_stem")
+        for name, reason in {"helper": "defined-in: _owner_stem", "Tool": "defined-in: _owner_stem",
+                             "alias": "covered-through: own is the same function", **excluded}.items():
+            cases.exclude(name, reason)
+        cases.value("own", "one", args=[1])
+        document = document_for(cases, module, USER_STEM)
+        return conformance.surface_problems(document, USER_STEM, module)
+
+    assert problems() == []
+    assert problems(helper="defined-in: _other_stem its second home") == [
+        "excluded helper: 'defined-in: _other_stem' is for a function or class that the sibling script "
+        "_other_stem.py defines and this stem only passes on; this one is defined in _owner_stem.py"]
+    assert problems(alias="defined-in: _user_stem")[0].startswith("excluded alias: 'defined-in: _user_stem' is for")
+    with pytest.raises(conformance.VectorFormatError, match="followed by the stem that defines the name"):
+        cases_api.Cases("_user_stem").exclude("helper", "defined-in: Somewhere else")
+
+
+def test_the_exclusion_categories_say_why_a_name_has_no_vectors():
+    assert conformance.EXCLUSION_CATEGORIES == ("exception-class", "unencodable", "stateful", "effectful",
+                                                "covered-through", "defined-in")
+    assert conformance.UNREACHED_CATEGORIES == ("unreachable", "unencodable", "stateful", "effectful", "excluded")
+    readme = (conformance.VECTOR_DIR / "README.md").read_text(encoding="utf-8")
+    for category in {*conformance.EXCLUSION_CATEGORIES, *conformance.UNREACHED_CATEGORIES}:
+        assert f"| `{category}" in readme, f"the README's category tables do not define {category}"
+
+
 # ------------------------------------------------------------------------- history
 
 def line_hash(raw: bytes, vector_id: str) -> str:
@@ -1334,6 +1583,7 @@ class Scratch:
         self.vectors.mkdir(parents=True)
         self.git("init", "--quiet", "--initial-branch", "work")
         shutil.copy(SAMPLE_DIR / f"{STEM}.py", self.scripts)
+        shutil.copy(SAMPLE_DIR / "_sample_sibling.py", self.scripts)
         shutil.copy(SAMPLE_DIR / f"{STEM}.cases.py", self.vectors)
         self.first = self.commit("add the stem")
         self.publish()
@@ -1403,7 +1653,16 @@ def test_a_build_is_a_valid_vector_file_bound_to_its_basis(scratch):
     document = conformance.parse_document(raw, name=NAME)
     assert document["capture"]["commit"] == scratch.first
     assert document["capture"]["source"] == f"{conformance.SOURCE_TREE}/{STEM}.py"
-    assert document["coverage"]["executed"] == 30 and document["ledger"] == []
+    assert document["coverage"]["executed"] == 36 and document["ledger"] == []
+    assert document["capture"]["pinned"] == conformance.PINNED and document["capture"]["dependencies"] == []
+    # The file a capture writes is the file every later check agrees with, lazy caches included.
+    scratch.file.write_bytes(raw)
+    scratch.commit("add vectors")
+    scratch.publish()
+    assert scratch.verify() == []
+    tree = conformance.ScriptTree("scratch", scratch.scripts)
+    assert conformance.BasisCheck(tree, conformance.VectorFile(scratch.file, document, None)).check() is None
+    scratch.file.unlink()
     assert not scratch.file.exists()
 
 
@@ -1579,7 +1838,7 @@ def test_verify_accepts_a_capture_and_names_every_tampered_binding(scratch):
         "captured under Python 3.1.0": lambda d: d["capture"].update(python="3.1.0"),
         "is not an ancestor of origin/main": lambda d: d["capture"].update(commit="4" * 40),
         "double:two: is not what": lambda d: vector(d, "double:two")["expect"].update(value=5),
-        "coverage header": lambda d: (d["coverage"].update(executed=29, statements=30)),
+        "coverage header": lambda d: (d["coverage"].update(executed=35, statements=36)),
         "captured with dependencies [['PyYAML', '0']]": lambda d: d["capture"].update(dependencies=[["PyYAML", "0"]]),
     }
     for expected, change in tampered.items():
@@ -1639,7 +1898,7 @@ def test_capture_refuses_a_thin_cases_file_and_a_guard_that_does_not_matter(scra
     text = scratch.cases.read_text(encoding="utf-8")
     scratch.cases.write_text("\n".join(line for line in text.splitlines() if '"sign", "zero"' not in line) + "\n",
                              encoding="utf-8")
-    with pytest.raises(capture.CaptureRefused, match="2 of 31 statement lines are executed by no vector"):
+    with pytest.raises(capture.CaptureRefused, match="2 of 37 statement lines are executed by no vector"):
         scratch.build()
     scratch.cases.write_text(text.replace('guard=[("type(value) is not int", 2), ("value < 0", 1)]',
                                           'guard=("type(value) is not int", 2)'), encoding="utf-8")
@@ -1667,14 +1926,14 @@ def test_a_hash_order_dependent_outcome_is_refused_before_anything_is_written(tm
     cases.value("steady", "all")
     document = document_for(cases, module, ORDER_STEM)
     document["capture"]["source"] = "scripts/_order_stem.py"
-    problems = capture.hash_seed_problems(tmp_path, "_order_stem", conformance.render_file(document))
-    assert problems and all("the stem depends on hash order or keeps state" in item and "members:all" in item
+    problems, modules = capture.replay_report(tmp_path, "_order_stem", conformance.render_file(document))
+    assert modules == set() and problems and all("the stem depends on hash order or keeps state" in item and "members:all" in item
                             and "steady:all" not in item for item in problems)
     assert len(capture.HASH_SEEDS) >= 2 and len(set(capture.HASH_SEEDS)) == len(capture.HASH_SEEDS)
     document["vectors"] = [item for item in document["vectors"] if item["id"] == "steady:all"]
     document["surface"]["covered"] = ["steady"]
     document["coverage"].update(statements=1, executed=1)
-    assert capture.hash_seed_problems(tmp_path, "_order_stem", conformance.render_file(document)) == []
+    assert capture.replay_report(tmp_path, "_order_stem", conformance.render_file(document)) == ([], set())
 
 
 def test_a_replay_that_hangs_is_stopped_and_reported(tmp_path, monkeypatch):
@@ -1688,9 +1947,31 @@ def test_a_replay_that_hangs_is_stopped_and_reported(tmp_path, monkeypatch):
                                             encoding="utf-8")
     monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
     monkeypatch.setattr(capture, "REPLAY_TIMEOUT", 2)
-    assert capture.hash_seed_problems(tmp_path, "_wait_stem", conformance.render_file(document)) == [
+    assert capture.replay_report(tmp_path, "_wait_stem", conformance.render_file(document)) == ([
         "under PYTHONHASHSEED=1 the replay did not finish in 2 seconds; a vector hangs or the stem waits for "
-        "something"]
+        "something"], set())
+
+
+IMPORTING_STEM = '''def parsed(text):
+    import yaml
+
+    return yaml.safe_load(text)
+'''
+
+
+def test_the_replay_reports_what_the_stem_imports_while_it_runs(tmp_path, monkeypatch):
+    pytest.importorskip("yaml")
+    (tmp_path / "_importing_stem.py").write_text(IMPORTING_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_importing_stem")
+    cases.value("parsed", "mapping", args=["a: 1"])
+    module = conformance.ScriptTree("importing", tmp_path).load("_importing_stem")
+    document = document_for(cases, module, IMPORTING_STEM)
+    document["capture"]["source"] = "scripts/_importing_stem.py"
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    problems, modules = capture.replay_report(tmp_path, "_importing_stem", conformance.render_file(document))
+    assert problems == [] and "yaml" in modules and "pytest" not in modules
+    used, undeclared = capture.dependency_report(modules, conformance.REPO_ROOT / "pyproject.toml", "_importing_stem")
+    assert [name for name, _ in used] == ["PyYAML"] and undeclared == []
 
 
 def test_a_stem_that_keeps_state_between_calls_is_refused_on_replay(tmp_path):
@@ -1716,6 +1997,16 @@ def test_each_tree_loads_its_own_module_without_leaking_a_bare_stem():
         assert module.__file__ == str((target.directory / f"{SHIPPED_STEM}.py").resolve())
     # Other suites may bind the bare stem by loading a sibling directly; ours never do.
     assert all(sys.modules.get(SHIPPED_STEM) is not module for module in modules)
+
+
+def test_a_fresh_load_of_a_shipped_stem_is_a_module_of_its_own():
+    target = conformance.TARGETS[0]
+    shared, before = conformance.target_module(target, SHIPPED_STEM), dict(sys.modules)
+    first, second = target.fresh(SHIPPED_STEM), target.fresh(SHIPPED_STEM)
+    assert len({id(shared), id(first), id(second)}) == 3
+    assert first.__file__ == shared.__file__ and first.ComputationInvalid is not shared.ComputationInvalid
+    assert conformance.target_module(target, SHIPPED_STEM) is shared
+    assert {name for name in sys.modules if name not in before and SHIPPED_STEM in name} == set()
 
 
 def test_a_refusal_raised_by_another_tree_does_not_match():

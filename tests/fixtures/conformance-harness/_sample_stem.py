@@ -76,3 +76,19 @@ def hidden():
         pass
 
     raise Hidden("sample_hidden")
+
+
+_SIBLINGS = {}
+
+
+def _sibling(stem):
+    if stem not in _SIBLINGS:
+        import runpy
+        from pathlib import Path
+
+        _SIBLINGS[stem] = runpy.run_path(str(Path(__file__).with_name(f"{stem}.py")))
+    return _SIBLINGS[stem]
+
+
+def shout(text):
+    return _sibling("_sample_sibling")["shout"](text)

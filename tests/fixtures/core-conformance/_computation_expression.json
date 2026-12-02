@@ -1,8 +1,8 @@
 {
-"capture": {"commit": "03dc26173400823d3942cda206eaaf82f02dc066", "dependencies": [], "implementation": "cpython", "python": "3.14.5", "source": "workspace-template/scripts/_computation_expression.py", "source_sha256": "502b15b9dde8baf5831b8d9cc7c37951c333018266bb0d395fd407fcfc63b5f0", "tree": "743c28fdfc156f3b72378eace6693262da9778d8"},
+"capture": {"commit": "03dc26173400823d3942cda206eaaf82f02dc066", "dependencies": [], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.5", "source": "workspace-template/scripts/_computation_expression.py", "source_sha256": "502b15b9dde8baf5831b8d9cc7c37951c333018266bb0d395fd407fcfc63b5f0", "tree": "743c28fdfc156f3b72378eace6693262da9778d8"},
 "coverage": {"executed": 211, "statements": 212, "unreached": [{"lines": [310], "occurrence": null, "reason": "unreachable: parse admits only the node types and function names that walk handles before this line", "text": "raise ComputationInvalid(\"computation_expression_node_forbidden\")"}]},
 "format": "evidence-wiki-conformance-vectors",
-"format_version": 4,
+"format_version": 5,
 "ledger": [
 ],
 "module": "tests/test_core_conformance_computation.py",

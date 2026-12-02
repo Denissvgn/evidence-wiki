@@ -13,7 +13,8 @@ nothing when:
   does not define its listed names there, or it imports the project's own package;
 * a case's declared intent differs from the basis, a refusal never entered the stem, or
   a case gives different outcomes on two runs, in another order, or under another
-  ``PYTHONHASHSEED``;
+  ``PYTHONHASHSEED``; those replays run in new processes, which also report what the
+  stem and its siblings import from outside the standard library;
 * the function list is incomplete, a statement line inside the stem's functions is
   executed by no vector and not declared, or a guard is off the refusal's path or
   leaves its vector green when removed;
@@ -33,6 +34,7 @@ import argparse
 import contextlib
 import hashlib
 import io
+import json
 import os
 import platform
 import subprocess
@@ -137,8 +139,13 @@ def replay_problems(scripts: Path, stem: str, vectors: list[dict]) -> list[str]:
     return problems
 
 
-def hash_seed_problems(scripts: Path, stem: str, raw: bytes) -> list[str]:
-    """Replay the vector file ``raw`` in one new process per hash seed; an order-dependent outcome disagrees."""
+def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[str]]:
+    """Replay the vector file ``raw`` in one new process per hash seed.
+
+    Returns what disagrees there (an outcome that depends on hash order or on state),
+    and the top-level modules from outside the standard library that those processes
+    imported while loading the stem and running every vector.
+    """
     with tempfile.TemporaryDirectory(prefix="conformance-replay-") as scratch:
         path = Path(scratch) / f"{stem}.json"
         path.write_bytes(raw)
@@ -146,7 +153,7 @@ def hash_seed_problems(scripts: Path, stem: str, raw: bytes) -> list[str]:
             [sys.executable, "-m", "tests._conformance_capture", "--stem", stem, "--replay", str(scripts), str(path)],
             cwd=conformance.REPO_ROOT, env={**os.environ, "PYTHONHASHSEED": seed}, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT)) for seed in HASH_SEEDS]
-        problems, deadline = [], time.monotonic() + REPLAY_TIMEOUT
+        problems, modules, deadline = [], set(), time.monotonic() + REPLAY_TIMEOUT
         for seed, child in children:
             try:
                 output = child.communicate(timeout=max(0.0, deadline - time.monotonic()))[0]
@@ -156,10 +163,24 @@ def hash_seed_problems(scripts: Path, stem: str, raw: bytes) -> list[str]:
                 problems.append(f"under PYTHONHASHSEED={seed} the replay did not finish in {REPLAY_TIMEOUT} seconds; "
                                 "a vector hangs or the stem waits for something")
                 continue
-            if child.returncode != 0:
+            text = output.decode("utf-8", errors="replace").strip()
+            try:
+                report = json.loads(text.splitlines()[-1])
+            except (ValueError, IndexError):
+                report = {"problems": [text[-600:] or f"the replay ended with status {child.returncode}"],
+                          "modules": []}
+            modules.update(report["modules"])
+            if report["problems"]:
                 problems.append(f"under PYTHONHASHSEED={seed} the basis gives other outcomes; the stem depends on "
-                                f"hash order or keeps state: {output.decode('utf-8', errors='replace').strip()[:600]}")
-    return problems
+                                f"hash order or keeps state: {' '.join(report['problems'])[:600]}")
+    return problems, modules
+
+
+def dependency_report(modules: set[str], pyproject: Path, stem: str) -> tuple[list[list[str]], list[str]]:
+    """The distributions to record for what a replay imported, and those the project does not declare."""
+    used, undeclared = basis.loaded_distributions(modules, pyproject)
+    return used, [f"running {stem} imports {', '.join(undeclared)}, directly or through a sibling script, from a "
+                  "distribution that pyproject.toml does not declare"] if undeclared else []
 
 
 def build_ledger(cases: cases_api.Cases, baseline: bytes | None, vectors: list[dict]) -> list[dict]:
@@ -191,22 +212,20 @@ def build_ledger(cases: cases_api.Cases, baseline: bytes | None, vectors: list[d
     return ledger
 
 
-def basis_problems(document: dict, raw: bytes, scripts: Path, module: ModuleType, cases: cases_api.Cases,
+def basis_problems(document: dict, scripts: Path, module: ModuleType, cases: cases_api.Cases,
                    found: list[str] | None = None) -> list[str]:
     """Everything the basis tree has to confirm about a vector file, for capture and verify alike.
 
-    Guard removal and the hash-seed replay run only on a file with no problem so far
-    (``found`` included): on any other they would repeat that problem once per vector.
+    Guard removal runs only on a file with no problem so far (``found`` included): on any
+    other it would repeat that problem once per vector.
     """
     stem = document["stem"]
     source = (scripts / f"{stem}.py").read_text(encoding="utf-8")
     problems = (basis.own_source_problems(document, source)
                 + conformance.surface_problems(document, source, module)
                 + cases_api.cases_problems(document, cases, module)
-                + basis.coverage_problems(document, source, module))
-    if problems or found:
-        return problems
-    return basis.guard_removal_problems(document, scripts) + hash_seed_problems(scripts, stem, raw)
+                + basis.coverage_problems(document, source, lambda: fresh_module(scripts, stem)))
+    return problems if problems or found else basis.guard_removal_problems(document, scripts)
 
 
 def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = conformance.HERE) -> bytes:
@@ -231,15 +250,17 @@ def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = 
             problems += found
         if problems:
             raise refused(problems)
-        coverage, problems = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source, module)
+        # Traced on a load of its own: the module the vectors were just built on has its caches filled.
+        coverage, problems = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, source,
+                                                   lambda: fresh_module(scripts, stem))
         if problems:
             raise refused(problems)
         document = {
             "format": conformance.FORMAT, "format_version": conformance.FORMAT_VERSION,
             "stem": stem, "module": cases.module,
             "capture": {"commit": commit, "tree": tree, "python": platform.python_version(),
-                        "implementation": sys.implementation.name,
-                        "dependencies": basis.used_dependencies(source, pyproject),
+                        "implementation": sys.implementation.name, "pinned": conformance.PINNED,
+                        "dependencies": [],
                         "source": f"{conformance.SOURCE_TREE}/{stem}.py",
                         "source_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest()},
             "coverage": coverage,
@@ -248,7 +269,13 @@ def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = 
             "vectors": vectors,
         }
         raw = conformance.render_file(document)
-        problems = basis_problems(conformance.parse_document(raw, name=path.name), raw, scripts, module, cases)
+        problems = basis_problems(conformance.parse_document(raw, name=path.name), scripts, module, cases)
+        if not problems:
+            # The replay needs a complete file; what it imports is the one thing still to be written into it.
+            problems, modules = replay_report(scripts, stem, raw)
+            document["capture"]["dependencies"], undeclared = dependency_report(modules, pyproject, stem)
+            problems += undeclared
+            raw = conformance.render_file(document)
     problems += conformance.history_problems(baseline.tip, raw, baseline.where)
     if problems:
         raise refused(problems)
@@ -294,14 +321,17 @@ def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HER
             source_path = scripts / f"{stem}.py"
             if recorded["source_sha256"] != hashlib.sha256(source_path.read_bytes()).hexdigest():
                 problems.append(f"capture.source_sha256 is not the sha256 of {recorded['source']} at {commit[:12]}")
-            used = basis.used_dependencies(source_path.read_text(encoding="utf-8"), pyproject)
-            if recorded["dependencies"] != used:
-                problems.append(f"captured with dependencies {recorded['dependencies']}, verifying with {used}; "
-                                "verify with the versions the capture names")
             for vector in document["vectors"]:
                 found = conformance.observed_differences(module, vector)
                 problems += [f"{vector['id']}: is not what {commit[:12]} does: {item}" for item in found[:1]]
-            problems += basis_problems(document, raw, scripts, module, cases, problems)
+            problems += basis_problems(document, scripts, module, cases, problems)
+            if not problems:
+                problems, modules = replay_report(scripts, stem, raw)
+                used, undeclared = dependency_report(modules, pyproject, stem)
+                problems += undeclared
+                if recorded["dependencies"] != used:
+                    problems.append(f"captured with dependencies {recorded['dependencies']}, verifying with {used}; "
+                                    "verify with the versions the capture names")
         return list(dict.fromkeys(problems))
     except (CaptureRefused, conformance.VectorFormatError) as refusal:
         return [str(refusal)]
@@ -332,11 +362,19 @@ def check_guards(stem: str, checkout: conformance.Checkout = conformance.HERE) -
 
 
 def replay_child(stem: str, scripts: str, vector_file: str) -> int:
-    """The body of one ``hash_seed_problems`` process."""
+    """The body of one ``replay_report`` process: its last output line is the report, as JSON."""
     path = Path(vector_file)
     document = conformance.parse_document(path.read_bytes(), name=path.name)
+    before, root = set(sys.modules), Path(scripts).resolve()
     problems = replay_problems(Path(scripts), stem, document["vectors"])
-    print("\n".join(problems[:5]))
+
+    def elsewhere(name: str) -> bool:
+        """Is this module something other than the stem and its sibling scripts?"""
+        file = getattr(sys.modules.get(name), "__file__", None)
+        return file is None or not Path(file).resolve().is_relative_to(root)
+
+    gained = {name.split(".")[0] for name in set(sys.modules) - before if elsewhere(name)}
+    print(json.dumps({"problems": problems[:5], "modules": sorted(gained - sys.stdlib_module_names)}))
     return 1 if problems else 0
 
 
