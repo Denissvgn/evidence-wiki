@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import ctypes
 import datetime
 import decimal
 import hashlib
@@ -21,9 +22,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import typing
+import warnings
 from collections import namedtuple
 from enum import IntEnum
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -35,6 +38,7 @@ from tests import _conformance as conformance
 from tests import _conformance_basis as basis
 from tests import _conformance_capture as capture
 from tests import _conformance_cases as cases_api
+from tests._script_loader import load_isolated_module
 
 SAMPLE_DIR = conformance.REPO_ROOT / "tests" / "fixtures" / "conformance-harness"
 SAMPLE = conformance.ScriptTree("harness-sample", SAMPLE_DIR)
@@ -2961,6 +2965,329 @@ def test_a_constant_passed_on_from_a_sibling_is_excluded_as_defined_there_when_i
         "KEYS is not defined in _x.py at the basis (it is imported or re-exported there)")
 
 
+# ------------------------------------------------------------------------- what the child processes report
+
+LOUD_STEM = '''import os
+import sys
+
+
+def loud(value):
+    sys.stdout.write("progress ")
+    os.write(2, b"and more ")
+    if value < 0 or value < 1:
+        raise ValueError("negative")
+    return value
+
+
+def twice(value):
+    if value < 0 or value < 1:
+        raise ValueError("negative")
+    return value
+'''
+
+LEAVING_STEM = '''import os
+
+
+def leave(value):
+    if value < 0:
+        raise ValueError("negative")
+    os._exit(0)
+
+
+def twice(value):
+    if value < 0 or value < 1:
+        raise ValueError("negative")
+    return value
+'''
+
+
+def reporting(tmp_path, name: str, source: str, first: str) -> bytes:
+    """A vector file for a stem with two refusals: one in ``first``, and one in ``twice`` that a second check repeats."""
+    (tmp_path / f"{name}.py").write_text(source, encoding="utf-8")
+    cases = cases_api.Cases(name)
+    if first == "leave":
+        cases.refusal_only("leave", "every value that passes the check ends the process")
+        cases.unreached("os._exit(0)", "stateful: ends the process that runs the vectors")
+    else:
+        cases.value(first, "one", args=[1])
+    cases.refusal(first, "negative", args=[-1], raises="builtins.ValueError", message="negative",
+                  guard=("value < 0", 1))
+    cases.value("twice", "one", args=[1])
+    cases.refusal("twice", "negative", args=[-1], raises="builtins.ValueError", message="negative",
+                  guard=("value < 0", 2))
+    document = document_for(cases, conformance.ScriptTree(name, tmp_path).load(name), source)
+    document["capture"]["source"] = f"scripts/{name}.py"
+    return conformance.render_file(document)
+
+
+def test_what_a_stem_prints_without_a_line_end_hides_no_report_of_the_guard_removal(tmp_path, monkeypatch, capfd):
+    raw = reporting(tmp_path, "_loud_stem", LOUD_STEM, "loud")
+    capfd.readouterr()
+    monkeypatch.chdir(tmp_path)
+    problems = capture.contained_guard_removal(tmp_path, "_loud_stem", raw)
+    # Both vectors print before each report, on standard output and on standard error, and end no line.
+    assert [item.split(" with its guard(s) removed")[0] for item in problems] == [
+        "loud:negative: still refused identically", "twice:negative: still refused identically"]
+
+
+def test_a_guard_removal_that_ends_without_saying_it_is_done_is_reported_and_the_later_vectors_still_run(
+        tmp_path, monkeypatch):
+    raw = reporting(tmp_path, "_leaving_stem", LEAVING_STEM, "leave")
+    monkeypatch.chdir(tmp_path)
+    problems = capture.contained_guard_removal(tmp_path, "_leaving_stem", raw)
+    # With its guard gone ``leave`` ends the process with status 0. That is no finished run: the vector is
+    # named, and a new process takes up the vector after it.
+    assert len(problems) == 2
+    assert problems[0].startswith("leave:negative: the guard removal process ended with status 0 while this vector "
+                                  "ran, before it had reported the vector.")
+    assert problems[1].startswith("twice:negative: still refused identically with its guard(s) removed")
+    # A process that ends before it reports any vector is not asked again; that it ended is the problem.
+    at_load = f"import builtins\nimport os\n\nif hasattr(builtins, {basis.PROBE!r}):\n    os._exit(0)\n\n"
+    (tmp_path / "_leaving_stem.py").write_text(at_load + LEAVING_STEM, encoding="utf-8")
+    assert capture.contained_guard_removal(tmp_path, "_leaving_stem", raw) == [
+        "the guard removal for _leaving_stem ended with status 0"]
+
+
+def test_what_a_stem_prints_is_never_read_as_the_report_of_a_replay(tmp_path, monkeypatch):
+    source = ('import os\nimport sys\n\n\ndef loud(value):\n    sys.stdout.write("progress ")\n'
+              '    return value\n\n\ndef leave(value):\n    if "pytest" not in sys.modules:\n        os._exit(0)\n'
+              "    return value\n")
+    (tmp_path / "_printing_stem.py").write_text(source, encoding="utf-8")
+    cases = cases_api.Cases("_printing_stem")
+    cases.value("loud", "one", args=[1])
+    cases.exclude("leave", "stateful: ends every process but the one that runs these tests")
+    document = document_for(cases, conformance.ScriptTree("printing", tmp_path).load("_printing_stem"), source)
+    document["capture"]["source"] = "scripts/_printing_stem.py"
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    # The text ends no line; it does not run into the report, because the report is not written where it goes.
+    assert capture.replay_report(tmp_path, "_printing_stem", conformance.render_file(document)) == ([], set())
+    # A replay that ends before it has written its report did not run every vector, whatever its status.
+    document["vectors"].append(dict(document["vectors"][0], id="leave:one", target="leave"))
+    document["surface"]["covered"] = ["leave", "loud"]
+    del document["surface"]["excluded"]["leave"]
+    problems, modules = capture.replay_report(tmp_path, "_printing_stem", conformance.render_file(document))
+    assert (problems, modules) == (["under PYTHONHASHSEED=1 the replay ended with status 0 and without its report; "
+                                    "the stem ends the process, or the replay failed"], set())
+
+
+HOMING_STEM = '''import os
+import tempfile
+
+
+def keep(text):
+    if type(text) is not str:
+        raise ValueError("not text")
+    places = (os.path.join(os.path.expanduser("~"), "marker-in-home.txt"),
+              os.path.join(tempfile.gettempdir(), "marker-in-temp.txt"))
+    for place in places:
+        with open(place, "w", encoding="utf-8") as stream:
+            stream.write("written")
+    if all(os.path.exists(place) for place in places):
+        raise ValueError("not text")
+'''
+
+
+def test_guard_removal_runs_with_a_home_and_a_temp_directory_of_its_own(tmp_path, monkeypatch):
+    scripts, home, temp = tmp_path / "scripts", tmp_path / "home", tmp_path / "temp"
+    for directory in (scripts, home, temp):
+        directory.mkdir()
+    (scripts / "_homing_stem.py").write_text(HOMING_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_homing_stem")
+    cases.refusal_only("keep", "every text that passes the check is written to two files")
+    for fragment in ("places = (os.path.join(os.path.expanduser", "for place in places:", "if all(os.path.exists"):
+        cases.unreached(fragment, "stateful: writes into the home and temp directories and looks for the files")
+    cases.refusal("keep", "number", args=[5], raises="builtins.ValueError", message="not text",
+                  guard="type(text) is not str")
+    document = document_for(cases, conformance.ScriptTree("homing", scripts).load("_homing_stem"), HOMING_STEM)
+    document["capture"]["source"] = "scripts/_homing_stem.py"
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.gettempdir())  # this process keeps the one it has
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("TMPDIR", str(temp))
+    monkeypatch.chdir(tmp_path)
+    problems = capture.contained_guard_removal(scripts, "_homing_stem", conformance.render_file(document))
+    # The stem refuses again only once it finds both files it wrote: with the guard removed the writes happened.
+    assert len(problems) == 1
+    assert problems[0].startswith("keep:number: still refused identically with its guard(s) removed")
+    # They went to the child's throwaway directory, not to the home or temp directory this process names.
+    assert [*home.iterdir(), *temp.iterdir()] == []
+
+
+# ------------------------------------------------------------------------- what the tripwire takes for an import
+
+REACHING_STEM = '''import os
+import pkgutil
+from importlib.machinery import SourceFileLoader
+
+
+def packaged():
+    return pkgutil.get_data("json", "decoder.py") is not None
+
+
+def loaded(path):
+    return SourceFileLoader("anything", path).get_data(path)
+
+
+def imported():
+    import colorsys
+
+    return colorsys.ONE_THIRD > 0
+
+
+def directory():
+    return type(os.getcwdb()) is bytes
+
+
+def space(path):
+    return os.statvfs(path).f_bsize > 0
+
+
+def names():
+    return len(list(os.environ)) >= 0
+'''
+
+
+def test_a_read_through_the_import_system_that_imports_nothing_is_an_outside_read(tmp_path, monkeypatch):
+    scripts, outside = tmp_path / "scripts", tmp_path / "outside.txt"
+    scripts.mkdir()
+    outside.write_text("outside the scripts directory\n", encoding="utf-8")
+    (scripts / "_reaching_stem.py").write_text(REACHING_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_reaching_stem")
+    cases.value("packaged", "a-file-of-another-package")
+    cases.value("loaded", "a-file-by-its-path", args=[str(outside)])
+    cases.value("imported", "a-module-of-the-standard-library")
+    cases.value("directory", "as-bytes")
+    cases.value("space", "of-a-directory-outside", args=[str(tmp_path)])
+    cases.value("names", "of-every-variable")
+    document = document_for(cases, conformance.ScriptTree("reaching", scripts).load("_reaching_stem"), REACHING_STEM)
+    document["capture"]["source"] = "scripts/_reaching_stem.py"
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    problems, modules = capture.replay_report(scripts, "_reaching_stem", conformance.render_file(document))
+    assert modules == set()
+    said = {item.split(": its call reaches outside its arguments (")[0]: item.split("(", 1)[1].split("). What")[0]
+            for item in problems}
+    # An import statement reads the module's file and is no outside read; a loader asked for bytes is one.
+    assert "imported:a-module-of-the-standard-library" not in said
+    assert re.fullmatch(r"open '.*json.decoder\.py'", said.pop("packaged:a-file-of-another-package"))
+    assert said == {
+        "loaded:a-file-by-its-path": f"open {str(outside)!r}",
+        "directory:as-bytes": "os.getcwdb",
+        "space:of-a-directory-outside": f"os.statvfs {str(tmp_path)!r}",
+        "names:of-every-variable": "os.environ"}
+
+
+# ------------------------------------------------------------------------- what else a vector runs under
+
+WARNING_STEM = '''import warnings
+
+
+def careful(value):
+    warnings.warn("take care", UserWarning)
+    return value
+
+
+def seen():
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.warn("old", DeprecationWarning)
+        warnings.warn("take care", UserWarning)
+    return [type(item.message).__name__ for item in caught]
+'''
+
+
+def test_vectors_run_under_the_same_warnings_filters_whatever_the_process_was_started_with(tmp_path):
+    (tmp_path / "_warning_stem.py").write_text(WARNING_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("warning", tmp_path).load("_warning_stem")
+    # A filter that raises, one that hides everything and one that shows everything: none decides an outcome.
+    for ambient in ("error", "ignore", "always"):
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter(ambient)
+            assert run("careful", 1, module=module) == {"value": 1}
+            assert run("seen", module=module) == {"value": ["UserWarning"]}
+            assert warnings.filters[0][0] == ambient  # and the process has its own filters back
+    # The same from a process started with the option that turns the stem's warning into an exception.
+    script = ("import json, sys; from pathlib import Path; from tests import _conformance as conformance; "
+              "module = conformance.ScriptTree('warning', Path(sys.argv[1])).load('_warning_stem'); "
+              "print(json.dumps(conformance.run_vector(module, json.loads(sys.argv[2]))))")
+    probe = {"id": "careful:x", "kind": "call", "target": "careful", "receiver": None, "args": [1], "kwargs": [],
+             "guards": [], "expect": None}
+    done = subprocess.run([sys.executable, "-W", "error::UserWarning", "-c", script, str(tmp_path), json.dumps(probe)],
+                          cwd=conformance.REPO_ROOT, capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stdout.strip()) == (0, '{"value": 1}'), done.stderr
+
+
+def own_stack_bytes() -> int | None:
+    """The size of the calling thread's C stack as the system reports it, or ``None`` where it cannot be asked."""
+    try:
+        library = ctypes.CDLL(None)
+        library.pthread_self.restype = ctypes.c_void_p
+        if hasattr(library, "pthread_get_stacksize_np"):  # macOS
+            library.pthread_get_stacksize_np.restype = ctypes.c_size_t
+            library.pthread_get_stacksize_np.argtypes = [ctypes.c_void_p]
+            return library.pthread_get_stacksize_np(library.pthread_self())
+        attributes, size = ctypes.create_string_buffer(512), ctypes.c_size_t()
+        library.pthread_getattr_np.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        library.pthread_attr_getstacksize.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        library.pthread_attr_destroy.argtypes = [ctypes.c_void_p]
+        if library.pthread_getattr_np(library.pthread_self(), attributes) != 0:
+            return None
+        try:
+            return size.value if library.pthread_attr_getstacksize(attributes, ctypes.byref(size)) == 0 else None
+        finally:
+            library.pthread_attr_destroy(attributes)
+    except (OSError, AttributeError):
+        return None
+
+
+def test_every_vector_thread_gets_the_stated_c_stack_whatever_the_process_default_is(monkeypatch):
+    assert conformance.STACK_BYTES == 16 * 1024 * 1024
+    asked, start = [], conformance._thread.start_new_thread
+
+    def started(function, args):
+        asked.append(threading.stack_size())
+        return start(function, args)
+
+    monkeypatch.setattr(conformance._thread, "start_new_thread", started)
+    # A small default for new threads, so that no platform's own default can pass for the stated size.
+    small = 1024 * 1024
+    previous = threading.stack_size(small)
+    try:
+        measured = conformance.on_fresh_stack(own_stack_bytes)
+        assert asked == [conformance.STACK_BYTES]  # the size in force when the vector's thread is created
+        assert threading.stack_size() == small  # and the process default is put back
+    finally:
+        threading.stack_size(previous)
+    # What the system says the thread really got, where it can be asked (Linux and macOS).
+    assert measured is None or measured >= conformance.STACK_BYTES > small
+
+
+GENERIC_STEM = '''class Box[T]:
+    pass
+
+
+class _Crate[T]:
+    pass
+
+
+BOXED = Box[int]
+CRATED = dict[str, _Crate[Box[str]]]
+'''
+
+
+def test_an_alias_of_a_generic_class_of_the_stem_is_recorded_the_same_in_every_tree(tmp_path):
+    modules = []
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "_generic_stem.py").write_text(GENERIC_STEM, encoding="utf-8")
+        modules.append(conformance.ScriptTree(f"generic-{name}", tmp_path / name).load("_generic_stem"))
+    boxed = [conformance.encode(module.BOXED, module) for module in modules]
+    crated = [conformance.encode(module.CRATED, module) for module in modules]
+    assert boxed[0] == boxed[1] == {"$typing": ["stem.Box", [{"$type": "builtins.int"}]]}
+    assert crated[0] == crated[1] == {"$typing": ["builtins.dict", [{"$type": "builtins.str"}, {"$typing": [
+        "stem._Crate", [{"$typing": ["stem.Box", [{"$type": "builtins.str"}]]}]]}]]}
+    conformance.check_value(crated[0], "value", output=True)
+    # An alias of a class from elsewhere keeps the name of where it is defined.
+    assert conformance.encode(re.Pattern[str], modules[0])["$typing"][0] == "re.Pattern"
+
+
 # ------------------------------------------------------------------------- trees
 
 def test_each_tree_loads_its_own_module_without_leaking_a_bare_stem():
@@ -2981,6 +3308,26 @@ def test_a_fresh_load_of_a_shipped_stem_is_a_module_of_its_own():
     assert first.__file__ == shared.__file__ and first.ComputationInvalid is not shared.ComputationInvalid
     assert conformance.target_module(target, SHIPPED_STEM) is shared
     assert {name for name in sys.modules if name not in before and SHIPPED_STEM in name} == set()
+
+
+def test_vectors_run_on_a_load_that_no_other_test_module_can_have_patched(monkeypatch):
+    target = conformance.TARGETS[0]
+    path = target.directory / f"{SHIPPED_STEM}.py"
+    # What any other test module gets for the same script, under whatever name it asks.
+    shared = load_isolated_module("conformance_harness_shared_probe", path)
+    assert load_isolated_module("conformance_harness_shared_again", path) is shared
+    own = conformance.target_module(target, SHIPPED_STEM)
+    assert own is not shared and own.ComputationInvalid is not shared.ComputationInvalid
+    assert conformance.target_module(target, SHIPPED_STEM) is own  # loaded once for all its vectors
+    # A patch left on the shared module does not reach a vector.
+    limit = {"id": "MAX_DIGITS:value", "kind": "constant", "target": "MAX_DIGITS", "receiver": None, "args": [],
+             "kwargs": [], "guards": [], "expect": {"value": shared.MAX_DIGITS}}
+    text = {"id": "decimal_text:x", "kind": "call", "target": "decimal_text", "receiver": None,
+            "args": [{"$decimal": "1.5"}], "kwargs": [], "guards": [], "expect": {"value": "1.5"}}
+    monkeypatch.setattr(shared, "MAX_DIGITS", shared.MAX_DIGITS + 1)
+    monkeypatch.setattr(shared, "decimal_text", lambda value: "patched")
+    for probe in (limit, text):
+        assert conformance.VectorCheck(target, SHIPPED_STEM, probe).check() is None
 
 
 def test_a_refusal_raised_by_another_tree_does_not_match():

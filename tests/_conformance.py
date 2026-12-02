@@ -41,12 +41,13 @@ import subprocess
 import sys
 import threading
 import typing
+import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from tests._script_loader import load_isolated_module, load_isolated_module_uncached
+from tests._script_loader import load_isolated_module_uncached
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FORMAT = "evidence-wiki-conformance-vectors"
@@ -176,8 +177,12 @@ class ScriptTree:
     def load(self, stem: str) -> ModuleType:
         # The tree's own ``_workspace_module_loader`` gives the stem a private module
         # name and private copies of its siblings, then restores ``sys.modules``, so two
-        # trees never share a module object, a sibling or an exception class.
-        return load_isolated_module(f"conformance_{self.name}_{stem}", self.directory / f"{stem}.py")
+        # trees never share a module object, a sibling or an exception class. Loaded
+        # for the caller alone and never taken from the cache other test modules load
+        # their scripts through: what one of them patched and left behind in its module
+        # could otherwise stand in for the stem's own behaviour. ``target_module`` keeps
+        # the one load the vectors of a tree and stem share.
+        return load_isolated_module_uncached(f"conformance_{self.name}_{stem}", self.directory / f"{stem}.py")
 
     def fresh(self, stem: str) -> ModuleType:
         """The stem loaded again from scratch, as a process meets it first: every lazy cache empty."""
@@ -312,7 +317,7 @@ def encode(value: Any, module: ModuleType, depth: int = 0) -> Any:
     if typing.get_origin(value) is not None:
         # A typing alias such as Literal["a", "b"] or dict[str, int]: what it is built from, and of what.
         inner = _deeper(depth)
-        return {"$typing": [_typing_name(typing.get_origin(value)),
+        return {"$typing": [_typing_name(typing.get_origin(value), module),
                             [_encode_typing_argument(item, module, inner) for item in typing.get_args(value)]]}
     if (kind.__module__, kind.__qualname__) == ("yaml.error", "Mark"):
         # A position in parsed text. The buffer it points into repeats the input and is left out.
@@ -326,7 +331,10 @@ def encode(value: Any, module: ModuleType, depth: int = 0) -> Any:
     raise Unencodable(f"no lossless encoding for {kind.__module__}.{kind.__qualname__}")
 
 
-def _typing_name(form: Any) -> str:
+def _typing_name(form: Any, module: ModuleType) -> str:
+    if isinstance(form, type) and form.__module__ == module.__name__:
+        # A generic class the stem defines: its module name differs from tree to tree, its reference does not.
+        return class_ref(form, module)
     name = getattr(form, "__qualname__", None) or getattr(form, "_name", None) or repr(form)
     return f"{form.__module__}.{name}"
 
@@ -336,7 +344,7 @@ def _encode_typing_argument(item: Any, module: ModuleType, depth: int) -> Any:
     if isinstance(item, type):
         return {"$type": class_ref(item, module)}
     if item is Ellipsis or (typing.get_origin(item) is None and getattr(item, "__module__", None) == "typing"):
-        return {"$typing": ["builtins.Ellipsis" if item is Ellipsis else _typing_name(item), []]}
+        return {"$typing": ["builtins.Ellipsis" if item is Ellipsis else _typing_name(item, module), []]}
     return encode(item, module, depth)
 
 
@@ -1299,19 +1307,31 @@ def fresh_context() -> decimal.Context:
                                                      decimal.Overflow])
 
 
+#: The warnings filters every vector runs under, first match first: those of an interpreter
+#: started without ``-W``, ``PYTHONWARNINGS`` or a development mode, spelled out.
+WARNING_FILTERS = (("default", DeprecationWarning, "__main__"), ("ignore", DeprecationWarning, ""),
+                   ("ignore", PendingDeprecationWarning, ""), ("ignore", ImportWarning, ""),
+                   ("ignore", ResourceWarning, ""))
+
+
 @contextlib.contextmanager
 def pinned_environment() -> Iterator[None]:
-    """Run a vector under ``PINNED`` and a fresh decimal context, then put back what the process had.
+    """Run a vector under ``PINNED``, a fresh decimal context and ``WARNING_FILTERS``, then put back what was.
 
-    The integer-to-text digit limit can come from ``PYTHONINTMAXSTRDIGITS`` and the
-    recursion limit from whoever started the process; neither may decide an outcome.
-    How deep the stack already is when the stem is called is settled by ``run_vector``.
+    The integer-to-text digit limit can come from ``PYTHONINTMAXSTRDIGITS``, the
+    recursion limit from whoever started the process, and the warnings filters from
+    ``-W``, ``PYTHONWARNINGS`` or a test runner, which can turn a warning the stem
+    gives into an exception; none of them may decide an outcome. How deep the stack
+    already is when the stem is called is settled by ``run_vector``.
     """
     digits, depth = sys.get_int_max_str_digits(), sys.getrecursionlimit()
     sys.set_int_max_str_digits(PINNED["int_max_str_digits"])
     sys.setrecursionlimit(PINNED["recursion_limit"])
     try:
-        with decimal.localcontext(fresh_context()):
+        with decimal.localcontext(fresh_context()), warnings.catch_warnings():
+            warnings.resetwarnings()
+            for action, category, where in WARNING_FILTERS:
+                warnings.filterwarnings(action, category=category, module=where, append=True)
             yield
     finally:
         sys.setrecursionlimit(depth)
@@ -1534,10 +1554,12 @@ def cases_path(stem: str) -> Path:
     return VECTOR_DIR / f"{stem}.cases.py"
 
 
+#: The one load of each tree and stem that this process runs its vectors on.
 _MODULES: dict[tuple[str, str], ModuleType] = {}
 
 
 def target_module(target: Any, stem: str) -> ModuleType:
+    """The module the vectors of ``target`` and ``stem`` run on: loaded once, and for them alone."""
     key = (target.name, stem)
     if key not in _MODULES:
         _MODULES[key] = target.load(stem)

@@ -17,12 +17,14 @@ nothing when:
   replays run in new processes, which also report what the stem and its siblings
   import from outside the standard library, and refuse a vector whose call opens,
   lists or stats a path outside the scripts directory, asks for the working
-  directory or looks up an environment variable (``Tripwire`` says what that misses);
+  directory, or looks up or lists environment variables (``Tripwire`` says what
+  that misses);
 * the function list is incomplete, a statement line inside the stem's functions is
   executed by no vector and not declared, or a guard is off the refusal's path or
   leaves its vector green when removed. Guards are removed in a child process with a
   time limit and a throwaway working directory, home and temp directory, and never
-  for a vector whose path leads on to code declared effectful;
+  for a vector whose path leads on to code declared effectful; a child that ends
+  before it has said it is done is a problem, whatever its exit status;
 * a vector line at the tip of ``origin/main`` would change or disappear without a
   ledger entry, or ``origin/main`` has changed the file since this branch was cut
   (merge it first). The working copy of the vector file is never the baseline.
@@ -64,8 +66,6 @@ HASH_SEEDS = tuple(str(seed) for seed in range(8))
 REPLAY_TIMEOUT = 120
 #: Seconds one vector's guard removal, or loading the instrumented stem, may take before the process is stopped.
 REMOVAL_TIMEOUT = 20
-#: What marks a line of the guard-removal process as its report rather than something the stem printed.
-REPORT = "conformance-report "
 #: Bytes above which a written vector file gets a warning: reviews and merges of larger files are slow.
 SIZE_WARNING = 1_000_000
 
@@ -123,7 +123,7 @@ def basis_tree(checkout: conformance.Checkout, commit: str) -> Iterator[Path]:
 
 
 def fresh_module(scripts: Path, stem: str) -> ModuleType:
-    """A new module object for every call: the basis tree is outside the repository cache."""
+    """A new module object for every call."""
     return conformance.ScriptTree("basis", scripts).load(stem)
 
 
@@ -144,27 +144,39 @@ def basis_module(scripts: Path, stem: str, pyproject: Path) -> ModuleType:
 class Tripwire:
     """Notes what a vector's call reaches outside its arguments. Installed in a replay process only.
 
-    Seen, when code of the scripts directory is on the stack and no import is under
-    way: every audited file, process and network event (``open``, ``os.listdir``,
-    ``os.scandir``, ``os.mkdir``, ``os.remove``, ``subprocess.Popen``,
-    ``socket.connect`` and their kin), and calls of ``os.stat``, ``os.lstat``,
-    ``os.access``, ``os.readlink`` and ``os.getcwd`` and lookups in ``os.environ``,
-    which are replaced for the purpose. A path inside the scripts directory is let
-    through: loading a sibling script is no outside read. So is a ``stat`` of a
-    directory above it, which is how a loader finds the real path of the scripts
-    directory itself.
+    Seen, when code of the scripts directory is on the stack and no module is being
+    imported or executed: every audited file, process and network event (``open``,
+    ``os.listdir``, ``os.scandir``, ``os.mkdir``, ``os.remove``,
+    ``subprocess.Popen``, ``socket.connect`` and their kin), and calls of
+    ``os.stat``, ``os.lstat``, ``os.access``, ``os.readlink``, ``os.statvfs``,
+    ``os.getcwd`` and ``os.getcwdb``, and lookups in and iteration over
+    ``os.environ``, which are replaced for the purpose. A path inside the scripts
+    directory is let through: loading a sibling script is no outside read. So is a
+    ``stat`` of a directory above it, which is how a loader finds the real path of
+    the scripts directory itself.
+
+    An import is under way while the import system finds and loads a module or
+    executes its code (``IMPORTING``). Its other functions are calls like any other:
+    a loader asked for a file's bytes (``pkgutil.get_data``, ``get_data`` of a
+    loader the stem built) reads that file and is seen.
 
     Not seen: the clock, randomness, the locale and other state without an audit
     event; what an extension module does without raising one; ``stat`` results
-    taken from a directory entry; the top-level code of a sibling the call loads;
-    and reads through a file object or descriptor handed in as an argument.
+    taken from a directory entry; ``len(os.environ)``; the top-level code of a
+    module or sibling the call imports or loads; and reads through a file object
+    or descriptor handed in as an argument.
     """
 
     AUDITED = ("os.", "shutil.", "glob.", "pathlib.", "tempfile.", "subprocess.", "socket.", "urllib.", "http.",
                "sqlite3.", "ftplib.", "smtplib.", "webbrowser.")
-    REPLACED = ("stat", "lstat", "access", "readlink", "getcwd")
+    REPLACED = ("stat", "lstat", "access", "readlink", "statvfs", "getcwd", "getcwdb")
     #: What only looks at a path: allowed on the directories above the scripts directory as well.
     LOOKS = ("os.stat", "os.lstat", "os.access", "os.readlink")
+    #: The frames of the import system below which a module is being found, loaded or executed:
+    #: ``import`` and ``importlib.import_module`` pass through the first, a load from a spec
+    #: through the next two, and a loader asked to run a module's code through the last.
+    IMPORTING = {"<frozen importlib._bootstrap>": ("_find_and_load", "_load", "_load_unlocked"),
+                 "<frozen importlib._bootstrap_external>": ("exec_module",)}
 
     def __init__(self, scripts: Path) -> None:
         self.roots = tuple(sorted({os.path.join(str(root), "") for root in (scripts, os.path.realpath(scripts))}))
@@ -183,6 +195,7 @@ class Tripwire:
                 if original in supported:
                     supported.add(watched)
         os._Environ.__getitem__ = self.watching("os.environ", os._Environ.__getitem__, skip=1)
+        os._Environ.__iter__ = self.watching("os.environ", os._Environ.__iter__, skip=1)
 
     def watching(self, what: str, function, skip: int = 0):
         def watched(*args, **kwargs):
@@ -195,11 +208,11 @@ class Tripwire:
             self.note(event, args[0] if args else None)
 
     def from_scripts(self) -> bool:
-        """Is code of the scripts directory running, outside any import?"""
+        """Is code of the scripts directory running, with no module being imported or executed?"""
         frame, found = sys._getframe(2), False
         while frame is not None:
             name = frame.f_code.co_filename
-            if name.startswith("<frozen importlib"):
+            if frame.f_code.co_name in self.IMPORTING.get(name, ()):
                 return False
             found = found or name.startswith(self.roots)
             frame = frame.f_back
@@ -256,10 +269,12 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
     with tempfile.TemporaryDirectory(prefix="conformance-replay-") as scratch:
         path = Path(scratch) / f"{stem}.json"
         path.write_bytes(raw)
+        # Each child writes its report to a file of its own: what the stem prints is never read as one.
         children = [(seed, subprocess.Popen(
-            [sys.executable, "-m", "tests._conformance_capture", "--stem", stem, "--replay", str(scripts), str(path)],
-            cwd=conformance.REPO_ROOT, env={**os.environ, "PYTHONHASHSEED": seed}, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT)) for seed in HASH_SEEDS]
+            [sys.executable, "-m", "tests._conformance_capture", "--stem", stem, "--replay", str(scripts), str(path),
+             "--report-file", str(Path(scratch) / f"report-{seed}.json")],
+            cwd=conformance.REPO_ROOT, env={**os.environ, "PYTHONHASHSEED": seed}, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)) for seed in HASH_SEEDS]
         problems, modules, deadline = [], set(), time.monotonic() + REPLAY_TIMEOUT
         reached: dict[str, list[str]] = {}
         for seed, child in children:
@@ -271,12 +286,15 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
                 problems.append(f"under PYTHONHASHSEED={seed} the replay did not finish in {REPLAY_TIMEOUT} seconds; "
                                 "a vector hangs or the stem waits for something")
                 continue
-            text = output.decode("utf-8", errors="replace").strip()
             try:
-                report = json.loads(text.splitlines()[-1])
-            except (ValueError, IndexError):
-                report = {"problems": [text[-600:] or f"the replay ended with status {child.returncode}"],
-                          "modules": []}
+                report = json.loads((Path(scratch) / f"report-{seed}.json").read_bytes())
+            except (OSError, ValueError):
+                # The report is the last thing a replay writes: without one it did not get through every vector.
+                said = output.decode("utf-8", errors="replace").strip()[-600:]
+                problems.append(f"under PYTHONHASHSEED={seed} the replay ended with status {child.returncode} and "
+                                "without its report; the stem ends the process, or the replay failed"
+                                + (f": {said}" if said else ""))
+                continue
             modules.update(report["modules"])
             for name, found in report.get("reached", {}).items():
                 reached.setdefault(name, found)
@@ -346,80 +364,125 @@ def contained_guard_removal(scripts: Path, stem: str, raw: bytes) -> list[str]:
     code does. The child gets an empty directory as its working directory, home and
     temp directory, and one vector's removal gets ``REMOVAL_TIMEOUT`` seconds: a child
     that goes quiet is stopped, the vector it was on is reported, and a new child takes
-    up the vectors after it. This limits accidents; it is not a sandbox.
+    up the vectors after it. So is a child that ends before it has said that it is
+    done, whatever its exit status: the stem ended the process, and the vectors after
+    that one have not been checked yet. This limits accidents; it is not a sandbox.
+
+    The child reports through a pipe of its own, one JSON object per line. What the
+    stem writes to standard output or standard error, with or without a line end,
+    never reaches that pipe and is kept only to be quoted when the child fails.
     """
     problems: list[str] = []
     after = None
     with tempfile.TemporaryDirectory(prefix="conformance-removal-") as scratch:
         path = Path(scratch) / f"{stem}.json"
         path.write_bytes(raw)
-        while True:  # one child per vector that had to be stopped, plus the last
+        while True:  # one child per vector that had to be stopped or that ended the process, plus the last
             room = Path(tempfile.mkdtemp(prefix="room-", dir=scratch))
+            reports, channel = os.pipe()
             command = [sys.executable, "-m", "tests._conformance_capture", "--stem", stem, "--remove-guards",
-                       str(scripts), str(path), *(["--after", after] if after else [])]
-            environment = {**os.environ, "HOME": str(room), "TMPDIR": str(room), "PYTHONDONTWRITEBYTECODE": "1",
-                           "PYTHONPATH": os.pathsep.join([str(conformance.REPO_ROOT),
-                                                          *filter(None, [os.environ.get("PYTHONPATH")])])}
+                       str(scripts), str(path), "--report-fd", str(channel), *(["--after", after] if after else [])]
             # A session of its own, so that stopping it stops whatever the stem started as well.
-            child = subprocess.Popen(command, cwd=room, env=environment, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                     errors="replace", start_new_session=True)
-            lines: queue.Queue = queue.Queue()
-            threading.Thread(target=lambda out=child.stdout, sink=lines: [*map(sink.put, out), sink.put(None)],
-                             daemon=True).start()
-            current, finished, noise = None, False, []
+            try:
+                child = subprocess.Popen(command, cwd=room, env=removal_environment(room), stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=(channel,),
+                                         start_new_session=True)
+            finally:
+                os.close(channel)
+            events: queue.Queue = queue.Queue()
+            noise: list[str] = []
+
+            def read_reports(source=reports, sink=events) -> None:
+                with open(source, encoding="utf-8", errors="replace") as lines:
+                    for line in lines:
+                        sink.put(line)
+                sink.put(None)  # every holder of the pipe's other end is gone
+
+            def read_noise(source=child.stdout, kept=noise) -> None:
+                for line in source:
+                    kept[:] = [*kept[-2:], line.decode("utf-8", errors="replace").strip()]
+
+            threading.Thread(target=read_reports, daemon=True).start()
+            printed = threading.Thread(target=read_noise, daemon=True)
+            printed.start()
+            current, finished, done, garbled = None, False, False, False
             deadline = time.monotonic() + REMOVAL_TIMEOUT
             while True:
                 try:
-                    line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
-                except queue.Empty:
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(child.pid, signal.SIGKILL)
-                    child.wait()
-                    break
+                    line = events.get(timeout=max(0.0, deadline - time.monotonic()))
+                    if line is None:
+                        child.wait(timeout=max(0.0, deadline - time.monotonic()))
+                        finished = True
+                except (queue.Empty, subprocess.TimeoutExpired):
+                    line = None
                 if line is None:
-                    child.wait()
-                    finished = True
+                    if not finished:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(child.pid, signal.SIGKILL)
+                        child.wait()
                     break
-                if not line.startswith(REPORT):
-                    noise = [*noise[-2:], line.strip()]  # what the stem printed does not buy it more time
+                try:
+                    event = json.loads(line)
+                    current = event.get("vector", current)
+                    problems += event.get("problems", [])
+                    if "done" in event:
+                        problems += event["done"]
+                        done = True
+                except (ValueError, AttributeError, TypeError):
+                    garbled = True  # only the harness writes there: a line that is no report voids the run
                     continue
-                event = json.loads(line.removeprefix(REPORT))
-                deadline = time.monotonic() + REMOVAL_TIMEOUT
-                current = event.get("vector", current)
-                problems += event.get("problems", [])
-                if "done" in event:
-                    problems += event["done"]
-            if finished and child.returncode == 0:
+                deadline = time.monotonic() + REMOVAL_TIMEOUT  # what the stem prints does not buy it more time
+            printed.join(timeout=1)
+            if finished and done and not garbled and child.returncode == 0:
                 return problems
-            if finished or current in (None, after):
+            if garbled or done or current in (None, after):
                 said = " ".join(noise[-3:])[-600:]
-                return [*problems, f"the guard removal for {stem} " + (f"ended with status {child.returncode}"
-                                                                       if finished else "did not start in time")
+                return [*problems, f"the guard removal for {stem} "
+                        + ("wrote something that is no report where its reports go" if garbled
+                           else f"ended with status {child.returncode}" if finished else "did not start in time")
                         + (f": {said}" if said else "")]
-            problems.append(f"{current}: guard removal did not finish within {REMOVAL_TIMEOUT} seconds and was "
-                            "stopped. With the guard gone the stem runs on into code that loops, waits or works "
-                            "for long. If that code reads or changes anything outside its arguments, declare it "
-                            'unreached as effectful and give the vector beyond="effectful: ..."; otherwise choose '
-                            "an input whose way past the guard ends quickly")
+            if finished:
+                problems.append(f"{current}: the guard removal process ended with status {child.returncode} while "
+                                "this vector ran, before it had reported the vector. With the guard gone the stem "
+                                "runs on into code that ends the process. If that code reads or changes anything "
+                                'outside its arguments, declare it unreached as effectful and give the vector '
+                                'beyond="effectful: ..."; otherwise choose an input whose way past the guard '
+                                "returns or raises")
+            else:
+                problems.append(f"{current}: guard removal did not finish within {REMOVAL_TIMEOUT} seconds and was "
+                                "stopped. With the guard gone the stem runs on into code that loops, waits or works "
+                                "for long. If that code reads or changes anything outside its arguments, declare it "
+                                'unreached as effectful and give the vector beyond="effectful: ..."; otherwise '
+                                "choose an input whose way past the guard ends quickly")
             after = current
     return problems
 
 
-def removal_child(stem: str, scripts: str, vector_file: str, after: str | None) -> int:
-    """The body of one ``contained_guard_removal`` process: every report line starts with ``REPORT``."""
+def removal_environment(room: Path) -> dict[str, str]:
+    """What a guard-removal child runs under: ``room`` as its home and temp directory, and no bytecode written."""
+    return {**os.environ, "HOME": str(room), "TMPDIR": str(room), "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": os.pathsep.join([str(conformance.REPO_ROOT), *filter(None, [os.environ.get("PYTHONPATH")])])}
+
+
+def removal_child(stem: str, scripts: str, vector_file: str, after: str | None, report_fd: int) -> int:
+    """The body of one ``contained_guard_removal`` process: one JSON line per event, written to ``report_fd``.
+
+    The last event is ``done``. The parent takes nothing else for the end of the work,
+    so a stem that ends the process on the way is not mistaken for a finished run.
+    """
     path = Path(vector_file)
     document = conformance.parse_document(path.read_bytes(), name=path.name)
-
     reported: list[str] = []
+    with open(report_fd, "w", encoding="utf-8") as channel:
 
-    def report(event: dict) -> None:
-        reported.extend(event.get("problems", []))
-        print(REPORT + json.dumps(event), flush=True)
+        def report(event: dict) -> None:
+            reported.extend(event.get("problems", []))
+            channel.write(json.dumps(event) + "\n")
+            channel.flush()
 
-    found = basis.guard_removal_problems(document, Path(scripts), after=after, progress=report)
-    # What was found before any vector ran (a guard that cannot be located) has not been reported yet.
-    report({"done": [problem for problem in found if problem not in reported]})
+        found = basis.guard_removal_problems(document, Path(scripts), after=after, progress=report)
+        # What was found before any vector ran (a guard that cannot be located) has not been reported yet.
+        report({"done": [problem for problem in found if problem not in reported]})
     return 0
 
 
@@ -575,8 +638,8 @@ def check_guards(stem: str, checkout: conformance.Checkout = conformance.HERE) -
         return [str(refusal)]
 
 
-def replay_child(stem: str, scripts: str, vector_file: str) -> int:
-    """The body of one ``replay_report`` process: its last output line is the report, as JSON."""
+def replay_child(stem: str, scripts: str, vector_file: str, report_file: str) -> int:
+    """The body of one ``replay_report`` process: the last thing it does is write its report to ``report_file``."""
     path = Path(vector_file)
     document = conformance.parse_document(path.read_bytes(), name=path.name)
     before, root = set(sys.modules), Path(scripts).resolve()
@@ -590,8 +653,9 @@ def replay_child(stem: str, scripts: str, vector_file: str) -> int:
         return file is None or not Path(file).resolve().is_relative_to(root)
 
     gained = {name.split(".")[0] for name in set(sys.modules) - before if elsewhere(name)}
-    print(json.dumps({"problems": problems[:5], "modules": sorted(gained - sys.stdlib_module_names),
-                      "reached": tripwire.reached}))
+    Path(report_file).write_text(json.dumps({"problems": problems[:5],
+                                             "modules": sorted(gained - sys.stdlib_module_names),
+                                             "reached": tripwire.reached}), encoding="utf-8")
     return 1 if problems else 0
 
 
@@ -620,13 +684,15 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--replay", nargs=2, help=argparse.SUPPRESS)
     action.add_argument("--remove-guards", nargs=2, help=argparse.SUPPRESS)
     parser.add_argument("--after", help=argparse.SUPPRESS)
+    parser.add_argument("--report-file", help=argparse.SUPPRESS)
+    parser.add_argument("--report-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--ref", default=conformance.DEFAULT_REFS[0], choices=conformance.DEFAULT_REFS,
                         help="the default-branch ref a capture is bound to")
     options = parser.parse_args(argv)
     if options.replay:
-        return replay_child(options.stem, *options.replay)
+        return replay_child(options.stem, *options.replay, options.report_file)
     if options.remove_guards:
-        return removal_child(options.stem, *options.remove_guards, options.after)
+        return removal_child(options.stem, *options.remove_guards, options.after, options.report_fd)
     try:
         if options.basis:
             if options.all:
