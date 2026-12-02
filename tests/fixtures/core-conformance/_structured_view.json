@@ -1,5 +1,5 @@
 {
-"capture": {"commit": "03dc26173400823d3942cda206eaaf82f02dc066", "dependencies": [["PyYAML", "6.0.3"]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.5", "source": "workspace-template/scripts/_structured_view.py", "source_sha256": "19f8bb528a351e9d9c36267094fe94c8309c8b64e0f0a880b641de3e53e97d54", "tree": "743c28fdfc156f3b72378eace6693262da9778d8"},
+"capture": {"commit": "03dc26173400823d3942cda206eaaf82f02dc066", "dependencies": [["PyYAML", "6.0.3", {"with_libyaml": true}]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.5", "source": "workspace-template/scripts/_structured_view.py", "source_sha256": "19f8bb528a351e9d9c36267094fe94c8309c8b64e0f0a880b641de3e53e97d54", "tree": "743c28fdfc156f3b72378eace6693262da9778d8"},
 "coverage": {"executed": 114, "statements": 115, "unreached": [{"lines": [515], "occurrence": 2, "reason": "unreachable: Decimal(str(target)) cannot fail for the int and float targets that reach it; a number's text is always a valid decimal literal, and an integer too long for text is refused earlier", "text": "return False"}]},
 "format": "evidence-wiki-conformance-vectors",
 "format_version": 6,

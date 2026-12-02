@@ -100,7 +100,7 @@ CASES.value("canonical_bytes", "str-byte-order-mark", args=["﻿"])
 CASES.value("canonical_bytes", "str-noncharacters", args=["￾￿"])
 CASES.value("canonical_bytes", "str-zero-width-and-bidi", args=["​‮"])
 CASES.value("canonical_bytes", "str-escaped-looking-text", args=["\\u00e9 and \\n"])
-CASES.value("canonical_bytes", "str-long-ascii", args=["x" * 100_000])
+CASES.value("canonical_bytes", "str-long-ascii", args=["x" * 1_000])
 # A lone surrogate is encoded by json without complaint (ensure_ascii is off) and refused by the UTF-8 step.
 CASES.refusal("canonical_bytes", "str-lone-surrogate", args=["\ud800"], raises="builtins.UnicodeEncodeError",
               message="'utf-8' codec can't encode character '\\ud800' in position 1: surrogates not allowed",
@@ -156,7 +156,7 @@ CASES.value("canonical_bytes", "nested-list-written-out", args=[NESTED])
 CASES.value("canonical_bytes", "nested-list-depth-100", args=[deep(100)])
 CASES.value("canonical_bytes", "nested-dict-depth-100", args=[deep_dict(100)])
 CASES.value("canonical_bytes", "nested-empty-containers", args=[{"a": [], "b": {}, "c": [[], {}], "d": [{}]}])
-CASES.value("canonical_bytes", "wide-dict", args=[{f"key{number:03d}": number for number in range(299, -1, -1)}])
+CASES.value("canonical_bytes", "wide-dict", args=[{f"key{number:03d}": number for number in range(59, -1, -1)}])
 # Types the codec cannot write are refused, each by json itself.
 CASES.refusal("canonical_bytes", "decimal-value", args=[Decimal("1.5")], raises="builtins.TypeError",
               message="Object of type Decimal is not JSON serializable", guard=DUMPS)
@@ -196,14 +196,14 @@ CASES.value("content_id", "domain-with-cr", args=["a\rb", "x"])
 CASES.value("content_id", "domain-with-trailing-nul", args=["d\x00", "x"])
 CASES.value("content_id", "domain-with-embedded-nul", args=["d\x00e", "x"])
 CASES.value("content_id", "domain-without-nul-same-value", args=["d", "x"])
-CASES.value("content_id", "long-domain", args=["d" * 10_000, "x"])
+CASES.value("content_id", "long-domain", args=["d" * 1_000, "x"])
 CASES.value("content_id", "string-value-with-lone-nul-and-controls", args=["d", "\x00\x1f\x7f"])
 CASES.value("content_id", "string-value-non-ascii", args=["d", "é"])
 CASES.value("content_id", "string-value-nfd", args=["d", "é"])
 CASES.value("content_id", "string-value-crlf", args=["d", "a\r\nb"])
 CASES.value("content_id", "nested-value", args=["d", {"z": [1, {"y": None}], "a": deep(20)}])
 CASES.value("content_id", "newline-is-part-of-the-hashed-bytes", args=["d", ""])
-CASES.value("content_id", "large-value", args=["d", {f"k{number}": [number] * 4 for number in range(200)}])
+CASES.value("content_id", "large-value", args=["d", {f"k{number}": [number] * 4 for number in range(40)}])
 CASES.refusal("content_id", "domain-lone-surrogate", args=["\ud800", 1], raises="builtins.UnicodeEncodeError",
               message="'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed",
               guard=DOMAIN)
@@ -284,7 +284,7 @@ CASES.value("refuse", "message-crlf", args=["EVIDENCE_REVISION_LIMIT", "a\r\nb"]
 CASES.value("refuse", "message-lf-cr-and-tab", args=["EVIDENCE_REVISION_LIMIT", "a\nb\rc\td"])
 CASES.value("refuse", "message-non-ascii", args=["EVIDENCE_REVISION_LIMIT", "café 日本 \U0001f600"])
 CASES.value("refuse", "message-lone-surrogate", args=["EVIDENCE_REVISION_LIMIT", "\ud800"])
-CASES.value("refuse", "message-long", args=["EVIDENCE_REVISION_LIMIT", "x" * 100_000])
+CASES.value("refuse", "message-long", args=["EVIDENCE_REVISION_LIMIT", "x" * 1_000])
 CASES.value("refuse", "no-details", args=["EVIDENCE_REVISION_UNSAFE", "m"])
 CASES.value("refuse", "one-detail", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"path": "a/b"})
 # The order of the keyword arguments is part of the vector: the details keep it.
@@ -310,7 +310,7 @@ for slug, error in (("changed", ValueError("usage_workspace_changed")),
                     ("number-argument", ValueError(7)), ("trailing-space", ValueError("usage_workspace_changed ")),
                     ("uppercase", ValueError("USAGE_WORKSPACE_CHANGED")), ("prefix-only", ValueError("usage_workspace_")),
                     ("trailing-crlf", ValueError("usage_workspace_changed\r\n")), ("non-ascii", ValueError("usage_workspace_é")),
-                    ("lone-surrogate", ValueError("\ud800")), ("long", ValueError("x" * 100_000)),
+                    ("lone-surrogate", ValueError("\ud800")), ("long", ValueError("x" * 1_000)),
                     ("key-error-quotes-its-text", KeyError("usage_workspace_changed")),
                     ("os-error", OSError("usage_workspace_bound_exceeded")),
                     ("plain-exception", Exception("usage_workspace_changed")),

@@ -26,7 +26,7 @@ INVALID = "HANDOFF_SIGNATURE_INVALID"
 FAILED = "Handoff signature verification failed."
 HAS_NO_GET = "'{}' object has no attribute 'get'"
 GET_CALL = "handoff.get(field)"
-SIGN = "expected = sign_handoff(handoff, secret)"
+SIGN = "sign_handoff(handoff, secret)"
 COMPARE = "hmac.compare_digest(signature, expected)"
 ENCODE_SECRET = 'secret.encode("utf-8")'
 
