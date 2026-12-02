@@ -8,13 +8,19 @@ exception comes from; the stem lets built-in errors escape for arguments of the 
 type, and those are frozen as they are. Records are built here from small literal texts
 and mappings, never read from disk.
 
-Three groups of names touch the outside world. The function that reads a record from disk
-is excluded, and so is the entry point that runs every check on a parsed record: its
-checks of a sidecar and of the manifest resolve paths on the file system. The sidecar
-check and the manifest check, and the five hooks that load a validator module, are covered
-only up to the point where they first read anything outside their arguments; the
-statements from there on are declared unreached as effectful, and the refusals of those
-functions say so with ``beyond``. Comments say why an input was chosen.
+Two groups of names touch the outside world. The function that reads a record from disk
+is excluded. The sidecar check and the manifest check are covered only up to the point
+where they first read anything outside their arguments; the statements from there on are
+declared unreached as effectful, and the refusals of those functions say so with
+``beyond``. The entry point that runs every check on a parsed record is covered for the
+records whose checks of a sidecar and of the manifest read nothing, those without a usable
+source id. The five hooks that load a validator module from the scripts directory, and
+the entry point's dispatch to them, are covered with no project root: loading a sibling
+script is not an outside read, and without a root every validator answers from its
+arguments alone. The one call left without a vector is a usage check of a record with no
+claim, no usage configuration and no usage state selected by the host, because that
+asks the environment whether the host selected a state. Comments say why an input was
+chosen.
 """
 
 import datetime
@@ -1167,18 +1173,39 @@ CASES.value("check_host_capture", "arguments-that-are-not-read", args=[5, {}, {}
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str")):
     CASES.refusal("check_host_capture", f"frontmatter-has-no-get-{slug}", args=[None, {}, front, ""], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 3),
-                  beyond="effectful: a subject record loads the capture validator from the scripts directory")
+                  backstop=('frontmatter.get("extraction_method")', 2))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal("check_host_capture", f"manifest-has-no-get-{slug}", args=[None, manifest, {"source_id": "a"}, ""],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('manifest_by_id.get(source_id, {})', 1),
-                  beyond="effectful: a subject record loads the capture validator from the scripts directory")
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('manifest_by_id.get(source_id, {})', 1))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "kind", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal("check_host_capture", f"manifest-entry-has-no-get-{slug}", args=[None, {"a": entry}, {"source_id": "a"}, ""],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("kind")', 1),
-                  beyond="effectful: a subject record loads the capture validator from the scripts directory")
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("kind")', 1))
 
-LOADS = "effectful: a subject record loads its validator module from the scripts directory"
-
+# A record is a capture subject by its manifest kind, by its extraction method or by carrying the block; the
+# validator then answers without a project root, so each reason it gives becomes a violation with the capture field.
+HC = "check_host_capture"
+HC_FAILED = {"status": "failed", "evidence_usable": False, "host_capture": None, "unusable_evidence_reasons": ["host_capture_invalid"]}
+CASES.value(HC, "subject-by-manifest-kind", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": "a"}, ""])
+CASES.value(HC, "subject-by-extraction-method", args=[None, {}, {"extraction_method": "host_text"}, ""])
+CASES.value(HC, "subject-by-the-block", args=[None, {}, {"host_capture": {}}, ""])
+CASES.value(HC, "subject-by-the-block-set-to-none", args=[None, {}, {"host_capture": None}, ""])
+CASES.value(HC, "subject-by-the-block-set-to-false", args=[None, {}, {"host_capture": False}, "text"])
+CASES.value(HC, "subject-by-the-manifest-kind-with-another-method", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": "a", "extraction_method": "pdf_text"}, ""])
+CASES.value(HC, "subject-by-the-method-with-another-manifest-kind", args=[None, {"a": {"kind": "pdf"}}, {"source_id": "a", "extraction_method": "host_text"}, ""])
+CASES.value(HC, "subject-by-all-three", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": "a", "extraction_method": "host_text", "host_capture": {}}, ""])
+CASES.value(HC, "subject-with-a-source-id-that-is-not-text", args=[None, {}, {"source_id": 5, "host_capture": {}}, ""])
+# A failed record that says why it has no capture block is accepted, though it is a subject.
+CASES.value(HC, "failed-record-naming-the-reason", args=[None, {}, {"extraction_method": "host_text", **HC_FAILED}, ""])
+CASES.value(HC, "failed-record-naming-the-reason-among-others", args=[None, {}, {**HC_FAILED, "unusable_evidence_reasons": ["x", "host_capture_invalid", "y"]}, ""])
+CASES.value(HC, "failed-record-by-the-manifest-kind", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": "a", **HC_FAILED}, ""])
+CASES.value(HC, "failed-record-that-is-still-usable", args=[None, {}, {**HC_FAILED, "evidence_usable": True}, ""])
+CASES.value(HC, "failed-record-without-the-usable-flag", args=[None, {}, {k: v for k, v in HC_FAILED.items() if k != "evidence_usable"}, ""])
+CASES.value(HC, "record-that-is-only-partial", args=[None, {}, {**HC_FAILED, "status": "partial"}, ""])
+CASES.value(HC, "failed-record-with-the-block", args=[None, {}, {**HC_FAILED, "host_capture": {}}, ""])
+CASES.value(HC, "failed-record-with-another-reason", args=[None, {}, {**HC_FAILED, "unusable_evidence_reasons": ["host_capture_missing"]}, ""])
+CASES.value(HC, "failed-record-with-no-reasons", args=[None, {}, {k: v for k, v in HC_FAILED.items() if k != "unusable_evidence_reasons"}, ""])
+CASES.value(HC, "failed-record-with-reasons-set-to-none", args=[None, {}, {**HC_FAILED, "unusable_evidence_reasons": None}, ""])
+CASES.value(HC, "failed-record-with-the-reason-padded", args=[None, {}, {**HC_FAILED, "unusable_evidence_reasons": ["host_capture_invalid "]}, ""])
 
 def hook_rows(prefix, *, profile, kind, settings=False):
     """Records a hook leaves alone, for the hook whose frontmatter key is ``prefix`` and whose manifest kind and metadata key are given."""
@@ -1251,20 +1278,52 @@ QP = "check_qualified_packet"
 for slug, config, manifest, front in hook_rows_for("qualified_context", profile="codebase_intake_profile", kind="codebase_architecture"):
     CASES.value(QP, slug, args=[None, config, manifest, front])
 CASES.value(QP, "project-root-is-not-read", args=[Path("/ws"), {}, {}, {}])
+
+# A record is a packet subject by its block, by the profile its manifest metadata declares or, for a codebase
+# architecture, by the profile the configuration selects; each profile that is not the supported one, and each
+# block that does not name it, is refused, and the supported one is refused for lack of the original evidence.
+QPROFILE = "qualified_context_packet/v1"
+CODEBASE = {"a": {"kind": "codebase_architecture"}}
+SELECTED = {"integrations": {"codebase_analysis": {"intake_profile": QPROFILE}}}
+for slug, config, manifest, front in (
+        ("subject-by-a-block-naming-the-profile", {}, {}, {"qualified_context": {"profile": QPROFILE}}),
+        ("subject-by-a-block-naming-another-profile", {}, {}, {"qualified_context": {"profile": "other"}}),
+        ("subject-by-an-empty-block", {}, {}, {"qualified_context": {}}),
+        ("subject-by-a-block-that-is-false", {}, {}, {"qualified_context": False}),
+        ("subject-by-a-block-that-is-text", {}, {}, {"qualified_context": QPROFILE}),
+        ("subject-by-metadata-naming-the-profile", {}, {"a": {"metadata": {"codebase_intake_profile": QPROFILE}}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-another-profile", {}, {"a": {"metadata": {"codebase_intake_profile": "other"}}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-nothing", {}, {"a": {"metadata": {"codebase_intake_profile": None}}}, {"source_id": "a"}),
+        ("subject-by-the-selected-profile", SELECTED, CODEBASE, {"source_id": "a"}),
+        ("subject-by-a-selected-profile-that-is-another", {"integrations": {"codebase_analysis": {"intake_profile": "other"}}}, CODEBASE, {"source_id": "a"}),
+        ("subject-by-a-selected-profile-set-to-none", {"integrations": {"codebase_analysis": {"intake_profile": None}}}, CODEBASE, {"source_id": "a"}),
+        ("block-and-metadata-agree", {}, {"a": {"metadata": {"codebase_intake_profile": QPROFILE}}},
+         {"source_id": "a", "qualified_context": {"profile": QPROFILE}}),
+        ("block-and-metadata-disagree", {}, {"a": {"metadata": {"codebase_intake_profile": "other"}}},
+         {"source_id": "a", "qualified_context": {"profile": QPROFILE}}),
+        ("metadata-and-the-selected-profile-agree", SELECTED, {"a": {"kind": "codebase_architecture", "metadata": {"codebase_intake_profile": QPROFILE}}}, {"source_id": "a"}),
+        ("metadata-and-the-selected-profile-disagree", SELECTED, {"a": {"kind": "codebase_architecture", "metadata": {"codebase_intake_profile": "other"}}}, {"source_id": "a"}),
+        ("selected-profile-and-block-agree", SELECTED, CODEBASE, {"source_id": "a", "qualified_context": {"profile": QPROFILE}}),
+        ("selected-profile-and-block-disagree", SELECTED, CODEBASE, {"source_id": "a", "qualified_context": {}}),
+        ("selected-profile-of-another-kind-is-ignored-beside-a-block", SELECTED, {"a": {"kind": "pdf"}}, {"source_id": "a", "qualified_context": {"profile": QPROFILE}}),
+        ("selected-profile-of-another-kind-is-not-a-subject", SELECTED, {"a": {"kind": "pdf"}}, {"source_id": "a"})):
+    CASES.value(QP, slug, args=[None, config, manifest, front])
 CASES.value(QP, "project-root-is-anything", args=[5, {}, {}, {}])
 for slug, config, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "integrations", "str"), ("int", 5, "int"),
                            ("tuple", (), "tuple")):
     CASES.refusal(QP, f"config-has-no-get-{slug}", args=[None, config, {}, {}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='config.get("integrations")', beyond=LOADS)
+                  message=NO_GET.format(kind), guard='config.get("integrations")')
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(QP, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 4), beyond=LOADS)
+                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 4),
+                  backstop='frontmatter.get("qualified_context")')
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(QP, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 2), beyond=LOADS)
+                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 2))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(QP, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 1), beyond=LOADS)
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 1),
+                  backstop=('record.get("kind")', 2))
 
 # ----------------------------------------------------------------------------- check_execution_evidence
 EE = "check_execution_evidence"
@@ -1273,15 +1332,39 @@ for slug, config, manifest, front in hook_rows_for("execution_evidence", profile
 CASES.value(EE, "config-is-not-read", args=[None, None, {}, {}])
 CASES.value(EE, "config-is-anything", args=[None, "x", {"a": {"kind": "pdf"}}, {"source_id": "a"}])
 CASES.value(EE, "project-root-is-not-read", args=[Path("/ws"), {}, {}, {}])
+
+# A record is an execution subject by its block, by its manifest kind or by the profile its metadata declares.
+# The profile it names, or the kind alone, is refused for lack of the original evidence; any other profile is refused.
+EPROFILE = "execution_evidence/v1"
+for slug, manifest, front in (
+        ("subject-by-a-block-naming-the-profile", {}, {"execution_evidence": {"profile": EPROFILE}}),
+        ("subject-by-a-block-naming-another-profile", {}, {"execution_evidence": {"profile": "other"}}),
+        ("subject-by-an-empty-block", {}, {"execution_evidence": {}}),
+        ("subject-by-a-block-that-is-zero", {}, {"execution_evidence": 0}),
+        ("subject-by-a-block-that-is-text", {}, {"execution_evidence": EPROFILE}),
+        ("subject-by-the-manifest-kind", {"a": {"kind": "execution_evidence"}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-the-profile", {"a": {"metadata": {"execution_profile": EPROFILE}}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-another-profile", {"a": {"metadata": {"execution_profile": "other"}}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-nothing", {"a": {"metadata": {"execution_profile": None}}}, {"source_id": "a"}),
+        ("kind-and-metadata-agree", {"a": {"kind": "execution_evidence", "metadata": {"execution_profile": EPROFILE}}}, {"source_id": "a"}),
+        ("kind-and-metadata-disagree", {"a": {"kind": "execution_evidence", "metadata": {"execution_profile": "other"}}}, {"source_id": "a"}),
+        ("kind-and-block-disagree", {"a": {"kind": "execution_evidence"}}, {"source_id": "a", "execution_evidence": {"profile": "other"}}),
+        ("block-and-metadata-agree", {"a": {"metadata": {"execution_profile": EPROFILE}}}, {"source_id": "a", "execution_evidence": {"profile": EPROFILE}}),
+        ("subject-by-the-kind-with-metadata-that-is-not-a-mapping", {"a": {"kind": "execution_evidence", "metadata": ["x"]}}, {"source_id": "a"}),
+        ("subject-by-a-block-with-metadata-that-is-not-a-mapping", {"a": {"metadata": "x"}}, {"source_id": "a", "execution_evidence": {"profile": EPROFILE}})):
+    CASES.value(EE, slug, args=[None, {}, manifest, front])
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(EE, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 5), beyond=LOADS)
+                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 5),
+                  backstop=['frontmatter.get("execution_evidence")'] + (
+                      [] if slug == "none" else ["execution.normalized_issues(project_root, config, record, frontmatter)"]))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(EE, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 3), beyond=LOADS)
+                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 3))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(EE, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 2), beyond=LOADS)
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 2),
+                  backstop=('record.get("kind")', 3))
 
 # ----------------------------------------------------------------------------- check_market_evidence
 ME = "check_market_evidence"
@@ -1290,29 +1373,87 @@ for slug, config, manifest, front in hook_rows_for("market_evidence", profile="m
 CASES.value(ME, "config-is-not-read", args=[None, None, {}, {}])
 CASES.value(ME, "config-is-anything", args=[None, "x", {"a": {"kind": "pdf"}}, {"source_id": "a"}])
 CASES.value(ME, "project-root-is-not-read", args=[Path("/ws"), {}, {}, {}])
+
+# A record is a market subject by its block, by its manifest kind or by the profile its metadata declares.
+# The profile it names, or the kind alone, is refused for lack of the original evidence; any other profile is refused.
+MPROFILE = "market_evidence/v1"
+for slug, manifest, front in (
+        ("subject-by-a-block-naming-the-profile", {}, {"market_evidence": {"profile": MPROFILE}}),
+        ("subject-by-a-block-naming-another-profile", {}, {"market_evidence": {"profile": "other"}}),
+        ("subject-by-an-empty-block", {}, {"market_evidence": {}}),
+        ("subject-by-a-block-that-is-zero", {}, {"market_evidence": 0}),
+        ("subject-by-a-block-that-is-text", {}, {"market_evidence": MPROFILE}),
+        ("subject-by-the-manifest-kind", {"a": {"kind": "market_evidence"}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-the-profile", {"a": {"metadata": {"market_profile": MPROFILE}}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-another-profile", {"a": {"metadata": {"market_profile": "other"}}}, {"source_id": "a"}),
+        ("subject-by-metadata-naming-nothing", {"a": {"metadata": {"market_profile": None}}}, {"source_id": "a"}),
+        ("kind-and-metadata-agree", {"a": {"kind": "market_evidence", "metadata": {"market_profile": MPROFILE}}}, {"source_id": "a"}),
+        ("kind-and-metadata-disagree", {"a": {"kind": "market_evidence", "metadata": {"market_profile": "other"}}}, {"source_id": "a"}),
+        ("kind-and-block-disagree", {"a": {"kind": "market_evidence"}}, {"source_id": "a", "market_evidence": {"profile": "other"}}),
+        ("block-and-metadata-agree", {"a": {"metadata": {"market_profile": MPROFILE}}}, {"source_id": "a", "market_evidence": {"profile": MPROFILE}}),
+        ("subject-by-the-kind-with-metadata-that-is-not-a-mapping", {"a": {"kind": "market_evidence", "metadata": ["x"]}}, {"source_id": "a"})):
+    CASES.value(ME, slug, args=[None, {}, manifest, front])
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(ME, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 6), beyond=LOADS)
+                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 6),
+                  backstop=['frontmatter.get("market_evidence")'] + (
+                      ["market.normalized_issues(project_root, config, record, frontmatter)"] if slug in ("text", "int") else []))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(ME, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 4), beyond=LOADS)
+                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 4))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(ME, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 3), beyond=LOADS)
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 3),
+                  backstop=('record.get("kind")', 4))
 
 # ----------------------------------------------------------------------------- check_usage_evidence
-# Every call that gets past the two lookups loads the usage validator, so no call returns here.
 UE = "check_usage_evidence"
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(UE, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 7),
-                  beyond="effectful: every call that gets past the lookups loads the usage validator from the scripts directory")
+                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 7))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(UE, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 5),
-                  beyond="effectful: every call that gets past the lookups loads the usage validator from the scripts directory")
-CASES.refusal_only(UE, "its two lookups are followed at once by loading the usage validator from the scripts directory, so every "
-                       "call that is not refused goes on to read and run it")
+                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 5))
+
+# The usage validator reads a claim anywhere in the manifest entry, its metadata or provenance, or the frontmatter,
+# and refuses it without asking anyone; a record with no claim is refused only where the host configured usage.
+# Without a configuration key the validator asks the environment whether the host selected a usage state, so a
+# record with no claim and no configuration key is not given a vector.
+CONFIGURED = {"evidence_usage": {}}
+REVISION = "sha256:" + "1" * 64
+OTHER_REVISION = "sha256:" + "2" * 64
+for slug, config, manifest, front in (
+        ("policy-label-in-the-manifest-entry", {}, {"a": {"usage_policy": {"x": 1}}}, {"source_id": "a"}),
+        ("policy-label-in-the-frontmatter", {}, {}, {"usage_policy": 1}),
+        ("policy-label-in-the-manifest-metadata", {}, {"a": {"metadata": {"usage_policy": 1}}}, {"source_id": "a"}),
+        ("policy-label-in-the-manifest-provenance", {}, {"a": {"provenance": {"usage_policy": 1}}}, {"source_id": "a"}),
+        ("policy-label-in-the-frontmatter-metadata", {}, {}, {"metadata": {"usage_policy": 1}}),
+        ("policy-label-is-none", {}, {}, {"usage_policy": None}),
+        ("policy-label-nested-deeper-is-not-read", CONFIGURED, {}, {"metadata": {"inner": {"usage_policy": 1}}}),
+        ("retrieval-denied", {}, {}, {"retrieval_eligible": False}),
+        ("retrieval-denied-in-the-manifest-entry", {}, {"a": {"retrieval_eligible": False}}, {"source_id": "a"}),
+        ("retrieval-not-a-boolean", {}, {}, {"retrieval_eligible": "yes"}),
+        ("retrieval-is-one", {}, {}, {"retrieval_eligible": 1}),
+        ("retrieval-is-none", {}, {}, {"retrieval_eligible": None}),
+        ("revision-claim-is-not-a-digest", {}, {}, {"usage_revision_id": "x"}),
+        ("revision-claim-is-not-text", {}, {}, {"usage_revision_id": 5}),
+        ("revision-claims-conflict", {}, {"a": {"usage_revision_id": REVISION}}, {"source_id": "a", "usage_revision_id": OTHER_REVISION}),
+        ("revision-claims-conflict-through-metadata", {}, {"a": {"metadata": {"usage_revision_id": REVISION}}},
+         {"source_id": "a", "provenance": {"usage_revision_id": OTHER_REVISION}}),
+        ("several-reasons-come-sorted", {}, {}, {"retrieval_eligible": False, "usage_policy": 1, "usage_revision_id": "x"}),
+        ("reasons-are-listed-once", {}, {"a": {"usage_policy": 1}}, {"source_id": "a", "usage_policy": 2}),
+        ("reasons-win-over-the-configuration", CONFIGURED, {}, {"usage_policy": 1}),
+        ("retrieval-denied-in-a-configured-workspace", CONFIGURED, {}, {"retrieval_eligible": False}),
+        ("configured-record-with-no-claim", CONFIGURED, {}, {}),
+        ("configured-record-with-a-manifest-entry", CONFIGURED, {"a": {"kind": "pdf"}}, {"source_id": "a"}),
+        ("configured-by-a-key-set-to-none", {"evidence_usage": None}, {}, {}),
+        ("configured-record-allowing-retrieval", CONFIGURED, {}, {"retrieval_eligible": True}),
+        ("configured-record-with-one-revision-claimed-twice", CONFIGURED, {"a": {"usage_revision_id": REVISION}},
+         {"source_id": "a", "usage_revision_id": REVISION}),
+        ("configured-record-with-a-revision", CONFIGURED, {}, {"usage_revision_id": REVISION}),
+        ("configured-record-with-another-use-denied", CONFIGURED, {}, {"export_eligible": False}),
+        ("configured-record-with-a-market-block", CONFIGURED, {}, {"market_evidence": {}})):
+    CASES.value(UE, slug, args=[None, config, manifest, front])
 
 # ----------------------------------------------------------------------------- packet_validator_remediation
 PR = "packet_validator_remediation"
@@ -1331,11 +1472,42 @@ for slug, reason, kind in (("list", ["packet_validator_missing"], "list"), ("dic
                   message=f"cannot use '{kind}' as a set element (unhashable type: '{kind}')",
                   guard="reason in PACKET_VALIDATOR_UNAVAILABLE")
 
+# ----------------------------------------------------------------------------- validate_document
+# A record whose source id is not usable text gets no check of a sidecar or of the manifest that could read anything, so
+# every check can be seen at its place in the order, and each dispatch to a validator module with it.
+VD = "validate_document"
+
+
+def validate(slug, front, *, text=FULL_BODY, config=None, manifest=None):
+    CASES.value(VD, slug, args=[RECORD, front, text], kwargs={"manifest_by_id": {} if manifest is None else manifest, "normalized_root": ROOT,
+                                                               "project_root": None, "config": config})
+
+
+NO_ID = {"source_id": KEY_REMOVED}
+validate("record-with-no-source-id", frontmatter(**NO_ID), config=CONFIGURED)
+validate("record-with-a-blank-source-id", frontmatter(source_id="  "), config=CONFIGURED)
+validate("record-with-a-source-id-that-is-not-text", frontmatter(source_id=5), config=CONFIGURED)
+validate("no-configuration-given", frontmatter(**NO_ID, retrieval_eligible=False))
+validate("empty-configuration-given", frontmatter(**NO_ID, retrieval_eligible=False), config={})
+validate("host-capture-block", frontmatter(**NO_ID, host_capture={}), config=CONFIGURED)
+validate("host-capture-method", frontmatter(**NO_ID, extraction_method="host_text"), config=CONFIGURED)
+validate("qualified-context-block", frontmatter(**NO_ID, qualified_context={"profile": QPROFILE}), config=CONFIGURED)
+validate("execution-evidence-block", frontmatter(**NO_ID, execution_evidence={"profile": EPROFILE}), config=CONFIGURED)
+validate("market-evidence-block", frontmatter(**NO_ID, market_evidence={"profile": MPROFILE}), config=CONFIGURED)
+validate("usage-claim", frontmatter(**NO_ID, usage_policy=1))
+validate("every-validator-in-turn", frontmatter(**NO_ID, host_capture={}, qualified_context={}, execution_evidence={}, market_evidence={},
+                                                usage_policy=1))
+validate("validators-then-the-format-the-sections-and-the-warnings",
+         frontmatter(**NO_ID, normalized_format=99, host_capture={}, qualified_context={}, execution_evidence={}, market_evidence={},
+                     usage_policy=1, parse_warnings=["lost a table"]),
+         text=body("Citation Metadata"), config=CONFIGURED)
+validate("parse-warnings-the-body-does-not-list", frontmatter(**NO_ID, parse_warnings=["lost a table"]), config=CONFIGURED)
+validate("rendered-coverage-that-is-not-a-block", frontmatter(**NO_ID, rendered_coverage=5), config=CONFIGURED)
+validate("structured-view-block-without-a-source-id", frontmatter(**NO_ID, structured_view={}), config=CONFIGURED)
+validate("manifest-is-not-read-without-a-source-id", frontmatter(**NO_ID), manifest={"a": {"kind": "host_capture", "raw_paths": ["x"]}}, config=CONFIGURED)
+
 # ----------------------------------------------------------------------------- names that touch the outside
 CASES.exclude("validate_record", "effectful: reads the record file from disk before it checks anything")
-CASES.exclude("validate_document", "effectful: runs the sidecar check and the manifest check on every record that gets past the "
-                                   "frontmatter checks, and those resolve paths and read the sidecar on the file system; "
-                                   "its vectors are written apart from the parts covered here")
 
 CASES.unreached("def _check_sidecar_file(", "effectful: reads the sidecar file from disk; only the structured-view check calls it, "
                                             "once a declared path names the record's own sidecar")
@@ -1352,18 +1524,3 @@ CASES.unreached("if record is None:", "effectful: follows the resolution of the 
 CASES.unreached("violations.extend(_check_raw_paths(frontmatter, record))", "effectful: follows the resolution of the record's path on the file system")
 CASES.unreached("violations.extend(_check_fingerprint(frontmatter, record))", "effectful: follows the resolution of the record's path on the file system")
 CASES.unreached(("return violations", 8), "effectful: follows the resolution of the record's path on the file system")
-CASES.unreached('owner = load_workspace_module(_SCRIPT_DIR, "_host_capture", cache=_CAPTURE_VALIDATION_MODULES)',
-                "effectful: loads a validator module from the scripts directory")
-CASES.unreached('return [Violation(HOST_CAPTURE_INVALID, reason, field="host_capture",', "effectful: reports what the loaded validator found")
-CASES.unreached('normalized_issues = load_workspace_module(_SCRIPT_DIR, "_qualified_packet", cache=_CAPTURE_VALIDATION_MODULES).normalized_issues',
-                "effectful: loads a validator module from the scripts directory")
-CASES.unreached('return [Violation(QUALIFIED_PACKET_INVALID, reason, field="qualified_context",', "effectful: reports what the loaded validator found")
-CASES.unreached('execution = load_workspace_module(_SCRIPT_DIR, "_execution_evidence", cache=_CAPTURE_VALIDATION_MODULES)',
-                "effectful: loads a validator module from the scripts directory")
-CASES.unreached('return [Violation(EXECUTION_EVIDENCE_INVALID, reason, field="execution_evidence",', "effectful: reports what the loaded validator found")
-CASES.unreached('market = load_workspace_module(_SCRIPT_DIR, "_market_evidence", cache=_CAPTURE_VALIDATION_MODULES)',
-                "effectful: loads a validator module from the scripts directory")
-CASES.unreached('return [Violation(MARKET_EVIDENCE_INVALID, reason, field="market_evidence",', "effectful: reports what the loaded validator found")
-CASES.unreached('usage = load_workspace_module(_SCRIPT_DIR, "_usage_gate", cache=_CAPTURE_VALIDATION_MODULES)',
-                "effectful: loads a validator module from the scripts directory")
-CASES.unreached('return [Violation(USAGE_EVIDENCE_INVALID, reason, field="usage_revision_id",', "effectful: reports what the loaded validator found")
