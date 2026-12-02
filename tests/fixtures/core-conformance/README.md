@@ -151,7 +151,9 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
 - in those processes a vector's call reaches outside its arguments: it opens, lists
   or stats a path outside the scripts directory, asks for the working directory, or
   looks up or lists environment variables (see *Known blind spots* for what this
-  tripwire cannot see);
+  tripwire cannot see). Time zones are the one exception: a zone is read from the
+  installed `tzdata` package, which is allowed (see *Values that can be recorded*);
+- a vector looks up a time zone and `tzdata` is not installed;
 - the function list is incomplete (see *Function-list rules*);
 - a statement line is neither executed nor declared (see *Executed lines*);
 - a guard or setup line breaks its rule (see *Refusals and guards*);
@@ -163,7 +165,8 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
   while the vectors run is taken from the replay processes and recorded as
   `capture.dependencies`: each distribution with its version and, where its build is
   known to matter, with that fact (for PyYAML whether the C parser is there:
-  `["PyYAML", "6.0.3", {"with_libyaml": true}]`);
+  `["PyYAML", "6.0.3", {"with_libyaml": true}]`). A stem whose vectors look up a time
+  zone gets `tzdata` and its version there in the same way;
 - a vector line at the tip of `origin/main` would change or disappear, or `origin/main`
   has changed the vector file since your branch was cut (merge it, then capture).
 
@@ -407,7 +410,8 @@ Recorded exactly, as arguments and as results:
   class (`ValueError("x")`), without cause or context; there is no way yet to write an
   instance of one of the stem's own exception classes as an argument.
 
-As results only: `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
+As results only: a class, by its class reference (`decimal.InvalidOperation` carries
+a list of signal classes in its arguments); `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
 `dict[str, int]` or `int | None`, recorded by what they are built from and of what (so
 a public constant that is one is covered with `CASES.constant`); and the `Mark` objects
 PyYAML puts into its errors, which are recorded as name, index, line and column; the
@@ -417,8 +421,8 @@ it.
 Exact types only: a subclass (an `IntEnum`, a named tuple) has no encoding. Nor have
 `datetime.time`, `timedelta`, a datetime with a named or `zoneinfo` zone or with
 `fold=1` (their ISO text does not keep those), `os.stat_result`, modules, `complex`,
-`range`, generators, context managers, functions and classes. Capture names the case
-and the value's type.
+`range`, generators, context managers and functions. Capture names the case and the
+value's type.
 
 **Depth.** A recorded value nests at most 200 containers deep: a list in a dict in a
 tuple is three, and so is an exception in a list in a set. This holds for arguments,
@@ -432,8 +436,20 @@ started with: a fully spelled-out default decimal context, an integer-to-text li
 1,000. The file records the two limits as `capture.pinned`. The warnings filters are
 those of an interpreter started without `-W` and `PYTHONWARNINGS`, so a warning the
 stem gives is never turned into an exception by how the process was started, and a
-stem that records warnings sees the same ones everywhere. Each vector also runs on a
-thread of its own, started for it: the stem is called with exactly three harness frames below
+stem that records warnings sees the same ones everywhere.
+
+**Time zones come from `tzdata` alone.** For every vector the search path of `zoneinfo`
+is empty and its cache of zones is emptied, before and after, so `zoneinfo.ZoneInfo(name)`
+reads the installed `tzdata` distribution each time: never the zone database of the
+machine, whatever `PYTHONTZPATH` says, and never a zone some earlier lookup in the
+process made. Capture, the replay and guard-removal processes and the tests all do the
+same, and afterwards the process has its own search path back. A name that is no zone
+(`No/Such_Zone`, a directory such as `Europe`, `../x`, `/etc/localtime`) keeps the
+`ZoneInfoNotFoundError` or `ValueError` it gets by nature. Where `tzdata` is not
+installed, a vector that looks up a zone is refused, in capture and in the tests,
+with a message that says so; it is not given the system's database instead.
+
+Each vector also runs on a thread of its own, started for it: the stem is called with exactly three harness frames below
 it, an empty `contextvars` context and a C stack of 16 MiB, whether pytest, the capture
 tool or a bare interpreter runs it. So where a recursion limit is met depends on the
 stem and its input, and not on who calls.
@@ -555,8 +571,12 @@ and the arguments, all by value. It does not see:
 - class-level attributes, of exception classes and others, and attributes a built-in
   exception keeps outside `vars()` and `__slots__` (`AttributeError.name`);
 - output to files, logs or the environment;
-- anything that depends on the locale, the time zone, the clock or random numbers.
-  These are not pinned and nothing detects a vector that reads them;
+- anything that depends on the locale, the local time zone of the machine, the clock
+  or random numbers. These are not pinned and nothing detects a vector that reads them;
+- a zone object the stem made while it was loaded (`UTC = ZoneInfo("UTC")` at module
+  level): it was read under the search path of the process, and it is not the object
+  a lookup of the same key gives inside a vector, although in a running program the
+  two are one;
 - reads of the file system, the working directory and the environment are caught only
   by the replay's tripwire, and only so far as it sees: audited events (`open`,
   `os.listdir`, `os.scandir`, `os.mkdir`, `os.remove`, `subprocess.Popen`,
@@ -567,6 +587,8 @@ and the arguments, all by value. It does not see:
   asked for a file's bytes (`pkgutil.get_data`, a loader's `get_data`) is seen like
   any other read. It lets every path inside the scripts directory through, and a
   `stat` of the directories above it (a loader resolving the directory's own path),
+  and every path inside the installed `tzdata` package (a read of the system's zone
+  directories, or of a zone file anywhere else, is refused like any outside read),
   and it does not see what an extension module does without an audit event, `stat`
   results taken from a directory entry, `len(os.environ)`, the top-level code of a
   module or sibling that the call imports or loads, or reads through a file object
@@ -632,8 +654,8 @@ other string is plain JSON; a refusal's `message` and a path's text use the same
 value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": iso}`,
 `{"$exception": {refusal record}}`, and for results `{"$pattern": [pattern, flags]}`,
 `{"$ast": ast.dump(node, include_attributes=True)}`, `{"$typing": [origin, [argument,
-...]]}` with classes among the arguments as `{"$type": class reference}` and an origin
-that is a class of the stem as its class reference, and `{"$mark":
+...]]}` with an origin that is a class of the stem as its class reference, `{"$type":
+class reference}` for a class, among those arguments or anywhere else, and `{"$mark":
 [name, index, line, column]}`. To add a type: one tag in `encode`,
 `check_value` and `_decode`, a round-trip and a refusal case in
 `tests/test_conformance_harness.py`, a mention under *Values that can be recorded*, and

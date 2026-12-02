@@ -33,6 +33,7 @@ import decimal
 import gc
 import hashlib
 import importlib.metadata
+import importlib.util
 import inspect
 import json
 import pathlib
@@ -42,6 +43,7 @@ import sys
 import threading
 import typing
 import warnings
+import zoneinfo
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
@@ -208,6 +210,10 @@ class VectorFormatError(ValueError):
     """A vector file, an encoded value or a vector's setup does not follow the format."""
 
 
+class ZoneDataMissing(VectorFormatError):
+    """A vector looked up a time zone where the ``tzdata`` distribution is not installed."""
+
+
 class Unencodable(TypeError):
     """A value has no lossless encoding; extend the codec rather than approximating it."""
 
@@ -328,6 +334,9 @@ def encode(value: Any, module: ModuleType, depth: int = 0) -> Any:
         inner = _deeper(depth)
         return {"$object": [kind.__name__, [[item.name, encode(getattr(value, item.name), module, inner)]
                                             for item in dataclasses.fields(value)]]}
+    if isinstance(value, type):
+        # A class as a value, such as the signal classes ``decimal.InvalidOperation`` carries in its arguments.
+        return {"$type": class_ref(value, module)}
     raise Unencodable(f"no lossless encoding for {kind.__module__}.{kind.__qualname__}")
 
 
@@ -1314,21 +1323,82 @@ WARNING_FILTERS = (("default", DeprecationWarning, "__main__"), ("ignore", Depre
                    ("ignore", ResourceWarning, ""))
 
 
+#: The distribution every time zone a vector looks up is read from.
+ZONE_DATA = "tzdata"
+
+
+class _ZoneDataAsked:
+    """On ``sys.meta_path`` where ``ZONE_DATA`` is not installed: notes that a vector went looking for it."""
+
+    def __init__(self) -> None:
+        self.asked = False
+
+    def find_spec(self, name: str, path: Any = None, target: Any = None) -> None:
+        self.asked = self.asked or name.partition(".")[0] == ZONE_DATA
+        return None
+
+
+def zone_data_installed() -> bool:
+    try:
+        return importlib.util.find_spec(ZONE_DATA) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+@contextlib.contextmanager
+def pinned_zones() -> Iterator[None]:
+    """Let ``zoneinfo`` read time zones from the installed ``tzdata`` distribution and from nowhere else.
+
+    With an empty search path ``zoneinfo`` never opens the system's zone database,
+    whose content and location differ from machine to machine, and falls back on
+    ``tzdata``. Its cache of zones is emptied first, so that a zone an earlier
+    lookup in this process made -- from whatever source -- is not handed out and
+    every vector reads what it looks up; and emptied again afterwards, so that the
+    process does not go on with zones made under the empty path. The search path the
+    process had is put back, also when the stem changed it.
+
+    Without ``tzdata`` every lookup would fail as if the zone did not exist. A vector
+    that goes looking for it then is refused with ``ZoneDataMissing`` instead.
+
+    Zones are the same object only between two clearings: one the stem made when it
+    was loaded is not the object a lookup of the same key gives inside a vector.
+    """
+    watch = None if zone_data_installed() else _ZoneDataAsked()
+    path = zoneinfo.TZPATH
+    zoneinfo.reset_tzpath(to=())
+    zoneinfo.ZoneInfo.clear_cache()
+    if watch is not None:
+        sys.meta_path.insert(0, watch)
+    try:
+        yield
+    finally:
+        if watch is not None:
+            sys.meta_path.remove(watch)
+        zoneinfo.reset_tzpath(to=path)
+        zoneinfo.ZoneInfo.clear_cache()
+    if watch is not None and watch.asked:
+        raise ZoneDataMissing(f"the vector looks up a time zone, and the {ZONE_DATA} distribution is not installed "
+                              f"here. Vectors read time zones from {ZONE_DATA} alone and never from the system's "
+                              f"zone database, so without it there is no outcome to record or compare; install "
+                              f"{ZONE_DATA}")
+
+
 @contextlib.contextmanager
 def pinned_environment() -> Iterator[None]:
-    """Run a vector under ``PINNED``, a fresh decimal context and ``WARNING_FILTERS``, then put back what was.
+    """Run a vector under ``PINNED``, a fresh decimal context, ``WARNING_FILTERS`` and ``pinned_zones``.
 
     The integer-to-text digit limit can come from ``PYTHONINTMAXSTRDIGITS``, the
     recursion limit from whoever started the process, and the warnings filters from
     ``-W``, ``PYTHONWARNINGS`` or a test runner, which can turn a warning the stem
-    gives into an exception; none of them may decide an outcome. How deep the stack
-    already is when the stem is called is settled by ``run_vector``.
+    gives into an exception; none of them may decide an outcome. Nor may the zone
+    database of the machine. How deep the stack already is when the stem is called
+    is settled by ``run_vector``. What the process had is put back afterwards.
     """
     digits, depth = sys.get_int_max_str_digits(), sys.getrecursionlimit()
     sys.set_int_max_str_digits(PINNED["int_max_str_digits"])
     sys.setrecursionlimit(PINNED["recursion_limit"])
     try:
-        with decimal.localcontext(fresh_context()), warnings.catch_warnings():
+        with decimal.localcontext(fresh_context()), warnings.catch_warnings(), pinned_zones():
             warnings.resetwarnings()
             for action, category, where in WARNING_FILTERS:
                 warnings.filterwarnings(action, category=category, module=where, append=True)
