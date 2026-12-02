@@ -4,9 +4,10 @@ A value case names no value; capture stores what the basis returns. A refusal ca
 names the class reference and message it expects and, as ``guard``, the condition or
 statement of the stem that refuses the input: one whole expression or statement, quoted
 verbatim, on the path the exception takes. Capture removes it and requires the vector
-to go red, so where two checks refuse an input identically both are listed. A line the
-refusal depends on from further away (a trap set when the evaluator is built) is named
-as ``setup`` with the reason. Comments say why an input was chosen.
+to go red, so a check that would refuse the same input identically once the guard is
+gone is named as ``backstop``. A line the refusal depends on from further away (a trap
+set when the evaluator is built) is named as ``setup`` with the reason. Comments say why
+an input was chosen.
 """
 
 from decimal import Decimal
@@ -139,7 +140,7 @@ CASES.refusal("number", "str-adjusted-over-limit", args=["15e256"], raises=INVAL
               guard=ADJUSTED)
 # decimal.Decimal("NaN") exists, so the finiteness check refuses it as well, with the same reason.
 CASES.refusal("number", "str-nan", args=["NaN"], raises=INVALID, message="computation_decimal_required",
-              guard=[NUMBER_TEXT, IS_FINITE])
+              guard=NUMBER_TEXT, backstop=IS_FINITE)
 # Each of these is text that decimal.Decimal() would read as a number, or fail on in its own way.
 for slug, text in (("str-hex", "0x10"), ("str-underscore", "1_000"), ("str-leading-space", " 1"),
                    ("str-trailing-lf", "1\n"), ("str-trailing-crlf", "1\r\n"), ("str-arabic-indic-digit", "١"),
@@ -259,8 +260,6 @@ PRECISION_TYPE = 'type(value["precision"]) is int'
 for slug, changes, message, guard in (
         ("precision-below-limit", {"precision": 7}, "computation_precision_invalid", PRECISION_RANGE),
         ("precision-over-limit", {"precision": 129}, "computation_precision_invalid", PRECISION_RANGE),
-        # True is not an int by type, and as the number 1 it is below the range as well.
-        ("precision-bool", {"precision": True}, "computation_precision_invalid", [PRECISION_TYPE, PRECISION_RANGE]),
         ("precision-float", {"precision": 64.0}, "computation_precision_invalid", PRECISION_TYPE),
         ("precision-string", {"precision": "64"}, "computation_precision_invalid", PRECISION_TYPE),
         ("scale-negative", {"scale": -1}, "computation_scale_invalid", '0 <= value["scale"] <= 18'),
@@ -272,13 +271,16 @@ for slug, changes, message, guard in (
         ("rounding-unknown", {"rounding": "ROUND_HALF_ODD"}, "computation_arithmetic_invalid",
          'value["rounding"] in ROUNDINGS')):
     CASES.refusal("arithmetic_policy", slug, args=[policy(**changes)], raises=INVALID, message=message, guard=guard)
+# True is not an int by type; were that not checked, as the number 1 it would be below the range.
+CASES.refusal("arithmetic_policy", "precision-bool", args=[policy(precision=True)], raises=INVALID,
+              message="computation_precision_invalid", guard=PRECISION_TYPE, backstop=PRECISION_RANGE)
 CASES.refusal("arithmetic_policy", "missing-key", args=[{"mode": "exact", "precision": 64, "scale": None}],
               raises=INVALID, message="computation_arithmetic_invalid",
               guard='set(value) == {"mode", "precision", "scale", "rounding"}')
 # A list of pairs is not a dict, and its members are not the four keys either.
 CASES.refusal("arithmetic_policy", "not-a-dict", args=[[("mode", "exact")]], raises=INVALID,
               message="computation_arithmetic_invalid",
-              guard=["type(value) is dict", 'set(value) == {"mode", "precision", "scale", "rounding"}'])
+              guard="type(value) is dict", backstop='set(value) == {"mode", "precision", "scale", "rounding"}')
 # A list of exactly the four key names: only the type check stands between it and value["mode"].
 CASES.refusal("arithmetic_policy", "list-of-the-key-names", args=[["mode", "precision", "scale", "rounding"]],
               raises=INVALID, message="computation_arithmetic_invalid", guard="type(value) is dict")
@@ -362,9 +364,10 @@ def evaluates(slug, expression, environment=None, receiver=None):
     CASES.value("Evaluator.evaluate", slug, args=[expression, environment or {}], receiver=receiver or evaluator())
 
 
-def refuses(slug, expression, message, guard, environment=None, receiver=None, raises=INVALID, setup=()):
+def refuses(slug, expression, message, guard, environment=None, receiver=None, raises=INVALID, setup=(),
+            backstop=()):
     CASES.refusal("Evaluator.evaluate", slug, args=[expression, environment or {}], receiver=receiver or evaluator(),
-                  raises=raises, message=message, guard=guard, setup=setup)
+                  raises=raises, message=message, guard=guard, setup=setup, backstop=backstop)
 
 
 POWER = "abs(exponent) <= 32"
@@ -442,7 +445,7 @@ refuses("decimal-boolean", "decimal(True)", "computation_decimal_required", IS_D
 for slug, text in (("decimal-grouped", "decimal('1,000.00')"), ("decimal-trailing-crlf", "decimal('1\\r\\n')"),
                    ("decimal-arabic-indic-digit", "decimal('١')")):
     refuses(slug, text, "computation_decimal_required", NUMBER_TEXT)
-refuses("decimal-nan", "decimal('NaN')", "computation_decimal_required", [NUMBER_TEXT, IS_FINITE])
+refuses("decimal-nan", "decimal('NaN')", "computation_decimal_required", NUMBER_TEXT, backstop=IS_FINITE)
 evaluates("lookup-closed-lower-bound", "bracket_lookup('bands', 10)", receiver=new(policy(), tables=BANDS))
 evaluates("lookup-open-upper-bound", "bracket_lookup('bands', 9.99)", receiver=new(policy(), tables=BANDS))
 evaluates("lookup-table-at-row-limit", "bracket_lookup('full', 0)", receiver=new(policy(), tables=FULL_TABLE))
@@ -469,7 +472,7 @@ refuses("lookup-row-value-over-bound", "bracket_lookup('t', 1)", "computation_nu
         receiver=new(policy(), tables={"t": [{"lower": "0", "upper": None, "value": "1e999"}]}))
 # 1e999 is out of range as text, as a decimal exponent and as an adjusted exponent: number() refuses it three times.
 refuses("lookup-row-lower-over-bound", "bracket_lookup('t', 0)", "computation_number_bound",
-        [TEXT_EXPONENT, DECIMAL_EXPONENT, ADJUSTED],
+        TEXT_EXPONENT, backstop=[DECIMAL_EXPONENT, ADJUSTED],
         receiver=new(policy(), tables={"t": [{"lower": "1e999", "upper": None, "value": "1"}]}))
 evaluates("field-lineage", "record.active and record.amount >= 10", ENV)
 evaluates("subscript-field", "record['amount'] + amount", ENV)
@@ -522,7 +525,7 @@ refuses("dunder-import", "__import__('os').system('echo forbidden')", "computati
         "isinstance(node.func, ast.Name)")
 # The record has no such key, and the key is private by its underscore as well.
 refuses("dunder-subscript", "record['__class__']", "computation_field_missing",
-        ["key in raw", 'not key.startswith("_")'], ENV)
+        "key in raw", ENV, backstop='not key.startswith("_")')
 # Lineage: every input a result depends on, including conditions, indexes and places.
 evaluates("lineage-through-subscript-index", "xs[i]", LINEAGE)
 evaluates("lineage-through-condition", "a if c else a", LINEAGE)

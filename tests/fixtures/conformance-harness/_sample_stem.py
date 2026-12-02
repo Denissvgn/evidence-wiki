@@ -92,3 +92,14 @@ def _sibling(stem):
 
 def shout(text):
     return _sibling("_sample_sibling")["shout"](text)
+
+
+def labels(**details):
+    return list(details)
+
+
+def note(path, text):
+    if type(text) is not str:
+        raise SampleError("sample_text")
+    with open(path, "w", encoding="utf-8") as stream:
+        stream.write(text)

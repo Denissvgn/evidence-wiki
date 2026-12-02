@@ -21,6 +21,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import typing
 from collections import namedtuple
 from enum import IntEnum
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -236,16 +238,16 @@ def test_sample_document_parses():
 
 
 @pytest.mark.parametrize("old,new,pattern", [
-    (b'"format_version": 5,\n', b'"format_version": 5,\n"format_version": 5,\n', "duplicate key"),
+    (b'"format_version": 6,\n', b'"format_version": 6,\n"format_version": 6,\n', "duplicate key"),
     (b'{"$object": [', b'{"$objekt": [', "unknown tag"),
     (b'"expect": {"value": 3}', b'"expect": {"value": 3.0}', "floats are spelled"),
     (b'"expect": {"value": 3}', b'"expect": {"value": NaN}', "JSON constant NaN"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"9" * 5000 + b"}", "not a readable vector file"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 3000 + b"]" * 3000 + b"}",
      "not a readable vector file"),
-    (b'"format_version": 5,', b'"format_version":  5,', "layout the capture tool writes"),
+    (b'"format_version": 6,', b'"format_version":  6,', "layout the capture tool writes"),
     (b'"ledger": [\n],', b'"ledger": [],', "layout the capture tool writes"),
-    (b'"format_version": 5,', b'"format_version":\t5,', "byte 0x09"),
+    (b'"format_version": 6,', b'"format_version":\t6,', "byte 0x09"),
     (b'"stem": "_sample_stem"', '"stem": "_sample_stém"'.encode(), "byte 0xc3"),
 ], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "deep", "layout", "ledger-on-one-line", "tab",
         "non-ascii"])
@@ -297,6 +299,15 @@ LEDGER_ENTRY = {"action": "restate", "id": "double:two", "reason": "a reason lon
     (lambda d: _refusal(d).update(guards=[["  ", None]]), "without surrounding whitespace"),
     (lambda d: _refusal(d).update(guards=[["type(value)", 0]]), "a count from 1"),
     (lambda d: _refusal(d).update(guards=[["type(value)", 1], ["type(value)", 1]]), "named twice among guards"),
+    (lambda d: _refusal(d).update(backstops=[["type(value) is not int", 1]]), "named twice among guards, backstops"),
+    (lambda d: _refusal(d).pop("backstops"), r"missing fields \['backstops'\]"),
+    (lambda d: _refusal(d).update(beyond="stateful: a reason long enough"), "starts with one of"),
+    (lambda d: _refusal(d).update(beyond="effectful: reads a file", backstops=[["value * 2", None]]),
+     "a backstop is shown by removing the guard"),
+    (lambda d: _value(d).update(beyond="effectful: reads a file"), "only a refusal vector"),
+    (lambda d: _value(d).update(kwargs={"value": 2}), "in the order the arguments are passed"),
+    (lambda d: _value(d).update(kwargs=[["not valid", 2]]), "each name an identifier"),
+    (lambda d: _value(d).update(kwargs=[["a", 1], ["a", 2]]), "none twice"),
     (lambda d: _refusal(d).update(guards="type(value) is not int"), r"a list of \[fragment, occurrence\]"),
     (lambda d: _value(d).update(guards=[["value * 2", None]]), "only a refusal vector"),
     (lambda d: _value(d).update(setup=[["value * 2", None, "a reason long enough"]]), "only a refusal vector"),
@@ -304,7 +315,7 @@ LEDGER_ENTRY = {"action": "restate", "id": "double:two", "reason": "a reason lon
     (lambda d: _refusal(d).update(setup=[["return value * 2", None, "short"]]), "a reason of at least 12"),
     (lambda d: _refusal(d).update(setup=[["return value * 2", None]]), r"\[fragment, occurrence, reason\]"),
     (lambda d: _refusal(d).update(setup=[["type(value) is not int", 1, "a reason long enough"]]),
-     "named twice among guards and setup"),
+     "named twice among guards, backstops and setup"),
     (lambda d: d["capture"].update(dependencies=[["b", "1"], ["a", "2"]]), "capture.dependencies"),
     (lambda d: d["capture"].pop("dependencies"), r"missing fields \['dependencies'\]"),
     (lambda d: d["capture"].update(pinned={"int_max_str_digits": 9999, "recursion_limit": 1000}), "capture.pinned"),
@@ -449,9 +460,20 @@ def test_declarations_are_checked_when_they_are_made():
         cases.refusal("double", "bare-setup", raises=ERROR, message="m", guard="value * 2", setup="value")
     with pytest.raises(ValueError, match="a reason of at least 12"):
         cases.refusal("double", "terse-setup", raises=ERROR, message="m", guard="value * 2", setup=("value", "x"))
-    with pytest.raises(ValueError, match="named twice among guard= and setup="):
+    with pytest.raises(ValueError, match="named twice among guard=, backstop= and setup="):
         cases.refusal("double", "twice", raises=ERROR, message="m", guard="value * 2",
                       setup=("value * 2", "a reason long enough"))
+    with pytest.raises(ValueError, match="starts with one of .'effectful'."):
+        cases.refusal("double", "beyond-what", raises=ERROR, message="m", guard="value * 2",
+                      beyond="it is slow to run every time")
+    with pytest.raises(ValueError, match="which beyond= rules out"):
+        cases.refusal("double", "both", raises=ERROR, message="m", guard="value * 2", backstop="value",
+                      beyond="effectful: writes a file somewhere")
+    for name in ("not valid", "1st", "", 7):
+        with pytest.raises(ValueError, match="double:bad-keyword: keyword argument name .* is not an identifier"):
+            cases.value("double", "bad-keyword", kwargs={name: 1})
+    with pytest.raises(ValueError, match="Counter.bump:bad-receiver: keyword argument name 'a b' is not an identifier"):
+        cases.value("Counter.bump", "bad-receiver", receiver=cases_api.new(**{"a b": 1}))
 
 
 UNRECORDABLE_STEM = '''import re
@@ -536,7 +558,7 @@ def test_paths_and_exceptions_inside_a_refusal_are_recorded(tmp_path):
 def test_an_outcome_that_became_unrecordable_is_a_difference_not_an_error(tmp_path):
     module = unrecordable(tmp_path)
     stored = {"id": "module_value:x", "kind": "call", "target": "module_value", "receiver": None, "args": ["a"],
-              "kwargs": {}, "guards": [], "setup": [], "expect": {"value": "a"}}
+              "kwargs": [], "guards": [], "backstops": [], "beyond": None, "setup": [], "expect": {"value": "a"}}
     found = conformance.observed_differences(module, stored)
     assert len(found) == 1 and found[0].startswith(
         "expect: the stem now produces an outcome that cannot be recorded (no lossless encoding for builtins.module")
@@ -605,7 +627,7 @@ def test_a_guard_is_one_whole_expression_or_statement_at_one_place():
 
 @pytest.mark.parametrize("text,occurrence,pattern", [
     ("value must be an int", None, "is not verbatim in the basis source"),
-    ("raise SampleError(", None, r"occurs 5 times \(lines \[26, 40, 47, 49, 61\]\); name one as"),
+    ("raise SampleError(", None, r"occurs 6 times \(lines \[26, 40, 47, 49, 61, 103\]\); name one as"),
     ("type(value) is not int", None, "occurs 2 times"),
     ("type(value) is not int", 3, "occurs 2 times .*, not 3"),
     ("value > LIMIT", 1, "occurs once; write it without an occurrence number"),
@@ -675,7 +697,7 @@ def test_instrumenting_changes_no_line_and_nests_guards():
 
 def test_a_refusal_another_check_repeats_stays_green_and_is_reported():
     def single(document):
-        vector(document, "small:negative-fraction")["guards"] = [["type(value) is not int", 2]]
+        vector(document, "small:negative-fraction")["backstops"] = []
     problems = removal(single)
     assert len(problems) == 1 and problems[0].startswith(
         "small:negative-fraction: still refused identically with its guard(s) removed (line 46 "
@@ -691,12 +713,19 @@ PADDED_STEM = '''def check(value):
 
 def test_a_guard_that_refuses_nothing_is_not_a_second_guard(tmp_path):
     def extra(document):
-        vector(document, "small:over-limit")["guards"] = [["value > LIMIT", None], ["return value", 2]]
-    assert removal(extra) == ["small:over-limit: already red once its first 1 guard(s) are removed; the guards "
-                              "after them refuse nothing here, so do not declare them (line 50 'return value')"]
+        vector(document, "small:over-limit")["backstops"] = [["return value", 2]]
+    assert removal(extra) == ["small:over-limit: already red with its guard removed; the backstop at line 50 "
+                              "'return value' refuses nothing here, so do not declare it"]
+
+    def wrong_order(document):
+        item = vector(document, "small:negative-fraction")
+        item["guards"], item["backstops"] = item["backstops"], item["guards"]
+    assert removal(wrong_order) == [
+        "small:negative-fraction: guard at line 46 'value < 0' is not executed while the vector is refused. A check "
+        "that would only refuse once the guard is gone is a backstop=, not a guard"]
 
     # ``value < 1000`` is on the refusal's path and holds, but with it removed the other operand still lets
-    # the refusal through: it refuses nothing on its own.
+    # the refusal through: it decides nothing.
     (tmp_path / "_padded_stem.py").write_text(PADDED_STEM, encoding="utf-8")
     cases = cases_api.Cases("_padded_stem")
     cases.value("check", "positive", args=[5])
@@ -704,15 +733,44 @@ def test_a_guard_that_refuses_nothing_is_not_a_second_guard(tmp_path):
                   guard=["value < 1000", "value < 0"])
     document = document_for(cases, conformance.ScriptTree("padded", tmp_path).load("_padded_stem"), PADDED_STEM)
     assert basis.guard_removal_problems(document, tmp_path) == [
-        "check:negative: guard at line 2 'value < 1000' does not refuse this input on its own (the vector "
-        "is red when only the others are removed); it is not a second guard"]
+        "check:negative: guard at line 2 'value < 1000' does not decide this refusal: the vector is still refused "
+        "identically when it alone is removed"]
 
 
 def test_a_guard_the_refusal_never_runs_is_reported():
     def elsewhere(document):
         vector(document, "double:text")["guards"] = [["value > LIMIT", None]]
     assert removal(elsewhere) == ["double:text: guard at line 48 'value > LIMIT' is not executed while the vector "
-                                  "is refused"]
+                                  "is refused. A check that would only refuse once the guard is gone is a "
+                                  "backstop=, not a guard"]
+
+
+LOOKUPS_STEM = '''def verify(root, project):
+    handoff = project.get("handoff")
+    signature = project.get("signature")
+    return handoff, signature, len(root)
+'''
+
+
+def test_every_listed_guard_runs_in_the_refusing_call(tmp_path):
+    message, first, second = "'list' object has no attribute 'get'", 'handoff = project.get("handoff")', \
+        'signature = project.get("signature")'
+
+    def declared(**how):
+        def declare(cases):
+            cases.refusal("verify", "not-a-mapping", args=["never-opened", []], raises="builtins.AttributeError",
+                          message=message, **how)
+        return guard_problems(tmp_path, "_lookups_stem", LOOKUPS_STEM, declare)
+
+    # The second lookup would raise the same error, but in this call it never runs.
+    assert declared(guard=[first, second]) == [
+        f"verify:not-a-mapping: guard at line 3 '{second}' is not executed while the vector is refused. A check "
+        "that would only refuse once the guard is gone is a backstop=, not a guard"]
+    assert declared(guard=first, backstop=second) == []
+    assert declared(guard=first) == [
+        f"verify:not-a-mapping: still refused identically with its guard(s) removed (line 2 '{first}'): another "
+        "check refuses this input the same way. Choose an input that only the guard refuses, or find that check "
+        "and declare it as a backstop="]
 
 
 RAISING_STEM = '''def check(value, table):
@@ -732,9 +790,11 @@ def test_a_guard_expression_that_raises_is_removed_by_either_constant(tmp_path):
     assert removal(statement) == []  # without the return the function ends with None: red, as required
 
     def listed(document):
-        vector(document, "explain:unknown")["guards"] = [['{"a": 1}[key]', None], ["return value * 2", None]]
+        vector(document, "explain:unknown")["guards"] = [['{"a": 1}[key]', None]]
+        vector(document, "explain:unknown")["backstops"] = [["return value * 2", None]]
     assert removal(listed) == ["explain:unknown: guard at line 59 '{\"a\": 1}[key]' raises instead of taking a "
-                               "value; such a guard is declared alone. In a list, name the statement it is in"]
+                               "value; such a guard is declared alone. Beside other guards or backstops, name the "
+                               "statement it is in"]
 
     (tmp_path / "_raising_stem.py").write_text(RAISING_STEM, encoding="utf-8")
     cases = cases_api.Cases("_raising_stem")
@@ -840,9 +900,8 @@ def test_the_sample_setup_line_is_checked_like_a_guard():
     def promoted(document):
         vector(document, "Counter.bump:over-limit")["guards"].append(["self.count += amount", None])
         vector(document, "Counter.bump:over-limit")["setup"] = []
-    assert removal(promoted) == ["Counter.bump:over-limit: already red once its first 1 guard(s) are removed; the "
-                                 "guards after them refuse nothing here, so do not declare them (line 24 "
-                                 "'self.count += amount')"]
+    assert removal(promoted)[0].startswith("Counter.bump:over-limit: guard at line 24 'self.count += amount' runs, "
+                                           "but the refusal does not come through it")
 
 
 SCOPED_STEM = '''import re
@@ -911,6 +970,158 @@ def test_a_guard_with_a_yield_or_an_await_is_refused_by_name():
         site("await ready()", source="async def wait(ready):\n    await ready()\n")
 
 
+# ------------------------------------------------------------------------- what guard removal runs
+
+TAILS_STEM = '''import os
+
+
+def spin(count):
+    if count > 3:
+        raise ValueError("too many")
+    while count > 3:
+        pass
+    return count
+
+
+def twice(value):
+    if value < 0 or value < 1:
+        raise ValueError("negative")
+    return value
+
+
+def record(path, text):
+    if type(text) is not str:
+        raise ValueError("not text")
+    with open(path, "w", encoding="utf-8") as stream:
+        stream.write("written")
+    if os.path.exists(path):
+        raise ValueError("not text")
+'''
+
+
+def tails(tmp_path, category: str, hang: bool = False, **how) -> dict:
+    """A document for a stem whose code beyond a guard writes a file and, with ``hang``, one that loops forever."""
+    (tmp_path / "_tails_stem.py").write_text(TAILS_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_tails_stem")
+    cases.refusal_only("record", "every text that passes the check is written to a file")
+    cases.unreached("with open(path", f"{category}: the text that passes the check is written to a file")
+    cases.unreached("if os.path.exists(path):", f"{category}: looks for the file that was written")
+    cases.unreached("pass", "unreachable: the loop is entered only above the count that the check refuses")
+    cases.value("spin", "few", args=[1])
+    if hang:
+        cases.refusal("spin", "many", args=[10], raises="builtins.ValueError", message="too many",
+                      guard=("count > 3", 1))
+    else:
+        cases.unreached('raise ValueError("too many")', "unreachable: this variant leaves the refusal out")
+    cases.value("twice", "one", args=[1])
+    cases.refusal("twice", "negative", args=[-1], raises="builtins.ValueError", message="negative",
+                  guard="value < 0")
+    cases.refusal("record", "number", args=["marker-of-a-removed-guard.txt", 5], raises="builtins.ValueError",
+                  message="not text", guard="type(text) is not str", **how)
+    document = document_for(cases, conformance.ScriptTree("tails", tmp_path).load("_tails_stem"), TAILS_STEM)
+    document["capture"]["source"] = "scripts/_tails_stem.py"
+    return document
+
+
+def test_guard_removal_is_contained_when_the_code_beyond_a_guard_hangs_or_writes(tmp_path, monkeypatch):
+    # The file-writing tail is not declared effectful here, so its guard is removed and the write happens.
+    document = tails(tmp_path, "stateful", hang=True)
+    monkeypatch.setattr(capture, "REMOVAL_TIMEOUT", 3)
+    monkeypatch.chdir(tmp_path)
+    started = time.monotonic()
+    problems = capture.contained_guard_removal(tmp_path, "_tails_stem", conformance.render_file(document))
+    assert time.monotonic() - started < 30
+    # The loop is stopped and named; the vectors after it are still checked, in a new process.
+    assert len(problems) == 3
+    assert problems[0].startswith("spin:many: guard removal did not finish within 3 seconds and was stopped.")
+    assert 'give the vector beyond="effectful: ..."' in problems[0]
+    assert problems[1].startswith("twice:negative: still refused identically with its guard(s) removed")
+    # The stem refuses again once it finds the file it wrote: with the guard removed the write really happened --
+    # in the child's throwaway directory, which is gone. Not here, and not in the checkout.
+    assert problems[2].startswith("record:number: still refused identically with its guard(s) removed")
+    strays = [*tmp_path.rglob("marker-of-a-removed-guard.txt"),
+              *conformance.REPO_ROOT.glob("marker-of-a-removed-guard.txt")]
+    assert strays == []
+
+
+def test_a_guard_before_code_declared_effectful_is_never_removed(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    needed = basis.guard_removal_problems(tails(tmp_path, "effectful"), tmp_path)
+    assert [item for item in needed if item.startswith("record:number")] == [
+        "record:number: its guard is not removed, because the refusal passes through a function that goes on to "
+        "code declared effectful (line 21) and removing the guard would run it. Say so on the vector with "
+        'beyond="effectful: <what that code reads or changes>"; the guard is then attributed by the traceback alone']
+    declared = tails(tmp_path, "effectful", beyond="effectful: text that passes is written to a file")
+    assert vector(declared, "record:number")["beyond"] == "effectful: text that passes is written to a file"
+    assert not [item for item in basis.guard_removal_problems(declared, tmp_path) if item.startswith("record")]
+    assert not list(tmp_path.rglob("marker-of-a-removed-guard.txt"))  # in this process, and nothing was written
+    # Attribution still holds without removal: a guard off the path is refused all the same.
+    vector(declared, "record:number")["guards"] = [["count > 3", 1]]
+    assert "record:number: guard at line 5 'count > 3' is not executed" in "".join(
+        basis.guard_removal_problems(declared, tmp_path))
+
+
+def test_beyond_is_only_for_a_refusal_whose_path_leads_on_to_effectful_code(tmp_path):
+    def declare(cases):
+        cases.refusal("check", "negative", args=[-1], raises="builtins.ValueError", message="negative",
+                      guard="value < 0", beyond="effectful: claimed, but nothing follows the guard")
+    source = "def check(value):\n    if value < 0:\n        raise ValueError(\"negative\")\n    return value\n"
+    assert guard_problems(tmp_path, "_pure_stem", source, declare) == [
+        "check:negative: beyond= says the code after the guard is effectful, but no function the refusal passes "
+        "through has a line declared unreached as effectful; declare that line, or drop beyond= and let the guard "
+        "be removed"]
+    assert vector(sample_document(), "note:number")["beyond"].startswith("effectful: ")
+    assert removal() == []
+
+
+def test_keyword_arguments_keep_the_order_and_the_names_the_case_gives_them():
+    document = sample_document()
+    stored = vector(document, "labels:keyword-order-is-kept")
+    assert stored["kwargs"] == [["z", 1], ["a", 2], ["é", 3]]
+    assert stored["expect"] == {"value": ["z", "a", "é"]}
+    raw = conformance.render_file(document)
+    assert b'"kwargs": [["z", 1], ["a", 2], ["\\u00e9", 3]]' in raw
+    assert vector(conformance.parse_document(raw, name=NAME), "labels:keyword-order-is-kept") == stored
+    reordered = dict(stored, kwargs=[["a", 2], ["z", 1], ["é", 3]])
+    assert conformance.observed_differences(sample_module(), reordered)
+    assert conformance.observed_differences(sample_module(), stored) == []
+
+
+Kind = typing.Literal["missing", "invalid", 3, None]
+
+
+@pytest.mark.parametrize("alias,expected", [
+    (Kind, {"$typing": ["typing.Literal", ["missing", "invalid", 3, None]]}),
+    (dict[str, int], {"$typing": ["builtins.dict", [{"$type": "builtins.str"}, {"$type": "builtins.int"}]]}),
+    (tuple[int, ...], {"$typing": ["builtins.tuple", [{"$type": "builtins.int"},
+                                                      {"$typing": ["builtins.Ellipsis", []]}]]}),
+    (list[typing.Any], {"$typing": ["builtins.list", [{"$type": "typing.Any"}]]}),
+    (typing.NoReturn | None, None),
+    (dict[str, list[Kind]], {"$typing": ["builtins.dict", [{"$type": "builtins.str"}, {"$typing": [
+        "builtins.list", [{"$typing": ["typing.Literal", ["missing", "invalid", 3, None]]}]]}]]}),
+], ids=["literal", "generic", "ellipsis", "any", "special-form", "nested"])
+def test_a_typing_alias_is_recorded_by_what_it_is_built_from(alias, expected):
+    encoded = conformance.encode(alias, PLAIN)
+    assert expected is None or encoded == expected
+    conformance.check_value(encoded, "value", output=True)
+    with pytest.raises(conformance.VectorFormatError, match="describes a result"):
+        conformance.check_value(encoded, "value", output=False)
+    assert conformance.canonical(conformance.encode(typing.Literal["missing"], PLAIN)) != conformance.canonical(
+        conformance.encode(typing.Literal["invalid"], PLAIN))
+
+
+def test_an_optional_alias_names_its_members():
+    encoded = conformance.encode(int | None, PLAIN)
+    assert encoded["$typing"][1] == [{"$type": "builtins.int"}, {"$type": "builtins.NoneType"}]
+
+
+def test_a_constant_that_is_a_typing_alias_is_a_constant_not_a_function():
+    module = ModuleType("aliases")
+    module.Kind, module.build = Kind, len
+    assert conformance.runtime_kind(module, "Kind") == "constant"
+    assert conformance.runtime_kind(module, "build") == "function"
+
+
 # ------------------------------------------------------------------------- executed lines
 
 def coverage(cases=None, source=None, fresh=None) -> tuple[dict, list[str]]:
@@ -923,9 +1134,11 @@ def coverage(cases=None, source=None, fresh=None) -> tuple[dict, list[str]]:
 def test_the_sample_vectors_execute_every_statement_line_but_the_declared_one():
     record, problems = coverage()
     assert problems == []
-    assert record == {"statements": 37, "executed": 36, "unreached": [
+    assert record == {"statements": 42, "executed": 39, "unreached": [
         {"text": "return None", "occurrence": None, "lines": [71],
-         "reason": "unreachable: every number is above, below or equal to zero"}]}
+         "reason": "unreachable: every number is above, below or equal to zero"},
+        {"text": "with open(path", "occurrence": None, "lines": [104, 105],
+         "reason": "effectful: writes the file its path names"}]}
     assert basis.coverage_problems(sample_document(), SAMPLE.source(STEM), sample_fresh) == []
 
 
@@ -959,7 +1172,7 @@ def test_a_thin_vector_set_is_refused_with_the_lines_it_never_runs():
     cases.cases = [case for case in cases.cases if case.target not in ("sign", "small", "explain")]
     _, problems = coverage(cases)
     assert len(problems) == 1
-    assert problems[0].startswith("14 of 37 statement lines are executed by no vector; add vectors that run them")
+    assert problems[0].startswith("14 of 42 statement lines are executed by no vector; add vectors that run them")
     assert "line 46: if type(value) is not int or value < 0:" in problems[0]
     assert "line 71" not in problems[0]  # declared unreached
 
@@ -983,8 +1196,8 @@ def test_an_unreached_declaration_covers_the_whole_statement_it_starts():
     cases.cases = [case for case in cases.cases if case.target != "small"]
     cases.unreached(("if type(value) is not int", 2), "unreachable: stands in for a block no vector enters")
     record, problems = coverage(cases)
-    assert record["unreached"][1]["lines"] == [46, 47]
-    assert problems[0].startswith("3 of 37 statement lines")  # 48, 49 and 50 are separate statements
+    assert record["unreached"][2]["lines"] == [46, 47]
+    assert problems[0].startswith("3 of 42 statement lines")  # 48, 49 and 50 are separate statements
 
 
 def test_a_stale_coverage_header_is_caught():
@@ -1280,7 +1493,7 @@ def run(target: str, *args, receiver=None, kind="call", module=None) -> dict:
     module = module or sample_module()
     return conformance.run_vector(module, {"id": f"{target}:x", "kind": kind, "target": target,
                                            "receiver": receiver, "args": [conformance.encode(a, module) for a in args],
-                                           "kwargs": {}, "guards": [], "expect": None})
+                                           "kwargs": [], "guards": [], "expect": None})
 
 
 def test_argument_mutation_is_observed():
@@ -1288,7 +1501,7 @@ def test_argument_mutation_is_observed():
 
 
 def test_receiver_state_is_recorded_only_when_it_changes():
-    receiver = {"args": [], "kwargs": {"count": 2}}
+    receiver = {"args": [], "kwargs": [["count", 2]]}
     assert run("Counter.peek", receiver=receiver, kind="method") == {"value": 2}
     bumped = run("Counter.bump", receiver=receiver, kind="method")
     assert bumped == {"value": 3, "receiver_changes": [["count", 3]]}
@@ -1296,7 +1509,7 @@ def test_receiver_state_is_recorded_only_when_it_changes():
 
 def test_a_non_dataclass_receiver_gives_a_clean_error():
     with pytest.raises(conformance.VectorFormatError, match="not a dataclass"):
-        run("Plain.run", receiver={"args": [], "kwargs": {}}, kind="method")
+        run("Plain.run", receiver={"args": [], "kwargs": []}, kind="method")
 
 
 def test_exception_chaining_is_recorded():
@@ -1327,7 +1540,7 @@ def test_vectors_ignore_the_ambient_and_default_decimal_context(monkeypatch):
     assert conformance.fresh_context().prec == 28
     module = conformance.target_module(conformance.TARGETS[0], SHIPPED_STEM)
     probe = {"id": "decimal_text:x", "kind": "call", "target": "decimal_text", "receiver": None,
-             "args": [{"$decimal": "1.23456789"}], "kwargs": {}, "guards": [], "expect": None}
+             "args": [{"$decimal": "1.23456789"}], "kwargs": [], "guards": [], "expect": None}
     with decimal.localcontext() as ambient:
         ambient.prec = 1
         assert conformance.run_vector(module, probe) == {"value": "1.23456789"}
@@ -1653,7 +1866,7 @@ def test_a_build_is_a_valid_vector_file_bound_to_its_basis(scratch):
     document = conformance.parse_document(raw, name=NAME)
     assert document["capture"]["commit"] == scratch.first
     assert document["capture"]["source"] == f"{conformance.SOURCE_TREE}/{STEM}.py"
-    assert document["coverage"]["executed"] == 36 and document["ledger"] == []
+    assert document["coverage"]["executed"] == 39 and document["ledger"] == []
     assert document["capture"]["pinned"] == conformance.PINNED and document["capture"]["dependencies"] == []
     # The file a capture writes is the file every later check agrees with, lazy caches included.
     scratch.file.write_bytes(raw)
@@ -1838,7 +2051,7 @@ def test_verify_accepts_a_capture_and_names_every_tampered_binding(scratch):
         "captured under Python 3.1.0": lambda d: d["capture"].update(python="3.1.0"),
         "is not an ancestor of origin/main": lambda d: d["capture"].update(commit="4" * 40),
         "double:two: is not what": lambda d: vector(d, "double:two")["expect"].update(value=5),
-        "coverage header": lambda d: (d["coverage"].update(executed=35, statements=36)),
+        "coverage header": lambda d: (d["coverage"].update(executed=38, statements=41)),
         "captured with dependencies [['PyYAML', '0']]": lambda d: d["capture"].update(dependencies=[["PyYAML", "0"]]),
     }
     for expected, change in tampered.items():
@@ -1898,10 +2111,10 @@ def test_capture_refuses_a_thin_cases_file_and_a_guard_that_does_not_matter(scra
     text = scratch.cases.read_text(encoding="utf-8")
     scratch.cases.write_text("\n".join(line for line in text.splitlines() if '"sign", "zero"' not in line) + "\n",
                              encoding="utf-8")
-    with pytest.raises(capture.CaptureRefused, match="2 of 37 statement lines are executed by no vector"):
+    with pytest.raises(capture.CaptureRefused, match="2 of 42 statement lines are executed by no vector"):
         scratch.build()
-    scratch.cases.write_text(text.replace('guard=[("type(value) is not int", 2), ("value < 0", 1)]',
-                                          'guard=("type(value) is not int", 2)'), encoding="utf-8")
+    assert ', backstop=("value < 0", 1)' in text
+    scratch.cases.write_text(text.replace(', backstop=("value < 0", 1)', ""), encoding="utf-8")
     with pytest.raises(capture.CaptureRefused, match="small:negative-fraction: still refused identically"):
         scratch.build()
 
@@ -2018,7 +2231,7 @@ def test_a_refusal_raised_by_another_tree_does_not_match():
 
 def test_a_failing_vector_names_tree_stem_and_vector_and_no_way_to_edit_it():
     probe = {"id": "MAX_DIGITS:value", "kind": "constant", "target": "MAX_DIGITS", "receiver": None, "args": [],
-             "kwargs": {}, "guards": [], "expect": {"value": 129}}
+             "kwargs": [], "guards": [], "expect": {"value": 129}}
     check = conformance.VectorCheck(conformance.TARGETS[1], SHIPPED_STEM, probe)
     with pytest.raises(AssertionError) as failure:
         check.check()

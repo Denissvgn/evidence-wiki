@@ -36,6 +36,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import typing
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
@@ -45,7 +46,7 @@ from tests._script_loader import load_isolated_module, load_isolated_module_unca
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FORMAT = "evidence-wiki-conformance-vectors"
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 #: Interpreter settings every vector runs under, whatever the process was started with.
 PINNED = {"int_max_str_digits": 4300, "recursion_limit": 1000}
 #: The tree expectations are captured from. The other targets must agree with it.
@@ -204,11 +205,11 @@ class Unencodable(TypeError):
 VALUE_TAGS = frozenset({"$int", "$float", "$decimal", "$bytes", "$bytearray", "$tuple", "$dict", "$set",
                         "$frozenset", "$object", "$exception", "$path", "$date", "$datetime"})
 #: Tags that only describe an observed result; an argument carrying one is refused.
-OUTPUT_ONLY_TAGS = frozenset({"$pattern", "$ast", "$mark"})
+OUTPUT_ONLY_TAGS = frozenset({"$pattern", "$ast", "$mark", "$typing", "$type"})
 #: Path classes recorded by name and text. They are values: recording one touches no file system.
 PATH_TYPES = {cls.__name__: cls for cls in (pathlib.PurePosixPath, pathlib.PosixPath, pathlib.PureWindowsPath)}
 #: Trees with these tags are left out of the hashing that checks set members and dict keys for collisions.
-UNHASHED_TAGS = ("$object", "$ast", "$pattern", "$exception", "$mark")
+UNHASHED_TAGS = ("$object", "$ast", "$pattern", "$exception", "$mark", "$typing", "$type")
 #: Integers wider than this many bits are spelled ``{"$int": "<hex>"}``: Python's JSON
 #: reader refuses integers longer than 4,300 decimal digits. Narrower ones are plain JSON.
 JSON_INT_BITS = 4096
@@ -260,6 +261,10 @@ def encode(value: Any, module: ModuleType) -> Any:
         if repr(datetime.datetime.fromisoformat(text)) != repr(value):
             raise Unencodable("a datetime whose time zone object, zone name or fold its ISO text does not keep")
         return {"$datetime": text}
+    if typing.get_origin(value) is not None:
+        # A typing alias such as Literal["a", "b"] or dict[str, int]: what it is built from, and of what.
+        return {"$typing": [_typing_name(typing.get_origin(value)),
+                            [_encode_typing_argument(item, module) for item in typing.get_args(value)]]}
     if (kind.__module__, kind.__qualname__) == ("yaml.error", "Mark"):
         # A position in parsed text. The buffer it points into repeats the input and is left out.
         return {"$mark": [encode(value.name, module), value.index, value.line, value.column]}
@@ -269,6 +274,20 @@ def encode(value: Any, module: ModuleType) -> Any:
         return {"$object": [kind.__name__, [[item.name, encode(getattr(value, item.name), module)]
                                             for item in dataclasses.fields(value)]]}
     raise Unencodable(f"no lossless encoding for {kind.__module__}.{kind.__qualname__}")
+
+
+def _typing_name(form: Any) -> str:
+    name = getattr(form, "__qualname__", None) or getattr(form, "_name", None) or repr(form)
+    return f"{form.__module__}.{name}"
+
+
+def _encode_typing_argument(item: Any, module: ModuleType) -> Any:
+    """One argument of a typing alias: a class, a bare typing form, or a value or alias like any other."""
+    if isinstance(item, type):
+        return {"$type": class_ref(item, module)}
+    if item is Ellipsis or (typing.get_origin(item) is None and getattr(item, "__module__", None) == "typing"):
+        return {"$typing": ["builtins.Ellipsis" if item is Ellipsis else _typing_name(item), []]}
+    return encode(item, module)
 
 
 def check_value(tree: Any, where: str, *, output: bool) -> None:
@@ -353,6 +372,12 @@ def check_value(tree: Any, where: str, *, output: bool) -> None:
         except ValueError:
             spelled = None
         _require(spelled == payload, inner, "ISO 8601 text as isoformat() writes it")
+    elif tag == "$typing":
+        _require(type(payload) is list and len(payload) == 2 and type(payload[0]) is str
+                 and type(payload[1]) is list, inner, "[origin, [argument, ...]]")
+        check_value(payload[1], inner, output=output)
+    elif tag == "$type":
+        _require(type(payload) is str and CLASS_REF.fullmatch(payload) is not None, inner, "a class reference")
     elif tag == "$mark":
         _require(type(payload) is list and len(payload) == 4 and all(type(item) is int for item in payload[1:]),
                  inner, "[name, index, line, column]")
@@ -458,7 +483,8 @@ CAPTURE_KEYS = frozenset({"commit", "dependencies", "implementation", "pinned", 
 COVERAGE_KEYS = frozenset({"executed", "statements", "unreached"})
 UNREACHED_KEYS = frozenset({"lines", "occurrence", "reason", "text"})
 SURFACE_KEYS = frozenset({"covered", "excluded", "refusal_only"})
-VECTOR_KEYS = frozenset({"args", "expect", "guards", "id", "kind", "kwargs", "receiver", "setup", "target"})
+VECTOR_KEYS = frozenset({"args", "backstops", "beyond", "expect", "guards", "id", "kind", "kwargs", "receiver",
+                         "setup", "target"})
 REFUSAL_KEYS = frozenset({"args", "attributes", "cause", "class", "context", "message", "mro", "notes",
                           "suppress_context"})
 OBSERVED_AFTER = frozenset({"receiver_changes", "args_after", "kwargs_after"})
@@ -678,9 +704,13 @@ def _validate_arguments(args: Any, kwargs: Any, where: str) -> None:
     if type(args) is not list:
         raise VectorFormatError(f"{where}.args: expected a list")
     check_value(args, f"{where}.args", output=False)
-    if type(kwargs) is not dict or not all(IDENTIFIER.fullmatch(key) for key in kwargs):
-        raise VectorFormatError(f"{where}.kwargs: expected an object keyed by parameter names")
-    for key, item in kwargs.items():
+    if (type(kwargs) is not list
+            or not all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str and pair[0].isidentifier()
+                       for pair in kwargs)
+            or len({pair[0] for pair in kwargs}) != len(kwargs)):
+        raise VectorFormatError(f"{where}.kwargs: expected [[name, value], ...] in the order the arguments are "
+                                "passed, each name an identifier, none twice")
+    for key, item in kwargs:
         check_value(item, f"{where}.kwargs.{key}", output=False)
 
 
@@ -727,21 +757,31 @@ def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
     guards = vector["guards"]
     if type(guards) is not list or not all(type(guard) is list and len(guard) == 2 for guard in guards):
         raise VectorFormatError(f"{where}.guards: expected a list of [fragment, occurrence]")
-    for guard in guards:
+    backstops, beyond = vector["backstops"], vector["beyond"]
+    if type(backstops) is not list or not all(type(item) is list and len(item) == 2 for item in backstops):
+        raise VectorFormatError(f"{where}.backstops: expected a list of [fragment, occurrence]")
+    for guard in [*guards, *backstops]:
         _validate_site(*guard, f"{where}.guards")
+    if beyond is not None:
+        check_reason(beyond, f"{where}.beyond", categories=("effectful",))
+        if backstops:
+            raise VectorFormatError(f"{where}.beyond: a backstop is shown by removing the guard, which beyond rules "
+                                    "out; declare one or the other")
     setup = vector["setup"]
     if type(setup) is not list or not all(type(item) is list and len(item) == 3 for item in setup):
         raise VectorFormatError(f"{where}.setup: expected a list of [fragment, occurrence, reason]")
     for text, occurrence, reason in setup:
         _validate_site(text, occurrence, f"{where}.setup")
         check_reason(reason, f"{where}.setup")
-    named = [canonical(guard) for guard in guards] + [canonical(item[:2]) for item in setup]
+    named = [canonical(guard) for guard in [*guards, *backstops]] + [canonical(item[:2]) for item in setup]
     if len(set(named)) != len(named):
-        raise VectorFormatError(f"{where}: the same source fragment is named twice among guards and setup")
+        raise VectorFormatError(f"{where}: the same source fragment is named twice among guards, backstops and "
+                                "setup")
     if outcome == "value":
         check_value(expect["value"], f"{where}.expect.value", output=True)
-        if guards or setup:
-            raise VectorFormatError(f"{where}.guards: only a refusal vector names a guard or setup")
+        if guards or setup or backstops or beyond is not None:
+            raise VectorFormatError(f"{where}.guards: only a refusal vector names a guard, backstop, setup or "
+                                    "beyond")
         return
     check_exception(expect["refusal"], f"{where}.expect.refusal", output=True)
     if not guards:
@@ -953,7 +993,8 @@ def runtime_kind(module: ModuleType, name: str) -> str | None:
         return None
     if isinstance(value, type):
         return "class"
-    return "function" if callable(value) else "constant"
+    # A typing alias can be called, but it is a value: ``Kind = Literal["a", "b"]`` is a constant.
+    return "function" if callable(value) and typing.get_origin(value) is None else "constant"
 
 
 #: The vector kind each surface kind is exercised by.
@@ -1089,7 +1130,7 @@ def pinned_environment() -> Iterator[None]:
 
 def _arguments(spec: dict, module: ModuleType) -> tuple[list, dict]:
     return ([decode(item, module) for item in spec["args"]],
-            {key: decode(item, module) for key, item in spec["kwargs"].items()})
+            {key: decode(item, module) for key, item in spec["kwargs"]})
 
 
 def stem_lines(error: BaseException | None, module: ModuleType, *, chained: bool) -> list[int]:
@@ -1163,7 +1204,7 @@ def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> d
         args_after = [encode(item, module) for item in args]
         if canonical(args_after) != canonical(vector["args"]):
             outcome["args_after"] = args_after
-        kwargs_after = {key: encode(item, module) for key, item in kwargs.items()}
+        kwargs_after = [[key, encode(item, module)] for key, item in kwargs.items()]
         if canonical(kwargs_after) != canonical(vector["kwargs"]):
             outcome["kwargs_after"] = kwargs_after
         return outcome
