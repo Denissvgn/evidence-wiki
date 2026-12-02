@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import typing
 from collections import namedtuple
@@ -243,14 +244,16 @@ def test_sample_document_parses():
     (b'"expect": {"value": 3}', b'"expect": {"value": 3.0}', "floats are spelled"),
     (b'"expect": {"value": 3}', b'"expect": {"value": NaN}', "JSON constant NaN"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"9" * 5000 + b"}", "not a readable vector file"),
-    (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 3000 + b"]" * 3000 + b"}",
+    (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 100_000 + b"]" * 100_000 + b"}",
      "not a readable vector file"),
+    (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 201 + b"]" * 201 + b"}",
+     r"vectors\[0\]\.expect\.value\[0\]\S{0,40}\.\.\.: nested more than 200 containers deep"),
     (b'"format_version": 6,', b'"format_version":  6,', "layout the capture tool writes"),
     (b'"ledger": [\n],', b'"ledger": [],', "layout the capture tool writes"),
     (b'"format_version": 6,', b'"format_version":\t6,', "byte 0x09"),
     (b'"stem": "_sample_stem"', '"stem": "_sample_stém"'.encode(), "byte 0xc3"),
-], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "deep", "layout", "ledger-on-one-line", "tab",
-        "non-ascii"])
+], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "unreadably-deep", "deeper-than-the-limit",
+        "layout", "ledger-on-one-line", "tab", "non-ascii"])
 def test_file_level_corruption_is_refused(old, new, pattern):
     raw = sample_bytes()
     assert old in raw
@@ -643,6 +646,39 @@ def test_a_fragment_that_names_no_single_guard_is_refused(text, occurrence, patt
         site(text, occurrence)
 
 
+SPREAD_STEM = '''def parse(text):
+    """Calls parse(text) on nothing; the docstring only spells it."""
+    if not text:
+        raise ValueError(
+            "empty",
+        )
+    return int(text)  # parse(text) ends here
+
+
+def double(text):
+    return parse(text) * 2
+'''
+
+
+def test_occurrences_are_counted_as_text_and_a_statement_may_span_lines(tmp_path):
+    index = basis.SourceIndex(SPREAD_STEM)
+    # The definition, the docstring and the comment spell the call as well: the call itself is the fourth.
+    with pytest.raises(basis.BasisProblem, match=r"occurs 4 times \(lines \[1, 2, 7, 11\]\)"):
+        index.site("parse(text)", None)
+    assert index.site("parse(text)", 4).kind == "expression" and index.site("parse(text)", 4).line == 11
+    spread = 'raise ValueError(\n            "empty",\n        )'
+    assert index.site(spread, None).kind == "statement" and index.site(spread, None).line == 4
+
+    def declare(cases):
+        cases.refusal("double", "empty", args=[""], raises="builtins.ValueError", message="empty", guard=spread)
+        cases.refusal("double", "letters", args=["x"], raises="builtins.ValueError",
+                      message="invalid literal for int() with base 10: 'x'", guard=("parse(text)", 4))
+    assert guard_problems(tmp_path, "_spread_stem", SPREAD_STEM, declare) == []
+    for slug in ("under_score", "Capital", "dot.ted", "trailing-", "é"):
+        with pytest.raises(conformance.VectorFormatError, match="the slug lowercase words joined by '-'"):
+            cases_api.Cases("_spread_stem").value("double", slug, args=["1"])
+
+
 def test_compound_statements_and_shared_lines_are_not_guards():
     source = "def f(x):\n    if x: raise ValueError(x)\n    for item in x: pass\n    return x\n"
     with pytest.raises(basis.BasisProblem, match="shares its line with other code"):
@@ -701,7 +737,9 @@ def test_a_refusal_another_check_repeats_stays_green_and_is_reported():
     problems = removal(single)
     assert len(problems) == 1 and problems[0].startswith(
         "small:negative-fraction: still refused identically with its guard(s) removed (line 46 "
-        "'type(value) is not int'): another check refuses this input the same way")
+        "'type(value) is not int'): another check refuses this input the same way, now at line 47 "
+        "'raise SampleError(\"sample_small_required\")'. Choose an input that only the guard refuses, or declare "
+        "that check as a backstop=")
 
 
 PADDED_STEM = '''def check(value):
@@ -753,8 +791,8 @@ LOOKUPS_STEM = '''def verify(root, project):
 
 
 def test_every_listed_guard_runs_in_the_refusing_call(tmp_path):
-    message, first, second = "'list' object has no attribute 'get'", 'handoff = project.get("handoff")', \
-        'signature = project.get("signature")'
+    message, first, second = "'list' object has no attribute 'get'", 'project.get("handoff")', \
+        'project.get("signature")'
 
     def declared(**how):
         def declare(cases):
@@ -768,9 +806,13 @@ def test_every_listed_guard_runs_in_the_refusing_call(tmp_path):
         "that would only refuse once the guard is gone is a backstop=, not a guard"]
     assert declared(guard=first, backstop=second) == []
     assert declared(guard=first) == [
-        f"verify:not-a-mapping: still refused identically with its guard(s) removed (line 2 '{first}'): another "
-        "check refuses this input the same way. Choose an input that only the guard refuses, or find that check "
-        "and declare it as a backstop="]
+        f"verify:not-a-mapping: still refused identically with the raising guard at line 2 '{first}' replaced by "
+        "True and by an object of no known type: another check refuses this input the same way, now at line 3 "
+        "'signature = project.get(\"signature\")'. Choose an input that only the guard refuses, or declare that "
+        "check as a backstop="]
+    # The whole statements would do no better: skipping an assignment only leaves its name unbound.
+    assert "turns red only because 'handoff', which that statement binds" in declared(
+        guard=f"handoff = {first}", backstop=f"signature = {second}")[0]
 
 
 RAISING_STEM = '''def check(value, table):
@@ -792,9 +834,8 @@ def test_a_guard_expression_that_raises_is_removed_by_either_constant(tmp_path):
     def listed(document):
         vector(document, "explain:unknown")["guards"] = [['{"a": 1}[key]', None]]
         vector(document, "explain:unknown")["backstops"] = [["return value * 2", None]]
-    assert removal(listed) == ["explain:unknown: guard at line 59 '{\"a\": 1}[key]' raises instead of taking a "
-                               "value; such a guard is declared alone. Beside other guards or backstops, name the "
-                               "statement it is in"]
+    assert removal(listed) == ["explain:unknown: already red with its guard removed; the backstop at line 41 "
+                               "'return value * 2' refuses nothing here, so do not declare it"]
 
     (tmp_path / "_raising_stem.py").write_text(RAISING_STEM, encoding="utf-8")
     cases = cases_api.Cases("_raising_stem")
@@ -810,8 +851,9 @@ def test_a_guard_expression_that_raises_is_removed_by_either_constant(tmp_path):
     document = document_for(cases, conformance.ScriptTree("raising", tmp_path).load("_raising_stem"), RAISING_STEM)
     assert basis.guard_removal_problems(document, tmp_path) == [
         "check:missing: still refused identically with the raising guard at line 4 'table[value]' replaced by "
-        "True: another check refuses this input the same way. Choose an input that only the guard refuses, or name "
-        "the statements involved"]
+        "True and by an object of no known type: another check refuses this input the same way, now at line 4 "
+        "'return table[value] if table[value] else None'. Choose an input that only the guard refuses, or declare "
+        "that check as a backstop="]
 
 
 def test_guard_removal_reports_unlocatable_guards_instead_of_running():
@@ -1048,8 +1090,10 @@ def test_a_guard_before_code_declared_effectful_is_never_removed(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     needed = basis.guard_removal_problems(tails(tmp_path, "effectful"), tmp_path)
     assert [item for item in needed if item.startswith("record:number")] == [
-        "record:number: its guard is not removed, because the refusal passes through a function that goes on to "
-        "code declared effectful (line 21) and removing the guard would run it. Say so on the vector with "
+        "record:number: its guard is not removed, because the refusal passes through a function with a line "
+        "declared unreached as effectful (line 21), and removing the guard might run it. Whether that line comes "
+        "after the guard is not worked out: any such line in a function on the refusal's path rules removal out, "
+        "also when the guard is the later of the two. Say so on the vector with "
         'beyond="effectful: <what that code reads or changes>"; the guard is then attributed by the traceback alone']
     declared = tails(tmp_path, "effectful", beyond="effectful: text that passes is written to a file")
     assert vector(declared, "record:number")["beyond"] == "effectful: text that passes is written to a file"
@@ -1207,19 +1251,6 @@ def test_a_stale_coverage_header_is_caught():
     assert len(problems) == 1 and "line 69: if value == 0:; line 70: return 0" in problems[0]
 
 
-def test_tracing_restores_the_previous_trace_function():
-    def marker(frame, event, argument):
-        return None
-
-    previous = sys.gettrace()
-    sys.settrace(marker)
-    try:
-        basis.executed(sample_module(), sample_document()["vectors"])
-        assert sys.gettrace() is marker
-    finally:
-        sys.settrace(previous)
-
-
 CALLED_STEM = '''def unused(values):
     def pick(item): return item * 2
     helper = lambda item: item + 100  # noqa: E731
@@ -1313,8 +1344,8 @@ def test_a_helper_only_excluded_names_reach_is_declared_whole_and_the_claim_is_c
     def unnamed(cases):
         cases.unreached("class _Pins", "excluded: only the directory reader uses it")
     assert helpers(tmp_path, unnamed)[1][0] == (
-        "unreached 'class _Pins': an 'excluded:' reason names the excluded callers, and none of ['read_tree', "
-        "'save'] is named")
+        "unreached 'class _Pins': an 'excluded:' reason names a function that uses _Pins, and none of "
+        "['read_tree'] is named")
 
     def reached(cases):
         cases.unreached("def _shared(", "excluded: read_tree is its caller")
@@ -1379,8 +1410,10 @@ def test_imports_may_reach_the_standard_library_siblings_and_declared_dependenci
         "_stem.py imports requests, which is neither the standard library, a sibling script nor an installed "
         "dependency that pyproject.toml declares"]
     loaded = {"yaml", "_yaml", "dotted", "sample_project", "requests", "_cython_3_1_4", "_sibling"}
+    monkeypatch.setitem(conformance.BUILD_FACTS, "pyyaml", lambda: {"with_libyaml": False})
     assert basis.loaded_distributions(loaded, tmp_path / "pyproject.toml") == (
-        [["PyYAML", "6.0.2"], ["dotted_name", "1.0"], ["sample-project", "1.0"]], ["requests"])
+        [["PyYAML", "6.0.2", {"with_libyaml": False}], ["dotted_name", "1.0"], ["sample-project", "1.0"]],
+        ["requests"])
     assert capture.dependency_report({"requests"}, tmp_path / "pyproject.toml", "_stem") == ([], [
         "running _stem imports requests, directly or through a sibling script, from a distribution that "
         "pyproject.toml does not declare"])
@@ -1623,8 +1656,8 @@ def test_a_name_passed_on_from_a_sibling_is_excluded_as_defined_there_and_that_i
 
     assert problems() == []
     assert problems(helper="defined-in: _other_stem its second home") == [
-        "excluded helper: 'defined-in: _other_stem' is for a function or class that the sibling script "
-        "_other_stem.py defines and this stem only passes on; this one is defined in _owner_stem.py"]
+        "excluded helper: 'defined-in: _other_stem' is for a function, class or constant that the sibling "
+        "script _other_stem.py defines and this stem only passes on; this one is defined in _owner_stem.py"]
     assert problems(alias="defined-in: _user_stem")[0].startswith("excluded alias: 'defined-in: _user_stem' is for")
     with pytest.raises(conformance.VectorFormatError, match="followed by the stem that defines the name"):
         cases_api.Cases("_user_stem").exclude("helper", "defined-in: Somewhere else")
@@ -2119,6 +2152,31 @@ def test_capture_refuses_a_thin_cases_file_and_a_guard_that_does_not_matter(scra
         scratch.build()
 
 
+@needs_git
+def test_capture_names_a_public_name_without_vectors_together_with_what_it_refuses_first(scratch):
+    scratch.edit_cases('CASES.exclude("Plain", "stateful: holds no dataclass state the harness can record")\n', "")
+    unlisted = "public Plain is neither covered by a vector nor excluded with a reason"
+    with pytest.raises(capture.CaptureRefused) as refusal:
+        scratch.build()
+    said = str(refusal.value).strip().split("\n  ")
+    assert said[0] == unlisted and "statement lines are executed by no vector" in said[1] and len(said) == 2
+    scratch.edit_cases(TWO, 'CASES.value("double", "two", args=["2"])')
+    with pytest.raises(capture.CaptureRefused) as refusal:
+        scratch.build()
+    assert str(refusal.value).strip().split("\n  ") == [
+        unlisted, "double:two: declared a value but the outcome is a refusal stem.SampleError 'sample_int_required'"]
+
+
+def test_a_capture_without_a_recorded_build_is_told_to_capture_again():
+    recorded, used = [["PyYAML", "6.0.3"], ["other", "1"]], [["PyYAML", "6.0.3", {"with_libyaml": True}], ["other", "1"]]
+    assert capture.dependency_difference(recorded, used) == (
+        "the capture does not record the build of PyYAML ({'with_libyaml': True} here); capture again, which "
+        "changes the capture line and no vector")
+    for other in ([["PyYAML", "6.0.2"], ["other", "1"]], [["PyYAML", "6.0.3", {"with_libyaml": False}], ["other", "1"]],
+                  [["PyYAML", "6.0.3"]]):
+        assert capture.dependency_difference(other, used).startswith("captured with dependencies [['PyYAML', ")
+
+
 ORDER_STEM = '''"""A stem whose result depends on string hashing."""
 
 
@@ -2184,7 +2242,7 @@ def test_the_replay_reports_what_the_stem_imports_while_it_runs(tmp_path, monkey
     problems, modules = capture.replay_report(tmp_path, "_importing_stem", conformance.render_file(document))
     assert problems == [] and "yaml" in modules and "pytest" not in modules
     used, undeclared = capture.dependency_report(modules, conformance.REPO_ROOT / "pyproject.toml", "_importing_stem")
-    assert [name for name, _ in used] == ["PyYAML"] and undeclared == []
+    assert used == [conformance.dependency_entry("PyYAML")] and len(used[0]) == 3 and undeclared == []
 
 
 def test_a_stem_that_keeps_state_between_calls_is_refused_on_replay(tmp_path):
@@ -2198,6 +2256,709 @@ def test_a_stem_that_keeps_state_between_calls_is_refused_on_replay(tmp_path):
     vectors.append(dict(vectors[0], id="count:second", expect={"value": 2}))
     problems = capture.replay_problems(tmp_path, "_state_stem", vectors)
     assert problems and all("a fresh load disagrees" in item for item in problems)
+
+
+# ------------------------------------------------------------------------- text, depth and the stack
+
+HIGH, LOW = chr(0xD83D), chr(0xDE00)
+#: A literal "\ud83d\ude00" in Python source is already the one character, so the pair is put together here.
+TEXTS = {"high-then-low": HIGH + LOW, "low-then-high": LOW + HIGH, "lone-high": f"a{HIGH}b", "lone-low": f"a{LOW}b",
+         "astral": "\U0001f600"}
+POSITIONS = {
+    "value": lambda text: text,
+    "list-item": lambda text: [text, 1],
+    "tuple-item": lambda text: (text,),
+    "dict-key": lambda text: {text: 1},
+    "dict-value": lambda text: {"k": text},
+    "set-member": lambda text: {text},
+    "frozenset-member": lambda text: frozenset({text}),
+    "path": lambda text: PurePosixPath(f"d/{text}"),
+    "exception-argument": lambda text: ValueError(text, 2),
+    "exception-message": lambda text: KeyError(text),
+    "nested": lambda text: [{(text,): {text: [OSError(2, text)]}}],
+}
+
+
+@pytest.mark.parametrize("text", TEXTS)
+@pytest.mark.parametrize("position", POSITIONS)
+def test_a_string_is_the_same_string_after_the_file_wherever_it_stands(position, text):
+    value = POSITIONS[position](TEXTS[text])
+    encoded = conformance.encode(value, PLAIN)
+    stored = json.loads(conformance.canonical(encoded))  # what a vector file holds once written and read again
+    assert conformance.canonical(stored) == conformance.canonical(encoded)
+    conformance.check_value(stored, "value", output=False)
+    rebuilt = conformance.decode(stored, PLAIN)
+    assert ascii(rebuilt) == ascii(value) and type(rebuilt) is type(value)
+    # Two surrogates side by side are never mistaken for the character they would spell.
+    other = POSITIONS[position](TEXTS["astral" if text != "astral" else "high-then-low"])
+    assert conformance.canonical(conformance.encode(other, PLAIN)) != conformance.canonical(encoded)
+    assert ("$str" in conformance.canonical(encoded)) == (text == "high-then-low")
+
+
+def test_the_cut_string_form_is_only_ever_the_canonical_one():
+    assert conformance.encode_text(HIGH + HIGH + LOW + LOW) == {"$str": [HIGH + HIGH, LOW + LOW]}
+    assert conformance.text_of({"$str": [HIGH, LOW]}) == HIGH + LOW and conformance.text_of("a") == "a"
+    for tree in ({"$str": ["a", "b"]}, {"$str": [HIGH + LOW]}, {"$str": [HIGH]}, {"$str": "ab"}, {"$str": [HIGH, 1]}):
+        with pytest.raises(conformance.VectorFormatError, match="pieces of a string cut between"):
+            conformance.check_value(tree, "value", output=False)
+
+
+TEXT_STEM = '''from dataclasses import dataclass
+
+
+class Refused(ValueError):
+    def __init__(self, text):
+        super().__init__(text)
+        self.detail = {text: [text]}
+        self.add_note(text)
+
+
+@dataclass
+class Holder:
+    text: str
+
+    def held(self):
+        return self.text
+
+
+def same(value, also=None):
+    return [value, also]
+
+
+def refuse(text):
+    raise Refused(text)
+'''
+
+
+def test_a_vector_keeps_every_string_through_its_file(tmp_path):
+    (tmp_path / "_text_stem.py").write_text(TEXT_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("text", tmp_path).load("_text_stem")
+    cases = cases_api.Cases("_text_stem")
+    cases.exclude("Refused", "exception-class: every refuse vector raises it")
+    cases.value("Holder", "built", args=["x"])
+    for slug, text in TEXTS.items():
+        cases.value("same", slug, args=[text], kwargs={"also": {text: (text,)}})
+        cases.refusal("refuse", slug, args=[text], raises="stem.Refused", message=text, guard="raise Refused(text)")
+        cases.value("Holder.held", slug, receiver=cases_api.new(text=text))
+    built = document_for(cases, module, TEXT_STEM)
+    raw = conformance.render_file(built)
+    document = conformance.parse_document(raw, name="_text_stem.json")
+    assert cases_api.cases_problems(document, cases, module) == []
+    for stored in document["vectors"]:
+        assert conformance.observed_differences(module, stored) == []
+    for slug, text in TEXTS.items():
+        assert conformance.decode(vector(document, f"same:{slug}")["args"][0], module) == text
+        refusal = vector(document, f"refuse:{slug}")["expect"]["refusal"]
+        assert conformance.text_of(refusal["message"]) == text
+        assert conformance.decode(refusal["args"][0], module) == text
+        assert conformance.decode(refusal["notes"], module) == [text]
+        assert conformance.decode(dict(refusal["attributes"])["detail"], module) == {text: [text]}
+        assert conformance.decode(vector(document, f"Holder.held:{slug}")["expect"]["value"], module) == text
+    pair, astral = (conformance.canonical({key: item for key, item in vector(document, f"same:{slug}").items()
+                                           if key != "id"}) for slug in ("high-then-low", "astral"))
+    assert pair != astral
+    # Where a string cannot be stored cut, it is refused and never silently joined.
+    with pytest.raises(ValueError, match="is not an identifier"):
+        cases.value("same", "keyword-name", kwargs={HIGH + LOW: 1})
+    with pytest.raises(conformance.VectorFormatError, match="a reason of at least"):
+        cases.exclude("same", f"stateful: {HIGH}{LOW} is in this reason")
+    with pytest.raises(ValueError, match="a source fragment is"):
+        cases.refusal("refuse", "fragment", args=["x"], raises="stem.Refused", message="x", guard=HIGH + LOW)
+    error = ValueError("x")
+    vars(error)[HIGH + LOW] = 1
+    with pytest.raises(conformance.Unencodable, match="exception attribute name"):
+        conformance.describe_refusal(error, PLAIN)
+
+
+NESTS = {"list": lambda inner: [inner], "tuple": lambda inner: (inner,), "dict": lambda inner: {"k": inner},
+         "frozenset": lambda inner: frozenset({inner}), "exception": lambda inner: ValueError(inner)}
+
+
+def nested(kind: str, depth: int):
+    value = "leaf"
+    for _ in range(depth):
+        value = NESTS[kind](value)
+    return value
+
+
+@pytest.mark.parametrize("kind", NESTS)
+def test_a_value_may_nest_as_deep_as_the_stated_limit_and_no_deeper(kind):
+    assert conformance.MAX_DEPTH == 200
+    encoded = conformance.encode(nested(kind, conformance.MAX_DEPTH), PLAIN)
+    stored = json.loads(conformance.canonical(encoded))
+    conformance.check_value(stored, "value", output=False)
+    rebuilt = conformance.decode(stored, PLAIN)
+    assert conformance.canonical(conformance.encode(rebuilt, PLAIN)) == conformance.canonical(encoded)
+    assert len(list(conformance.exception_records(stored))) == (conformance.MAX_DEPTH if kind == "exception" else 0)
+    with pytest.raises(conformance.Unencodable, match="nested more than 200 containers deep; 200 is the limit"):
+        conformance.encode(nested(kind, conformance.MAX_DEPTH + 1), PLAIN)
+    deeper = {"list": [stored], "tuple": {"$tuple": [stored]}, "dict": {"$dict": [["k", stored]]},
+              "frozenset": {"$frozenset": [stored]}, "exception": [stored]}[kind]
+    with pytest.raises(conformance.VectorFormatError, match="nested more than 200 containers deep"):
+        conformance.check_value(deeper, "value", output=False)
+
+
+DEPTH_STEM = "def same(value):\n    return value\n\n\ndef wrap(value):\n    return [value]\n"
+
+
+def test_a_value_deeper_than_the_limit_is_refused_under_the_case_id(tmp_path):
+    (tmp_path / "_depth_stem.py").write_text(DEPTH_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("depth", tmp_path).load("_depth_stem")
+    cases = cases_api.Cases("_depth_stem")
+    cases.value("same", "at-the-limit", args=[nested("dict", 200)])
+    cases.value("wrap", "shallow", args=[1])
+    document = conformance.parse_document(conformance.render_file(document_for(cases, module, DEPTH_STEM)),
+                                          name="_depth_stem.json")
+    assert conformance.observed_differences(module, document["vectors"][0]) == []
+    changed = json.loads(json.dumps(document["vectors"][0]))
+    changed["expect"]["value"] = conformance.encode(nested("dict", 199), module)
+    assert len(conformance.observed_differences(module, changed)) == 1  # also where the difference is 200 deep
+    refused_cases = cases_api.Cases("_depth_stem")
+    refused_cases.value("same", "one-too-deep", args=[nested("list", 201)])
+    refused_cases.value("wrap", "result-too-deep", args=[nested("list", 200)])
+    refused_cases.value("same", "far-too-deep", args=[nested("list", 100_000)])
+    said = [cases_api.build_vector(case, module) for case in refused_cases.cases]
+    assert [built for built, _ in said] == [None, None, None]
+    assert said[0][1] == ["same:one-too-deep: its inputs cannot be built or recorded (Unencodable: a value nested "
+                          "more than 200 containers deep; 200 is the limit for a recorded value)"]
+    assert said[1][1][0].startswith("wrap:result-too-deep: its outcome cannot be recorded: a value nested more "
+                                    "than 200 containers deep; 200 is the limit for a recorded value.")
+    assert re.fullmatch(r"same:far-too-deep: its inputs .*\b200\b.*", said[2][1][0])
+
+
+STACK_STEM = '''import sys
+from contextvars import ContextVar
+
+SCOPE = ContextVar("scope", default="none")
+
+
+def frames():
+    count, frame = 0, sys._getframe()
+    while frame is not None:
+        count, frame = count + 1, frame.f_back
+    return count
+
+
+def room(used=0):
+    try:
+        return room(used + 1)
+    except RecursionError:
+        return used
+
+
+def sink(depth):
+    return sink(depth + 1)
+
+
+def caught():
+    try:
+        sink(0)
+    except RecursionError as error:
+        raise ValueError("too deep") from error
+
+
+def enter(name):
+    SCOPE.set(name)
+    return SCOPE.get()
+
+
+def scope():
+    return SCOPE.get()
+
+
+def after(value):
+    if value < 0:
+        raise ValueError("negative")
+    doubled = value * 2
+    return doubled
+'''
+
+
+def stack_cases() -> cases_api.Cases:
+    cases = cases_api.Cases("_stack_stem")
+    cases.exclude("SCOPE", "unencodable: a context variable, which has no encoding")
+    cases.refusal_only("caught", "it exists to turn the recursion error into a refusal of its own")
+    cases.exclude("sink", "covered-through: caught and room run into the recursion limit the same way")
+    # First on purpose: whatever a recursion error switches off must not hide what runs after it.
+    cases.refusal("caught", "recursion", raises="builtins.ValueError", message="too deep",
+                  guard='raise ValueError("too deep") from error')
+    cases.value("room", "to-the-limit")
+    cases.value("frames", "below-the-stem")
+    cases.value("enter", "sets-a-scope", args=["inner"])
+    cases.value("scope", "sees-none-left-by-an-earlier-vector")
+    cases.value("after", "positive", args=[2])
+    cases.refusal("after", "negative", args=[-1], raises="builtins.ValueError", message="negative", guard="value < 0")
+    return cases
+
+
+def stack_module(tmp_path) -> ModuleType:
+    (tmp_path / "_stack_stem.py").write_text(STACK_STEM, encoding="utf-8")
+    return conformance.ScriptTree(f"stack-{tmp_path.name}", tmp_path).load("_stack_stem")
+
+
+def test_a_vector_meets_the_same_stack_and_an_empty_context_however_it_is_run(tmp_path):
+    module = stack_module(tmp_path)
+    document = document_for(stack_cases(), module, STACK_STEM)
+    by_id = {item["id"]: item["expect"] for item in document["vectors"]}
+    # The stem's own frame and three of the harness, whoever calls: nothing of pytest is below a vector.
+    assert by_id["frames:below-the-stem"] == {"value": 4}
+    assert by_id["room:to-the-limit"] == {"value": conformance.PINNED["recursion_limit"] - 4}
+    assert by_id["caught:recursion"]["refusal"]["cause"] == "builtins.RecursionError"
+    assert by_id["enter:sets-a-scope"] == {"value": "inner"}
+    assert by_id["scope:sees-none-left-by-an-earlier-vector"] == {"value": "none"}
+
+    def from_depth(depth: int, stored: dict) -> dict:
+        return conformance.run_vector(module, stored) if depth == 0 else from_depth(depth - 1, stored)
+
+    for stored in document["vectors"]:
+        assert from_depth(300, stored) == stored["expect"]
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(limit + 5000)
+    try:
+        assert [conformance.run_vector(module, stored) for stored in document["vectors"]] == [
+            stored["expect"] for stored in document["vectors"]]
+    finally:
+        sys.setrecursionlimit(limit)
+    assert sys.getrecursionlimit() == limit
+    # And the same in a bare interpreter, under another hash seed: the replay is a process of its own.
+    document["capture"]["source"] = "scripts/_stack_stem.py"
+    assert capture.replay_report(tmp_path, "_stack_stem", conformance.render_file(document)) == ([], set())
+
+
+def test_what_a_vector_raises_in_the_harness_reaches_the_caller():
+    def fails():
+        raise KeyError("from the other thread")
+
+    with pytest.raises(KeyError, match="from the other thread"):
+        conformance.on_fresh_stack(fails)
+    assert conformance.on_fresh_stack(lambda left, right: left + right, 1, 2) == 3
+    assert threading.stack_size() != conformance.STACK_BYTES  # the size is put back once the thread has started
+
+
+def test_executed_lines_do_not_depend_on_the_order_of_the_vectors(tmp_path):
+    module = stack_module(tmp_path)
+    cases = stack_cases()
+
+    def fresh() -> ModuleType:
+        return conformance.ScriptTree("stack-fresh", tmp_path).fresh("_stack_stem")
+
+    document = document_for(cases, fresh, STACK_STEM)
+    assert module is not None and document["vectors"][0]["id"] == "caught:recursion"
+    assert document["coverage"]["executed"] == document["coverage"]["statements"] == 18
+    for order in (document["vectors"], list(reversed(document["vectors"])), document["vectors"][3:]
+                  + document["vectors"][:3]):
+        record, problems = basis.coverage_record(order, cases.excluded, cases.unreached_lines, STACK_STEM, fresh)
+        assert problems == [] and record == document["coverage"]
+    lines, calls = basis.executed(fresh(), document["vectors"][:1])
+    assert lines == {22, 26, 27, 28, 29} and calls == {(21, "sink"), (25, "caught")}
+    # Guards are removed through the same instrumented stem, the recursion first; and both replay orders agree.
+    assert basis.guard_removal_problems(document, tmp_path) == []
+    assert capture.replay_problems(tmp_path, "_stack_stem", document["vectors"]) == []
+
+
+def test_recording_executed_lines_leaves_no_tool_and_no_trace_function_behind():
+    def marker(frame, event, argument):
+        return None
+
+    tools = [sys.monitoring.get_tool(number) for number in range(6)]
+    previous = sys.gettrace()
+    sys.settrace(marker)
+    try:
+        basis.executed(sample_module(), sample_document()["vectors"])
+        assert sys.gettrace() is marker
+    finally:
+        sys.settrace(previous)
+    assert [sys.monitoring.get_tool(number) for number in range(6)] == tools
+    # A tool somebody else holds is left alone: the recording takes one that is free.
+    taken = basis._free_tool()
+    sys.monitoring.use_tool_id(taken, "somebody-else")
+    try:
+        assert basis._free_tool() != taken
+        lines, _ = basis.executed(sample_fresh(), sample_document()["vectors"])
+        assert lines and sys.monitoring.get_tool(taken) == "somebody-else"
+    finally:
+        sys.monitoring.free_tool_id(taken)
+
+
+def test_an_outcome_that_is_the_interpreter_running_out_is_not_frozen(tmp_path):
+    module = stack_module(tmp_path)
+    cases = cases_api.Cases("_stack_stem")
+    cases.refusal("sink", "forever", args=[0], raises="builtins.RecursionError",
+                  message="maximum recursion depth exceeded", guard="sink(depth + 1)")
+    _, problems = cases_api.build_vector(cases.cases[0], module)
+    assert len(problems) == 1 and problems[0].startswith(
+        "sink:forever: the stem lets RecursionError out: that follows the interpreter's stack and memory and the "
+        "stem's own call depth")
+    assert conformance.resource_problem({"value": "Stack overflow (used 16352 kB) while decoding"}).startswith(
+        "the outcome quotes how much stack the interpreter had used")
+    assert conformance.resource_problem(conformance.run_vector(module, {
+        "id": "x:y", "kind": "call", "target": "caught", "receiver": None, "args": [], "kwargs": []})) is None
+    memory = conformance.describe_refusal(MemoryError(), PLAIN)
+    assert conformance.resource_problem({"refusal": memory}).startswith("the stem lets MemoryError out")
+
+
+# ------------------------------------------------------------------------- the interpreter a file was captured under
+
+def with_capture(**changes) -> conformance.VectorFile:
+    document = sample_document()
+    document["capture"].update(python=".".join(str(part) for part in sys.version_info[:3]), **changes)
+    parsed = conformance.parse_document(conformance.render_file(document), name=NAME)
+    return conformance.VectorFile(SAMPLE_DIR / NAME, parsed, None)
+
+
+def test_a_build_fact_is_recorded_with_the_distribution_it_belongs_to():
+    yaml = pytest.importorskip("yaml")
+    entry = conformance.dependency_entry("PyYAML")
+    assert entry == ["PyYAML", yaml.__version__, {"with_libyaml": bool(yaml.__with_libyaml__)}]
+    assert conformance.build_facts("py_yaml".replace("_", "")) == entry[2] and conformance.build_facts("pytest") == {}
+    assert conformance.dependency_entry("pytest") == ["pytest", pytest.__version__]
+    assert conformance.environment_differences(with_capture(dependencies=[entry]).document["capture"]) == ([], [])
+    # A file from before the fact was recorded says nothing about it, and nothing is held against it.
+    assert conformance.environment_differences(with_capture(dependencies=[entry[:2]]).document["capture"]) == ([], [])
+    for malformed in ({}, {"with_libyaml": [True]}, {"": True}, "libyaml"):
+        with pytest.raises(conformance.VectorFormatError, match=r"capture\.dependencies: expected"):
+            with_capture(dependencies=[[*entry[:2], malformed]])
+
+
+def test_another_build_or_version_fails_one_test_that_names_it_and_only_when_an_outcome_differs():
+    yaml = pytest.importorskip("yaml")
+    other_build = ["PyYAML", yaml.__version__, {"with_libyaml": not yaml.__with_libyaml__}]
+    file = with_capture(dependencies=[other_build])
+    fatal, other = conformance.environment_differences(file.document["capture"])
+    assert fatal == [] and other == [
+        f"captured with a PyYAML build where {{'with_libyaml': {not yaml.__with_libyaml__}}}, running one where "
+        f"{{'with_libyaml': {bool(yaml.__with_libyaml__)}}}"]
+    suite = conformance.Suite("module", [file])
+    assert suite.vector_checks() and all(check.elsewhere and "reported once, by test_vector_file_is_well_formed"
+                                         in check.check() for check in suite.vector_checks())
+    conformance.FileCheck(file, targets=(SAMPLE,)).check()  # every outcome is the same under this build: no failure
+    vector(file.document, "double:two")["expect"] = {"value": 5}
+    with pytest.raises(AssertionError) as failure:
+        conformance.FileCheck(file, targets=(SAMPLE,)).check()
+    assert str(failure.value).startswith(
+        f"{NAME}: {other[0]}. Under this one 1 of {len(file.document['vectors'])} vector runs differ, the first: "
+        "harness-sample/double:two: expect.value: expected 5, observed 4.")
+    older = with_capture(dependencies=[["PyYAML", "0.0.1"]])
+    assert conformance.environment_differences(older.document["capture"]) == (
+        [], [f"captured with PyYAML 0.0.1, running {yaml.__version__}"])
+    same = with_capture(dependencies=[conformance.dependency_entry("PyYAML")])
+    assert not any(check.elsewhere for check in conformance.Suite("module", [same]).vector_checks())
+
+
+def test_another_python_line_or_a_missing_distribution_fails_the_file_outright():
+    absent = with_capture(dependencies=[["no-such-distribution", "1.0"]])
+    assert conformance.environment_differences(absent.document["capture"]) == (
+        ["captured with no-such-distribution 1.0, which is not installed here"], [])
+    with pytest.raises(AssertionError, match="which is not installed here"):
+        conformance.FileCheck(absent, targets=(SAMPLE,)).check()
+    document = sample_document()
+    document["capture"]["python"] = f"{sys.version_info[0]}.{sys.version_info[1] + 1}.0"
+    other_line = conformance.VectorFile(SAMPLE_DIR / NAME, document, None)
+    with pytest.raises(AssertionError, match="only checked under the Python version line that produced them"):
+        conformance.FileCheck(other_line, targets=(SAMPLE,)).check()
+    assert all(check.elsewhere for check in conformance.Suite("module", [other_line]).vector_checks())
+
+
+def test_a_large_vector_file_gets_a_warning_that_names_its_largest_vectors(monkeypatch):
+    raw = sample_bytes()
+    assert capture.size_warning(raw) is None and capture.SIZE_WARNING == 1_000_000
+    monkeypatch.setattr(capture, "SIZE_WARNING", 1000)
+    largest = max(conformance.vector_lines(raw).items(), key=lambda item: len(item[1]))
+    assert capture.size_warning(raw).startswith(
+        f"the file is {len(raw):,} bytes, over the 1,000 a vector file should stay under. The largest vectors: "
+        f"{largest[0]} ({len(largest[1]):,}), ")
+
+
+# ------------------------------------------------------------------------- what a vector may reach
+
+OUTSIDE_STEM = '''import os
+from pathlib import Path
+
+
+def pure(value):
+    return value + 1
+
+
+def beside():
+    return Path(__file__).resolve().with_name("_outside_note.txt").read_text(encoding="utf-8")
+
+
+def above():
+    return os.listdir(Path(__file__).resolve().parent.parent) is None
+
+
+def opened(path):
+    try:
+        return open(path, encoding="utf-8").close()
+    except OSError:
+        return None
+
+
+def there(path):
+    return os.path.exists(path), Path(path).is_file()
+
+
+def setting(name):
+    return os.environ.get(name), os.getenv(name)
+
+
+def here():
+    return os.getcwd() == str(Path.cwd())
+
+
+def listed(path):
+    try:
+        return os.listdir(path)
+    except OSError:
+        return None
+'''
+
+
+def test_a_vector_whose_call_reaches_outside_its_arguments_is_refused_on_replay(tmp_path, monkeypatch):
+    (tmp_path / "_outside_stem.py").write_text(OUTSIDE_STEM, encoding="utf-8")
+    (tmp_path / "_outside_note.txt").write_text("beside the stem\n", encoding="utf-8")
+    module = conformance.ScriptTree("outside", tmp_path).load("_outside_stem")
+    missing = "/no-such-directory-for-conformance/file.txt"
+    cases = cases_api.Cases("_outside_stem")
+    cases.value("pure", "one", args=[1])
+    # Finding the real path of the scripts directory looks at every directory above it, and reads none.
+    cases.value("beside", "reads-a-file-of-the-scripts-directory")
+    cases.value("above", "lists-the-directory-above")
+    cases.value("opened", "missing", args=[missing])
+    cases.value("there", "missing", args=[missing])
+    cases.value("setting", "unset", args=["CONFORMANCE_NO_SUCH_VARIABLE"])
+    cases.value("here", "same")
+    cases.value("listed", "missing", args=[missing])
+    document = document_for(cases, module, OUTSIDE_STEM)
+    document["capture"]["source"] = "scripts/_outside_stem.py"
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    problems, modules = capture.replay_report(tmp_path, "_outside_stem", conformance.render_file(document))
+    assert modules == set()
+    said = {item.split(": its call reaches outside its arguments (")[0]: item.split("(", 1)[1].split("). What")[0]
+            for item in problems}
+    assert said == {
+        "opened:missing": f"open {missing!r}",
+        "there:missing": f"os.stat {missing!r}",
+        "setting:unset": "os.environ 'CONFORMANCE_NO_SUCH_VARIABLE'",
+        "here:same": "os.getcwd",
+        "above:lists-the-directory-above": f"os.listdir {str(tmp_path.resolve().parent)!r}",
+        "listed:missing": f"os.listdir {missing!r}"}
+    assert all(item.endswith("declare the code unreached as effectful, or exclude the function") for item in problems)
+
+
+# ------------------------------------------------------------------------- guards that prove nothing
+
+BINDING_STEM = '''def parse(text):
+    return int(text)
+
+
+def double(text):
+    number = parse(text)
+    return number * 2
+
+
+def checked(text):
+    try:
+        number = parse(text)
+    except ValueError:
+        raise ValueError("not a number") from None
+    return number
+'''
+NOT_A_NUMBER = "invalid literal for int() with base 10: 'x'"
+
+
+def test_a_skipped_assignment_that_only_leaves_its_name_unbound_is_no_guard(tmp_path):
+    def statement(cases):
+        cases.refusal("double", "text", args=["x"], raises="builtins.ValueError", message=NOT_A_NUMBER,
+                      guard=("number = parse(text)", 1))
+    assert guard_problems(tmp_path, "_binding_stem", BINDING_STEM, statement) == [
+        "double:text: with the statement at line 6 'number = parse(text)' skipped the vector turns red only because "
+        "'number', which that statement binds, is then not bound (UnboundLocalError). Skipping any assignment does "
+        "that, so it shows nothing about the refusal. Name the expression that refuses instead -- the call or "
+        "condition inside the statement -- which is replaced by a value and not skipped. If the code after it "
+        "reads or changes anything outside the arguments, declare that code effectful and give the vector beyond=: "
+        "the guard is then attributed by the traceback of the unchanged call alone"]
+
+    def expression(cases):
+        cases.refusal("double", "text", args=["x"], raises="builtins.ValueError", message=NOT_A_NUMBER,
+                      guard=("parse(text)", 2))
+        cases.refusal("double", "inside", args=["x"], raises="builtins.ValueError", message=NOT_A_NUMBER,
+                      guard="return int(text)")
+        # A statement that binds nothing the rest needs is skipped as before.
+        cases.refusal("checked", "text", args=["x"], raises="builtins.ValueError", message="not a number",
+                      guard='raise ValueError("not a number") from None')
+    assert guard_problems(tmp_path, "_binding_stem", BINDING_STEM, expression) == []
+    index = basis.SourceIndex(BINDING_STEM)
+    assert index.bound_names(index.site("number = parse(text)", 1)) == {"number"}
+    assert index.bound_names(index.site("return number * 2", None)) == set()
+
+
+COINCIDE_STEM = '''def claims(documents):
+    return [item for item in documents]
+
+
+def present(documents):
+    found = claims(documents)
+    return len([item for item in found])
+
+
+def twice(documents):
+    found = claims(documents)
+    return len([item for item in documents]) + len(found)
+'''
+
+
+def test_a_raising_guard_is_replaced_by_an_unknown_object_before_it_is_called_redundant(tmp_path):
+    not_iterable = "'bool' object is not iterable"
+
+    def coincides(cases):
+        # Replaced by True or False, the call's result fails in the next line exactly as the input did in the call.
+        cases.refusal("present", "true", args=[True], raises="builtins.TypeError", message=not_iterable,
+                      guard=("claims(documents)", 2))
+    assert guard_problems(tmp_path, "_coincide_stem", COINCIDE_STEM, coincides) == []
+
+    def repeated(cases):
+        cases.refusal("twice", "true", args=[True], raises="builtins.TypeError", message=not_iterable,
+                      guard=("claims(documents)", 3))
+    assert guard_problems(tmp_path, "_coincide_stem", COINCIDE_STEM, repeated) == [
+        "twice:true: still refused identically with the raising guard at line 11 'claims(documents)' replaced by "
+        "True and by an object of no known type: another check refuses this input the same way, now at line 12 "
+        "'return len([item for item in documents]) + len(found)'. Choose an input that only the guard refuses, or "
+        "declare that check as a backstop="]
+
+
+# ------------------------------------------------------------------------- helpers behind effectful lines
+
+REACH_STEM = '''from __future__ import annotations
+
+import os
+
+
+def _size(path):
+    return os.stat(path).st_size
+
+
+def _label(size):
+    return f"{size} bytes"
+
+
+def _orphan():
+    return 0
+
+
+def describe(path):
+    if type(path) is not str:
+        raise TypeError("path")
+    size = _size(path)
+    return _label(size)
+
+
+def typed(value: _label) -> _label:
+    return value
+'''
+
+
+def reach(tmp_path, declare, source=REACH_STEM):
+    (tmp_path / "_reach_stem.py").write_text(source, encoding="utf-8")
+    cases = cases_api.Cases("_reach_stem")
+    cases.refusal_only("describe", "every path that passes the check is read from the file system")
+    cases.refusal("describe", "number", args=[1], raises="builtins.TypeError", message="path",
+                  guard="type(path) is not str", beyond="effectful: a path that passes is read")
+    cases.value("typed", "one", args=[1])
+    cases.unreached("size = _size(path)", "effectful: reads the size of the file from the file system")
+    cases.unreached("return _label(size)", "effectful: reached only with a size read from the file system")
+    cases.unreached("def _size(", "effectful: reads the size of the file from the file system")
+    cases.unreached("def _orphan(", "unreachable: nothing in the stem calls it")
+    declare(cases)
+    return coverage(cases, source, lambda: conformance.ScriptTree("reach", tmp_path).fresh("_reach_stem"))
+
+
+def test_a_pure_helper_behind_an_effectful_line_is_excluded_through_its_covered_caller(tmp_path):
+    def declared(cases):
+        cases.unreached("def _label(", "excluded: describe calls it only after it has read the size of the file")
+    record, problems = reach(tmp_path, declared)
+    assert problems == [] and record["unreached"][-1]["lines"] == [11]
+
+    def unnamed(cases):
+        cases.unreached("def _label(", "excluded: only reached once the size of the file is known")
+    assert reach(tmp_path, unnamed)[1] == [
+        "unreached 'def _label(': an 'excluded:' reason names a function that uses _label, and none of "
+        "['describe'] is named"]
+
+    def orphan(cases):
+        cases.unreached_lines[:] = [item for item in cases.unreached_lines if item[0] != "def _orphan("]
+        cases.unreached("def _orphan(", "excluded: describe would call it if anything did")
+        declared(cases)
+    assert reach(tmp_path, orphan)[1] == [
+        "unreached 'def _orphan(': nothing in the stem uses _orphan; a definition nothing calls is declared "
+        "'unreachable:'"]
+
+    # A use on a line the vectors may run -- here one no vector happens to run -- keeps the helper in their reach.
+    open_source = REACH_STEM + "\n\ndef other(flag):\n    if flag:\n        return _label(1)\n    return 0\n"
+
+    def open_use(cases):
+        cases.value("other", "off", args=[False])
+        declared(cases)
+    found = reach(tmp_path, open_use, open_source)[1]
+    assert found[1].startswith("1 of ") and found[0] == (
+        "unreached 'def _label(': _label is used where the vectors may run it (line 31: return _label(1)). "
+        "'excluded:' is for a definition whose every use lies inside an excluded name or in lines declared "
+        "unreached; declare those lines with their own reason, or cover _label through its caller")
+    assert basis.SourceIndex(REACH_STEM).uses(basis.SourceIndex(REACH_STEM).tree.body[3]) == [(22, ["describe"])]
+
+
+# ------------------------------------------------------------------------- constants passed on from a sibling
+
+CONSTANT_OWNER = 'KEYS = frozenset({"a", "b"})\nLIMIT = 3\nNAMES = ("a", "b")\n'
+CONSTANT_USER = '''import runpy
+from pathlib import Path
+
+_owner = runpy.run_path(str(Path(__file__).with_name("_constant_owner.py")))
+KEYS = _owner["KEYS"]
+LIMIT = 3
+NAMES = tuple(_owner["NAMES"])
+OWN = frozenset({"a", "b"})
+
+
+def size():
+    return len(KEYS)
+'''
+
+
+def test_a_constant_passed_on_from_a_sibling_is_excluded_as_defined_there_when_it_is_that_object(tmp_path):
+    (tmp_path / "_constant_owner.py").write_text(CONSTANT_OWNER, encoding="utf-8")
+    (tmp_path / "_constant_user.py").write_text(CONSTANT_USER, encoding="utf-8")
+    module = conformance.ScriptTree("constant-user", tmp_path).load("_constant_user")
+
+    def problems(**excluded):
+        cases = cases_api.Cases("_constant_user")
+        for name in ("KEYS", "LIMIT", "NAMES", "OWN"):
+            if name in excluded:
+                cases.exclude(name, excluded[name])
+            else:
+                cases.constant(name)
+        cases.value("size", "two")
+        document = document_for(cases, module, CONSTANT_USER)
+        return (conformance.surface_problems(document, CONSTANT_USER, module)
+                + basis.own_source_problems(document, CONSTANT_USER))
+
+    assert problems(KEYS="defined-in: _constant_owner") == []
+    refused_as = ("is for a function, class or constant that the sibling script _constant_owner.py defines and this "
+                  "stem only passes on; this one is not the object _constant_owner.py holds under that name, or "
+                  "the stem computes it")
+    # The same small integer in both scripts, a copy that happens to be the same tuple, a set of its own.
+    for name in ("LIMIT", "NAMES", "OWN"):
+        assert problems(**{name: "defined-in: _constant_owner"}) == [
+            f"excluded {name}: 'defined-in: _constant_owner' {refused_as}"]
+    assert problems(KEYS="defined-in: _constant_user")[0].startswith("excluded KEYS: 'defined-in: _constant_user'")
+    assert conformance.passed_on_from(module.KEYS, "KEYS", "_constant_owner", module, None)
+    assert not conformance.passed_on_from(module.OWN, "OWN", "_constant_owner", module, None)
+    # A name the stem imports and does not define may be listed this way, and in no other.
+    imported = {"stem": "_x", "surface": {"covered": [], "excluded": {"KEYS": "defined-in: _constant_owner"}}}
+    assert basis.own_source_problems(imported, "from _constant_owner import KEYS\n") == []
+    imported["surface"]["excluded"]["KEYS"] = "stateful: it is imported, which is not a reason"
+    assert basis.own_source_problems(imported, "from _constant_owner import KEYS\n")[0] == (
+        "KEYS is not defined in _x.py at the basis (it is imported or re-exported there)")
 
 
 # ------------------------------------------------------------------------- trees

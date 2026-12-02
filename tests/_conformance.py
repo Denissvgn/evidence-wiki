@@ -16,26 +16,30 @@ Parts, in order:
   file's ledger records its replacement; a branch that is only behind is told to merge;
 * the function-list guard -- every public definition is covered or excluded;
 * the runner -- loads a stem from each target tree the way the package loads flat
-  scripts, executes one vector under a pinned interpreter environment, and returns the
-  observed outcome in stored form;
+  scripts, executes one vector on a thread of its own under a pinned interpreter
+  environment, and returns the observed outcome in stored form;
 * the pytest suite -- ``define_tests`` gives a family module every test at once.
 """
 
 from __future__ import annotations
 
+import _thread
 import ast
 import builtins
 import contextlib
 import dataclasses
 import datetime
 import decimal
+import gc
 import hashlib
+import importlib.metadata
 import inspect
 import json
 import pathlib
 import re
 import subprocess
 import sys
+import threading
 import typing
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -49,6 +53,10 @@ FORMAT = "evidence-wiki-conformance-vectors"
 FORMAT_VERSION = 6
 #: Interpreter settings every vector runs under, whatever the process was started with.
 PINNED = {"int_max_str_digits": 4300, "recursion_limit": 1000}
+#: The C stack of the thread each vector runs on: the size the main thread of a macOS build has.
+STACK_BYTES = 16 * 1024 * 1024
+#: How many containers may enclose a recorded value: a list in a dict in a tuple is three deep.
+MAX_DEPTH = 200
 #: The tree expectations are captured from. The other targets must agree with it.
 SOURCE_TREE = "workspace-template/scripts"
 #: The only refs whose tip freezes vectors. A local branch is never one: anyone can move it.
@@ -203,7 +211,7 @@ class Unencodable(TypeError):
 
 #: Tags a vector may use for inputs and expectations alike.
 VALUE_TAGS = frozenset({"$int", "$float", "$decimal", "$bytes", "$bytearray", "$tuple", "$dict", "$set",
-                        "$frozenset", "$object", "$exception", "$path", "$date", "$datetime"})
+                        "$frozenset", "$object", "$exception", "$path", "$date", "$datetime", "$str"})
 #: Tags that only describe an observed result; an argument carrying one is refused.
 OUTPUT_ONLY_TAGS = frozenset({"$pattern", "$ast", "$mark", "$typing", "$type"})
 #: Path classes recorded by name and text. They are values: recording one touches no file system.
@@ -215,6 +223,8 @@ UNHASHED_TAGS = ("$object", "$ast", "$pattern", "$exception", "$mark", "$typing"
 JSON_INT_BITS = 4096
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 HEX = re.compile(r"(?:[0-9a-f]{2})*\Z")
+#: Between a high surrogate and a low surrogate that follows it: where escaped JSON would join two code points.
+SURROGATE_PAIR = re.compile("(?<=[\ud800-\udbff])(?=[\udc00-\udfff])")
 
 
 def canonical(tree: Any) -> str:
@@ -222,13 +232,44 @@ def canonical(tree: Any) -> str:
     return json.dumps(tree, ensure_ascii=True, sort_keys=True, separators=(", ", ": "), allow_nan=False)
 
 
-def encode(value: Any, module: ModuleType) -> Any:
-    """Encode ``value`` losslessly. Exact types only: a subclass is not its base."""
+def encode_text(text: str) -> Any:
+    """A string as it is stored: itself, or its pieces where JSON would read two code points back as one.
+
+    Escaped JSON writes an astral character as a high and a low surrogate. A string that
+    holds those two as separate code points is written the same way and would be read
+    back as the one character, so it is stored cut between them:
+    ``{"$str": [piece, piece, ...]}``. Every other string, lone surrogates included, is
+    plain JSON.
+    """
+    return text if SURROGATE_PAIR.search(text) is None else {"$str": SURROGATE_PAIR.split(text)}
+
+
+def text_of(stored: Any) -> str:
+    """The string a stored text stands for."""
+    return stored if type(stored) is str else "".join(stored["$str"])
+
+
+def _deeper(depth: int) -> int:
+    if depth >= MAX_DEPTH:
+        raise Unencodable(f"a value nested more than {MAX_DEPTH} containers deep; {MAX_DEPTH} is the limit for a "
+                          "recorded value")
+    return depth + 1
+
+
+def encode(value: Any, module: ModuleType, depth: int = 0) -> Any:
+    """Encode ``value`` losslessly. Exact types only: a subclass is not its base.
+
+    ``depth`` is how many containers already enclose ``value``. No more than
+    ``MAX_DEPTH`` may: the limit is this number and not what the interpreter's stack
+    happens to allow, so a deeper value is refused the same way everywhere.
+    """
     kind = type(value)
     if kind is int and value.bit_length() > JSON_INT_BITS:
         return {"$int": format(value, "x")}
-    if value is None or kind is bool or kind is int or kind is str:
+    if value is None or kind is bool or kind is int:
         return value
+    if kind is str:
+        return encode_text(value)
     if kind is float:
         return {"$float": repr(value)}
     if kind is decimal.Decimal:
@@ -238,22 +279,29 @@ def encode(value: Any, module: ModuleType) -> Any:
     if kind is bytearray:
         return {"$bytearray": value.hex()}
     if kind is list:
-        return [encode(item, module) for item in value]
+        inner = _deeper(depth)
+        return [encode(item, module, inner) for item in value]
     if kind is tuple:
-        return {"$tuple": [encode(item, module) for item in value]}
+        inner = _deeper(depth)
+        return {"$tuple": [encode(item, module, inner) for item in value]}
     if kind is dict:
-        return {"$dict": [[encode(key, module), encode(item, module)] for key, item in value.items()]}
+        inner = _deeper(depth)
+        return {"$dict": [[encode(key, module, inner), encode(item, module, inner)] for key, item in value.items()]}
     if kind is set or kind is frozenset:
-        items = sorted((encode(item, module) for item in value), key=canonical)
-        return {"$set" if kind is set else "$frozenset": items}
+        inner = _deeper(depth)
+        return {"$set" if kind is set else "$frozenset": sorted([encode(item, module, inner) for item in value],
+                                                                key=canonical)}
     if isinstance(value, re.Pattern):
         return {"$pattern": [encode(value.pattern, module), value.flags]}
     if isinstance(value, ast.AST):
-        return {"$ast": ast.dump(value, include_attributes=True)}
+        try:
+            return {"$ast": ast.dump(value, include_attributes=True)}
+        except RecursionError:
+            raise Unencodable("a syntax tree too deep to be written out") from None
     if isinstance(value, BaseException):
-        return {"$exception": describe_refusal(value, module)}
+        return {"$exception": describe_refusal(value, module, _deeper(depth))}
     if PATH_TYPES.get(kind.__name__) is kind:
-        return {"$path": [kind.__name__, str(value)]}
+        return {"$path": [kind.__name__, encode_text(str(value))]}
     if kind is datetime.date:
         return {"$date": value.isoformat()}
     if kind is datetime.datetime:
@@ -263,15 +311,17 @@ def encode(value: Any, module: ModuleType) -> Any:
         return {"$datetime": text}
     if typing.get_origin(value) is not None:
         # A typing alias such as Literal["a", "b"] or dict[str, int]: what it is built from, and of what.
+        inner = _deeper(depth)
         return {"$typing": [_typing_name(typing.get_origin(value)),
-                            [_encode_typing_argument(item, module) for item in typing.get_args(value)]]}
+                            [_encode_typing_argument(item, module, inner) for item in typing.get_args(value)]]}
     if (kind.__module__, kind.__qualname__) == ("yaml.error", "Mark"):
         # A position in parsed text. The buffer it points into repeats the input and is left out.
         return {"$mark": [encode(value.name, module), value.index, value.line, value.column]}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         if getattr(module, kind.__name__, None) is not kind:
             raise Unencodable(f"dataclass {kind.__module__}.{kind.__qualname__} is not exposed by the stem")
-        return {"$object": [kind.__name__, [[item.name, encode(getattr(value, item.name), module)]
+        inner = _deeper(depth)
+        return {"$object": [kind.__name__, [[item.name, encode(getattr(value, item.name), module, inner)]
                                             for item in dataclasses.fields(value)]]}
     raise Unencodable(f"no lossless encoding for {kind.__module__}.{kind.__qualname__}")
 
@@ -281,24 +331,44 @@ def _typing_name(form: Any) -> str:
     return f"{form.__module__}.{name}"
 
 
-def _encode_typing_argument(item: Any, module: ModuleType) -> Any:
+def _encode_typing_argument(item: Any, module: ModuleType, depth: int) -> Any:
     """One argument of a typing alias: a class, a bare typing form, or a value or alias like any other."""
     if isinstance(item, type):
         return {"$type": class_ref(item, module)}
     if item is Ellipsis or (typing.get_origin(item) is None and getattr(item, "__module__", None) == "typing"):
         return {"$typing": ["builtins.Ellipsis" if item is Ellipsis else _typing_name(item), []]}
-    return encode(item, module)
+    return encode(item, module, depth)
 
 
-def check_value(tree: Any, where: str, *, output: bool) -> None:
-    """Validate an encoded tree. ``output`` admits tags that only describe results."""
+def _inside(depth: int, where: str) -> int:
+    if depth >= MAX_DEPTH:
+        raise VectorFormatError(f"{where[:60]}{'...' if len(where) > 60 else ''}: nested more than {MAX_DEPTH} "
+                                "containers deep, the limit for a recorded value")
+    return depth + 1
+
+
+def _check_text(stored: Any, where: str) -> None:
+    """A text field: a string, or the ``$str`` form of one."""
+    if type(stored) is not str:
+        _require(type(stored) is dict and list(stored) == ["$str"], where, "a string")
+        check_value(stored, where, output=False)
+
+
+def check_value(tree: Any, where: str, *, output: bool, depth: int = 0) -> None:
+    """Validate an encoded tree. ``output`` admits tags that only describe results.
+
+    ``depth`` is how many containers enclose ``tree``. A container costs at most two
+    call frames here, so ``MAX_DEPTH`` decides how deep a value may nest and the
+    interpreter's stack does not.
+    """
     if type(tree) is int and tree.bit_length() > JSON_INT_BITS:
         raise VectorFormatError(f"{where}: an integer wider than {JSON_INT_BITS} bits is spelled {{\"$int\": ...}}")
     if tree is None or type(tree) in (bool, int, str):
         return
     if type(tree) is list:
+        deeper = _inside(depth, where)
         for index, item in enumerate(tree):
-            check_value(item, f"{where}[{index}]", output=output)
+            check_value(item, f"{where}[{index}]", output=output, depth=deeper)
         return
     if type(tree) is not dict:
         raise VectorFormatError(f"{where}: {type(tree).__name__} is not an encoded value")
@@ -315,6 +385,10 @@ def check_value(tree: Any, where: str, *, output: bool) -> None:
                  "signed lowercase hex without leading zeros")
         _require(int(payload, 16).bit_length() > JSON_INT_BITS, inner, f"more than {JSON_INT_BITS} bits; "
                  "narrower integers are plain JSON")
+    elif tag == "$str":
+        _require(type(payload) is list and all(type(item) is str for item in payload)
+                 and encode_text("".join(payload)) == tree, inner,
+                 "the pieces of a string cut between each high surrogate and the low surrogate after it")
     elif tag == "$float":
         _require(type(payload) is str, inner, "a string")
         try:
@@ -333,7 +407,9 @@ def check_value(tree: Any, where: str, *, output: bool) -> None:
         _require(type(payload) is str and HEX.fullmatch(payload) is not None, inner, "lowercase hex pairs")
     elif tag in ("$tuple", "$set", "$frozenset"):
         _require(type(payload) is list, inner, "a list")
-        check_value(payload, inner, output=output)
+        deeper = _inside(depth, where)
+        for index, item in enumerate(payload):
+            check_value(item, f"{inner}[{index}]", output=output, depth=deeper)
         if tag != "$tuple":
             spelled = [canonical(item) for item in payload]
             _require(spelled == sorted(set(spelled)), inner, "unique members in canonical order")
@@ -341,7 +417,10 @@ def check_value(tree: Any, where: str, *, output: bool) -> None:
     elif tag == "$dict":
         _require(type(payload) is list and all(type(pair) is list and len(pair) == 2 for pair in payload),
                  inner, "a list of [key, value] pairs")
-        check_value(payload, inner, output=output)
+        deeper = _inside(depth, where)
+        for index, (key, item) in enumerate(payload):
+            check_value(key, f"{inner}[{index}][0]", output=output, depth=deeper)
+            check_value(item, f"{inner}[{index}][1]", output=output, depth=deeper)
         keys = [pair[0] for pair in payload]
         _require(len({canonical(key) for key in keys}) == len(keys), inner, "unique keys")
         _require_distinct(keys, inner, "keys")
@@ -353,18 +432,21 @@ def check_value(tree: Any, where: str, *, output: bool) -> None:
                  inner, "[class name, [[field, value], ...]]")
         names = [pair[0] for pair in payload[1]]
         _require(len(names) == len(set(names)), inner, "unique field names")
+        deeper = _inside(depth, where)
         for name, item in payload[1]:
-            check_value(item, f"{inner}.{name}", output=output)
+            check_value(item, f"{inner}.{name}", output=output, depth=deeper)
     elif tag == "$pattern":
         _require(type(payload) is list and len(payload) == 2 and type(payload[1]) is int, inner,
                  "[pattern, flags]")
         check_value(payload[0], inner, output=output)
     elif tag == "$exception":
-        check_exception(payload, inner, output=output)
+        check_exception(payload, inner, output=output, depth=_inside(depth, where))
     elif tag == "$path":
-        _require(type(payload) is list and len(payload) == 2 and payload[0] in PATH_TYPES
-                 and type(payload[1]) is str, inner, f"[one of {sorted(PATH_TYPES)}, text]")
-        _require(str(PATH_TYPES[payload[0]](payload[1])) == payload[1], inner, "the path's own spelling")
+        _require(type(payload) is list and len(payload) == 2 and payload[0] in PATH_TYPES, inner,
+                 f"[one of {sorted(PATH_TYPES)}, text]")
+        _check_text(payload[1], inner)
+        _require(str(PATH_TYPES[payload[0]](text_of(payload[1]))) == text_of(payload[1]), inner,
+                 "the path's own spelling")
     elif tag in ("$date", "$datetime"):
         parse = datetime.date.fromisoformat if tag == "$date" else datetime.datetime.fromisoformat
         try:
@@ -375,7 +457,9 @@ def check_value(tree: Any, where: str, *, output: bool) -> None:
     elif tag == "$typing":
         _require(type(payload) is list and len(payload) == 2 and type(payload[0]) is str
                  and type(payload[1]) is list, inner, "[origin, [argument, ...]]")
-        check_value(payload[1], inner, output=output)
+        deeper = _inside(depth, where)
+        for index, item in enumerate(payload[1]):
+            check_value(item, f"{inner}[{index}]", output=output, depth=deeper)
     elif tag == "$type":
         _require(type(payload) is str and CLASS_REF.fullmatch(payload) is not None, inner, "a class reference")
     elif tag == "$mark":
@@ -430,14 +514,16 @@ def _decode(tree: Any, module: ModuleType) -> Any:
         return bytes.fromhex(payload)
     if tag == "$bytearray":
         return bytearray.fromhex(payload)
+    if tag == "$str":
+        return "".join(payload)
     if tag == "$tuple":
-        return tuple(_decode(item, module) for item in payload)
+        return tuple([_decode(item, module) for item in payload])
     if tag == "$dict":
         return {_decode(key, module): _decode(item, module) for key, item in payload}
     if tag in ("$set", "$frozenset"):
-        return (set if tag == "$set" else frozenset)(_decode(item, module) for item in payload)
+        return (set if tag == "$set" else frozenset)([_decode(item, module) for item in payload])
     if tag == "$path":
-        return PATH_TYPES[payload[0]](payload[1])
+        return PATH_TYPES[payload[0]](text_of(payload[1]))
     if tag == "$date":
         return datetime.date.fromisoformat(payload)
     if tag == "$datetime":
@@ -573,7 +659,7 @@ def _exact_keys(value: Any, keys: frozenset, where: str, optional: frozenset = f
 
 
 def check_reason(reason: Any, where: str, *, categories: tuple[str, ...] | None = None) -> None:
-    if type(reason) is not str or len(reason.strip()) < MIN_REASON:
+    if type(reason) is not str or len(reason.strip()) < MIN_REASON or encode_text(reason) is not reason:
         raise VectorFormatError(f"{where}: a reason of at least {MIN_REASON} characters is required")
     if categories is not None:
         category, _, text = reason.partition(": ")
@@ -609,11 +695,13 @@ def validate_document(document: Any, *, name: str) -> None:
         raise VectorFormatError(f"capture.pinned: this harness runs vectors under {PINNED}; a file captured under "
                                 "other settings is captured again")
     used = capture["dependencies"]
-    if (type(used) is not list or not all(type(pair) is list and len(pair) == 2 and all(type(item) is str and item
-                                                                                         for item in pair)
-                                          for pair in used)
-            or [pair[0] for pair in used] != sorted({pair[0] for pair in used})):
-        raise VectorFormatError("capture.dependencies: expected [[distribution, version], ...] sorted by name")
+    if (type(used) is not list
+            or not all(type(entry) is list and len(entry) in (2, 3) and all(type(item) is str and item
+                                                                             for item in entry[:2])
+                       and (len(entry) == 2 or _is_build_facts(entry[2])) for entry in used)
+            or [entry[0] for entry in used] != sorted({entry[0] for entry in used})):
+        raise VectorFormatError("capture.dependencies: expected [[distribution, version], ...] sorted by name, an "
+                                "entry ending in {fact: value, ...} where the build of the distribution matters")
     _validate_coverage(document["coverage"])
     surface = document["surface"]
     _exact_keys(surface, SURFACE_KEYS, "surface")
@@ -672,7 +760,7 @@ def validate_document(document: Any, *, name: str) -> None:
 
 
 def _validate_site(text: Any, occurrence: Any, where: str) -> None:
-    if type(text) is not str or not text or text != text.strip():
+    if type(text) is not str or not text or text != text.strip() or encode_text(text) is not text:
         raise VectorFormatError(f"{where}: a source fragment is non-empty text without surrounding whitespace")
     if occurrence is not None and (type(occurrence) is not int or occurrence < 1):
         raise VectorFormatError(f"{where}: an occurrence is null (the only one) or a count from 1")
@@ -703,7 +791,7 @@ def _validate_coverage(coverage: Any) -> None:
 def _validate_arguments(args: Any, kwargs: Any, where: str) -> None:
     if type(args) is not list:
         raise VectorFormatError(f"{where}.args: expected a list")
-    check_value(args, f"{where}.args", output=False)
+    check_value(args, f"{where}.args", output=False, depth=-1)  # the list of arguments is not a value
     if (type(kwargs) is not list
             or not all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str and pair[0].isidentifier()
                        for pair in kwargs)
@@ -749,7 +837,8 @@ def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
     after = (OBSERVED_AFTER if receiver is not None else OBSERVED_AFTER - {"receiver_changes"})
     _exact_keys(expect, frozenset({outcome}), f"{where}.expect", optional=after if kind != "constant" else frozenset())
     for key in sorted(after & set(expect)):
-        check_value(expect[key], f"{where}.expect.{key}", output=True)
+        # A list of arguments, or of [name, value] pairs: neither wrapper is part of a value.
+        check_value(expect[key], f"{where}.expect.{key}", output=True, depth=-1 if key == "args_after" else -2)
     changes = expect.get("receiver_changes")
     if changes is not None and (not changes or not all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str
                                                        and IDENTIFIER.fullmatch(pair[0]) for pair in changes)):
@@ -788,8 +877,11 @@ def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
         raise VectorFormatError(f"{where}.guards: a refusal vector names the basis source that refuses its input")
 
 
-def check_exception(record: Any, where: str, *, output: bool) -> None:
-    """Validate the record of an exception: a vector's refusal, or an exception instance carried as a value."""
+def check_exception(record: Any, where: str, *, output: bool, depth: int = 0) -> None:
+    """Validate the record of an exception: a vector's refusal, or an exception instance carried as a value.
+
+    ``depth`` is how many containers enclose each of its arguments and attributes.
+    """
     _exact_keys(record, REFUSAL_KEYS, where)
     mro = record["mro"]
     refs = [record["class"], *(mro if type(mro) is list else [])]
@@ -799,30 +891,32 @@ def check_exception(record: Any, where: str, *, output: bool) -> None:
                                 "'<module>.X'")
     if type(mro) is not list or not mro or mro[0] != record["class"] or mro[-1] != "builtins.BaseException":
         raise VectorFormatError(f"{where}: mro must run from the class to builtins.BaseException")
-    if (type(record["message"]) is not str or type(record["args"]) is not list
-            or type(record["suppress_context"]) is not bool):
+    if type(record["args"]) is not list or type(record["suppress_context"]) is not bool:
         raise VectorFormatError(f"{where}: message is a string, args a list, suppress_context a bool")
-    check_value(record["args"], f"{where}.args", output=output)
+    _check_text(record["message"], f"{where}.message")
+    check_value(record["args"], f"{where}.args", output=output, depth=depth - 1)
     attributes = record["attributes"]
     if (type(attributes) is not list or not all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str
                                                 for pair in attributes)
             or [pair[0] for pair in attributes] != sorted({pair[0] for pair in attributes})):
         raise VectorFormatError(f"{where}.attributes: expected [[name, value], ...] sorted by name")
     for name, item in attributes:
-        check_value(item, f"{where}.attributes.{name}", output=output)
-    check_value(record["notes"], f"{where}.notes", output=output)
+        check_value(item, f"{where}.attributes.{name}", output=output, depth=depth)
+    check_value(record["notes"], f"{where}.notes", output=output, depth=depth)
 
 
 def exception_records(tree: Any) -> Iterator[dict]:
     """Every exception record inside an encoded outcome: its refusal, and exception instances it carries."""
-    if type(tree) is list:
-        for item in tree:
-            yield from exception_records(item)
-    elif type(tree) is dict:
-        for key, item in tree.items():
-            if key in ("refusal", "$exception") and type(item) is dict:
-                yield item
-            yield from exception_records(item)
+    pending = [tree]
+    while pending:  # a loop, so that the depth of a value is never the depth of this walk
+        item = pending.pop()
+        if type(item) is list:
+            pending.extend(reversed(item))
+        elif type(item) is dict:
+            for key, inner in item.items():
+                if key in ("refusal", "$exception") and type(inner) is dict:
+                    yield inner
+            pending.extend(reversed(item.values()))
 
 
 def vector_sha256(vector: dict) -> str:
@@ -1016,10 +1110,7 @@ def surface_problems(document: dict, source: str | None, module: ModuleType) -> 
         kinds.setdefault(vector["target"], set()).add(vector["kind"])
         if "value" in vector["expect"]:
             values.add(vector["target"])
-    problems = []
-    if source is not None:
-        problems += [f"public {name} is neither covered by a vector nor excluded with a reason"
-                     for name in sorted(public_surface(source)) if name not in covered and name not in excluded]
+    problems = [] if source is None else unlisted_names(covered | set(excluded), source)
     provided = {name: runtime_kind(module, name) for name in sorted(covered | set(excluded))}
     problems += [f"listed {name} is not provided by the stem" for name, kind in provided.items() if kind is None]
     problems += [f"covered {name} has zero vectors" for name in sorted(covered) if name not in kinds]
@@ -1035,11 +1126,15 @@ def surface_problems(document: dict, source: str | None, module: ModuleType) -> 
         if category == "covered-through" and not any(re.search(rf"\b{re.escape(item)}\b", text) for item in covered):
             problems.append(f"excluded {name}: 'covered-through' must name a covered target")
         if category == "defined-in" and provided.get(name) is not None:
-            owner, found = text.split(" ")[0], defining_stem(getattr(module, name, None), module)
+            owner, value = text.split(" ")[0], getattr(module, name, None)
+            found = defining_stem(value, module) if provided[name] != "constant" else (
+                owner if passed_on_from(value, name, owner, module, source) else None)
             if found != owner or owner == document["stem"]:
-                problems.append(f"excluded {name}: 'defined-in: {owner}' is for a function or class that the sibling "
-                                f"script {owner}.py defines and this stem only passes on; this one is "
-                                + (f"defined in {found}.py" if found else "not a function or class of a sibling"))
+                problems.append(f"excluded {name}: 'defined-in: {owner}' is for a function, class or constant that "
+                                f"the sibling script {owner}.py defines and this stem only passes on; this one is "
+                                + (f"defined in {found}.py" if found else
+                                   f"not the object {owner}.py holds under that name, or the stem computes it"
+                                   if provided[name] == "constant" else "not a function or class of a sibling"))
         if category == "exception-class" and provided.get(name) is not None:
             cls = getattr(module, name)
             if not (isinstance(cls, type) and issubclass(cls, BaseException)):
@@ -1059,6 +1154,93 @@ def defining_stem(value: Any, module: ModuleType) -> str | None:
     return files[0].stem if files and files[0].resolve().parent == here else None
 
 
+#: The expressions that hand a value on without computing one.
+LOOKUPS = (ast.Name, ast.Attribute, ast.Subscript)
+
+
+def passed_on_from(value: Any, name: str, owner: str, module: ModuleType, source: str | None) -> bool:
+    """Is the constant ``module`` has as ``name`` the very object the sibling ``owner`` holds under that name?
+
+    Identity is all a constant offers: it carries no file name the way code does. The
+    sibling is found among the module namespaces that hold the object. Two scripts
+    that each write ``LIMIT = 3`` share that integer as well, so with the source at
+    hand the stem must also not compute the value: it imports the name, or assigns it
+    from a bare name, an attribute or a subscript (``KEYS = _owner.KEYS``).
+    """
+    path = Path(module.__file__).resolve().with_name(f"{owner}.py")
+    held = any(type(holder) is dict and holder.get(name) is value and type(holder.get("__file__")) is str
+               and Path(holder["__file__"]).resolve() == path for holder in gc.get_referrers(value))
+    if not held or source is None:
+        return held
+    for node in _public_statements(ast.parse(source).body):
+        targets = (node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign)
+                   and node.value is not None else [])
+        if any(name in _assigned_names(target) for target in targets) and not isinstance(node.value,
+                                                                                         LOOKUPS):
+            return False
+    return True
+
+
+def unlisted_names(listed: set[str], source: str) -> list[str]:
+    """The public names ``source`` defines that are neither covered nor excluded, each as a problem."""
+    return [f"public {name} is neither covered by a vector nor excluded with a reason"
+            for name in sorted(public_surface(source)) if name not in listed]
+
+
+# --------------------------------------------------------------------------- environment
+
+#: What an installed distribution can differ in besides its version, where outcomes pass through it:
+#: normalized distribution name -> a function that reads those facts from the running interpreter.
+BUILD_FACTS: dict[str, Callable[[], dict]] = {
+    # Whether the C parser and emitter are there. A script that prefers them parses with other code without them.
+    "pyyaml": lambda: {"with_libyaml": bool(__import__("yaml").__with_libyaml__)},
+}
+
+
+def _is_build_facts(value: Any) -> bool:
+    return (type(value) is dict and bool(value)
+            and all(type(key) is str and key and (item is None or type(item) in (bool, int, str))
+                    for key, item in value.items()))
+
+
+def build_facts(distribution: str) -> dict:
+    """The facts recorded for ``distribution`` as it is installed here; empty when none are known to matter."""
+    probe = BUILD_FACTS.get(re.sub(r"[-_.]+", "-", distribution).lower())
+    return probe() if probe is not None else {}
+
+
+def dependency_entry(distribution: str) -> list:
+    """A ``capture.dependencies`` entry for ``distribution`` as it is installed here."""
+    facts = build_facts(distribution)
+    return [distribution, importlib.metadata.version(distribution), *([facts] if facts else [])]
+
+
+def environment_differences(capture: dict) -> tuple[list[str], list[str]]:
+    """How this interpreter differs from the one a file was captured under.
+
+    The first list is what makes the vectors meaningless here (another Python version
+    line, a distribution that is not installed); the second what may or may not show in
+    an outcome (another version or build of a distribution).
+    """
+    fatal, other = [], []
+    if capture["python"].split(".")[:2] != [str(part) for part in sys.version_info[:2]]:
+        fatal.append(f"captured under Python {capture['python']}, running {sys.version.split()[0]}; vectors are "
+                     "only checked under the Python version line that produced them")
+    for name, version, *recorded in capture["dependencies"]:
+        try:
+            running = dependency_entry(name)
+        except importlib.metadata.PackageNotFoundError:
+            fatal.append(f"captured with {name} {version}, which is not installed here")
+            continue
+        if running[1] != version:
+            other.append(f"captured with {name} {version}, running {running[1]}")
+        # A file from before build facts were recorded says nothing about them; verifying it says so.
+        if recorded and recorded != running[2:]:
+            other.append(f"captured with a {name} build where {recorded[0]}, running one where "
+                         f"{running[2] if running[2:] else 'nothing is known'}")
+    return fatal, other
+
+
 # --------------------------------------------------------------------------- runner
 
 def class_ref(cls: type, module: ModuleType) -> str:
@@ -1072,14 +1254,15 @@ def class_ref(cls: type, module: ModuleType) -> str:
     return f"{MODULE_ALIASES.get(cls.__module__, cls.__module__)}.{cls.__qualname__}"
 
 
-def _encode_part(what: str, value: Any, module: ModuleType) -> Any:
+def _encode_part(what: str, value: Any, module: ModuleType, depth: int) -> Any:
     try:
-        return encode(value, module)
+        return encode(value, module, depth)
     except Unencodable as error:
         raise Unencodable(f"{what}: {error}") from None
 
 
-def describe_refusal(error: BaseException, module: ModuleType) -> dict:
+def describe_refusal(error: BaseException, module: ModuleType, depth: int = 0) -> dict:
+    """The record of an exception. ``depth`` is how many containers enclose its arguments and attributes."""
     cls = type(error)
     ref = class_ref(cls, module)
     # ``add_note`` keeps its list in the instance dictionary, beside the attributes.
@@ -1091,15 +1274,22 @@ def describe_refusal(error: BaseException, module: ModuleType) -> dict:
                 attributes[name] = getattr(error, name)
     notes = vars(error).get("__notes__")
     return {"class": ref, "mro": [class_ref(base, module) for base in cls.__mro__ if base is not object],
-            "args": [_encode_part(f"exception argument {index}", item, module)
+            "args": [_encode_part(f"exception argument {index}", item, module, depth)
                      for index, item in enumerate(error.args)],
-            "message": str(error),
-            "attributes": [[name, _encode_part(f"exception attribute {name!r}", attributes[name], module)]
-                           for name in sorted(attributes)],
-            "notes": None if notes is None else _encode_part("exception notes", notes, module),
+            "message": encode_text(str(error)),
+            "attributes": [[_plain_name(name), _encode_part(f"exception attribute {name!r}", attributes[name],
+                                                            module, depth)] for name in sorted(attributes)],
+            "notes": None if notes is None else _encode_part("exception notes", notes, module, depth),
             "cause": None if error.__cause__ is None else class_ref(type(error.__cause__), module),
             "context": None if error.__context__ is None else class_ref(type(error.__context__), module),
             "suppress_context": error.__suppress_context__}
+
+
+def _plain_name(name: str) -> str:
+    if encode_text(name) is not name:
+        raise Unencodable(f"exception attribute name {name!r}: a name is stored as plain text, which cannot keep a "
+                          "high surrogate apart from the low surrogate after it")
+    return name
 
 
 def fresh_context() -> decimal.Context:
@@ -1115,7 +1305,7 @@ def pinned_environment() -> Iterator[None]:
 
     The integer-to-text digit limit can come from ``PYTHONINTMAXSTRDIGITS`` and the
     recursion limit from whoever started the process; neither may decide an outcome.
-    How deep the stack already is when the stem is called is not pinned.
+    How deep the stack already is when the stem is called is settled by ``run_vector``.
     """
     digits, depth = sys.get_int_max_str_digits(), sys.getrecursionlimit()
     sys.set_int_max_str_digits(PINNED["int_max_str_digits"])
@@ -1151,13 +1341,54 @@ def stem_lines(error: BaseException | None, module: ModuleType, *, chained: bool
     return lines
 
 
+def on_fresh_stack(work: Callable[..., Any], *args: Any) -> Any:
+    """Run ``work(*args)`` on a new thread and hand back what it returns, or raise what it raises.
+
+    The thread starts with an empty Python stack, an empty ``contextvars`` context and a
+    C stack of ``STACK_BYTES``. What ``work`` meets therefore does not depend on how
+    deep its caller is (pytest, the capture tool and a bare interpreter differ by
+    dozens of frames), nor on what an earlier call left in a context variable. It is
+    started through ``_thread``: ``threading.Thread`` would put frames of its own below.
+    """
+    outcome: list[tuple[bool, Any]] = []
+    done = _thread.allocate_lock()
+    done.acquire()
+
+    def body() -> None:
+        try:
+            outcome.append((True, work(*args)))
+        except BaseException as error:  # handed to the caller, whatever it is
+            outcome.append((False, error))
+        finally:
+            done.release()
+
+    previous = threading.stack_size(STACK_BYTES)
+    try:
+        _thread.start_new_thread(body, ())
+    finally:
+        threading.stack_size(previous)
+    done.acquire()
+    passed, result = outcome[0]
+    if passed:
+        return result
+    raise result
+
+
 def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> dict:
     """Execute one vector against ``module`` and return the outcome in stored form.
 
+    Every vector runs on a thread of its own (``on_fresh_stack``): the stem is always
+    called with the same three harness frames below it, so where a recursion limit is
+    met depends on the stem and its input alone.
+
     ``trace``, when given, receives for a refusal ``entered_stem`` (whether its traceback
-    passed through the stem's source file) and ``lines`` (the stem lines on its
-    traceback and on those of the exceptions it replaced).
+    passed through the stem's source file), ``lines`` (the stem lines on its traceback
+    and on those of the exceptions it replaced) and ``error`` (the exception itself).
     """
+    return on_fresh_stack(_run_vector, module, vector, trace)
+
+
+def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
     with pinned_environment():
         if vector["kind"] == "constant":
             return {"value": encode(getattr(module, vector["target"]), module)}
@@ -1192,6 +1423,7 @@ def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> d
             if trace is not None:
                 trace["entered_stem"] = bool(stem_lines(error, module, chained=False))
                 trace["lines"] = stem_lines(error, module, chained=True)
+                trace["error"] = error
         else:
             outcome = {"value": encode(result, module)}
         if receiver is not None:
@@ -1249,6 +1481,24 @@ def differences(expected: Any, observed: Any, path: str = "expect", limit: int =
     return found
 
 
+#: Refusals that say how much stack or memory the interpreter had, not what the stem does with its input.
+RESOURCE_ERRORS = ("builtins.RecursionError", "builtins.MemoryError")
+STACK_WORDING = re.compile(r"Stack overflow \(used \d+ kB\)")
+
+
+def resource_problem(outcome: dict) -> str | None:
+    """Why ``outcome`` cannot be frozen, when it records the interpreter running out of stack or memory."""
+    refusal = outcome.get("refusal")
+    found = next((ref for ref in (refusal["mro"] if refusal else []) if ref in RESOURCE_ERRORS), None)
+    if found is None and STACK_WORDING.search(canonical(outcome)) is None:
+        return None
+    return ((f"the stem lets {found.removeprefix('builtins.')} out" if found
+             else "the outcome quotes how much stack the interpreter had used")
+            + ": that follows the interpreter's stack and memory and the stem's own call depth, which a refactoring "
+            "may change, and not the input alone. Leave the input out, or use one the stem refuses itself; a "
+            "refusal the stem raises after catching the error is recorded like any other")
+
+
 def observed_differences(module: ModuleType, vector: dict) -> list[str]:
     """How running ``vector`` against ``module`` differs from what it stores."""
     try:
@@ -1296,7 +1546,16 @@ def target_module(target: Any, stem: str) -> ModuleType:
 
 @dataclasses.dataclass
 class FileCheck:
+    """The file is well formed and was captured under an interpreter like this one.
+
+    Under another Python version line the vectors mean nothing and this test says so.
+    Under another version or build of a distribution the stem imports, this test runs
+    every vector itself and fails once, naming that difference, when any outcome
+    differs; the file's ``test_vector`` cases are skipped either way.
+    """
+
     file: VectorFile
+    targets: tuple = TARGETS
 
     def __str__(self) -> str:
         return self.file.stem
@@ -1304,11 +1563,19 @@ class FileCheck:
     def check(self) -> None:
         if self.file.error is not None:
             raise AssertionError(self.file.error)
-        captured = self.file.document["capture"]["python"].split(".")[:2]
-        running = [str(part) for part in sys.version_info[:2]]
-        assert captured == running, (
-            f"{self.file.path.name}: captured under Python {self.file.document['capture']['python']}, running "
-            f"{sys.version.split()[0]}; vectors are only checked under the Python version line that produced them")
+        document = self.file.document
+        fatal, other = environment_differences(document["capture"])
+        assert not fatal, f"{self.file.path.name}: " + "; ".join(fatal + other)
+        if not other:
+            return
+        differing = [f"{target.name}/{vector['id']}: {found[0]}"
+                     for target in self.targets for vector in document["vectors"]
+                     if (found := observed_differences(target_module(target, self.file.stem), vector))]
+        assert not differing, (
+            f"{self.file.path.name}: {'; '.join(other)}. Under this one {len(differing)} of "
+            f"{len(document['vectors']) * len(self.targets)} vector runs differ, the first: {differing[0]}. Run the "
+            "tests with what the capture names; if the stem is to behave like this from now on, capture again "
+            "under it and record each changed vector in the ledger")
 
 
 @dataclasses.dataclass
@@ -1397,15 +1664,20 @@ class VectorCheck:
     target: Any
     stem: str
     vector: dict
+    elsewhere: bool = False
 
     def __str__(self) -> str:
         return f"{self.target.name}/{self.stem}/{self.vector['id']}"
 
-    def check(self) -> None:
+    def check(self) -> str | None:
+        if self.elsewhere:
+            return (f"{self.stem} was captured under another interpreter or build; its vectors are run and "
+                    f"reported once, by test_vector_file_is_well_formed[{self.stem}]")
         found = observed_differences(target_module(self.target, self.stem), self.vector)
         assert not found, (f"{self}: the stem no longer does what the vector records\n  " + "\n  ".join(found)
                            + f"\n  guards: {_show(self.vector['guards'])}\n  The vector is the reference; the "
                            "behaviour change is in the stem.")
+        return None
 
 
 @dataclasses.dataclass
@@ -1436,8 +1708,9 @@ class Suite:
         return [BasisCheck(target, item) for item in self.files if item.document for target in TARGETS]
 
     def vector_checks(self) -> list[VectorCheck]:
-        return [VectorCheck(target, item.stem, vector)
+        return [VectorCheck(target, item.stem, vector, elsewhere)
                 for item in self.files if item.document
+                for elsewhere in [any(environment_differences(item.document["capture"]))]
                 for target in TARGETS for vector in item.document["vectors"]]
 
 

@@ -236,13 +236,13 @@ def intent_problems(case: Case, outcome: dict) -> list[str]:
     if case.raises is None:
         if refusal is not None:
             return [f"{case.id}: declared a value but the outcome is a refusal {refusal['class']} "
-                    f"{refusal['message']!r}"]
+                    f"{conformance.text_of(refusal['message'])!r}"]
         return []
     if refusal is None:
         return [f"{case.id}: declared a refusal but the outcome is a value"]
-    if (refusal["class"], refusal["message"]) != (case.raises, case.message):
-        return [f"{case.id}: declared {case.raises} {case.message!r}, the outcome is {refusal['class']} "
-                f"{refusal['message']!r}"]
+    message = conformance.text_of(refusal["message"])
+    if (refusal["class"], message) != (case.raises, case.message):
+        return [f"{case.id}: declared {case.raises} {case.message!r}, the outcome is {refusal['class']} {message!r}"]
     return []
 
 
@@ -277,8 +277,12 @@ def cases_problems(document: dict, cases: Cases, module: ModuleType) -> list[str
         vector = by_id.get(case.id)
         if vector is None:
             continue
-        declared_inputs = conformance.canonical({key: item for key, item in case_vector(case, module).items()
-                                                 if key != "expect"})
+        try:
+            declared = case_vector(case, module)
+        except Exception as error:  # the file was captured from other cases, or from none
+            problems.append(f"{case.id}: its inputs cannot be built or recorded ({type(error).__name__}: {error})")
+            continue
+        declared_inputs = conformance.canonical({key: item for key, item in declared.items() if key != "expect"})
         stored_inputs = conformance.canonical({key: item for key, item in vector.items() if key != "expect"})
         if declared_inputs != stored_inputs:
             problems.append(f"{case.id}: stored inputs or guards differ from the cases file")
@@ -294,6 +298,9 @@ def build_vector(case: Case, module: ModuleType) -> tuple[dict | None, list[str]
     """
     try:
         vector = case_vector(case, module)
+    except RecursionError:
+        return None, [f"{case.id}: its inputs nest deeper than {conformance.MAX_DEPTH} containers, the limit for a "
+                      "recorded value"]
     except Exception as error:
         return None, [f"{case.id}: its inputs cannot be built or recorded ({type(error).__name__}: {error})"]
     trace: dict = {}
@@ -309,6 +316,9 @@ def build_vector(case: Case, module: ModuleType) -> tuple[dict | None, list[str]
     if conformance.canonical(first) != conformance.canonical(second):
         problems.append(f"{case.id}: two runs disagree; the outcome is not deterministic")
     problems += intent_problems(case, first)
+    unstable = conformance.resource_problem(first)
+    if unstable is not None:
+        problems.append(f"{case.id}: {unstable}")
     if "refusal" in first and not trace.get("entered_stem"):
         problems.append(f"{case.id}: the refusal was raised before the stem ran (a call error, not stem behaviour)")
     vector["expect"] = first

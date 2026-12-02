@@ -464,7 +464,8 @@ refuses("lookup-arity", "bracket_lookup('bands')", "computation_lookup_invalid",
 # A table is registered under the number 1, so only the name's type keeps the lookup from finding it.
 refuses("lookup-non-string-name", "bracket_lookup(1, 1)", "computation_lookup_invalid", "type(args[0].value) is str",
         receiver=new(policy(), tables={Decimal("1"): ONE_ROW["t"]}))
-ROW_BOUNDS = 'lower, upper = number(row["lower"]), None if row["upper"] is None else number(row["upper"])'
+# The expression that raises, not the assignment around it: skipping an assignment only leaves its names unbound.
+ROW_BOUNDS = 'None if row["upper"] is None else number(row["upper"])'
 refuses("lookup-row-missing-upper", "bracket_lookup('bad', 0)", "'upper'", ROW_BOUNDS,
         receiver=new(policy(), tables={"bad": [{"lower": "0", "value": "1"}]}), raises="builtins.KeyError")
 refuses("lookup-row-value-over-bound", "bracket_lookup('t', 1)", "computation_number_bound",
