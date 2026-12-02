@@ -8,10 +8,12 @@ case names the class reference and message it expects and, as ``guard``, the exp
 or statement of the stem the exception comes from.
 
 What the stem does with the file system, the clock, the environment and the process
-(loading siblings, reading the config and the pages, the command line) is excluded as
-``effectful``; the functions that check their arguments before the first such read are
-covered up to that read, and the statements from it on are declared unreached. Every pure
-function is covered. Whatever depends on the interpreter's Unicode tables (compatibility
+(reading the config and the pages, the command line) is excluded as ``effectful``; the
+functions that check their arguments before the first such read are covered up to that
+read, and the statements from it on are declared unreached. Loading a sibling script is not
+such a read, so the functions that name the question page, the normalized-records
+directory, a record and its sidecar are covered: a configuration they refuse is refused
+with ``SystemExit`` by the sibling that validates it. Every pure function is covered. Whatever depends on the interpreter's Unicode tables (compatibility
 folding, case folding, which characters count as white space) is frozen as the tables of
 the interpreter that captured the vectors; the capture records its version. Comments say
 why an input was chosen.
@@ -761,6 +763,130 @@ CASES.refusal("validate_slug", "bytes-have-no-slash-test", args=[b"abc"], raises
               message="a bytes-like object is required, not 'str'",
               guard=r'not clean_slug or "/" in clean_slug or "\\" in clean_slug or clean_slug.startswith(".")')
 
+# ----------------------------------------------------------------------------- the paths of the workspace
+# These only join and validate names; the scripts that know the layout are loaded from the scripts directory. A
+# configuration that names a path the workspace must not use is refused with SystemExit by the script that validates it.
+WS = Path("ws")
+EXIT = "builtins.SystemExit"
+QUESTIONS = "question_status.questions_directory(project_root, config)"
+SOURCE_PATHS = "normalize.source_paths(config)"
+for slug, root, config, value in (
+        ("default", WS, {}, "q1"), ("slug-is-stripped", WS, {}, " q1 \n"), ("slug-keeps-its-dots-inside", WS, {}, "a.b"),
+        ("slug-ending-in-the-suffix", WS, {}, "q1.md"), ("slug-non-ascii", WS, {}, "caf\u00e9"), ("slug-with-a-colon", WS, {}, "a:b"),
+        ("slug-with-spaces-inside", WS, {}, "a b"), ("root-is-absolute", Path("/ws"), {}, "q1"), ("root-is-empty", Path(""), {}, "q1"),
+        ("root-has-several-parts", Path("a/b"), {}, "q1"),
+        ("wiki-root-set", WS, {"wiki": {"root": "docs/w"}}, "q1"), ("wiki-root-padded", WS, {"wiki": {"root": "  w  "}}, "q1"),
+        ("wiki-root-with-a-backslash", WS, {"wiki": {"root": "docs\\w"}}, "q1"), ("wiki-root-with-a-trailing-slash", WS, {"wiki": {"root": "w/"}}, "q1"),
+        ("wiki-root-with-a-dot", WS, {"wiki": {"root": "./w"}}, "q1"), ("wiki-root-is-one-dot", WS, {"wiki": {"root": "."}}, "q1"),
+        ("wiki-without-a-root", WS, {"wiki": {}}, "q1"), ("wiki-root-is-not-text", WS, {"wiki": {"root": 5}}, "q1"),
+        ("wiki-root-is-none", WS, {"wiki": {"root": None}}, "q1"), ("wiki-is-none", WS, {"wiki": None}, "q1"),
+        ("wiki-is-text", WS, {"wiki": "docs"}, "q1"), ("wiki-is-a-list", WS, {"wiki": [{"root": "docs"}]}, "q1"),
+        ("other-keys-are-not-read", WS, {"sources": {"normalized_dir": "x"}, "other": 1}, "q1")):
+    CASES.value("question_path", slug, args=[root, config, value])
+CASES.value("question_path", "by-keyword", kwargs={"project_root": WS, "config": {}, "slug": "q1"})
+for slug, value, guard in (("empty-slug", "", "not clean_slug"), ("blank-slug", " \t ", "not clean_slug"), ("slug-with-a-slash", "a/b", '"/" in clean_slug'),
+                           ("slug-with-a-backslash", "a\\b", r'"\\" in clean_slug'), ("hidden-slug", ".q", 'clean_slug.startswith(".")')):
+    CASES.refusal("question_path", f"invalid-{slug}", args=[WS, {}, value], raises="stem.VerifyQuotesError",
+                  message=f"invalid question slug: {value}", guard=guard)
+CASES.refusal("question_path", "slug-is-none", args=[WS, {}, None], raises="builtins.AttributeError",
+              message="'NoneType' object has no attribute 'strip'", guard="slug.strip()")
+for slug, wiki_root, message in (
+        ("empty", "", "research.yml wiki.root must be a non-empty workspace-relative path"),
+        ("blank", "  ", "research.yml wiki.root must be a non-empty workspace-relative path"),
+        ("url", "https://example.com/w", "research.yml wiki.root must be a workspace-relative path, not a URL: https://example.com/w"),
+        ("scheme", "file:w", "research.yml wiki.root must be a workspace-relative path, not a URL: file:w"),
+        ("drive", "c:\\w", "research.yml wiki.root must be a workspace-relative path, not a URL: c:\\w"),
+        ("absolute", "/w", "research.yml wiki.root must be a workspace-relative path, not an absolute path: /w"),
+        ("backslash-absolute", "\\w", "research.yml wiki.root must be a workspace-relative path, not an absolute path: \\w"),
+        ("parent", "../w", "research.yml wiki.root must be a workspace-relative path without '..': ../w"),
+        ("parent-inside", "a/../w", "research.yml wiki.root must be a workspace-relative path without '..': a/../w")):
+    CASES.refusal("question_path", f"wiki-root-{slug}", args=[WS, {"wiki": {"root": wiki_root}}, "q1"], raises=EXIT, message=message,
+                  guard=QUESTIONS)
+CASES.refusal("question_path", "config-is-none", args=[WS, None, "q1"], raises="builtins.AttributeError",
+              message="'NoneType' object has no attribute 'get'", guard=QUESTIONS)
+CASES.refusal("question_path", "config-is-a-list", args=[WS, [], "q1"], raises="builtins.AttributeError",
+              message="'list' object has no attribute 'get'", guard=QUESTIONS)
+CASES.refusal("question_path", "project-root-is-text", args=["ws", {}, "q1"], raises="builtins.TypeError",
+              message="unsupported operand type(s) for /: 'str' and 'str'", guard=QUESTIONS)
+CASES.refusal("question_path", "slug-is-checked-before-the-configuration", args=[WS, {"wiki": {"root": ""}}, ""],
+              raises="stem.VerifyQuotesError", message="invalid question slug: ", guard="not clean_slug")
+
+for slug, config in (
+        ("default", {}), ("sources-without-the-directory", {"sources": {}}), ("sources-is-none", {"sources": None}),
+        ("sources-is-empty-text", {"sources": ""}), ("sources-is-zero", {"sources": 0}),
+        ("directory-set", {"sources": {"normalized_dir": "sources/n"}}), ("directory-is-sources-itself", {"sources": {"normalized_dir": "sources"}}),
+        ("directory-with-a-trailing-slash", {"sources": {"normalized_dir": "sources/n/"}}),
+        ("directory-with-several-trailing-slashes", {"sources": {"normalized_dir": "sources/n//"}}),
+        ("directory-with-a-backslash", {"sources": {"normalized_dir": "sources\\n"}}),
+        ("directory-padded", {"sources": {"normalized_dir": "  sources/n  "}}), ("directory-with-a-dot", {"sources": {"normalized_dir": "sources/./n"}}),
+        ("directory-nested", {"sources": {"normalized_dir": "sources/a/b/c"}}),
+        ("manifest-set", {"sources": {"manifest_path": "sources/m.jsonl"}}),
+        ("manifest-outside-the-sources", {"sources": {"manifest_path": "manifest.jsonl"}}),
+        ("other-keys-are-not-read", {"wiki": {"root": "x"}, "other": 1})):
+    CASES.value("normalized_root", slug, args=[WS, config])
+for root_slug, root in (("absolute", Path("/ws")), ("empty", Path("")), ("several-parts", Path("a/b"))):
+    CASES.value("normalized_root", f"project-root-is-{root_slug}", args=[root, {}])
+CASES.value("normalized_root", "by-keyword", kwargs={"project_root": WS, "config": {"sources": {"normalized_dir": "sources/k"}}})
+for slug, config, message in (
+        ("sources-is-text", {"sources": "sources"}, "research.yml sources must be a mapping"),
+        ("sources-is-a-list", {"sources": ["sources"]}, "research.yml sources must be a mapping"),
+        ("sources-is-a-number", {"sources": 5}, "research.yml sources must be a mapping"),
+        ("directory-outside-the-sources", {"sources": {"normalized_dir": "elsewhere"}},
+         "research.yml sources.normalized_dir must be under the generated sources/ directory: elsewhere"),
+        ("directory-is-a-prefix-of-sources", {"sources": {"normalized_dir": "sourcesx/n"}},
+         "research.yml sources.normalized_dir must be under the generated sources/ directory: sourcesx/n"),
+        ("directory-is-under-another-folder", {"sources": {"normalized_dir": "docs/sources/n"}},
+         "research.yml sources.normalized_dir must be under the generated sources/ directory: docs/sources/n"),
+        ("directory-is-empty", {"sources": {"normalized_dir": ""}}, "research.yml sources.normalized_dir must be a non-empty workspace-relative path"),
+        ("directory-is-not-text", {"sources": {"normalized_dir": 5}}, "research.yml sources.normalized_dir must be a non-empty workspace-relative path"),
+        ("directory-is-none", {"sources": {"normalized_dir": None}}, "research.yml sources.normalized_dir must be a non-empty workspace-relative path"),
+        ("directory-is-absolute", {"sources": {"normalized_dir": "/sources/n"}},
+         "research.yml sources.normalized_dir must be a workspace-relative path, not an absolute path: /sources/n"),
+        ("directory-is-a-url", {"sources": {"normalized_dir": "https://x/sources"}},
+         "research.yml sources.normalized_dir must be a workspace-relative path, not a URL: https://x/sources"),
+        ("directory-leaves-the-workspace", {"sources": {"normalized_dir": "sources/../x"}},
+         "research.yml sources.normalized_dir must be a workspace-relative path without '..': sources/../x"),
+        ("manifest-is-empty", {"sources": {"manifest_path": " "}}, "research.yml sources.manifest_path must be a non-empty workspace-relative path"),
+        ("manifest-is-absolute", {"sources": {"manifest_path": "/m.jsonl"}},
+         "research.yml sources.manifest_path must be a workspace-relative path, not an absolute path: /m.jsonl"),
+        ("manifest-leaves-the-workspace", {"sources": {"manifest_path": "../m.jsonl"}},
+         "research.yml sources.manifest_path must be a workspace-relative path without '..': ../m.jsonl")):
+    CASES.refusal("normalized_root", slug, args=[WS, config], raises=EXIT, message=message, guard=SOURCE_PATHS)
+CASES.refusal("normalized_root", "config-is-none", args=[WS, None], raises="builtins.AttributeError",
+              message="'NoneType' object has no attribute 'get'", guard=SOURCE_PATHS)
+CASES.refusal("normalized_root", "config-is-a-list", args=[WS, []], raises="builtins.AttributeError",
+              message="'list' object has no attribute 'get'", guard=SOURCE_PATHS)
+CASES.refusal("normalized_root", "project-root-is-text", args=["ws", {}], raises="builtins.TypeError",
+              message="unsupported operand type(s) for /: 'str' and 'str'", guard="project_root / normalized_rel")
+
+IDS = (("plain", "abc"), ("manifest-id", "data:keepa-b0abc123"), ("upper-is-lowered", "Data:Keepa-B0ABC123"), ("with-a-slash", "a/b"),
+       ("with-spaces", "a b  c"), ("non-ascii", "caf\u00e9"), ("empty-is-source", ""))
+for target in ("normalized_record_path", "structured_view_path"):
+    ROOT_CALL = ("normalized_root(project_root, config)", 2 if target == "structured_view_path" else 1)
+    for slug, value in IDS:
+        CASES.value(target, f"id-{slug}", args=[WS, {}, value])
+    CASES.value(target, "directory-set", args=[WS, {"sources": {"normalized_dir": "sources/n"}}, "a:b"])
+    CASES.value(target, "directory-with-a-trailing-slash", args=[WS, {"sources": {"normalized_dir": "sources/n/"}}, "a:b"])
+    CASES.value(target, "directory-is-sources-itself", args=[WS, {"sources": {"normalized_dir": "sources"}}, "a"])
+    CASES.value(target, "project-root-is-absolute", args=[Path("/ws"), {}, "a"])
+    CASES.value(target, "by-keyword", kwargs={"project_root": WS, "config": {}, "source_id": "a"})
+    CASES.refusal(target, "directory-outside-the-sources", args=[WS, {"sources": {"normalized_dir": "elsewhere"}}, "a"], raises=EXIT,
+                  message="research.yml sources.normalized_dir must be under the generated sources/ directory: elsewhere",
+                  guard=ROOT_CALL)
+    CASES.refusal(target, "sources-is-text", args=[WS, {"sources": "x"}, "a"], raises=EXIT, message="research.yml sources must be a mapping",
+                  guard=ROOT_CALL)
+    CASES.refusal(target, "config-is-none", args=[WS, None, "a"], raises="builtins.AttributeError",
+                  message="'NoneType' object has no attribute 'get'",
+                  guard=ROOT_CALL)
+    CASES.refusal(target, "id-is-none", args=[WS, {}, None], raises="builtins.AttributeError",
+                  message="'NoneType' object has no attribute 'lower'",
+                  guard="_structured_view.sidecar_path(root, source_id)" if target == "structured_view_path" else "normalize.safe_source_id(source_id)")
+    CASES.refusal(target, "id-is-a-number", args=[WS, {}, 5], raises="builtins.AttributeError",
+                  message="'int' object has no attribute 'lower'",
+                  guard="_structured_view.sidecar_path(root, source_id)" if target == "structured_view_path" else "normalize.safe_source_id(source_id)")
+    CASES.refusal(target, "project-root-is-text", args=["ws", {}, "a"], raises="builtins.TypeError",
+                  message="unsupported operand type(s) for /: 'str' and 'str'", guard="project_root / normalized_rel")
+
 # ----------------------------------------------------------------------------- split_page
 FM = "---\ntitle: A Study\nyear: 2020\n---\nBody text.\n"
 for slug, text in (
@@ -1364,11 +1490,7 @@ CASES.refusal("render_report", "unknown-format-report-is-text", args=["abc", "xm
 CASES.exclude("load_sibling_module", "effectful: loads the named sibling script from the scripts directory and keeps the module in a cache")
 CASES.exclude("parse_args", "unencodable: returns an argparse.Namespace, which has no encoding; it also reads the process arguments when none are given")
 CASES.exclude("timestamp_utc", "effectful: reads the clock")
-CASES.exclude("question_path", "effectful: loads a sibling script before anything else, to find the questions directory")
 CASES.exclude("workspace_relative", "effectful: resolves the path against the file system and the working directory")
-CASES.exclude("normalized_root", "effectful: loads a sibling script before anything else, to find the normalized-records directory")
-CASES.exclude("normalized_record_path", "effectful: loads a sibling script before anything else, to name the record file")
-CASES.exclude("structured_view_path", "effectful: asks normalized_root for the directory, which loads a sibling script")
 CASES.exclude("normalized_record_content", "effectful: reads the record file from disk")
 CASES.exclude("EvidenceCache", "unencodable: instances are plain objects holding two caches, which have no encoding")
 CASES.exclude("EvidenceCache.record", "effectful: reads the record file once and keeps it in the cache")
