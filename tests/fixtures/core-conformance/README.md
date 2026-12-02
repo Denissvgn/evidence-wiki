@@ -149,9 +149,9 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
 - an outcome differs between two runs, in reverse order on a fresh load, or in new
   processes under eight `PYTHONHASHSEED` values;
 - in those processes a vector's call reaches outside its arguments: it opens, lists
-  or stats a path outside the scripts directory, asks for the working directory or
-  looks up an environment variable (see *Known blind spots* for what this tripwire
-  cannot see);
+  or stats a path outside the scripts directory, asks for the working directory, or
+  looks up or lists environment variables (see *Known blind spots* for what this
+  tripwire cannot see);
 - the function list is incomplete (see *Function-list rules*);
 - a statement line is neither executed nor declared (see *Executed lines*);
 - a guard or setup line breaks its rule (see *Refusals and guards*);
@@ -270,9 +270,12 @@ the check gone, so the stem carries on into whatever lies beyond it, for real, w
 the vector's arguments: a loop over a count that was meant to be refused, a file
 opened under a name that was meant to be rejected. Capture runs every removal in a
 separate process with an empty directory as working directory, home and temp
-directory, and stops a vector's removal after 20 seconds, reporting that vector. That
-limits accidents. It is not a sandbox: code that writes to an absolute path writes
-there.
+directory, and stops a vector's removal after 20 seconds, reporting that vector. A
+process that ends while a vector's guard is removed, with whatever exit status, is
+reported under that vector as well, and the vectors after it are checked in a new
+process: only a process that says it is done has checked them all. What the stem
+prints there, with or without a line end, is never read as a result. That limits
+accidents. It is not a sandbox: code that writes to an absolute path writes there.
 
 So where the code beyond a guard reads or changes anything outside its arguments, the
 guard is not removed at all. Declare that code unreached as `effectful` (it is, for
@@ -426,8 +429,11 @@ happens to allow. A deeper input or result is refused under the case id. Deep *t
 Every vector runs under the same interpreter settings, whatever the process was
 started with: a fully spelled-out default decimal context, an integer-to-text limit of
 4,300 digits (so `PYTHONINTMAXSTRDIGITS` decides nothing) and a recursion limit of
-1,000. The file records them as `capture.pinned`. Each vector also runs on a thread of
-its own, started for it: the stem is called with exactly three harness frames below
+1,000. The file records the two limits as `capture.pinned`. The warnings filters are
+those of an interpreter started without `-W` and `PYTHONWARNINGS`, so a warning the
+stem gives is never turned into an exception by how the process was started, and a
+stem that records warnings sees the same ones everywhere. Each vector also runs on a
+thread of its own, started for it: the stem is called with exactly three harness frames below
 it, an empty `contextvars` context and a C stack of 16 MiB, whether pytest, the capture
 tool or a bare interpreter runs it. So where a recursion limit is met depends on the
 stem and its input, and not on who calls.
@@ -539,6 +545,13 @@ and the arguments, all by value. It does not see:
 - flags a call leaves on the ambient decimal context (each vector runs in a fresh one);
 - subclass inputs (they have no encoding);
 - the receiver's non-field attributes (such as `Evaluator.context`);
+- the exception a refusal was raised from or replaced: `cause` and `context` are
+  recorded by class only, so its message, arguments and attributes, and anything
+  further down the chain, can change unseen;
+- which spelling a typing alias was written in, where two spellings give the same
+  origin and arguments: `typing.List[int]` and `list[int]` are recorded identically, as
+  are `typing.Dict[str, int]` and `dict[str, int]`, `typing.Optional[int]` and
+  `int | None`, and other such pairs;
 - class-level attributes, of exception classes and others, and attributes a built-in
   exception keeps outside `vars()` and `__slots__` (`AttributeError.name`);
 - output to files, logs or the environment;
@@ -548,18 +561,24 @@ and the arguments, all by value. It does not see:
   by the replay's tripwire, and only so far as it sees: audited events (`open`,
   `os.listdir`, `os.scandir`, `os.mkdir`, `os.remove`, `subprocess.Popen`,
   `socket.connect` and their kin) and calls of `os.stat`, `os.lstat`, `os.access`,
-  `os.readlink`, `os.getcwd` and lookups in `os.environ`, when code of the scripts
-  directory is on the stack and no import is under way. It lets every path inside the
-  scripts directory through, and a `stat` of the directories above it (a loader
-  resolving the directory's own path), and it does not see what an extension module does without
-  an audit event, `stat` results taken from a directory entry, the top-level code of a
-  sibling that the call loads, or reads through a file object handed in as an argument.
-  It runs at capture and verify, not in the tests.
+  `os.readlink`, `os.statvfs`, `os.getcwd` and `os.getcwdb`, and lookups in and
+  iteration over `os.environ`, when code of the scripts directory is on the stack and
+  no module is being imported or executed. Only that counts as an import: a loader
+  asked for a file's bytes (`pkgutil.get_data`, a loader's `get_data`) is seen like
+  any other read. It lets every path inside the scripts directory through, and a
+  `stat` of the directories above it (a loader resolving the directory's own path),
+  and it does not see what an extension module does without an audit event, `stat`
+  results taken from a directory entry, `len(os.environ)`, the top-level code of a
+  module or sibling that the call imports or loads, or reads through a file object
+  handed in as an argument. It runs at capture and verify, not in the tests.
 
 Mutants that differ only there are equivalent for these vectors. The mechanical checks
 have limits of their own: executed lines are counted per line, so a one-line
 `if x: return y`, a conditional expression or a short-circuit counts once its line runs,
-and two lambdas on one line count as called when either is; a result that depends on
+and two lambdas on one line count as called when either is; an `effectful:` label, on
+an exclusion, an unreached line or `beyond=`, is the author's word, and nothing
+verifies that the code it names reads or changes anything outside its arguments; a
+result that depends on
 hash order is caught only when one of the eight seeds orders it differently (a
 two-member set escapes about one capture in 250); and messages worded by CPython or by
 a dependency can change with a patch release.
@@ -575,7 +594,9 @@ git, capture and verify. `tests/test_conformance_harness.py` drives all of it wi
 sample stem under `tests/fixtures/conformance-harness/`.
 
 **Targets.** `TARGETS` in `tests/_conformance.py` lists what the vectors run against;
-adding a script tree is one `ScriptTree(name, dir)` line. Another kind of target (a
+adding a script tree is one `ScriptTree(name, dir)` line. A tree's stem is loaded
+once per process for all its vectors, and for them alone: never the module object that
+other test modules share for the same script. Another kind of target (a
 library facade, an installed package) is an object with `name`, `load(stem)` and
 `fresh(stem)` (the stem loaded again from scratch, with empty caches) and `source(stem)`
 (which may return `None`) added to the same tuple.
@@ -611,17 +632,21 @@ other string is plain JSON; a refusal's `message` and a path's text use the same
 value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": iso}`,
 `{"$exception": {refusal record}}`, and for results `{"$pattern": [pattern, flags]}`,
 `{"$ast": ast.dump(node, include_attributes=True)}`, `{"$typing": [origin, [argument,
-...]]}` with classes among the arguments as `{"$type": class reference}`, and `{"$mark":
+...]]}` with classes among the arguments as `{"$type": class reference}` and an origin
+that is a class of the stem as its class reference, and `{"$mark":
 [name, index, line, column]}`. To add a type: one tag in `encode`,
 `check_value` and `_decode`, a round-trip and a refusal case in
 `tests/test_conformance_harness.py`, a mention under *Values that can be recorded*, and
 a new `FORMAT_VERSION` if existing files change. A container type also counts its
 depth (`_deeper` in `encode`, `_inside` in `check_value`) and costs at most two call
-frames per level there, which is what lets `MAX_DEPTH` be a fixed number.
+frames per level there, three for an exception value, which is what lets `MAX_DEPTH`
+be a fixed number.
 
 **Running a vector.** `run_vector` hands the call to `on_fresh_stack`, which starts a
 thread through `_thread` (no `threading.Thread` frames below the stem) with
-`STACK_BYTES` of C stack and waits for it. Executed lines are recorded through
+`STACK_BYTES` of C stack and waits for it. The replay and guard-removal processes
+hand their results to the capture tool through a file and a pipe of their own, never
+through standard output. Executed lines are recorded through
 `sys.monitoring` on a free tool id, for all threads, and each line once; a trace
 function would be per thread and is switched off for good by the first
 `RecursionError` raised while the interpreter calls it. Guard probes are ordinary calls
