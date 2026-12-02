@@ -423,7 +423,7 @@ gate("manifest-utf-8-bom-line", MANIFEST, b'\xef\xbb\xbf{"usage_policy": 1}\n')
 gate("manifest-utf-16-line-with-bom", MANIFEST, '{"usage_policy": 1}'.encode("utf-16"))
 gate("manifest-utf-16-line-without-claims", MANIFEST, '{"id": 1}'.encode("utf-16"))
 gate("manifest-big-int-within-the-text-limit", MANIFEST, b'{"id": ' + b"1" * 4300 + b"}\n")
-gate("manifest-line-far-deeper-than-the-limit-without-a-key", MANIFEST, b"[" * 5_000 + b"\n")
+gate("manifest-line-of-5000-unclosed-brackets-without-a-key", MANIFEST, b"[" * 5_000 + b"\n")
 # A line that is not JSON is left to the structural checks unless it names a declaration key.
 gate("manifest-not-json-no-key", MANIFEST, b"this is not json\n")
 gate("manifest-not-json-then-valid-claim", MANIFEST, b"not json\n" + b'{"usage_policy": 1}\n')
@@ -447,7 +447,7 @@ unreadable("manifest-broken-crlf-line", MANIFEST, b'{"id": 1}\r\n{"export_eligib
 unreadable("manifest-broken-line-is-not-utf-8", MANIFEST, b'{"usage_policy": "\xff"}\n', guard=[LINE_MARKER, UNREADABLE_DATA])
 unreadable("manifest-big-int-over-the-text-limit-in-a-claim", MANIFEST, b'{"usage_policy": ' + b"1" * 4301 + b"}\n",
            guard=[LINE_MARKER, UNREADABLE_DATA])
-unreadable("manifest-line-far-deeper-than-the-limit-with-a-key", MANIFEST, b'{"usage_policy": ' + b"[" * 5_000 + b"\n",
+unreadable("manifest-line-of-5000-unclosed-brackets-with-a-key", MANIFEST, b'{"usage_policy": ' + b"[" * 5_000 + b"\n",
            guard=[LINE_MARKER, UNREADABLE_DATA])
 unreadable("manifest-custom-path-broken-line", "m/records.jsonl", b'{"retrieval_eligible": ', config=CUSTOM,
            guard=[LINE_MARKER, UNREADABLE_DATA])
@@ -812,6 +812,11 @@ CASES.exclude("resolve_revision", "unencodable: takes a UsageView, a plain class
               "selection, trust and state read at construction, so it has no encoding")
 
 
-# Input far deeper than the parser's limit.
-gate("markdown-yaml-far-deeper-than-the-limit-without-a-key", NORMALIZED, b"---\na: " + b"[" * 5_000 + b"\n---\n")
-unreadable("markdown-yaml-far-deeper-than-the-limit-names-a-key", NORMALIZED, b"---\nusage_policy: " + b"[" * 5_000 + b"\n---\n")
+# Thousands of unclosed brackets are a syntax error for each parser, which no recursion limit decides.
+gate("markdown-yaml-of-5000-unclosed-brackets-without-a-key", NORMALIZED, b"---\na: " + b"[" * 5_000 + b"\n---\n")
+unreadable("markdown-yaml-of-5000-unclosed-brackets-names-a-key", NORMALIZED, b"---\nusage_policy: " + b"[" * 5_000 + b"\n---\n")
+# Brackets nested deeper than either parser can recurse make it give up with a RecursionError instead. The manifest reader
+# then goes on with the next line, and the markdown reader treats the file as one that holds no claim.
+DEEPEST = 100_000
+gate("manifest-line-too-deep-to-parse-then-a-claim", MANIFEST, b"[" * DEEPEST + b"\n" + b'{"usage_policy": 1}\n')
+gate("markdown-yaml-too-deep-to-parse-without-a-key", NORMALIZED, b"---\na: " + b"[" * DEEPEST + b"\n---\n")
