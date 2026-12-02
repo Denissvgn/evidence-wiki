@@ -17,7 +17,9 @@ nothing when:
   stem and its siblings import from outside the standard library;
 * the function list is incomplete, a statement line inside the stem's functions is
   executed by no vector and not declared, or a guard is off the refusal's path or
-  leaves its vector green when removed;
+  leaves its vector green when removed. Guards are removed in a child process with a
+  time limit and a throwaway working directory, home and temp directory, and never
+  for a vector whose path leads on to code declared effectful;
 * a vector line at the tip of ``origin/main`` would change or disappear without a
   ledger entry, or ``origin/main`` has changed the file since this branch was cut
   (merge it first). The working copy of the vector file is never the baseline.
@@ -37,10 +39,13 @@ import io
 import json
 import os
 import platform
+import queue
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -54,6 +59,10 @@ from tests import _conformance_cases as cases_api
 HASH_SEEDS = tuple(str(seed) for seed in range(8))
 #: Seconds the replay processes get together before the stragglers are stopped.
 REPLAY_TIMEOUT = 120
+#: Seconds one vector's guard removal, or loading the instrumented stem, may take before the process is stopped.
+REMOVAL_TIMEOUT = 20
+#: What marks a line of the guard-removal process as its report rather than something the stem printed.
+REPORT = "conformance-report "
 
 
 class CaptureRefused(RuntimeError):
@@ -212,6 +221,90 @@ def build_ledger(cases: cases_api.Cases, baseline: bytes | None, vectors: list[d
     return ledger
 
 
+def contained_guard_removal(scripts: Path, stem: str, raw: bytes) -> list[str]:
+    """Run the guard removal for the vector file ``raw`` in a child process, and survive what it runs into.
+
+    With a guard removed the stem runs on with the vector's arguments, whatever that
+    code does. The child gets an empty directory as its working directory, home and
+    temp directory, and one vector's removal gets ``REMOVAL_TIMEOUT`` seconds: a child
+    that goes quiet is stopped, the vector it was on is reported, and a new child takes
+    up the vectors after it. This limits accidents; it is not a sandbox.
+    """
+    problems: list[str] = []
+    after = None
+    with tempfile.TemporaryDirectory(prefix="conformance-removal-") as scratch:
+        path = Path(scratch) / f"{stem}.json"
+        path.write_bytes(raw)
+        while True:  # one child per vector that had to be stopped, plus the last
+            room = Path(tempfile.mkdtemp(prefix="room-", dir=scratch))
+            command = [sys.executable, "-m", "tests._conformance_capture", "--stem", stem, "--remove-guards",
+                       str(scripts), str(path), *(["--after", after] if after else [])]
+            environment = {**os.environ, "HOME": str(room), "TMPDIR": str(room), "PYTHONDONTWRITEBYTECODE": "1",
+                           "PYTHONPATH": os.pathsep.join([str(conformance.REPO_ROOT),
+                                                          *filter(None, [os.environ.get("PYTHONPATH")])])}
+            # A session of its own, so that stopping it stops whatever the stem started as well.
+            child = subprocess.Popen(command, cwd=room, env=environment, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                     errors="replace", start_new_session=True)
+            lines: queue.Queue = queue.Queue()
+            threading.Thread(target=lambda out=child.stdout, sink=lines: [*map(sink.put, out), sink.put(None)],
+                             daemon=True).start()
+            current, finished, noise = None, False, []
+            deadline = time.monotonic() + REMOVAL_TIMEOUT
+            while True:
+                try:
+                    line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+                except queue.Empty:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                    break
+                if line is None:
+                    child.wait()
+                    finished = True
+                    break
+                if not line.startswith(REPORT):
+                    noise = [*noise[-2:], line.strip()]  # what the stem printed does not buy it more time
+                    continue
+                event = json.loads(line.removeprefix(REPORT))
+                deadline = time.monotonic() + REMOVAL_TIMEOUT
+                current = event.get("vector", current)
+                problems += event.get("problems", [])
+                if "done" in event:
+                    problems += event["done"]
+            if finished and child.returncode == 0:
+                return problems
+            if finished or current in (None, after):
+                said = " ".join(noise[-3:])[-600:]
+                return [*problems, f"the guard removal for {stem} " + (f"ended with status {child.returncode}"
+                                                                       if finished else "did not start in time")
+                        + (f": {said}" if said else "")]
+            problems.append(f"{current}: guard removal did not finish within {REMOVAL_TIMEOUT} seconds and was "
+                            "stopped. With the guard gone the stem runs on into code that loops, waits or works "
+                            "for long. If that code reads or changes anything outside its arguments, declare it "
+                            'unreached as effectful and give the vector beyond="effectful: ..."; otherwise choose '
+                            "an input whose way past the guard ends quickly")
+            after = current
+    return problems
+
+
+def removal_child(stem: str, scripts: str, vector_file: str, after: str | None) -> int:
+    """The body of one ``contained_guard_removal`` process: every report line starts with ``REPORT``."""
+    path = Path(vector_file)
+    document = conformance.parse_document(path.read_bytes(), name=path.name)
+
+    reported: list[str] = []
+
+    def report(event: dict) -> None:
+        reported.extend(event.get("problems", []))
+        print(REPORT + json.dumps(event), flush=True)
+
+    found = basis.guard_removal_problems(document, Path(scripts), after=after, progress=report)
+    # What was found before any vector ran (a guard that cannot be located) has not been reported yet.
+    report({"done": [problem for problem in found if problem not in reported]})
+    return 0
+
+
 def basis_problems(document: dict, scripts: Path, module: ModuleType, cases: cases_api.Cases,
                    found: list[str] | None = None) -> list[str]:
     """Everything the basis tree has to confirm about a vector file, for capture and verify alike.
@@ -225,7 +318,9 @@ def basis_problems(document: dict, scripts: Path, module: ModuleType, cases: cas
                 + conformance.surface_problems(document, source, module)
                 + cases_api.cases_problems(document, cases, module)
                 + basis.coverage_problems(document, source, lambda: fresh_module(scripts, stem)))
-    return problems if problems or found else basis.guard_removal_problems(document, scripts)
+    if problems or found:
+        return problems
+    return contained_guard_removal(scripts, stem, conformance.render_file(document))
 
 
 def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = conformance.HERE) -> bytes:
@@ -356,7 +451,7 @@ def check_guards(stem: str, checkout: conformance.Checkout = conformance.HERE) -
     try:
         document = conformance.parse_document(path.read_bytes(), name=path.name)
         with basis_tree(checkout, document["capture"]["commit"]) as scripts:
-            return basis.guard_removal_problems(document, scripts)
+            return contained_guard_removal(scripts, stem, path.read_bytes())
     except (OSError, CaptureRefused, conformance.VectorFormatError) as refusal:
         return [str(refusal)]
 
@@ -390,11 +485,15 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--check-guards", action="store_true",
                         help="remove each refusal vector's guards in a copy of the basis; write nothing")
     action.add_argument("--replay", nargs=2, help=argparse.SUPPRESS)
+    action.add_argument("--remove-guards", nargs=2, help=argparse.SUPPRESS)
+    parser.add_argument("--after", help=argparse.SUPPRESS)
     parser.add_argument("--ref", default=conformance.DEFAULT_REFS[0], choices=conformance.DEFAULT_REFS,
                         help="the default-branch ref a capture is bound to")
     options = parser.parse_args(argv)
     if options.replay:
         return replay_child(options.stem, *options.replay)
+    if options.remove_guards:
+        return removal_child(options.stem, *options.remove_guards, options.after)
     try:
         if options.basis:
             if options.all:
@@ -418,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(f"problem: {stem}: {problem}", file=sys.stderr)
         done = (f"verified against {ref}" if options.verify_against
-                else "every guard is on its refusal's path and turns its vector red when removed")
+                else "every guard is on its refusal's path and, where it may be removed, turns its vector red")
         print(f"{stem}: {done if not problems else f'{len(problems)} problems'}")
         failed += bool(problems)
     return 1 if failed else 0

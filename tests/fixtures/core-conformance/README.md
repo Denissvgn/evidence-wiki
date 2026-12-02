@@ -51,6 +51,9 @@ conformance.define_tests(__file__, globals())
    - `obj("Class", **fields)` for a stem dataclass argument; `new(*args, **kwargs)` for a
      method's receiver, or `ON_CLASS` to call on the class. Paths, dates and built-in
      exception instances are written as themselves (`Path("a/b")`, `ValueError("x")`).
+   - `kwargs={...}` reaches the function in the order you write it, and that order is
+     recorded: for a function that takes `**details`, the order is part of the vector.
+     Any Python identifier is a valid name, non-ASCII ones included.
    - A slug is lowercase words joined by `-`, at most 64 characters; `<target>:<slug>`
      is the vector's id, unique and never reused.
 4. Capture (next section). It lists what is missing: add vectors until every statement
@@ -68,10 +71,18 @@ is not in the stem at all; it is CPython's wording and frozen as such.
 
 **A function that takes a path.** A `Path` is a value like any other and is recorded by
 its text; recording it touches no file. Cover the calls that only compute on the path
-(joining, naming, refusing a bad argument before any file is opened) with vectors.
-Where the function goes on to read or write, exclude it as `effectful`, or, when some
-of its paths are pure and some are not, keep the vectors for the pure ones and declare
-the statements that touch the file system `unreached` as `effectful`.
+(joining, naming) with vectors.
+
+**A function that checks its arguments and then reads or writes.** Do not exclude the
+whole function: that would leave its argument checks without vectors. The rule is:
+
+- if the function refuses some inputs before it reads anything outside its arguments,
+  cover those refusals (`CASES.refusal_only(name, reason)` when no call returns
+  without the outside read), declare the statements from the first outside read on
+  `unreached` as `effectful`, and give each of those refusals `beyond="effectful: ..."`
+  (see *What guard removal executes*);
+- exclude the whole function as `effectful` only when its first statement already
+  reads outside state.
 
 ## Names without vectors
 
@@ -81,7 +92,7 @@ the statements that touch the file system `unreached` as `effectful`.
 | --- | --- | --- |
 | `effectful: reads <what>` | a function whose result depends on, or that changes, something outside its arguments: files, the environment, the clock, random numbers, the network, another process | its body is not counted for executed lines |
 | `stateful: <what state>` | a function whose result depends on earlier calls in the same process (a counter, a registry, a cache whose content shows in the result), so one call cannot be frozen | its body is not counted |
-| `unencodable: <what value>` | a function that takes or returns a value with no encoding (see *Values that can be recorded*) | its body is not counted |
+| `unencodable: <what value>` | a function that takes or returns a value with no encoding, or a constant that is one (see *Values that can be recorded*) | its body is not counted |
 | `covered-through: <covered name> ...` | a name whose behaviour other covered names show in full | the reason names a covered target; its body still counts and must be executed through them |
 | `defined-in: <stem>` | a function or class the stem only passes on from a sibling script (`content_hash = _normalized_contract.content_hash`) | the object is defined in `<stem>.py` beside this stem. The vectors of that stem freeze it; nothing here does, and nothing checks that that stem has vectors yet |
 | `exception-class: <reason>` | an exception class of the stem | some vector raises or returns it (itself or a subclass), which records its attributes |
@@ -142,8 +153,9 @@ Each refusal case names its **guard**: where in the stem this input is refused.
    nothing that contains `yield` or `await`.
 2. The fragment occurs **once** in the file. If it occurs more often, write
    `guard=("fragment", n)` for its n-th occurrence, counting from 1.
-3. The guard **runs while the vector is refused**: the statement is reached, or the
-   expression is evaluated.
+3. The guard **runs in the refusing call**: when the vector is run as it is, the
+   statement is reached or the expression is evaluated. A line that would only come
+   into play if something else were different is not a guard.
 4. The guard is **on the path the exception takes**: inside a statement that is on the
    exception's traceback (or on the traceback of an exception it replaced in an
    `except` block), or inside the condition of an `if` or `while` around such a
@@ -153,25 +165,38 @@ Each refusal case names its **guard**: where in the stem this input is refused.
    the opposite truth value, and an expression that raised is replaced by `True` and
    then by `False`, red both times.
 
+`guard=` may be a list when several fragments run and decide together (`if a and b:
+raise`): each follows rules 1 to 4, and removing any one of them alone must turn the
+vector red.
+
 What to name:
 
 | The refusal comes from | Guard |
 | --- | --- |
 | `if cond: raise Error(...)` | `cond` |
 | `require(cond, "reason")` or `assert cond` | `cond`, or the one operand of it that fails |
-| a helper the stem calls, which raises | the condition inside the helper |
+| a helper in the same stem, which raises | the condition inside the helper |
+| a function of a sibling script, which raises | the stem's own call of it, as an expression or statement. A guard is always source of this stem; the check itself is held by the sibling's vectors, if it has any |
 | a built-in call or lookup that raises (`int(text)`, `row["upper"]`, `text.encode()`) | that expression |
 | `try: ... except KeyError: raise Error(...)` | the `raise` statement, or the expression that raised inside the `try` |
 
-When rule 5 fails, another check refuses the input identically. First look for an input
+**When another check would refuse the same input.** If rule 5 fails, the input is
+refused identically by a second check once the guard is gone. First look for an input
 that only the guard refuses (leading zeros pass a decimal digit bound but not a text
-digit bound). When the input really is refused the same way by more than one check, list
-them in the order they run: `guard=["type(value) is dict", 'set(value) == {...}']`.
-Capture then requires the vector to stay refused until the last one is removed, and each
-to refuse on its own. An expression that raises is declared alone; in a list, name the
-statement it is in.
+digit bound). When there is none -- `True` as a precision is not an int, and as the
+number 1 it is also out of range -- name the second check as a backstop:
 
-A line the refusal depends on that is **not** on its path -- a trap set when an object
+```python
+CASES.refusal(..., guard='type(value["precision"]) is int', backstop='8 <= value["precision"] <= MAX_DIGITS')
+```
+
+A backstop is not a guard: it does not have to run in the refusing call. Capture
+removes the guard and requires the vector to stay refused identically, with the
+backstop now running and on the path; then removes the backstop too and requires red.
+`backstop=` takes one fragment or a list in the order they take over. An expression
+that raises cannot stand beside a backstop; name the statement it is in.
+
+**A line the refusal depends on that is not on its path** -- a trap set when an object
 is built, a flag cleared before the operation, an early `return` that was not taken -- is
 no guard. Declare it beside the guard with the reason:
 
@@ -184,12 +209,38 @@ CASES.refusal(..., guard="operation(*args)",
 rules 1 and 2. A setup line must run to completion before the refusal, must not be on
 its path, and removed on its own must turn the vector red.
 
+**What guard removal executes.** Removing a guard means running the vector again with
+the check gone, so the stem carries on into whatever lies beyond it, for real, with
+the vector's arguments: a loop over a count that was meant to be refused, a file
+opened under a name that was meant to be rejected. Capture runs every removal in a
+separate process with an empty directory as working directory, home and temp
+directory, and stops a vector's removal after 20 seconds, reporting that vector. That
+limits accidents. It is not a sandbox: code that writes to an absolute path writes
+there.
+
+So where the code beyond a guard reads or changes anything outside its arguments, the
+guard is not removed at all. Declare that code unreached as `effectful` (it is, for
+your vectors) and say so on each refusal of that function:
+
+```python
+CASES.refusal("capture_workspace", "attempts-zero", ..., guard="not 1 <= max_attempts <= MAX_ATTEMPTS",
+              beyond="effectful: every count that passes goes on to read the directory tree")
+CASES.unreached("for attempt in range(max_attempts):", "effectful: every attempt reads the tree from disk")
+```
+
+With `beyond=` rules 1 to 4 are checked on the unchanged call and rule 5 is skipped;
+the guard is attributed by the traceback alone, and a backstop cannot be declared.
+Capture enforces both directions before it removes anything: a refusal that passes
+through a function with a line declared unreached as `effectful` must carry `beyond=`,
+and `beyond=` on any other refusal is refused.
+
 **What the check proves.** For every refusal vector: each guard ran in the refusing
-call, lies on the path of the exception, and changes the outcome when removed; each
-setup line ran, lies off that path, and changes the outcome when removed. It does not
-prove that the guard is the most specific fragment on that path (a whole `raise`
-statement passes where its condition would say more), and skipping a statement that
-binds a name turns a vector red through the missing name.
+call and lies on the path of the exception; unless `beyond=` is declared, removing it
+changes the outcome; each backstop refuses identically once what comes before it is
+removed; each setup line ran, lies off that path, and changes the outcome when removed.
+It does not prove that the guard is the most specific fragment on that path (a whole
+`raise` statement passes where its condition would say more), and skipping a statement
+that binds a name turns a vector red through the missing name.
 
 The same check runs by hand, against the basis the vector file records:
 
@@ -279,9 +330,12 @@ Recorded exactly, as arguments and as results:
   class (`ValueError("x")`), without cause or context; there is no way yet to write an
   instance of one of the stem's own exception classes as an argument.
 
-As results only: `re.Pattern`, `ast.AST`, and the `Mark` objects PyYAML puts into its
-errors, which are recorded as name, index, line and column; the copy of the parsed
-text a mark points into is left out, since the input already holds it.
+As results only: `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
+`dict[str, int]` or `int | None`, recorded by what they are built from and of what (so
+a public constant that is one is covered with `CASES.constant`); and the `Mark` objects
+PyYAML puts into its errors, which are recorded as name, index, line and column; the
+copy of the parsed text a mark points into is left out, since the input already holds
+it.
 
 Exact types only: a subclass (an `IntEnum`, a named tuple) has no encoding. Nor have
 `datetime.time`, `timedelta`, a datetime with a named or `zoneinfo` zone or with
@@ -421,7 +475,7 @@ library facade, an installed package) is an object with `name`, `load(stem)` and
 `fresh(stem)` (the stem loaded again from scratch, with empty caches) and `source(stem)`
 (which may return `None`) added to the same tuple.
 
-**File format (version 5).** One JSON object, printable ASCII plus LF only, in exactly
+**File format (version 6).** One JSON object, printable ASCII plus LF only, in exactly
 the layout `render_file` writes: header keys one per line, the ledger one entry per
 line, one vector per line. `parse_document` refuses any other byte, duplicate keys, JSON
 floats, unknown or missing fields, unknown tags and any other layout; it never repairs.
@@ -429,9 +483,10 @@ floats, unknown or missing fields, unknown tags and any other layout; it never r
 header has `format`, `format_version`, `stem`, `module`, `capture` (`commit`, `tree`,
 `python`, `implementation`, `pinned`, `dependencies`, `source`, `source_sha256`), `coverage`
 (`statements`, `executed`, `unreached`), `surface`, `ledger` and `vectors`. A vector has
-`id`, `kind` (`call`, `method`, `constant`), `target`, `receiver`, `args`, `kwargs`,
-`guards` (`[[fragment, occurrence], ...]`), `setup` (`[[fragment, occurrence, reason],
-...]`) and `expect`: `{"value": ...}` or `{"refusal": ...}`, plus `receiver_changes`,
+`id`, `kind` (`call`, `method`, `constant`), `target`, `receiver`, `args`, `kwargs`
+(`[[name, value], ...]` in call order), `guards` and `backstops` (`[[fragment,
+occurrence], ...]`), `beyond` (`null` or `"effectful: ..."`), `setup` (`[[fragment,
+occurrence, reason], ...]`) and `expect`: `{"value": ...}` or `{"refusal": ...}`, plus `receiver_changes`,
 `args_after` and `kwargs_after` only when the call changed them. A refusal has `class`,
 `mro`, `args`, `message`, `attributes`, `notes`, `cause`, `context` and
 `suppress_context`. A class reference is `builtins.X`, `stem.X` (exposed by the stem
@@ -445,8 +500,9 @@ A ledger entry is `{"action", "id", "reason", "previous_sha256"}`.
 `{"$frozenset": [...]}` (sorted by canonical text), `{"$object": ["Class", [[field,
 value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": iso}`,
 `{"$exception": {refusal record}}`, and for results `{"$pattern": [pattern, flags]}`,
-`{"$ast": ast.dump(node, include_attributes=True)}` and `{"$mark": [name, index, line,
-column]}`. To add a type: one tag in `encode`,
+`{"$ast": ast.dump(node, include_attributes=True)}`, `{"$typing": [origin, [argument,
+...]]}` with classes among the arguments as `{"$type": class reference}`, and `{"$mark":
+[name, index, line, column]}`. To add a type: one tag in `encode`,
 `check_value` and `_decode`, a round-trip and a refusal case in
 `tests/test_conformance_harness.py`, a mention under *Values that can be recorded*, and
 a new `FORMAT_VERSION` if existing files change.

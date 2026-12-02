@@ -8,7 +8,8 @@ A vector file records behaviour; these checks tie it to the source that behaved:
 * guard removal -- in an instrumented copy of the basis stem each guard must run while
   its vector is refused, lie on the path the exception took, and turn the vector red
   when it is removed; a line off that path is a declared setup line, checked for the
-  same effect;
+  same effect. Removing a guard runs whatever code lies beyond it, so a vector whose
+  path leads on to code declared effectful is never run with its guard removed;
 * executed lines -- every statement line inside the stem's functions is executed by some
   vector run on a freshly loaded stem, and every lambda and one-line function is called,
   or the cases file declares it unreached, so a thin vector set cannot pass as a
@@ -181,6 +182,18 @@ class SourceIndex:
                 node = self._parents.get(node)
         return any(low <= site.start and site.end <= high for low, high in regions)
 
+    def functions_through(self, lines: list[int]) -> list[tuple[int, int]]:
+        """The line ranges of the functions an exception with these traceback lines passed through."""
+        ranges = set()
+        for line in set(lines):
+            holding = [node for node in self.statements if node.lineno <= line <= _header_end(node)]
+            node = min(holding, key=lambda item: (_header_end(item) - item.lineno, -item.col_offset), default=None)
+            while node is not None and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                node = self._parents.get(node)
+            if node is not None:
+                ranges.add((node.lineno, node.end_lineno))
+        return sorted(ranges)
+
 
 # --------------------------------------------------------------------------- guard sites
 
@@ -188,7 +201,8 @@ def guard_sites(document: dict, source: str) -> tuple[dict[tuple[str, int | None
     """Every distinct guard and setup line of ``document`` located in ``source``, and those that are not there."""
     index, sites, problems = SourceIndex(source), {}, []
     for vector in document["vectors"]:
-        for what, entries in (("guard", vector["guards"]), ("setup", vector["setup"])):
+        for what, entries in (("guard", vector["guards"]), ("backstop", vector.get("backstops", [])),
+                              ("setup", vector["setup"])):
             for text, occurrence, *_ in entries:
                 if (text, occurrence) in sites:
                     continue
@@ -267,8 +281,14 @@ class GuardProbe:
 
 
 def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: SourceIndex, vector: dict,
-                             guards: list[tuple[int, Site]], setup: list[tuple[int, Site]]) -> list[str]:
-    """Peel the vector's guards off in order, then try each setup line alone."""
+                             guards: list[tuple[int, Site]], backstops: list[tuple[int, Site]],
+                             setup: list[tuple[int, Site]], effectful: set[int]) -> list[str]:
+    """Check one refusal vector's guards, backstops and setup lines.
+
+    The unchanged vector runs first, and that run alone decides where the refusal comes
+    from. Only then, and only when no function on that path goes on to code declared
+    effectful, is anything removed.
+    """
     def run(removed: dict[int, Any]) -> tuple[list[str], list[int]]:
         probe.start(removed)
         trace: dict = {}
@@ -278,62 +298,94 @@ def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: Sourc
             found = [f"{type(error).__name__}: {error}"]
         return found, trace.get("lines", [])
 
-    name, removed, first = vector["id"], {}, None
-    for position, (number, site) in enumerate(guards):
-        found, lines = run(removed)
-        first = first or (dict(probe.seen), lines)
-        if found and position == 0:
-            return [f"{name}: the instrumented basis does not reproduce the stored outcome ({found[0]})"]
-        if found:
-            return [f"{name}: already red once its first {position} guard(s) are removed; the guards after "
-                    f"them refuse nothing here, so do not declare them ({site})"]
-        after = " (with the guards before it removed)" if position else ""
-        if number not in probe.seen:
-            return [f"{name}: guard at {site} is not executed while the vector is refused{after}"]
+    name, beyond = vector["id"], vector.get("beyond")
+    found, lines = run({})
+    seen = dict(probe.seen)
+    if found:
+        return [f"{name}: the instrumented basis does not reproduce the stored outcome ({found[0]})"]
+    for number, site in guards:
+        if number not in seen:
+            return [f"{name}: guard at {site} is not executed while the vector is refused. A check that would only "
+                    "refuse once the guard is gone is a backstop=, not a guard"]
         if not index.on_path(site, lines):
-            return [f"{name}: guard at {site} runs, but the refusal does not come through it{after}: it is neither "
+            return [f"{name}: guard at {site} runs, but the refusal does not come through it: it is neither "
                     f"in a statement of the traceback (lines {sorted(set(lines))}) nor the test of an if or while "
                     "around one. Name the condition or statement the refusal comes out of; a line that only "
                     "prepares it is declared with setup="]
-        if probe.seen[number] is None:
-            # It raised, so no value is its opposite: any constant removes it, and none may leave the vector green.
-            if len(guards) > 1:
-                return [f"{name}: guard at {site} raises instead of taking a value; such a guard is declared "
-                        "alone. In a list, name the statement it is in"]
-            problems = [f"{name}: still refused identically with the raising guard at {site} replaced by "
-                        f"{constant}: another check refuses this input the same way. Choose an input that only "
-                        "the guard refuses, or name the statements involved"
-                        for constant in (True, False) if not run({number: constant})[0]]
-            if problems:
-                return problems
-            break
-        # A removed condition takes the value it did not have; a removed statement is skipped.
-        removed[number] = not probe.seen[number]
-    else:
-        if not run(removed)[0]:
-            return [f"{name}: still refused identically with its guard(s) removed "
-                    f"({'; '.join(str(site) for _, site in guards)}): another check refuses this input the same "
-                    "way. Choose an input that only the guard refuses, or find that check and declare both"]
-        if len(guards) > 1:
-            for number, site in guards:
-                if run({key: item for key, item in removed.items() if key != number})[0]:
-                    return [f"{name}: guard at {site} does not refuse this input on its own (the vector is red "
-                            "when only the others are removed); it is not a second guard"]
-    seen, lines = first
     for number, site in setup:
         if seen.get(number) is None:
             return [f"{name}: setup at {site} " + ("raises" if number in seen else "is not executed")
                     + " while the vector is refused; a setup line runs to completion before the refusal"]
         if index.on_path(site, lines):
             return [f"{name}: setup at {site} is where the refusal comes from; declare it as a guard"]
+    risky = sorted(line for low, high in index.functions_through(lines) for line in effectful if low <= line <= high)
+    if beyond is not None:
+        return [] if risky else [f"{name}: beyond= says the code after the guard is effectful, but no function the "
+                                 "refusal passes through has a line declared unreached as effectful; declare that "
+                                 "line, or drop beyond= and let the guard be removed"]
+    if risky:
+        return [f"{name}: its guard is not removed, because the refusal passes through a function that goes on to "
+                f"code declared effectful (line {risky[0]}) and removing the guard would run it. Say so on the "
+                'vector with beyond="effectful: <what that code reads or changes>"; the guard is then attributed '
+                "by the traceback alone"]
+
+    raising = [site for number, site in guards if seen[number] is None]
+    if raising:
+        # It raised, so no value is its opposite: any constant removes it, and none may leave the vector green.
+        if len(guards) > 1 or backstops:
+            return [f"{name}: guard at {raising[0]} raises instead of taking a value; such a guard is declared "
+                    "alone. Beside other guards or backstops, name the statement it is in"]
+        problems = [f"{name}: still refused identically with the raising guard at {raising[0]} replaced by "
+                    f"{constant}: another check refuses this input the same way. Choose an input that only "
+                    "the guard refuses, or name the statements involved"
+                    for constant in (True, False) if not run({guards[0][0]: constant})[0]]
+        if problems:
+            return problems
+    else:
+        # A removed condition takes the value it did not have; a removed statement is skipped.
+        removed = {number: not seen[number] for number, _ in guards}
+        if len(guards) > 1 and not backstops:
+            for number, site in guards:
+                if not run({number: removed[number]})[0]:
+                    return [f"{name}: guard at {site} does not decide this refusal: the vector is still refused "
+                            "identically when it alone is removed"]
+        for position, (number, site) in enumerate(backstops):
+            found, path = run(removed)
+            if found:
+                return [f"{name}: already red with its guard" + (f" and first {position} backstop(s)" if position
+                                                                 else "") + f" removed; the backstop at {site} "
+                        "refuses nothing here, so do not declare it"]
+            if probe.seen.get(number) is None or not index.on_path(site, path):
+                return [f"{name}: backstop at {site} " + ("raises" if number in probe.seen and probe.seen[number]
+                                                          is None else "does not run")
+                        + " or is off the path of the refusal once what comes before it is removed; a backstop is "
+                        "the check that then refuses the input identically"]
+            removed[number] = not probe.seen[number]
+        if not run(removed)[0]:
+            return [f"{name}: still refused identically with its guard" + ("s and backstops" if backstops else "(s)")
+                    + f" removed ({'; '.join(str(site) for _, site in [*guards, *backstops])}): another check "
+                    "refuses this input the same way. Choose an input that only the guard refuses, or find that "
+                    "check and declare it as a backstop="]
+        for number, site in backstops:
+            if run({key: item for key, item in removed.items() if key != number})[0]:
+                return [f"{name}: backstop at {site} does not refuse this input on its own (the vector is red when "
+                        "everything else is removed and it is left in place)"]
+    for number, site in setup:
         if not run({number: not seen[number]})[0]:
             return [f"{name}: still refused identically without the setup at {site}; the refusal does not depend "
                     "on it, so do not declare it"]
     return []
 
 
-def guard_removal_problems(document: dict, scripts: Path) -> list[str]:
-    """Check every refusal vector's guards and setup lines against an instrumented copy of ``scripts``."""
+def guard_removal_problems(document: dict, scripts: Path, *, after: str | None = None,
+                           progress: Callable[[dict], None] | None = None) -> list[str]:
+    """Check every refusal vector's guards, backstops and setup lines against an instrumented copy of ``scripts``.
+
+    This runs stem code with guards removed, in this process. The capture tool calls it
+    in a child process with a time limit and a throwaway working directory. ``after``
+    resumes behind the vector with that id; ``progress`` is told which vector starts
+    and what each one's problems are.
+    """
     stem = document["stem"]
     source = (scripts / f"{stem}.py").read_text(encoding="utf-8")
     sites, problems = guard_sites(document, source)
@@ -341,6 +393,9 @@ def guard_removal_problems(document: dict, scripts: Path) -> list[str]:
         return problems
     numbers = {key: number for number, key in enumerate(sites)}
     probe, missing, index = GuardProbe(), object(), SourceIndex(source)
+    effectful = {line for entry in document.get("coverage", {}).get("unreached", [])
+                 if entry["reason"].startswith("effectful: ") for line in entry["lines"]}
+    report = progress or (lambda event: None)
     previous = getattr(builtins, PROBE, missing)
     with tempfile.TemporaryDirectory(prefix="conformance-guards-") as scratch:
         copy = Path(scratch) / "scripts"
@@ -354,12 +409,18 @@ def guard_removal_problems(document: dict, scripts: Path) -> list[str]:
             except (Exception, SystemExit) as error:
                 return [f"{stem}: the instrumented copy does not load ({type(error).__name__}: {error}); a guard "
                         "names source that cannot be wrapped in a call"]
+            waiting = after is not None
             for vector in document["vectors"]:
-                if vector["guards"]:
-                    numbered = [[(numbers[text, occurrence], sites[text, occurrence])
-                                 for text, occurrence, *_ in entries]
-                                for entries in (vector["guards"], vector["setup"])]
-                    problems += _vector_removal_problems(module, probe, index, vector, *numbered)
+                if waiting or not vector["guards"]:
+                    waiting = waiting and vector["id"] != after
+                    continue
+                report({"vector": vector["id"]})
+                numbered = [[(numbers[text, occurrence], sites[text, occurrence])
+                             for text, occurrence, *_ in entries]
+                            for entries in (vector["guards"], vector.get("backstops", []), vector["setup"])]
+                found = _vector_removal_problems(module, probe, index, vector, *numbered, effectful)
+                report({"problems": found})
+                problems += found
         finally:
             if previous is missing:
                 delattr(builtins, PROBE)

@@ -61,6 +61,8 @@ class Case:
     message: str | None = None
     guards: tuple[tuple[str, int | None], ...] = ()
     setup: tuple[tuple[str, int | None, str], ...] = ()
+    backstops: tuple[tuple[str, int | None], ...] = ()
+    beyond: str | None = None
 
     @property
     def id(self) -> str:
@@ -121,6 +123,9 @@ class Cases:
             raise ValueError(f"{case.id}: raises= is a class reference such as 'stem.Error' or 'builtins.KeyError'")
         if len(set(case.guards)) != len(case.guards):
             raise ValueError(f"{case.id}: the same guard twice")
+        for name in [*case.kwargs, *(case.receiver.kwargs if case.receiver is not None else ())]:
+            if type(name) is not str or not name.isidentifier():
+                raise ValueError(f"{case.id}: keyword argument name {name!r} is not an identifier")
         if any(existing.id == case.id for existing in self.cases):
             raise ValueError(f"{case.id}: duplicate id")
         self.cases.append(case)
@@ -131,17 +136,30 @@ class Cases:
         self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver))
 
     def refusal(self, target: str, slug: str, *, raises: str, message: str, guard: str | tuple | list,
-                setup: tuple | list = (), args: tuple | list = (), kwargs: dict | None = None,
-                receiver: Receiver | None = None) -> None:
-        """``guard`` is one fragment, or a list of them when each refuses this input on its own.
+                backstop: str | tuple | list = (), setup: tuple | list = (), beyond: str | None = None,
+                args: tuple | list = (), kwargs: dict | None = None, receiver: Receiver | None = None) -> None:
+        """``guard`` is the fragment that refuses this input, or a list when several run and refuse together.
 
+        ``backstop`` names, in the order they would run, checks that do not run in this
+        call but refuse the input identically once the guard is removed.
         ``setup`` is ``(fragment, reason)``, or a list of such pairs: lines the refusal
         depends on that are not where it comes from (a trap set earlier, a flag cleared).
+        ``beyond`` is ``"effectful: <what>"`` when the code after the guard reads or
+        changes something outside the arguments: the guard is then never removed.
         """
         kind, where = "method" if "." in target else "call", f"{target}:{slug}"
         guards = tuple(site(item, f"{where} guard") for item in (guard if type(guard) is list else [guard]))
         if not guards:
             raise ValueError(f"{where}: a refusal names at least one guard")
+        backstops = tuple(site(item, f"{where} backstop")
+                          for item in (backstop if type(backstop) is list else [backstop] if backstop else []))
+        if beyond is not None:
+            try:
+                conformance.check_reason(beyond, f"{where} beyond", categories=("effectful",))
+            except conformance.VectorFormatError as error:
+                raise ValueError(str(error)) from None
+            if backstops:
+                raise ValueError(f"{where}: a backstop is shown by removing the guard, which beyond= rules out")
         prepared = []
         for item in (setup if type(setup) is list else [setup] if setup else []):
             if type(item) is not tuple or len(item) != 2:
@@ -151,10 +169,11 @@ class Cases:
             except conformance.VectorFormatError as error:
                 raise ValueError(str(error)) from None
             prepared.append((*site(item[0], f"{where} setup"), item[1]))
-        if len({entry[:2] for entry in prepared} | set(guards)) != len(prepared) + len(guards):
-            raise ValueError(f"{where}: the same fragment is named twice among guard= and setup=")
+        if len({entry[:2] for entry in prepared} | set(guards) | set(backstops)) != (len(prepared) + len(guards)
+                                                                                      + len(backstops)):
+            raise ValueError(f"{where}: the same fragment is named twice among guard=, backstop= and setup=")
         self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver, raises, message, guards,
-                       tuple(prepared)))
+                       tuple(prepared), backstops, beyond))
 
     def constant(self, target: str) -> None:
         self._add(Case("constant", target, "value", (), {}, None))
@@ -192,9 +211,10 @@ def materialize(value: Any, module: ModuleType) -> Any:
     return value
 
 
-def _encoded(args: tuple, kwargs: dict, module: ModuleType) -> tuple[list, dict]:
+def _encoded(args: tuple, kwargs: dict, module: ModuleType) -> tuple[list, list]:
+    """Encoded arguments; keyword arguments as pairs, in the order the case wrote them."""
     return ([conformance.encode(materialize(item, module), module) for item in args],
-            {key: conformance.encode(materialize(item, module), module) for key, item in kwargs.items()})
+            [[key, conformance.encode(materialize(item, module), module)] for key, item in kwargs.items()])
 
 
 def case_vector(case: Case, module: ModuleType) -> dict:
@@ -206,6 +226,7 @@ def case_vector(case: Case, module: ModuleType) -> dict:
         receiver = {"args": receiver_args, "kwargs": receiver_kwargs}
     return {"id": case.id, "kind": case.kind, "target": case.target, "receiver": receiver,
             "args": args, "kwargs": kwargs, "guards": [list(guard) for guard in case.guards],
+            "backstops": [list(guard) for guard in case.backstops], "beyond": case.beyond,
             "setup": [list(entry) for entry in case.setup], "expect": None}
 
 
