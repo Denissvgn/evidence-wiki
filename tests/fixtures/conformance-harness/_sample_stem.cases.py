@@ -32,5 +32,5 @@ CASES.refusal("hidden", "private-class", raises="stem-private.hidden.<locals>.Hi
 CASES.value("Counter", "defaults")
 CASES.value("Counter.bump", "one", receiver=new(count=1))
 CASES.refusal("Counter.bump", "over-limit", receiver=new(count=3), raises=ERROR, message="sample_limit",
-              guard="self.count > LIMIT")
+              guard="self.count > LIMIT", setup=("self.count += amount", "the limit is checked after the amount is added"))
 CASES.value("Counter.peek", "unchanged-receiver", receiver=new(count=2))

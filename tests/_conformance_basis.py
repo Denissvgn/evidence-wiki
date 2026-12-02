@@ -5,12 +5,15 @@ A vector file records behaviour; these checks tie it to the source that behaved:
 * guard sites -- a refusal's guard is one whole expression or one whole simple statement
   of the basis source, named by a verbatim fragment that occurs once (or by the fragment
   and which occurrence is meant);
-* guard removal -- in an instrumented copy of the basis stem each refusal vector must
-  be refused while its guards run and go red once they are removed;
+* guard removal -- in an instrumented copy of the basis stem each guard must run while
+  its vector is refused, lie on the path the exception took, and turn the vector red
+  when it is removed; a line off that path is a declared setup line, checked for the
+  same effect;
 * executed lines -- every statement line inside the stem's functions is executed by some
-  vector or declared unreached, so a thin vector set cannot pass as a complete one;
-* own source -- the basis stem defines what the vectors cover, from the standard library
-  and its sibling scripts alone.
+  vector, and every lambda and one-line function is called, or the cases file declares
+  it unreached, so a thin vector set cannot pass as a complete one;
+* own source -- the basis stem defines what the vectors cover and imports only the
+  standard library, its sibling scripts and the project's declared dependencies.
 
 Nothing here runs git, and nothing writes outside a temporary directory.
 """
@@ -21,9 +24,12 @@ import ast
 import bisect
 import builtins
 import dataclasses
+import importlib.metadata
+import re
 import shutil
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -34,6 +40,7 @@ from tests import _conformance as conformance
 PROBE = "__conformance_guard__"
 #: How many unexecuted lines a refusal lists before it only counts them.
 LISTED_LINES = 25
+SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.Module)
 
 
 class BasisProblem(ValueError):
@@ -54,6 +61,16 @@ class Site:
         return f"line {self.line} {self.text!r}"
 
 
+def _header_end(node: ast.stmt) -> int:
+    """The last line of a statement's own code: all of a simple one, the header of a compound one."""
+    body = getattr(node, "body", None)
+    if not body:
+        return node.end_lineno
+    first = body[0]
+    start = min([first.lineno, *(item.lineno for item in getattr(first, "decorator_list", []))])
+    return max(node.lineno, start - 1)
+
+
 class SourceIndex:
     """A stem's source with its syntax tree, addressable by character offset."""
 
@@ -66,7 +83,13 @@ class SourceIndex:
             self._starts.append(self._starts[-1] + len(line) + 1)
         # A statement wins over the expression that is its whole text (``f(x)`` on a line).
         self._nodes: dict[tuple[int, int], ast.AST] = {}
+        self._parents: dict[ast.AST, ast.AST] = {}
+        self.statements: list[ast.stmt] = []
         for node in ast.walk(self.tree):
+            for child in ast.iter_child_nodes(node):
+                self._parents[child] = node
+            if isinstance(node, ast.stmt):
+                self.statements.append(node)
             if isinstance(node, (ast.stmt, ast.expr)) and hasattr(node, "end_lineno"):
                 span = self.span(node)
                 if isinstance(node, ast.stmt) or span not in self._nodes:
@@ -115,6 +138,9 @@ class SourceIndex:
                                          ("the smallest one around it is", around)) if span is not None]
             raise BasisProblem(f"{text!r} (line {line}) is not one whole expression or one whole statement; "
                                + "; ".join(hints))
+        if any(isinstance(item, (ast.Yield, ast.YieldFrom, ast.Await)) for item in ast.walk(node)):
+            raise BasisProblem(f"{text!r} (line {line}) contains a yield or an await; removing it would change how "
+                               "the function is driven, so name a condition or statement that has neither")
         if isinstance(node, ast.stmt):
             if hasattr(node, "body"):
                 raise BasisProblem(f"{text!r} (line {line}) is a compound statement; name its condition or a "
@@ -128,21 +154,47 @@ class SourceIndex:
             raise BasisProblem(f"{text!r} (line {line}) is an assignment target, not a value")
         return Site("expression", start, end, line, text)
 
+    def on_path(self, site: Site, lines: list[int]) -> bool:
+        """Does ``site`` lie where an exception with these traceback lines came from?
+
+        That is: inside the own code of a statement a traceback line belongs to (all of
+        a simple statement, the header of a compound one), or inside the test of an
+        ``if`` or ``while``, or the subject or guard of a ``match``, around one.
+        """
+        regions = []
+        for line in set(lines):
+            holding = [node for node in self.statements if node.lineno <= line <= _header_end(node)]
+            if not holding:
+                continue
+            statement = min(holding, key=lambda node: (_header_end(node) - node.lineno, -node.col_offset))
+            start = self.span(statement)[0]
+            last = _header_end(statement)
+            regions.append((start, self._starts[last] - 1 if last < len(self._starts) else len(self.source)))
+            node = self._parents.get(statement)
+            while node is not None and not isinstance(node, SCOPES):
+                tests = ([node.test] if isinstance(node, (ast.If, ast.While))
+                         else [node.subject] if isinstance(node, ast.Match)
+                         else [node.guard] if isinstance(node, ast.match_case) and node.guard is not None else [])
+                regions += [self.span(test) for test in tests]
+                node = self._parents.get(node)
+        return any(low <= site.start and site.end <= high for low, high in regions)
+
 
 # --------------------------------------------------------------------------- guard sites
 
 def guard_sites(document: dict, source: str) -> tuple[dict[tuple[str, int | None], Site], list[str]]:
-    """Every distinct guard of ``document`` located in ``source``, and those that are not there."""
+    """Every distinct guard and setup line of ``document`` located in ``source``, and those that are not there."""
     index, sites, problems = SourceIndex(source), {}, []
     for vector in document["vectors"]:
-        for text, occurrence in vector["guards"]:
-            if (text, occurrence) in sites:
-                continue
-            try:
-                sites[text, occurrence] = index.site(text, occurrence)
-            except BasisProblem as problem:
-                sites[text, occurrence] = None
-                problems.append(f"{vector['id']}: guard {problem}")
+        for what, entries in (("guard", vector["guards"]), ("setup", vector["setup"])):
+            for text, occurrence, *_ in entries:
+                if (text, occurrence) in sites:
+                    continue
+                try:
+                    sites[text, occurrence] = index.site(text, occurrence)
+                except BasisProblem as problem:
+                    sites[text, occurrence] = None
+                    problems.append(f"{vector['id']}: {what} {problem}")
     return {key: site for key, site in sites.items() if site is not None}, problems
 
 
@@ -153,14 +205,18 @@ def guard_site_problems(document: dict, source: str) -> list[str]:
 # --------------------------------------------------------------------------- guard removal
 
 def instrument(source: str, sites: list[Site]) -> str:
-    """``source`` with site ``n`` routed through probe number ``n``. No line is added or moved."""
+    """``source`` with site ``n`` routed through probe number ``n``.
+
+    No line is added or moved and no scope is opened, so an assignment expression, a
+    comprehension variable and a zero-argument ``super()`` keep working inside a site.
+    """
     inserts = []
     for number, site in enumerate(sites):
         if site.kind == "statement":
-            inserts.append((site.start, 1, -site.end, f"if {PROBE}.reached({number}): "))
+            inserts.append((site.start, 1, -site.end, f"if {PROBE}.run({number}): "))
         else:
-            inserts.append((site.start, 1, -site.end, f"{PROBE}.value({number}, lambda: ("))
-            inserts.append((site.end, 0, -site.start, "))"))
+            inserts.append((site.start, 1, -site.end, f"({PROBE}.took({number}, ("))
+            inserts.append((site.end, 0, -site.start, f")) if {PROBE}.keep({number}) else {PROBE}.constant({number}))"))
     pieces, at = [], 0
     # At one offset: closings before openings, inner closings first, outer openings first.
     for position, _, _, text in sorted(inserts):
@@ -170,12 +226,12 @@ def instrument(source: str, sites: list[Site]) -> str:
 
 
 class GuardProbe:
-    """What an instrumented stem copy calls at each guard site.
+    """What an instrumented stem copy calls at each site.
 
     A site that is not removed runs as written and its last run is recorded: a statement
     as reached (``True``), an expression with the truth of its value, or ``None`` when it
-    raised. A removed statement is skipped; a removed expression is not evaluated and
-    yields the constant it was replaced by.
+    started and raised. A removed statement is skipped; a removed expression is not
+    evaluated and yields the constant it was replaced by.
     """
 
     def __init__(self) -> None:
@@ -185,73 +241,104 @@ class GuardProbe:
     def start(self, removed: dict[int, Any]) -> None:
         self.removed, self.seen = dict(removed), {}
 
-    def reached(self, number: int) -> bool:
+    def run(self, number: int) -> bool:
         if number in self.removed:
             return False
         self.seen[number] = True
         return True
 
-    def value(self, number: int, compute: Any) -> Any:
+    def keep(self, number: int) -> bool:
         if number in self.removed:
-            return self.removed[number]
+            return False
         self.seen[number] = None
-        result = compute()
-        self.seen[number] = bool(result)
-        return result
+        return True
 
-
-def _vector_removal_problems(module: ModuleType, probe: GuardProbe, vector: dict, numbered: list[tuple[int, Site]],
-                             ) -> list[str]:
-    """Peel the vector's guards off in order: refused the same way until the last one goes."""
-    def differs(removed: dict[int, Any]) -> list[str]:
-        probe.start(removed)
+    def took(self, number: int, value: Any) -> Any:
         try:
-            return conformance.differences(vector["expect"], conformance.run_vector(module, vector))
-        except Exception as error:  # the harness itself could not run or encode the outcome
-            return [f"{type(error).__name__}: {error}"]
+            self.seen[number] = bool(value)
+        except Exception:  # a value with no truth of its own counts as one that passed
+            self.seen[number] = True
+        return value
 
-    name, removed = vector["id"], {}
-    for position, (number, site) in enumerate(numbered):
-        found = differs(removed)
+    def constant(self, number: int) -> Any:
+        return self.removed[number]
+
+
+def _vector_removal_problems(module: ModuleType, probe: GuardProbe, index: SourceIndex, vector: dict,
+                             guards: list[tuple[int, Site]], setup: list[tuple[int, Site]]) -> list[str]:
+    """Peel the vector's guards off in order, then try each setup line alone."""
+    def run(removed: dict[int, Any]) -> tuple[list[str], list[int]]:
+        probe.start(removed)
+        trace: dict = {}
+        try:
+            found = conformance.differences(vector["expect"], conformance.run_vector(module, vector, trace))
+        except Exception as error:  # the harness itself could not run or encode the outcome
+            found = [f"{type(error).__name__}: {error}"]
+        return found, trace.get("lines", [])
+
+    name, removed, first = vector["id"], {}, None
+    for position, (number, site) in enumerate(guards):
+        found, lines = run(removed)
+        first = first or (dict(probe.seen), lines)
         if found and position == 0:
             return [f"{name}: the instrumented basis does not reproduce the stored outcome ({found[0]})"]
         if found:
             return [f"{name}: already red once its first {position} guard(s) are removed; the guards after "
                     f"them refuse nothing here, so do not declare them ({site})"]
+        after = " (with the guards before it removed)" if position else ""
         if number not in probe.seen:
-            return [f"{name}: guard at {site} is not executed while the vector is refused"
-                    + (" (with the guards before it removed)" if position else "")]
+            return [f"{name}: guard at {site} is not executed while the vector is refused{after}"]
+        if not index.on_path(site, lines):
+            return [f"{name}: guard at {site} runs, but the refusal does not come through it{after}: it is neither "
+                    f"in a statement of the traceback (lines {sorted(set(lines))}) nor the test of an if or while "
+                    "around one. Name the condition or statement the refusal comes out of; a line that only "
+                    "prepares it is declared with setup="]
         if probe.seen[number] is None:
             # It raised, so no value is its opposite: any constant removes it, and none may leave the vector green.
-            if len(numbered) > 1:
+            if len(guards) > 1:
                 return [f"{name}: guard at {site} raises instead of taking a value; such a guard is declared "
                         "alone. In a list, name the statement it is in"]
-            return [f"{name}: still refused identically with the raising guard at {site} replaced by {constant}: "
-                    "another check refuses this input the same way. Choose an input that only the guard refuses, "
-                    "or name the statements involved" for constant in (True, False) if not differs({number: constant})]
+            problems = [f"{name}: still refused identically with the raising guard at {site} replaced by "
+                        f"{constant}: another check refuses this input the same way. Choose an input that only "
+                        "the guard refuses, or name the statements involved"
+                        for constant in (True, False) if not run({number: constant})[0]]
+            if problems:
+                return problems
+            break
         # A removed condition takes the value it did not have; a removed statement is skipped.
         removed[number] = not probe.seen[number]
-    if not differs(removed):
-        return [f"{name}: still refused identically with its guard(s) removed "
-                f"({'; '.join(str(site) for _, site in numbered)}): another check refuses this input the same "
-                "way. Choose an input that only the guard refuses, or find that check and declare both"]
-    if len(numbered) > 1:
-        for number, site in numbered:
-            if differs({key: item for key, item in removed.items() if key != number}):
-                return [f"{name}: guard at {site} does not refuse this input on its own (the vector is red when "
-                        "only the others are removed); it is not a second guard"]
+    else:
+        if not run(removed)[0]:
+            return [f"{name}: still refused identically with its guard(s) removed "
+                    f"({'; '.join(str(site) for _, site in guards)}): another check refuses this input the same "
+                    "way. Choose an input that only the guard refuses, or find that check and declare both"]
+        if len(guards) > 1:
+            for number, site in guards:
+                if run({key: item for key, item in removed.items() if key != number})[0]:
+                    return [f"{name}: guard at {site} does not refuse this input on its own (the vector is red "
+                            "when only the others are removed); it is not a second guard"]
+    seen, lines = first
+    for number, site in setup:
+        if seen.get(number) is None:
+            return [f"{name}: setup at {site} " + ("raises" if number in seen else "is not executed")
+                    + " while the vector is refused; a setup line runs to completion before the refusal"]
+        if index.on_path(site, lines):
+            return [f"{name}: setup at {site} is where the refusal comes from; declare it as a guard"]
+        if not run({number: not seen[number]})[0]:
+            return [f"{name}: still refused identically without the setup at {site}; the refusal does not depend "
+                    "on it, so do not declare it"]
     return []
 
 
 def guard_removal_problems(document: dict, scripts: Path) -> list[str]:
-    """Remove every refusal vector's guards in an instrumented copy of ``scripts``; each must go red."""
+    """Check every refusal vector's guards and setup lines against an instrumented copy of ``scripts``."""
     stem = document["stem"]
     source = (scripts / f"{stem}.py").read_text(encoding="utf-8")
     sites, problems = guard_sites(document, source)
     if problems:
         return problems
     numbers = {key: number for number, key in enumerate(sites)}
-    probe, missing = GuardProbe(), object()
+    probe, missing, index = GuardProbe(), object(), SourceIndex(source)
     previous = getattr(builtins, PROBE, missing)
     with tempfile.TemporaryDirectory(prefix="conformance-guards-") as scratch:
         copy = Path(scratch) / "scripts"
@@ -266,10 +353,11 @@ def guard_removal_problems(document: dict, scripts: Path) -> list[str]:
                 return [f"{stem}: the instrumented copy does not load ({type(error).__name__}: {error}); a guard "
                         "names source that cannot be wrapped in a call"]
             for vector in document["vectors"]:
-                numbered = [(numbers[text, occurrence], sites[text, occurrence])
-                            for text, occurrence in vector["guards"]]
-                if numbered:
-                    problems += _vector_removal_problems(module, probe, vector, numbered)
+                if vector["guards"]:
+                    numbered = [[(numbers[text, occurrence], sites[text, occurrence])
+                                 for text, occurrence, *_ in entries]
+                                for entries in (vector["guards"], vector["setup"])]
+                    problems += _vector_removal_problems(module, probe, index, vector, *numbered)
         finally:
             if previous is missing:
                 delattr(builtins, PROBE)
@@ -295,16 +383,6 @@ def _unexecuted_ranges(index: SourceIndex, excluded: dict[str, str]) -> list[tup
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and f"{node.name}.{item.name}" in wanted:
                 ranges.append((item.lineno, item.end_lineno))
     return ranges
-
-
-def _header_end(node: ast.stmt) -> int:
-    """The last line of a statement's own code: all of a simple one, the header of a compound one."""
-    body = getattr(node, "body", None)
-    if not body:
-        return node.end_lineno
-    first = body[0]
-    start = min([first.lineno, *(item.lineno for item in getattr(first, "decorator_list", []))])
-    return max(node.lineno, start - 1)
 
 
 def statement_lines(index: SourceIndex, excluded: dict[str, str]) -> dict[int, ast.stmt]:
@@ -334,36 +412,66 @@ def statement_lines(index: SourceIndex, excluded: dict[str, str]) -> dict[int, a
     return statements
 
 
-def executed_lines(module: ModuleType, vectors: list[dict]) -> set[int]:
-    """The lines of ``module``'s own file that running ``vectors`` executes."""
-    path, hit = module.__file__, set()
+def called_lines(index: SourceIndex, excluded: dict[str, str]) -> dict[int, tuple[int, str]]:
+    """Lines whose code runs only when something defined on them is called, with what must be called.
+
+    A lambda, and a function whose body starts on its ``def`` line: the line itself runs
+    when the definition does, so only a call shows that the body ran. The value is the
+    ``(first line, name)`` a call of that code reports.
+    """
+    outside = _unexecuted_ranges(index, excluded)
+    found: dict[int, tuple[int, str]] = {}
+    for node in ast.walk(index.tree):
+        if isinstance(node, ast.Lambda):
+            key = (node.lineno, "<lambda>")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.body[0].lineno == node.lineno:
+            key = (min([node.lineno, *(item.lineno for item in node.decorator_list)]), node.name)
+        else:
+            continue
+        if not any(low <= node.lineno <= high for low, high in outside):
+            found[node.lineno] = key
+    return found
+
+
+def executed(module: ModuleType, vectors: list[dict]) -> tuple[set[int], set[tuple[int, str]]]:
+    """The lines of ``module``'s own file that running ``vectors`` executes, and the code it calls there."""
+    path, lines, calls = module.__file__, set(), set()
 
     def local(frame: Any, event: str, argument: Any) -> Any:
         if event == "line":
-            hit.add(frame.f_lineno)
+            lines.add(frame.f_lineno)
         return local
 
     def tracer(frame: Any, event: str, argument: Any) -> Any:
-        return local if frame.f_code.co_filename == path else None
+        if frame.f_code.co_filename != path:
+            return None
+        calls.add((frame.f_code.co_firstlineno, frame.f_code.co_name))
+        return local
 
     previous = sys.gettrace()
     sys.settrace(tracer)
     try:
         for vector in vectors:
-            conformance.run_vector(module, vector)
+            try:
+                conformance.run_vector(module, vector)
+            except conformance.Unencodable:
+                pass  # the lines still ran; what cannot be recorded is reported where outcomes are compared
     finally:
         sys.settrace(previous)
-    return hit
+    return lines, calls
 
 
 def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unreached: list[tuple], source: str,
                     module: ModuleType) -> tuple[dict, list[str]]:
     """The ``coverage`` header for these vectors, and what keeps it from being complete."""
     index = SourceIndex(source)
-    statements = statement_lines(index, excluded)
-    hit = executed_lines(module, document_vectors)
-    executed = {line for line, node in statements.items()
-                if any(item in hit for item in range(line, _header_end(node) + 1))}
+    statements, callables = statement_lines(index, excluded), called_lines(index, excluded)
+    hit, calls = executed(module, document_vectors)
+    uncalled = {line for line, key in callables.items() if key not in calls}
+    ran = {line for line, node in statements.items()
+           if any(item in hit for item in range(line, _header_end(node) + 1))}
+    required = set(statements) | set(callables)
+    done = (ran | set(callables)) - uncalled
     problems, declared, entries = [], set(), []
     for text, occurrence, reason in unreached:
         try:
@@ -371,28 +479,30 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
         except BasisProblem as problem:
             problems.append(f"unreached {problem}")
             continue
-        node = statements.get(line)
-        if node is None:
+        if line not in required:
             problems.append(f"unreached {text!r} (line {line}) does not start a statement inside a function the "
                             "vectors must execute")
             continue
-        lines = sorted(item for item in statements if line <= item <= node.end_lineno)
-        ran = [item for item in lines if item in executed]
-        if ran or declared & set(lines):
+        last = statements[line].end_lineno if line in statements else line
+        lines = sorted(item for item in required if line <= item <= last)
+        running = [item for item in lines if item in done]
+        if running or declared & set(lines):
             problems.append(f"unreached {text!r} (lines {lines[0]}-{lines[-1]}): "
-                            + (f"lines {ran} are executed by the vectors" if ran else "declared twice")
+                            + (f"lines {running} are executed by the vectors" if running else "declared twice")
                             + "; declare only statements no vector runs")
             continue
         declared |= set(lines)
         entries.append({"text": text, "occurrence": occurrence, "reason": reason, "lines": lines})
-    missed = sorted(set(statements) - executed - declared)
+    missed = sorted(required - done - declared)
     if missed:
-        shown = [f"line {line}: {index.lines[line - 1].strip()[:100]}" for line in missed[:LISTED_LINES]]
+        shown = [f"line {line}: {index.lines[line - 1].strip()[:100]}"
+                 + (f" ({callables[line][1]} is defined but never called)" if line in uncalled else "")
+                 for line in missed[:LISTED_LINES]]
         more = f"; and {len(missed) - LISTED_LINES} more" if len(missed) > LISTED_LINES else ""
-        problems.append(f"{len(missed)} of {len(statements)} statement lines are executed by no vector; add vectors "
+        problems.append(f"{len(missed)} of {len(required)} statement lines are executed by no vector; add vectors "
                         f"that run them (a line no input can reach is declared with CASES.unreached): "
                         + "; ".join(shown) + more)
-    return {"statements": len(statements), "executed": len(executed), "unreached": entries}, problems
+    return {"statements": len(required), "executed": len(done & required), "unreached": entries}, problems
 
 
 def coverage_problems(document: dict, source: str, module: ModuleType) -> list[str]:
@@ -408,29 +518,76 @@ def coverage_problems(document: dict, source: str, module: ModuleType) -> list[s
 
 # --------------------------------------------------------------------------- own source
 
-OWN_SOURCE_RULE = ("vectors are captured only from a commit where the stem holds its own source, because the basis "
-                   "is read from the scripts directory alone. Use the last commit on the default branch before the "
-                   "stem's code moved; after that its vectors change only through the ledger")
+OWN_SOURCE_RULE = ("vectors are captured only from a commit where the stem defines these names itself. Use the last "
+                   "commit on the default branch before they moved; after that the stem's vectors change only "
+                   "through the ledger")
 
 
-def import_problems(stem: str, source: str, scripts: Path) -> list[str]:
-    """Imports of the basis stem that reach outside the standard library and its sibling scripts."""
-    problems = []
+def _distribution(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def project_modules(pyproject: Path) -> tuple[dict[str, str], set[str]]:
+    """Importable top-level modules of the project's installed dependencies, and of the project itself.
+
+    The first maps each module to the distribution that ``[project]`` in ``pyproject``
+    declares (``dependencies`` and every optional group) and that is installed here.
+    """
+    try:
+        project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}, set()
+    requirements = [*project.get("dependencies", []),
+                    *(item for group in project.get("optional-dependencies", {}).values() for item in group)]
+    declared = {_distribution(re.match(r"[A-Za-z0-9._-]+", item.strip()).group(0)) for item in requirements}
+    own = _distribution(project.get("name", ""))
+    dependencies, itself = {}, set()
+    for module, distributions in importlib.metadata.packages_distributions().items():
+        for distribution in distributions:
+            if _distribution(distribution) in declared:
+                dependencies[module] = distribution
+            elif _distribution(distribution) == own:
+                itself.add(module)
+    return dependencies, itself
+
+
+def imported_modules(source: str) -> list[str]:
+    """Every absolute module name the source imports, once, in order of first use."""
+    names = []
     for node in ast.walk(ast.parse(source)):
-        names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
-                 else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else [])
-        for name in names:
-            top = name.split(".")[0]
-            if top not in sys.stdlib_module_names and not (scripts / f"{top}.py").is_file():
-                problems.append(f"{stem}.py imports {name} at the basis, from outside the scripts directory")
-    return problems
+        names += ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                  else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else [])
+    return list(dict.fromkeys(names))
 
 
-def own_source_problems(document: dict, source: str, scripts: Path) -> list[str]:
-    """What keeps the basis stem from holding the behaviour the vectors record."""
+def import_problems(stem: str, source: str, scripts: Path, pyproject: Path) -> list[str]:
+    """Imports of the basis stem whose behaviour would not come from the basis or a declared dependency."""
+    dependencies, itself = project_modules(pyproject)
+    own: dict[str, list[str]] = {}
+    foreign: dict[str, list[str]] = {}
+    for name in imported_modules(source):
+        top = name.split(".")[0]
+        if top in sys.stdlib_module_names or (scripts / f"{top}.py").is_file() or top in dependencies:
+            continue
+        (own if top in itself else foreign).setdefault(top, []).append(name)
+    return ([f"{stem}.py imports {', '.join(names)}: the project's own package. Capture reads only the scripts "
+             f"directory at the basis, so what {top} does would come from this checkout and not from the basis; a "
+             "stem that calls into it cannot be captured" for top, names in own.items()]
+            + [f"{stem}.py imports {', '.join(names)}, which is neither the standard library, a sibling script nor "
+               "an installed dependency that pyproject.toml declares" for names in foreign.values()])
+
+
+def used_dependencies(source: str, pyproject: Path) -> list[list[str]]:
+    """The declared dependencies the stem imports, with the versions installed here."""
+    dependencies = project_modules(pyproject)[0]
+    used = {dependencies[name.split(".")[0]] for name in imported_modules(source) if name.split(".")[0] in dependencies}
+    return [[name, importlib.metadata.version(name)] for name in sorted(used)]
+
+
+def own_source_problems(document: dict, source: str) -> list[str]:
+    """Listed names the basis stem does not define itself."""
     surface, stem = document["surface"], document["stem"]
     defined = conformance.public_surface(source)
     problems = [f"{name} is not defined in {stem}.py at the basis (it is imported or re-exported there)"
                 for name in sorted(set(surface["covered"]) | set(surface["excluded"])) if name not in defined]
-    problems += import_problems(stem, source, scripts)
     return [*problems, OWN_SOURCE_RULE] if problems else []

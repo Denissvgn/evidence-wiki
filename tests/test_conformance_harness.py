@@ -15,6 +15,7 @@ import copy
 import decimal
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -60,7 +61,7 @@ def document_for(cases: cases_api.Cases, module: ModuleType, source: str) -> dic
             "module": cases.module, "ledger": [], "vectors": vectors, "surface": cases_api.surface_record(cases),
             "coverage": coverage,
             "capture": {"commit": "0" * 40, "tree": "1" * 40, "python": "3.14.0", "implementation": "cpython",
-                        "source": f"tests/fixtures/conformance-harness/{cases.stem}.py",
+                        "dependencies": [], "source": f"tests/fixtures/conformance-harness/{cases.stem}.py",
                         "source_sha256": hashlib.sha256(source.encode()).hexdigest()}}
 
 
@@ -177,16 +178,16 @@ def test_sample_document_parses():
 
 
 @pytest.mark.parametrize("old,new,pattern", [
-    (b'"format_version": 3,\n', b'"format_version": 3,\n"format_version": 3,\n', "duplicate key"),
+    (b'"format_version": 4,\n', b'"format_version": 4,\n"format_version": 4,\n', "duplicate key"),
     (b'{"$object": [', b'{"$objekt": [', "unknown tag"),
     (b'"expect": {"value": 3}', b'"expect": {"value": 3.0}', "floats are spelled"),
     (b'"expect": {"value": 3}', b'"expect": {"value": NaN}', "JSON constant NaN"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"9" * 5000 + b"}", "not a readable vector file"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 3000 + b"]" * 3000 + b"}",
      "not a readable vector file"),
-    (b'"format_version": 3,', b'"format_version":  3,', "layout the capture tool writes"),
+    (b'"format_version": 4,', b'"format_version":  4,', "layout the capture tool writes"),
     (b'"ledger": [\n],', b'"ledger": [],', "layout the capture tool writes"),
-    (b'"format_version": 3,', b'"format_version":\t3,', "byte 0x09"),
+    (b'"format_version": 4,', b'"format_version":\t4,', "byte 0x09"),
     (b'"stem": "_sample_stem"', '"stem": "_sample_stém"'.encode(), "byte 0xc3"),
 ], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "deep", "layout", "ledger-on-one-line", "tab",
         "non-ascii"])
@@ -237,9 +238,17 @@ LEDGER_ENTRY = {"action": "restate", "id": "double:two", "reason": "a reason lon
     (lambda d: _refusal(d).update(guards=[]), "names the basis source that refuses"),
     (lambda d: _refusal(d).update(guards=[["  ", None]]), "without surrounding whitespace"),
     (lambda d: _refusal(d).update(guards=[["type(value)", 0]]), "a count from 1"),
-    (lambda d: _refusal(d).update(guards=[["type(value)", 1], ["type(value)", 1]]), "the same guard twice"),
+    (lambda d: _refusal(d).update(guards=[["type(value)", 1], ["type(value)", 1]]), "named twice among guards"),
     (lambda d: _refusal(d).update(guards="type(value) is not int"), r"a list of \[fragment, occurrence\]"),
     (lambda d: _value(d).update(guards=[["value * 2", None]]), "only a refusal vector"),
+    (lambda d: _value(d).update(setup=[["value * 2", None, "a reason long enough"]]), "only a refusal vector"),
+    (lambda d: _refusal(d).pop("setup"), r"missing fields \['setup'\]"),
+    (lambda d: _refusal(d).update(setup=[["return value * 2", None, "short"]]), "a reason of at least 12"),
+    (lambda d: _refusal(d).update(setup=[["return value * 2", None]]), r"\[fragment, occurrence, reason\]"),
+    (lambda d: _refusal(d).update(setup=[["type(value) is not int", 1, "a reason long enough"]]),
+     "named twice among guards and setup"),
+    (lambda d: d["capture"].update(dependencies=[["b", "1"], ["a", "2"]]), "capture.dependencies"),
+    (lambda d: d["capture"].pop("dependencies"), r"missing fields \['dependencies'\]"),
     (lambda d: _refusal(d)["expect"]["refusal"].update(mro=["builtins.ValueError", "builtins.BaseException"]),
      "mro"),
     (lambda d: _refusal(d)["expect"]["refusal"].update(**{"class": "SampleError"}), "class references"),
@@ -376,6 +385,101 @@ def test_declarations_are_checked_when_they_are_made():
         cases.refusal("double", "zeroth", raises=ERROR, message="m", guard=("value * 2", 0))
     with pytest.raises(ValueError, match="at least one guard"):
         cases.refusal("double", "unguarded", raises=ERROR, message="m", guard=[])
+    with pytest.raises(ValueError, match=r"setup= is \(fragment, reason\)"):
+        cases.refusal("double", "bare-setup", raises=ERROR, message="m", guard="value * 2", setup="value")
+    with pytest.raises(ValueError, match="a reason of at least 12"):
+        cases.refusal("double", "terse-setup", raises=ERROR, message="m", guard="value * 2", setup=("value", "x"))
+    with pytest.raises(ValueError, match="named twice among guard= and setup="):
+        cases.refusal("double", "twice", raises=ERROR, message="m", guard="value * 2",
+                      setup=("value * 2", "a reason long enough"))
+
+
+UNRECORDABLE_STEM = '''import re
+from pathlib import Path
+
+
+class PathError(ValueError):
+    def __init__(self, message, path):
+        super().__init__(message)
+        self.path = path
+
+
+class SlotError(ValueError):
+    __slots__ = ("code",)
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+def path_refusal(text):
+    raise PathError("bad path", Path(text))
+
+
+def chained_refusal(text):
+    raise PathError("chained", KeyError(text))
+
+
+def module_refusal(text):
+    raise ValueError("module", re)
+
+
+def path_value(text):
+    return Path(text)
+
+
+def slot_refusal(text):
+    raise SlotError("slot", text)
+'''
+
+
+def unrecordable(tmp_path):
+    (tmp_path / "_unrecordable_stem.py").write_text(UNRECORDABLE_STEM, encoding="utf-8")
+    return conformance.ScriptTree("unrecordable", tmp_path).load("_unrecordable_stem")
+
+
+@pytest.mark.parametrize("target,pattern", [
+    ("path_refusal", r"path_refusal:x: its outcome cannot be recorded: exception attribute 'path': no lossless "
+                     r"encoding for pathlib\S*PosixPath\. Give the harness an encoding"),
+    ("chained_refusal", "chained_refusal:x: its outcome cannot be recorded: exception attribute 'path': no lossless "
+                        "encoding for builtins.KeyError"),
+    ("module_refusal", "module_refusal:x: its outcome cannot be recorded: exception argument 1: no lossless "
+                       "encoding for builtins.module"),
+    ("path_value", "path_value:x: its outcome cannot be recorded: no lossless encoding for pathlib"),
+])
+def test_an_outcome_without_an_encoding_is_refused_under_the_case_id(tmp_path, target, pattern):
+    cases = cases_api.Cases("_unrecordable_stem")
+    cases.value(target, "x", args=["a"])
+    built, problems = cases_api.build_vector(cases.cases[0], unrecordable(tmp_path))
+    assert built is None and len(problems) == 1 and re.match(pattern, problems[0]), problems
+
+
+def test_an_input_that_cannot_be_built_is_refused_under_the_case_id(tmp_path):
+    cases = cases_api.Cases("_unrecordable_stem")
+    cases.value("path_value", "path-input", args=[Path("a")])
+    cases.value("path_value", "no-such-class", args=[cases_api.obj("Missing", value=1)])
+    module = unrecordable(tmp_path)
+    assert [cases_api.build_vector(case, module)[1][0].split(" (")[0] for case in cases.cases] == [
+        "path_value:path-input: its inputs cannot be built or recorded",
+        "path_value:no-such-class: its inputs cannot be built or recorded"]
+
+
+def test_an_outcome_that_became_unrecordable_is_a_difference_not_an_error(tmp_path):
+    module = unrecordable(tmp_path)
+    stored = {"id": "path_value:x", "kind": "call", "target": "path_value", "receiver": None, "args": ["a"],
+              "kwargs": {}, "guards": [], "setup": [], "expect": {"value": "a"}}
+    found = conformance.observed_differences(module, stored)
+    assert len(found) == 1 and found[0].startswith(
+        "expect: the stem now produces an outcome that cannot be recorded (no lossless encoding for pathlib")
+    check = conformance.VectorCheck(conformance.ScriptTree("unrecordable", tmp_path), "_unrecordable_stem", stored)
+    with pytest.raises(AssertionError, match="the stem now produces an outcome that cannot be recorded"):
+        check.check()
+    assert basis.executed(module, [stored])[0]  # tracing runs it all the same
+
+
+def test_attributes_kept_in_slots_are_recorded(tmp_path):
+    refusal = run("slot_refusal", "a", module=unrecordable(tmp_path))["refusal"]
+    assert refusal["attributes"] == [["code", "a"]]
 
 
 # ------------------------------------------------------------------------- refusal record
@@ -492,8 +596,11 @@ def test_instrumenting_changes_no_line_and_nests_guards():
     sites = [index.site("a and not b", None), index.site("not b", None), index.site("raise ValueError(a)", None)]
     instrumented = basis.instrument(source, sites)
     assert instrumented.count("\n") == source.count("\n")
-    assert f"if {basis.PROBE}.value(0, lambda: (a and {basis.PROBE}.value(1, lambda: (not b)))):" in instrumented
-    assert f"        if {basis.PROBE}.reached(2): raise ValueError(a)" in instrumented
+    probe = basis.PROBE
+    assert (f"    if ({probe}.took(0, (a and ({probe}.took(1, (not b)) if {probe}.keep(1) else {probe}.constant(1)))) "
+            f"if {probe}.keep(0) else {probe}.constant(0)):") in instrumented
+    assert f"        if {probe}.run(2): raise ValueError(a)" in instrumented
+    assert "lambda" not in instrumented  # no new scope: names bound inside a guard stay visible after it
     compile(instrumented, "instrumented", "exec")
 
 
@@ -506,11 +613,10 @@ def test_a_refusal_another_check_repeats_stays_green_and_is_reported():
         "'type(value) is not int'): another check refuses this input the same way")
 
 
-NOTED_STEM = '''def check(value):
-    long = len(str(value)) > 3
-    if value < 0:
+PADDED_STEM = '''def check(value):
+    if (value < 1000 or value > -5) and value < 0:
         raise ValueError("negative")
-    return long
+    return value
 '''
 
 
@@ -520,19 +626,16 @@ def test_a_guard_that_refuses_nothing_is_not_a_second_guard(tmp_path):
     assert removal(extra) == ["small:over-limit: already red once its first 1 guard(s) are removed; the guards "
                               "after them refuse nothing here, so do not declare them (line 50 'return value')"]
 
-    def before(document):
-        vector(document, "small:over-limit")["guards"] = [["value < 0", 1], ["value > LIMIT", None]]
-    assert removal(before) == ["small:over-limit: guard at line 48 'value > LIMIT' is not executed while the "
-                               "vector is refused (with the guards before it removed)"]
-
-    (tmp_path / "_noted_stem.py").write_text(NOTED_STEM, encoding="utf-8")
-    cases = cases_api.Cases("_noted_stem")
-    cases.value("check", "long", args=[12345])
+    # ``value < 1000`` is on the refusal's path and holds, but with it removed the other operand still lets
+    # the refusal through: it refuses nothing on its own.
+    (tmp_path / "_padded_stem.py").write_text(PADDED_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_padded_stem")
+    cases.value("check", "positive", args=[5])
     cases.refusal("check", "negative", args=[-1], raises="builtins.ValueError", message="negative",
-                  guard=["len(str(value)) > 3", "value < 0"])
-    document = document_for(cases, conformance.ScriptTree("noted", tmp_path).load("_noted_stem"), NOTED_STEM)
+                  guard=["value < 1000", "value < 0"])
+    document = document_for(cases, conformance.ScriptTree("padded", tmp_path).load("_padded_stem"), PADDED_STEM)
     assert basis.guard_removal_problems(document, tmp_path) == [
-        "check:negative: guard at line 2 'len(str(value)) > 3' does not refuse this input on its own (the vector "
+        "check:negative: guard at line 2 'value < 1000' does not refuse this input on its own (the vector "
         "is red when only the others are removed); it is not a second guard"]
 
 
@@ -586,6 +689,157 @@ def test_guard_removal_reports_unlocatable_guards_instead_of_running():
     def paraphrased(document):
         _refusal(document)["guards"] = [["value must be an int", None]]
     assert removal(paraphrased) == ["double:text: guard 'value must be an int' is not verbatim in the basis source"]
+
+
+# ------------------------------------------------------------------------- where a refusal comes from
+
+def guard_problems(directory, name: str, source: str, declare) -> list[str]:
+    """Guard removal for the refusals ``declare`` adds to a stem written into ``directory``."""
+    (directory / f"{name}.py").write_text(source, encoding="utf-8")
+    module = conformance.ScriptTree(name, directory).load(name)
+    cases = cases_api.Cases(name)
+    declare(cases)
+    vectors = []
+    for case in cases.cases:
+        built, problems = cases_api.build_vector(case, module)
+        assert problems == [], problems
+        vectors.append(built)
+    return basis.guard_removal_problems({"stem": name, "vectors": vectors}, directory)
+
+
+PATH_STEM = '''def early(x):
+    kept = x
+    if x is None:
+        raise ValueError("none")
+    return len(x)
+
+
+def sized(left, right):
+    same = left == right
+    return len(left) if same else 0
+'''
+NO_LEN = "object of type 'int' has no len()"
+OFF_PATH = "runs, but the refusal does not come through it: it is neither in a statement of the traceback"
+
+
+def test_a_guard_that_only_influences_the_outcome_is_not_where_the_refusal_comes_from(tmp_path):
+    def earlier_test(cases):
+        cases.refusal("early", "int", args=[5], raises="builtins.TypeError", message=NO_LEN, guard="x is None")
+    problems = guard_problems(tmp_path, "_path_stem", PATH_STEM, earlier_test)
+    assert len(problems) == 1 and f"early:int: guard at line 3 'x is None' {OFF_PATH} (lines [5])" in problems[0]
+    assert "a line that only prepares it is declared with setup=" in problems[0]
+
+    def other_line(cases):
+        cases.refusal("sized", "ints", args=[5, 5], raises="builtins.TypeError", message=NO_LEN,
+                      guard="left == right")
+    problems = guard_problems(tmp_path, "_path_stem", PATH_STEM, other_line)
+    assert len(problems) == 1 and f"sized:ints: guard at line 9 'left == right' {OFF_PATH} (lines [10])" in problems[0]
+
+
+def test_the_test_around_a_refusal_and_the_expression_that_raises_are_guards(tmp_path):
+    def declared(cases):
+        cases.refusal("early", "none", args=[None], raises="builtins.ValueError", message="none", guard="x is None")
+        cases.refusal("early", "int", args=[5], raises="builtins.TypeError", message=NO_LEN, guard="len(x)")
+        cases.refusal("sized", "ints", args=[5, 5], raises="builtins.TypeError", message=NO_LEN, guard="len(left)",
+                      setup=("left == right", "the length is only taken when both are equal"))
+    assert guard_problems(tmp_path, "_path_stem", PATH_STEM, declared) == []
+
+
+@pytest.mark.parametrize("setup,expected", [
+    (('raise ValueError("none")', "the refusal is raised by this statement"),
+     "early:none: setup at line 4 'raise ValueError(\"none\")' is where the refusal comes from; declare it as a "
+     "guard"),
+    (("kept = x", "the argument is kept under a second name"),
+     "early:none: still refused identically without the setup at line 2 'kept = x'; the refusal does not depend on "
+     "it, so do not declare it"),
+    (("return len(x)", "the length is taken at the end"),
+     "early:none: setup at line 5 'return len(x)' is not executed while the vector is refused; a setup "
+     "line runs to completion before the refusal"),
+], ids=["on-the-path", "no-effect", "not-executed"])
+def test_a_setup_line_is_off_the_path_runs_and_matters(tmp_path, setup, expected):
+    def declared(cases):
+        cases.refusal("early", "none", args=[None], raises="builtins.ValueError", message="none", guard="x is None",
+                      setup=setup)
+    assert guard_problems(tmp_path, "_path_stem", PATH_STEM, declared) == [expected]
+
+
+def test_the_sample_setup_line_is_checked_like_a_guard():
+    def dropped(document):
+        vector(document, "Counter.bump:over-limit")["setup"] = []
+    assert removal() == [] and removal(dropped) == []
+
+    def promoted(document):
+        vector(document, "Counter.bump:over-limit")["guards"].append(["self.count += amount", None])
+        vector(document, "Counter.bump:over-limit")["setup"] = []
+    assert removal(promoted) == ["Counter.bump:over-limit: already red once its first 1 guard(s) are removed; the "
+                                 "guards after them refuse nothing here, so do not declare them (line 24 "
+                                 "'self.count += amount')"]
+
+
+SCOPED_STEM = '''import re
+
+
+class Base:
+    def limit(self):
+        return 3
+
+
+class Child(Base):
+    def check(self, value):
+        if value > super().limit():
+            raise ValueError("over")
+        return value
+
+
+def checked(value):
+    return Child().check(value)
+
+
+def lower(text):
+    if (found := re.fullmatch(r"[a-z0-9]+", text)) is None:
+        raise ValueError("not lower")
+    return int(found.group(0))
+
+
+def small(values):
+    return [value for value in values if value < 3 or fail(value)]
+
+
+def fail(value):
+    raise ValueError(f"large {value}")
+
+
+def stream(values):
+    for value in values:
+        if (yield value) is None:
+            raise ValueError("no reply")
+'''
+WALRUS = '(found := re.fullmatch(r"[a-z0-9]+", text)) is None'
+
+
+def test_guards_keep_the_scope_they_are_written_in(tmp_path):
+    def declared(cases):
+        # The name bound inside the first guard is used after it, by the second vector as well.
+        cases.refusal("lower", "upper", args=["A"], raises="builtins.ValueError", message="not lower", guard=WALRUS)
+        cases.refusal("lower", "letters", args=["abc"], raises="builtins.ValueError",
+                      message="invalid literal for int() with base 10: 'abc'", guard="int(found.group(0))")
+        cases.refusal("checked", "over", args=[5], raises="builtins.ValueError", message="over",
+                      guard="value > super().limit()")
+        # ``value`` belongs to the comprehension.
+        cases.refusal("small", "large", args=[[1, 5]], raises="builtins.ValueError", message="large 5",
+                      guard="value < 3")
+    assert guard_problems(tmp_path, "_scoped_stem", SCOPED_STEM, declared) == []
+    index = basis.SourceIndex(SCOPED_STEM)
+    instrumented = basis.instrument(SCOPED_STEM, [index.site(WALRUS, None), index.site("value < 3", None)])
+    assert "lambda" not in instrumented and instrumented.count("\n") == SCOPED_STEM.count("\n")
+
+
+def test_a_guard_with_a_yield_or_an_await_is_refused_by_name():
+    with pytest.raises(basis.BasisProblem, match=r"\(line 36\) contains a yield or an await; removing it would "
+                                                 "change how the function is driven"):
+        site("(yield value) is None", source=SCOPED_STEM)
+    with pytest.raises(basis.BasisProblem, match="contains a yield or an await"):
+        site("await ready()", source="async def wait(ready):\n    await ready()\n")
 
 
 # ------------------------------------------------------------------------- executed lines
@@ -661,24 +915,103 @@ def test_tracing_restores_the_previous_trace_function():
     previous = sys.gettrace()
     sys.settrace(marker)
     try:
-        basis.executed_lines(sample_module(), sample_document()["vectors"])
+        basis.executed(sample_module(), sample_document()["vectors"])
         assert sys.gettrace() is marker
     finally:
         sys.settrace(previous)
 
 
+CALLED_STEM = '''def unused(values):
+    def pick(item): return item * 2
+    helper = lambda item: item + 100  # noqa: E731
+    return [value for value in values if value > 0]
+
+
+def used(values):
+    def pick(item): return item * 2
+    return sorted(values, key=lambda item: -pick(item))
+'''
+
+
+def test_a_lambda_or_one_line_function_must_be_called_not_just_defined(tmp_path):
+    (tmp_path / "_called_stem.py").write_text(CALLED_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("called", tmp_path).load("_called_stem")
+    cases = cases_api.Cases("_called_stem")
+    cases.value("unused", "one", args=[[-1, 1]])
+    cases.value("used", "two", args=[[1, 2]])
+    assert basis.called_lines(basis.SourceIndex(CALLED_STEM), {}) == {
+        2: (2, "pick"), 3: (3, "<lambda>"), 8: (8, "pick"), 9: (9, "<lambda>")}
+    record, problems = coverage(cases, CALLED_STEM, module)
+    assert record == {"statements": 5, "executed": 3, "unreached": []}
+    assert problems == [
+        "2 of 5 statement lines are executed by no vector; add vectors that run them (a line no input can reach is "
+        "declared with CASES.unreached): line 2: def pick(item): return item * 2 (pick is defined but never called); "
+        "line 3: helper = lambda item: item + 100  # noqa: E731 (<lambda> is defined but never called)"]
+    cases.unreached(("def pick(item): return item * 2", 1), "unreachable: nothing in the function calls it")
+    cases.unreached("helper = lambda item: item + 100", "unreachable: nothing in the function calls it")
+    record, problems = coverage(cases, CALLED_STEM, module)
+    assert problems == [] and [entry["lines"] for entry in record["unreached"]] == [[2], [3]]
+
+
 # ------------------------------------------------------------------------- own source
 
-def test_the_basis_stem_must_define_what_the_vectors_cover(tmp_path):
+def test_the_basis_stem_must_define_what_the_vectors_cover():
     document = sample_document()
-    assert basis.own_source_problems(document, SAMPLE.source(STEM), SAMPLE_DIR) == []
-    facade = "from library_core.sample import *  # noqa: F403\nimport _sibling\nimport json\nLIMIT = 3\n"
-    (tmp_path / "_sibling.py").write_text("", encoding="utf-8")
-    problems = basis.own_source_problems(document, facade, tmp_path)
+    assert basis.own_source_problems(document, SAMPLE.source(STEM)) == []
+    problems = basis.own_source_problems(document, "from elsewhere import *  # noqa: F403\nLIMIT = 3\n")
     assert "double is not defined in _sample_stem.py at the basis (it is imported or re-exported there)" in problems
-    assert "_sample_stem.py imports library_core.sample at the basis, from outside the scripts directory" in problems
-    assert not [item for item in problems if "_sibling" in item or "json" in item or "LIMIT" in item]
-    assert "only from a commit where the stem holds its own source" in problems[-1]
+    assert not [item for item in problems if item.startswith("LIMIT")]
+    assert problems[-1].startswith("vectors are captured only from a commit where the stem defines these names")
+
+
+PYPROJECT = '''[project]
+name = "sample-project"
+dependencies = ["PyYAML>=6.0", "Dotted.Name[extra]==1.0", "not-installed-here>=1"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.0.3"]
+'''
+IMPORTING = '''import json
+import yaml
+import yaml  # a second time
+from yaml.nodes import Node
+import _sibling
+import dotted.name.part
+from sample_project.core import helper
+import sample_project
+import requests
+def later():
+    import yaml
+    from . import relative
+'''
+
+
+def test_imports_may_reach_the_standard_library_siblings_and_declared_dependencies(tmp_path, monkeypatch):
+    (tmp_path / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    (tmp_path / "_sibling.py").write_text("", encoding="utf-8")
+    installed = {"yaml": ["PyYAML"], "_yaml": ["PyYAML"], "dotted": ["dotted_name"], "requests": ["requests"],
+                 "sample_project": ["sample-project"], "pytest": ["pytest"]}
+    monkeypatch.setattr(basis.importlib.metadata, "packages_distributions", lambda: installed)
+    monkeypatch.setattr(basis.importlib.metadata, "version", lambda name: {"PyYAML": "6.0.2"}.get(name, "1.0"))
+    dependencies, itself = basis.project_modules(tmp_path / "pyproject.toml")
+    assert dependencies == {"yaml": "PyYAML", "_yaml": "PyYAML", "dotted": "dotted_name", "pytest": "pytest"}
+    assert itself == {"sample_project"}
+    problems = basis.import_problems("_stem", IMPORTING, tmp_path, tmp_path / "pyproject.toml")
+    assert problems == [
+        "_stem.py imports sample_project.core, sample_project: the project's own package. Capture reads only the "
+        "scripts directory at the basis, so what sample_project does would come from this checkout and not from "
+        "the basis; a stem that calls into it cannot be captured",
+        "_stem.py imports requests, which is neither the standard library, a sibling script nor an installed "
+        "dependency that pyproject.toml declares"]
+    assert basis.used_dependencies(IMPORTING, tmp_path / "pyproject.toml") == [["PyYAML", "6.0.2"],
+                                                                                 ["dotted_name", "1.0"]]
+    assert basis.project_modules(tmp_path / "missing.toml") == ({}, set())
+
+
+def test_the_projects_own_dependencies_are_read_from_its_pyproject():
+    dependencies, itself = basis.project_modules(conformance.REPO_ROOT / "pyproject.toml")
+    assert dependencies.get("yaml") == "PyYAML" and "pytest" in dependencies
+    assert "evidence_wiki" not in dependencies
 
 
 # ------------------------------------------------------------------------- function list
@@ -876,8 +1209,7 @@ def test_a_changed_or_removed_committed_vector_is_reported_without_naming_a_way_
     problems = (conformance.history_problems(base, changed, "origin/main (0123)")
                 + conformance.history_problems(base, removed, "origin/main (0123)"))
     assert problems == [
-        "double:two: differs from its line on origin/main (0123); vectors there are frozen, and a stem that now "
-        "behaves differently is the defect they exist to catch",
+        "double:two: differs from its line on origin/main (0123); vectors there are frozen",
         "double:two: is on origin/main (0123) and missing here; vectors there are frozen"]
     assert not [item for item in problems if "restate" in item or "retire" in item or "ledger" in item]
 
@@ -897,8 +1229,8 @@ def test_ledger_entries_admit_exactly_the_change_they_record():
 def test_a_hand_written_ledger_entry_does_not_name_the_committed_line():
     base = sample_bytes()
     problems = conformance.history_problems(base, edited(lambda d: restated(d, "0" * 64)))
-    assert problems == ["ledger entry for double:two: previous_sha256 is not the line on the default branch; the "
-                        "capture tool writes ledger entries, never a person"]
+    assert problems == ["ledger entry for double:two: previous_sha256 is not the sha256 of its line on the "
+                        "default branch"]
 
 
 def test_a_ledger_entry_for_an_unchanged_or_unknown_vector_is_refused():
@@ -931,6 +1263,53 @@ def test_a_file_that_is_not_on_the_default_branch_has_no_ledger():
         "vector that is"]
 
 
+def moved_on(document, cut: bytes) -> None:
+    """What the default branch did after a branch was cut: restate one vector, add one, retire one."""
+    restated(document, line_hash(cut, "double:two"))
+    document["vectors"].append(dict(copy.deepcopy(vector(document, "double:two")), id="double:newer"))
+    document["vectors"].remove(vector(document, "sign:zero"))
+    document["ledger"].append({"action": "retire", "id": "sign:zero", "reason": "the case was withdrawn",
+                               "previous_sha256": line_hash(cut, "sign:zero")})
+
+
+def test_a_branch_that_is_only_behind_the_default_branch_has_no_problem():
+    cut = sample_bytes()
+    tip = edited(lambda d: moved_on(d, cut))
+    baseline, behind = conformance.Baseline(tip, cut, "origin/main (0123)"), ["double:newer", "double:two", "sign:zero"]
+    assert conformance.history_report(baseline, cut) == ([], behind)
+    own = edited(lambda d: d["vectors"].append(dict(copy.deepcopy(vector(d, "double:two")), id="double:mine")))
+    assert conformance.history_report(baseline, own) == ([], behind)
+    note = conformance.behind_note(behind, baseline.where)
+    assert note == ("origin/main (0123) has added or changed 3 vector(s) of this file since this branch was cut "
+                    "(first: double:newer). Merge the default branch into this one; until then they are read as it "
+                    "has them")
+    # Once merged the same file is held to the tip, line for line.
+    merged = conformance.Baseline(tip, tip, "origin/main (0123)")
+    assert conformance.history_report(merged, tip) == ([], [])
+    assert len(conformance.history_report(merged, cut)[0]) == 3
+
+
+def test_a_branch_that_is_behind_is_still_held_to_what_it_changed_itself():
+    cut = sample_bytes()
+    baseline = conformance.Baseline(edited(lambda d: moved_on(d, cut)), cut, "origin/main (0123)")
+    changed = edited(lambda d: vector(d, "small:at-limit")["expect"].update(value=9))
+    assert conformance.history_report(baseline, changed) == (
+        ["small:at-limit: differs from its line on origin/main (0123); vectors there are frozen"],
+        ["double:newer", "double:two", "sign:zero"])
+
+    def carried(document):  # a line for a vector the default branch added since, with another expectation
+        document["vectors"].append(dict(copy.deepcopy(vector(document, "double:two")), id="double:newer",
+                                        expect={"value": 7}))
+    assert conformance.history_report(baseline, edited(carried)) == (
+        ["double:newer: differs from its line on origin/main (0123); vectors there are frozen"],
+        ["double:two", "sign:zero"])
+    # A file the branch never had at its cut is held to the tip in full.
+    never = conformance.Baseline(cut, None, "origin/main (0123)")
+    assert conformance.history_report(never, cut) == ([], [])
+    assert conformance.history_report(never, changed)[0] == [
+        "small:at-limit: differs from its line on origin/main (0123); vectors there are frozen"]
+
+
 def test_committed_ledger_entries_are_permanent():
     base = edited(lambda d: restated(d, "0" * 64))
     assert conformance.history_problems(base, sample_bytes())[0] == (
@@ -960,9 +1339,12 @@ class Scratch:
         self.publish()
 
     def git(self, *args: str) -> str:
+        # No hooks, no signing and no identity or default branch from the developer's own configuration.
+        environment = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
         completed = subprocess.run(
             [GIT, "-C", str(self.root), "-c", "user.name=harness", "-c", "user.email=harness@example.invalid",
-             "-c", "commit.gpgsign=false", *args], capture_output=True, check=True)
+             "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+             "-c", "init.defaultBranch=work", *args], capture_output=True, check=True, env=environment)
         return completed.stdout.decode("utf-8").strip()
 
     def commit(self, message: str) -> str:
@@ -1063,11 +1445,18 @@ def test_the_baseline_is_the_default_branch_tip_even_when_this_branch_never_had_
     raw = scratch.land()
     scratch.git("checkout", "--quiet", "--detach", scratch.first)
     assert not scratch.file.exists()
-    baseline, where = capture.baseline_of(scratch.checkout, scratch.file, "origin/main")
-    assert baseline == raw and where.startswith("origin/main (")
+    baseline = capture.baseline_of(scratch.checkout, scratch.file, "origin/main")
+    assert baseline.tip == raw and baseline.cut is None and baseline.where.startswith("origin/main (")
+    # An exact copy of what the default branch has is fine; a copy with another expectation is not.
+    scratch.file.write_bytes(raw)
+    assert conformance.history_report(baseline, raw) == ([], [])
     scratch.file.write_bytes(raw.replace(b'"expect": {"value": 4}', b'"expect": {"value": 5}'))
-    problems = conformance.history_problems(baseline, scratch.file.read_bytes(), where)
+    problems, behind = conformance.history_report(baseline, scratch.file.read_bytes())
+    assert behind == []
     assert len(problems) == 1 and problems[0].startswith("double:two: differs from its line on origin/main (")
+    with pytest.raises(capture.CaptureRefused, match="has changed _sample_stem.json since this branch was cut; "
+                                                     "merge the default branch"):
+        scratch.build(scratch.first)
 
 
 @needs_git
@@ -1078,6 +1467,71 @@ def test_without_the_default_branch_there_is_no_baseline_and_capture_refuses(scr
         scratch.checkout.baseline(scratch.file)
     with pytest.raises(capture.CaptureRefused, match="does not name a commit here"):
         scratch.build(scratch.first)
+
+
+@needs_git
+def test_a_branch_behind_the_default_branch_is_told_to_merge_and_does_not_fail(scratch, monkeypatch):
+    scratch.land()
+    scratch.git("checkout", "--quiet", "-b", "mainline")
+    # The default branch moves on: one vector restated, and a vector file for a stem this branch never had.
+    scratch.edit_cases(TWO, 'CASES.value("double", "two", args=[5])\n'
+                            'CASES.restate("double:two", "the input was meant to be five")')
+    scratch.file.write_bytes(scratch.build(scratch.first))
+    (scratch.vectors / "_other_stem.json").write_bytes(b"{}\n")
+    scratch.commit("restate a vector and add a stem")
+    scratch.publish()
+    scratch.git("checkout", "--quiet", "work")
+    (scratch.root / "unrelated.txt").write_text("work in flight\n", encoding="utf-8")
+    scratch.commit("unrelated work")
+    monkeypatch.setattr(conformance, "HERE", scratch.checkout)
+    check = conformance.HistoryCheck(conformance.VectorFile(scratch.file, None, None))
+
+    baseline = scratch.checkout.baseline(scratch.file)
+    assert baseline.cut != baseline.tip
+    assert conformance.history_report(baseline, scratch.file.read_bytes()) == ([], ["double:two"])
+    reason = check.check()  # a reason to skip, not a failure
+    assert reason.startswith("_sample_stem: origin/main (") and "Merge the default branch into this one" in reason
+    assert scratch.checkout.missing_vector_files()[:2] == ([], ["_other_stem.json"])
+    problems = scratch.verify()
+    assert len(problems) == 1 and "Merge the default branch into this one" in problems[0]
+    assert capture.verify("_other_stem", "origin/main", scratch.checkout)[0].endswith(
+        "has gained _other_stem.json since this branch was cut; merge the default branch into this one")
+    with pytest.raises(capture.CaptureRefused, match="has changed _sample_stem.json since this branch was cut; "
+                                                     "merge the default branch into this one, then capture"):
+        scratch.build(scratch.first)
+
+    # What the branch changes itself in a frozen vector fails as before, with the note beside it.
+    scratch.edit_file(lambda d: vector(d, "small:at-limit")["expect"].update(value=9))
+    with pytest.raises(AssertionError, match="small:at-limit: differs from its line on origin/main .*frozen. Also: "
+                                             "origin/main .* has added or changed 1 vector"):
+        check.check()
+    scratch.git("checkout", "--quiet", "--", ".")
+    # A vector file the branch deletes is a failure, behind or not.
+    scratch.file.unlink()
+    assert scratch.checkout.missing_vector_files()[:2] == (["_sample_stem.json"], ["_other_stem.json"])
+    scratch.git("checkout", "--quiet", "--", ".")
+
+    scratch.git("merge", "--quiet", "--no-edit", "mainline")
+    assert check.check() is None
+    assert scratch.checkout.missing_vector_files()[:2] == ([], [])
+    assert scratch.verify() == []
+
+
+@needs_git
+def test_history_names_git_when_git_is_what_is_missing(tmp_path, monkeypatch):
+    checkout = conformance.Checkout(tmp_path)
+    with pytest.raises(conformance.HistoryUnavailable, match=r"git cannot read this checkout \(fatal: not a git "
+                                                             "repository"):
+        checkout.baseline(tmp_path / "x.json")
+
+    def absent(*args, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory")
+    monkeypatch.setattr(conformance.subprocess, "run", absent)
+    with pytest.raises(conformance.HistoryUnavailable, match=r"git cannot be run here \(No such file or directory\)"):
+        checkout.missing_vector_files()
+    monkeypatch.setattr(conformance, "HERE", checkout)
+    reason = conformance.HistoryCheck(conformance.VectorFile(tmp_path / "x.json", None, None)).check()
+    assert reason == "history not checked: git cannot be run here (No such file or directory)"
 
 
 @needs_git
@@ -1126,6 +1580,7 @@ def test_verify_accepts_a_capture_and_names_every_tampered_binding(scratch):
         "is not an ancestor of origin/main": lambda d: d["capture"].update(commit="4" * 40),
         "double:two: is not what": lambda d: vector(d, "double:two")["expect"].update(value=5),
         "coverage header": lambda d: (d["coverage"].update(executed=29, statements=30)),
+        "captured with dependencies [['PyYAML', '0']]": lambda d: d["capture"].update(dependencies=[["PyYAML", "0"]]),
     }
     for expected, change in tampered.items():
         scratch.edit_file(change)
@@ -1145,8 +1600,7 @@ def test_verify_catches_an_expectation_changed_together_with_the_stem(scratch):
                       or d["ledger"][-1].update(reason="the stem now triples its argument"))
     # History, format and the cases cross-check all accept this: the ledger is consistent by hand.
     document = conformance.parse_document(scratch.file.read_bytes(), name=NAME)
-    baseline, where = scratch.checkout.baseline(scratch.file)
-    assert conformance.history_problems(baseline, scratch.file.read_bytes(), where) == []
+    assert conformance.history_report(scratch.checkout.baseline(scratch.file), scratch.file.read_bytes()) == ([], [])
     module = conformance.ScriptTree("tripled", scratch.scripts).load(STEM)
     assert cases_api.cases_problems(document, cases_api.load_cases(STEM, scratch.cases), module) == []
     assert not conformance.differences(vector(document, "double:two")["expect"],
@@ -1172,9 +1626,11 @@ def test_capture_refuses_a_basis_where_the_stem_does_not_hold_its_source(scratch
     (scratch.scripts / f"{STEM}.py").write_text("from library_core.sample import *  # noqa: F403\n", encoding="utf-8")
     scratch.commit("the stem becomes a re-export")
     scratch.publish()
-    with pytest.raises(capture.CaptureRefused, match="imports library_core.sample at the basis, from outside the "
-                                                     "scripts directory(.|\n)*holds its own source"):
+    with pytest.raises(capture.CaptureRefused) as refusal:
         scratch.build()
+    assert str(refusal.value).strip() == (
+        "_sample_stem.py imports library_core.sample, which is neither the standard library, a sibling script nor "
+        "an installed dependency that pyproject.toml declares")
     assert scratch.build(scratch.first)  # the last commit where it did is still a basis
 
 
@@ -1219,6 +1675,22 @@ def test_a_hash_order_dependent_outcome_is_refused_before_anything_is_written(tm
     document["surface"]["covered"] = ["steady"]
     document["coverage"].update(statements=1, executed=1)
     assert capture.hash_seed_problems(tmp_path, "_order_stem", conformance.render_file(document)) == []
+
+
+def test_a_replay_that_hangs_is_stopped_and_reported(tmp_path, monkeypatch):
+    quick = "def wait():\n    return 1\n"
+    (tmp_path / "_wait_stem.py").write_text(quick, encoding="utf-8")
+    cases = cases_api.Cases("_wait_stem")
+    cases.value("wait", "once")
+    document = document_for(cases, conformance.ScriptTree("wait", tmp_path).load("_wait_stem"), quick)
+    document["capture"]["source"] = "scripts/_wait_stem.py"
+    (tmp_path / "_wait_stem.py").write_text("import time\n\n\ndef wait():\n    time.sleep(60)\n    return 1\n",
+                                            encoding="utf-8")
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    monkeypatch.setattr(capture, "REPLAY_TIMEOUT", 2)
+    assert capture.hash_seed_problems(tmp_path, "_wait_stem", conformance.render_file(document)) == [
+        "under PYTHONHASHSEED=1 the replay did not finish in 2 seconds; a vector hangs or the stem waits for "
+        "something"]
 
 
 def test_a_stem_that_keeps_state_between_calls_is_refused_on_replay(tmp_path):
@@ -1368,12 +1840,13 @@ def test_every_cases_file_has_a_vector_file():
 
 def test_no_vector_file_on_the_default_branch_was_deleted():
     try:
-        commit, ref = conformance.HERE.default_tip()
+        deleted, gained, where = conformance.HERE.missing_vector_files()
     except conformance.HistoryUnavailable as reason:
         pytest.skip(f"history not checked: {reason}")
-    present = {path.name for path in conformance.VECTOR_DIR.glob("*.json")}
-    missing = sorted(set(conformance.HERE.vector_names(commit)) - present)
-    assert not missing, f"vector files on {ref} are missing here: {missing}"
+    assert not deleted, f"vector files on {where} were deleted here: {deleted}"
+    if gained:
+        pytest.skip(f"{where} has gained vector files since this branch was cut: {gained}. Merge the default "
+                    "branch into this one")
 
 
 def test_json_reader_limits_are_what_the_codec_assumes():

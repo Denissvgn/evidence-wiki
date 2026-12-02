@@ -60,6 +60,7 @@ class Case:
     raises: str | None = None
     message: str | None = None
     guards: tuple[tuple[str, int | None], ...] = ()
+    setup: tuple[tuple[str, int | None, str], ...] = ()
 
     @property
     def id(self) -> str:
@@ -130,13 +131,30 @@ class Cases:
         self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver))
 
     def refusal(self, target: str, slug: str, *, raises: str, message: str, guard: str | tuple | list,
-                args: tuple | list = (), kwargs: dict | None = None, receiver: Receiver | None = None) -> None:
-        """``guard`` is one fragment, or a list of them when each refuses this input on its own."""
-        kind = "method" if "." in target else "call"
-        guards = tuple(site(item, f"{target}:{slug} guard") for item in (guard if type(guard) is list else [guard]))
+                setup: tuple | list = (), args: tuple | list = (), kwargs: dict | None = None,
+                receiver: Receiver | None = None) -> None:
+        """``guard`` is one fragment, or a list of them when each refuses this input on its own.
+
+        ``setup`` is ``(fragment, reason)``, or a list of such pairs: lines the refusal
+        depends on that are not where it comes from (a trap set earlier, a flag cleared).
+        """
+        kind, where = "method" if "." in target else "call", f"{target}:{slug}"
+        guards = tuple(site(item, f"{where} guard") for item in (guard if type(guard) is list else [guard]))
         if not guards:
-            raise ValueError(f"{target}:{slug}: a refusal names at least one guard")
-        self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver, raises, message, guards))
+            raise ValueError(f"{where}: a refusal names at least one guard")
+        prepared = []
+        for item in (setup if type(setup) is list else [setup] if setup else []):
+            if type(item) is not tuple or len(item) != 2:
+                raise ValueError(f"{where}: setup= is (fragment, reason) or a list of such pairs")
+            try:
+                conformance.check_reason(item[1], f"{where} setup")
+            except conformance.VectorFormatError as error:
+                raise ValueError(str(error)) from None
+            prepared.append((*site(item[0], f"{where} setup"), item[1]))
+        if len({entry[:2] for entry in prepared} | set(guards)) != len(prepared) + len(guards):
+            raise ValueError(f"{where}: the same fragment is named twice among guard= and setup=")
+        self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver, raises, message, guards,
+                       tuple(prepared)))
 
     def constant(self, target: str) -> None:
         self._add(Case("constant", target, "value", (), {}, None))
@@ -187,7 +205,8 @@ def case_vector(case: Case, module: ModuleType) -> dict:
         receiver_args, receiver_kwargs = _encoded(case.receiver.args, case.receiver.kwargs, module)
         receiver = {"args": receiver_args, "kwargs": receiver_kwargs}
     return {"id": case.id, "kind": case.kind, "target": case.target, "receiver": receiver,
-            "args": args, "kwargs": kwargs, "guards": [list(guard) for guard in case.guards], "expect": None}
+            "args": args, "kwargs": kwargs, "guards": [list(guard) for guard in case.guards],
+            "setup": [list(entry) for entry in case.setup], "expect": None}
 
 
 def intent_problems(case: Case, outcome: dict) -> list[str]:
@@ -246,12 +265,25 @@ def cases_problems(document: dict, cases: Cases, module: ModuleType) -> list[str
     return problems
 
 
-def build_vector(case: Case, module: ModuleType) -> tuple[dict, list[str]]:
-    """Run one case twice against ``module`` and return its vector and any refusal to store it."""
-    vector = case_vector(case, module)
+def build_vector(case: Case, module: ModuleType) -> tuple[dict | None, list[str]]:
+    """Run one case twice against ``module`` and return its vector and any refusal to store it.
+
+    A case whose inputs cannot be built or whose outcome cannot be recorded has no
+    vector; the reason comes back under the case's id.
+    """
+    try:
+        vector = case_vector(case, module)
+    except Exception as error:
+        return None, [f"{case.id}: its inputs cannot be built or recorded ({type(error).__name__}: {error})"]
     trace: dict = {}
-    first = conformance.run_vector(module, vector, trace)
-    second = conformance.run_vector(module, vector)
+    try:
+        first = conformance.run_vector(module, vector, trace)
+        second = conformance.run_vector(module, vector)
+    except conformance.Unencodable as error:
+        return None, [f"{case.id}: its outcome cannot be recorded: {error}. Give the harness an encoding for that "
+                      "type, or exclude the name as unencodable"]
+    except conformance.VectorFormatError as error:
+        return None, [str(error) if str(error).startswith(case.id) else f"{case.id}: {error}"]
     problems = []
     if conformance.canonical(first) != conformance.canonical(second):
         problems.append(f"{case.id}: two runs disagree; the outcome is not deterministic")

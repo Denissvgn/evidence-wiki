@@ -3,8 +3,10 @@
 A value case names no value; capture stores what the basis returns. A refusal case
 names the class reference and message it expects and, as ``guard``, the condition or
 statement of the stem that refuses the input: one whole expression or statement, quoted
-verbatim. Capture removes it and requires the vector to go red, so where two checks
-refuse an input identically both are listed. Comments say why an input was chosen.
+verbatim, on the path the exception takes. Capture removes it and requires the vector
+to go red, so where two checks refuse an input identically both are listed. A line the
+refusal depends on from further away (a trap set when the evaluator is built) is named
+as ``setup`` with the reason. Comments say why an input was chosen.
 """
 
 from decimal import Decimal
@@ -62,10 +64,16 @@ TEXT_EXPONENT = "abs(int(exponent[0])) <= MAX_EXPONENT"
 DECIMAL_EXPONENT = "abs(parts.exponent) <= MAX_EXPONENT"
 ADJUSTED = "abs(value.adjusted()) <= MAX_EXPONENT"
 ALLOWED = "isinstance(node, allowed)"
-# The flag that picks the reason once decimal arithmetic has failed (its first use; the second marks rounding).
-INEXACT_FLAG = ("self.context.flags[decimal.Inexact]", 1)
-INEXACT_TRAP = 'self.context.traps[decimal.Inexact] = self.policy["mode"] == "exact"'
-TRAPS = "self.context.traps[signal] = signal not in {decimal.Rounded, decimal.Inexact}"
+# Decimal arithmetic fails inside this call; the handler around it turns the failure into a reason code.
+OPERATION = "operation(*[number(item.value) for item in values])"
+# What such a refusal depends on besides the operation: the flag that picks the reason (its first use;
+# the second marks rounding), and the traps set when the evaluator is built.
+REASON_FLAG = (("self.context.flags[decimal.Inexact]", 1),
+               "the flag chooses between computation_inexact and computation_arithmetic_failed")
+INEXACT_TRAP = ('self.context.traps[decimal.Inexact] = self.policy["mode"] == "exact"',
+                "exact mode traps Inexact when the evaluator is built; untrapped, the rounded result is returned")
+TRAPS = ("self.context.traps[signal] = signal not in {decimal.Rounded, decimal.Inexact}",
+         "every other decimal signal is trapped when the evaluator is built, Clamped included")
 LITERAL = "type(node.value) in {int, float, str, bool, type(None)}"
 LITERAL_NUMBER = ("number(ast.get_source_segment(expression, node))", 1)
 BUDGET = "self.remaining >= 0"
@@ -302,13 +310,15 @@ CASES.value("Evaluator.add", "joins-lineage-and-rounded",
 CASES.value("Evaluator.add", "rounded-mode-discloses-rounding",
             args=[value(Decimal("1")), value(Decimal("0.000000001"))], receiver=evaluator(mode="rounded", precision=8))
 CASES.refusal("Evaluator.add", "inexact-in-exact-mode", args=[value(Decimal("1")), value(Decimal("0.000000001"))],
-              receiver=evaluator(precision=8), raises=INVALID, message="computation_inexact", guard=INEXACT_TRAP)
+              receiver=evaluator(precision=8), raises=INVALID, message="computation_inexact", guard=OPERATION,
+              setup=INEXACT_TRAP)
 CASES.value("Evaluator.add", "text-and-int-operands-are-read-as-numbers", args=[value("1.5"), value(2)],
             receiver=evaluator())
 CASES.refusal("Evaluator.add", "non-decimal-operand", args=[value(True), value(Decimal("1"))],
               receiver=evaluator(), raises=INVALID, message="computation_decimal_required", guard=IS_DECIMAL)
 CASES.refusal("Evaluator.add", "overflow", args=[value(Decimal("9E+256")), value(Decimal("9E+256"))],
-              receiver=evaluator(), raises=INVALID, message="computation_inexact", guard=INEXACT_FLAG)
+              receiver=evaluator(), raises=INVALID, message="computation_inexact", guard=OPERATION,
+              setup=REASON_FLAG)
 CASES.refusal("Evaluator.add", "budget-exhausted", args=[value(Decimal("1")), value(Decimal("1"))],
               receiver=new(policy(), budget=obj("Budget", remaining=0)), raises=INVALID,
               message="computation_operation_bound", guard=BUDGET)
@@ -317,9 +327,9 @@ CASES.value("Evaluator.divide", "exact", args=[value(Decimal("1"), "x"), value(D
 CASES.value("Evaluator.divide", "rounded", args=[value(Decimal("1")), value(Decimal("3"))],
             receiver=evaluator(mode="rounded", precision=8))
 CASES.refusal("Evaluator.divide", "inexact", args=[value(Decimal("1")), value(Decimal("3"))], receiver=evaluator(),
-              raises=INVALID, message="computation_inexact", guard=INEXACT_FLAG)
+              raises=INVALID, message="computation_inexact", guard=OPERATION, setup=REASON_FLAG)
 CASES.refusal("Evaluator.divide", "by-zero", args=[value(Decimal("1")), value(Decimal("0"))], receiver=evaluator(),
-              raises=INVALID, message="computation_arithmetic_failed", guard=INEXACT_FLAG)
+              raises=INVALID, message="computation_arithmetic_failed", guard=OPERATION, setup=REASON_FLAG)
 
 # ----------------------------------------------------------------------------- Evaluator.render
 CASES.value("Evaluator.render", "decimal-without-scale",
@@ -334,7 +344,8 @@ CASES.value("Evaluator.render", "decimal-scientific", args=[value(Decimal("1E+20
 CASES.value("Evaluator.render", "small-decimal-is-not-scientific", args=[value(Decimal("0.0000001"))],
             receiver=evaluator(scale=7))
 CASES.refusal("Evaluator.render", "scale-inexact-in-exact-mode", args=[value(Decimal("1.255"))],
-              receiver=evaluator(scale=2), raises=INVALID, message="computation_inexact", guard=INEXACT_TRAP)
+              receiver=evaluator(scale=2), raises=INVALID, message="computation_inexact", guard=OPERATION,
+              setup=INEXACT_TRAP)
 CASES.value("Evaluator.render", "string-with-line-endings", args=[value("héllo\r\n", "s")], receiver=evaluator())
 CASES.value("Evaluator.render", "string-lineage-is-sorted", args=[value("s", "b", "a")], receiver=evaluator())
 CASES.value("Evaluator.render", "boolean", args=[value(False)], receiver=evaluator())
@@ -351,9 +362,9 @@ def evaluates(slug, expression, environment=None, receiver=None):
     CASES.value("Evaluator.evaluate", slug, args=[expression, environment or {}], receiver=receiver or evaluator())
 
 
-def refuses(slug, expression, message, guard, environment=None, receiver=None, raises=INVALID):
+def refuses(slug, expression, message, guard, environment=None, receiver=None, raises=INVALID, setup=()):
     CASES.refusal("Evaluator.evaluate", slug, args=[expression, environment or {}], receiver=receiver or evaluator(),
-                  raises=raises, message=message, guard=guard)
+                  raises=raises, message=message, guard=guard, setup=setup)
 
 
 POWER = "abs(exponent) <= 32"
@@ -394,6 +405,7 @@ evaluates("compare-strings", "'a' < 'b'")
 evaluates("compare-none", "None == None")
 evaluates("compare-booleans", "True != False")
 evaluates("compare-chain-short-circuits", "3 < 2 < missing")
+evaluates("lineage-of-a-chain-that-fails-late", "a < b < i", LINEAGE)
 refuses("compare-type-mismatch", "1 == True", "computation_comparison_type_mismatch", "type(a) is type(b)")
 refuses("compare-unordered-type", "listed == listed", "computation_comparison_type_mismatch", COMPARE, ENV)
 refuses("compare-unordered-booleans", "True < False", "computation_ordered_value_required", ORDERED)
@@ -401,6 +413,7 @@ refuses("compare-unordered-none", "None <= None", "computation_ordered_value_req
 evaluates("conditional-is-lazy", "1 if True else missing")
 refuses("conditional-non-boolean", "1 if 1 else 2", "computation_boolean_required", BOOLEAN)
 evaluates("min-max", "min(2, 3) + max(4, 1)")
+evaluates("max-keeps-the-first-of-equal-values", "max(1, 1.0)")
 evaluates("min-args-at-limit", ARGS_16)
 evaluates("abs", "abs(-4.5)")
 evaluates("clamp-above", "clamp(12, 0, 10)")
@@ -419,7 +432,7 @@ refuses("round-places-under-limit", "round(1, -19)", "computation_round_invalid"
 refuses("round-fractional-places", "round(1, 1.5)", "computation_round_invalid",
         "args[1].value == args[1].value.to_integral_value()")
 refuses("round-arity", "round(1)", "computation_round_invalid", ("len(args) == 2", 2))
-refuses("round-inexact", "round(1.255, 2)", "computation_inexact", INEXACT_TRAP)
+refuses("round-inexact", "round(1.255, 2)", "computation_inexact", OPERATION, setup=INEXACT_TRAP)
 evaluates("round-half-even", "round(1.245, 2)", receiver=evaluator(mode="rounded"))
 evaluates("round-half-up", "round(1.245, 2)", receiver=evaluator(mode="rounded", rounding="ROUND_HALF_UP"))
 evaluates("decimal-strings", "decimal('0.10') + decimal('0.20')")
@@ -480,14 +493,17 @@ evaluates("container-rounding-reaches-its-fields", "r.a", {"r": value({"a": Deci
 refuses("variable-missing", "missing + 1", "computation_variable_missing", "node.id in environment")
 # An environment value that is not a Value is handed on as it is and fails at its first use.
 refuses("bare-decimal-environment-value", "x + 1", "'decimal.Decimal' object has no attribute 'value'",
-        "return environment[node.id]", {"x": Decimal("1")}, raises="builtins.AttributeError")
-refuses("overflow", "9e200 * 9e200", "computation_inexact", INEXACT_FLAG)
-refuses("underflow", "1e-200 * 1e-100", "computation_arithmetic_failed", "-MAX_EXPONENT")
-refuses("clamped-zero", "0e-200 * 1e-200", "computation_arithmetic_failed", TRAPS)
+        "number(item.value)", {"x": Decimal("1")}, raises="builtins.AttributeError",
+        setup=("return environment[node.id]", "a name's value is returned from the environment unchecked"))
+refuses("overflow", "9e200 * 9e200", "computation_inexact", OPERATION, setup=REASON_FLAG)
+refuses("underflow", "1e-200 * 1e-100", "computation_arithmetic_failed", OPERATION,
+        setup=("-MAX_EXPONENT", "the context's lower exponent limit is what makes this product subnormal"))
+refuses("clamped-zero", "0e-200 * 1e-200", "computation_arithmetic_failed", OPERATION, setup=TRAPS)
 evaluates("large-exponent-is-not-clamped", "1e250 * 1")
-refuses("flags-cleared-between-steps", "1/3 + 1/0", "computation_arithmetic_failed", "self.context.clear_flags()",
-        receiver=evaluator(mode="rounded"))
-refuses("division-by-zero", "1 / 0", "computation_arithmetic_failed", INEXACT_FLAG)
+refuses("flags-cleared-between-steps", "1/3 + 1/0", "computation_arithmetic_failed", OPERATION,
+        receiver=evaluator(mode="rounded"),
+        setup=("self.context.clear_flags()", "without it the Inexact flag of 1/3 would name the reason for 1/0"))
+refuses("division-by-zero", "1 / 0", "computation_arithmetic_failed", OPERATION, setup=REASON_FLAG)
 refuses("result-exponent-bound", "1.5e-128 * 1e-128", "computation_number_bound", DECIMAL_EXPONENT)
 evaluates("rounded-division", "1 / 3", receiver=evaluator(mode="rounded", precision=8))
 evaluates("string-literal", "'héllo'")

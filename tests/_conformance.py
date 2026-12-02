@@ -13,7 +13,7 @@ Parts, in order:
 * the file format -- a strict loader that refuses unknown tags, duplicate keys,
   unknown fields, any byte outside printable ASCII and LF, and any other layout;
 * history -- every vector line on the default branch stays byte-identical unless the
-  file's ledger records its replacement;
+  file's ledger records its replacement; a branch that is only behind is told to merge;
 * the function-list guard -- every public definition is covered or excluded;
 * the runner -- loads a stem from each target tree the way the package loads flat
   scripts, executes one vector, and returns the observed outcome in stored form;
@@ -41,7 +41,7 @@ from tests._script_loader import load_isolated_module
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FORMAT = "evidence-wiki-conformance-vectors"
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 #: The tree expectations are captured from. The other targets must agree with it.
 SOURCE_TREE = "workspace-template/scripts"
 #: The only refs whose tip freezes vectors. A local branch is never one: anyone can move it.
@@ -49,7 +49,20 @@ DEFAULT_REFS = ("origin/main",)
 
 
 class HistoryUnavailable(RuntimeError):
-    """The default branch is not in this checkout, so nothing can be compared with it."""
+    """Git or the default branch is not available here, so nothing can be compared with it."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Baseline:
+    """A file as the default branch has it: at its tip, and where this branch was cut from it.
+
+    ``cut`` is the file at the merge base of ``HEAD`` with the tip. It is the tip's own
+    copy when ``HEAD`` contains the tip, or when no merge base can be found.
+    """
+
+    tip: bytes | None
+    cut: bytes | None
+    where: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -74,25 +87,52 @@ class Checkout:
 
     def default_tip(self) -> tuple[str, str]:
         """The commit at the tip of the default branch and the ref that named it."""
+        try:
+            repository = self.git("rev-parse", "--git-dir")
+        except OSError as error:
+            raise HistoryUnavailable(f"git cannot be run here ({error.strerror or error})") from None
+        if repository.returncode != 0:
+            said = repository.stderr.decode("utf-8", errors="replace").strip().splitlines()
+            raise HistoryUnavailable(f"git cannot read this checkout ({said[0] if said else 'no reason given'})")
         for ref in DEFAULT_REFS:
             commit = self.commit(ref)
             if commit is not None:
                 return commit, ref
         raise HistoryUnavailable(f"none of {list(DEFAULT_REFS)} is in this checkout")
 
+    def cut_commit(self, tip: str) -> str:
+        """Where ``HEAD`` left the default branch: their merge base, or ``tip`` when there is none to find."""
+        completed = self.git("merge-base", "HEAD", tip)
+        return completed.stdout.decode("ascii").strip() if completed.returncode == 0 else tip
+
     def blob(self, commit: str, path: Path) -> bytes | None:
         relative = path.resolve().relative_to(self.root.resolve()).as_posix()
         completed = self.git("cat-file", "blob", f"{commit}:{relative}")
         return completed.stdout if completed.returncode == 0 else None
 
-    def baseline(self, path: Path) -> tuple[bytes | None, str]:
-        """The copy of ``path`` at the tip of the default branch, and a name for that place.
+    def baseline(self, path: Path) -> Baseline:
+        """``path`` at the tip of the default branch and at the commit this branch was cut from it.
 
-        The tip, not the merge base: a branch cut before the file landed, or stacked on
-        the branch that added it, is still held to what the default branch has now.
+        The tip is what binds: a branch cut before the file landed, or stacked on the
+        branch that added it, is held to what the default branch has now. The cut only
+        tells apart what this branch changed from what the default branch changed since.
         """
         commit, ref = self.default_tip()
-        return self.blob(commit, path), f"{ref} ({commit[:12]})"
+        cut = self.cut_commit(commit)
+        tip = self.blob(commit, path)
+        return Baseline(tip, tip if cut == commit else self.blob(cut, path), f"{ref} ({commit[:12]})")
+
+    def missing_vector_files(self) -> tuple[list[str], list[str], str]:
+        """Vector files at the default branch tip that are not in the working tree.
+
+        First those this branch had when it was cut (it deleted them), then those the
+        default branch gained since (merging brings them), then a name for the tip.
+        """
+        commit, ref = self.default_tip()
+        present = {path.name for path in self.vector_dir.glob("*.json")}
+        missing = set(self.vector_names(commit)) - present
+        had = set(self.vector_names(self.cut_commit(commit)))
+        return sorted(missing & had), sorted(missing - had), f"{ref} ({commit[:12]})"
 
     def vector_names(self, commit: str) -> list[str]:
         """The vector file names committed under the vector directory at ``commit``."""
@@ -345,11 +385,11 @@ def _decode(tree: Any, module: ModuleType) -> Any:
 
 HEADER_KEYS = frozenset({"capture", "coverage", "format", "format_version", "ledger", "module", "stem", "surface",
                          "vectors"})
-CAPTURE_KEYS = frozenset({"commit", "implementation", "python", "source", "source_sha256", "tree"})
+CAPTURE_KEYS = frozenset({"commit", "dependencies", "implementation", "python", "source", "source_sha256", "tree"})
 COVERAGE_KEYS = frozenset({"executed", "statements", "unreached"})
 UNREACHED_KEYS = frozenset({"lines", "occurrence", "reason", "text"})
 SURFACE_KEYS = frozenset({"covered", "excluded", "refusal_only"})
-VECTOR_KEYS = frozenset({"args", "expect", "guards", "id", "kind", "kwargs", "receiver", "target"})
+VECTOR_KEYS = frozenset({"args", "expect", "guards", "id", "kind", "kwargs", "receiver", "setup", "target"})
 REFUSAL_KEYS = frozenset({"args", "attributes", "cause", "class", "context", "message", "mro", "notes",
                           "suppress_context"})
 OBSERVED_AFTER = frozenset({"receiver_changes", "args_after", "kwargs_after"})
@@ -465,6 +505,12 @@ def validate_document(document: Any, *, name: str) -> None:
     if (capture["implementation"] != "cpython" or type(capture["source"]) is not str
             or not capture["source"].endswith(f"/{stem}.py")):
         raise VectorFormatError("capture: implementation must be cpython and source the stem's path")
+    used = capture["dependencies"]
+    if (type(used) is not list or not all(type(pair) is list and len(pair) == 2 and all(type(item) is str and item
+                                                                                         for item in pair)
+                                          for pair in used)
+            or [pair[0] for pair in used] != sorted({pair[0] for pair in used})):
+        raise VectorFormatError("capture.dependencies: expected [[distribution, version], ...] sorted by name")
     _validate_coverage(document["coverage"])
     surface = document["surface"]
     _exact_keys(surface, SURFACE_KEYS, "surface")
@@ -606,12 +652,19 @@ def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
         raise VectorFormatError(f"{where}.guards: expected a list of [fragment, occurrence]")
     for guard in guards:
         _validate_site(*guard, f"{where}.guards")
-    if len({canonical(guard) for guard in guards}) != len(guards):
-        raise VectorFormatError(f"{where}.guards: the same guard twice")
+    setup = vector["setup"]
+    if type(setup) is not list or not all(type(item) is list and len(item) == 3 for item in setup):
+        raise VectorFormatError(f"{where}.setup: expected a list of [fragment, occurrence, reason]")
+    for text, occurrence, reason in setup:
+        _validate_site(text, occurrence, f"{where}.setup")
+        check_reason(reason, f"{where}.setup")
+    named = [canonical(guard) for guard in guards] + [canonical(item[:2]) for item in setup]
+    if len(set(named)) != len(named):
+        raise VectorFormatError(f"{where}: the same source fragment is named twice among guards and setup")
     if outcome == "value":
         check_value(expect["value"], f"{where}.expect.value", output=True)
-        if guards:
-            raise VectorFormatError(f"{where}.guards: only a refusal vector names a guard")
+        if guards or setup:
+            raise VectorFormatError(f"{where}.guards: only a refusal vector names a guard or setup")
         return
     refusal = expect["refusal"]
     _exact_keys(refusal, REFUSAL_KEYS, f"{where}.expect.refusal")
@@ -673,6 +726,10 @@ def line_sha256(line: str) -> str:
     return hashlib.sha256(line.encode("ascii")).hexdigest()
 
 
+def _history_of(raw: bytes | None) -> tuple[dict[str, str], list[dict]]:
+    return (vector_lines(raw), ledger_of(raw)) if raw is not None else ({}, [])
+
+
 def history_problems(base: bytes | None, work: bytes, where: str = "the default branch") -> list[str]:
     """What keeps ``work`` from being ``base`` plus new vectors and ledger-recorded replacements.
 
@@ -681,8 +738,41 @@ def history_problems(base: bytes | None, work: bytes, where: str = "the default 
     if base is None:
         return ([f"the ledger has entries, but the file is not on {where}; an entry records the replacement of a "
                  "vector that is"] if ledger_of(work) else [])
-    base_lines, work_lines = vector_lines(base), vector_lines(work)
-    base_ledger, work_ledger = ledger_of(base), ledger_of(work)
+    return _history_problems(*_history_of(base), *_history_of(work), where)
+
+
+def history_report(baseline: Baseline, work: bytes) -> tuple[list[str], list[str]]:
+    """The problems of ``work`` against the default branch tip, and the vector ids that tip moved on.
+
+    A vector this branch left exactly as it was when the branch was cut, and that the
+    default branch has since added, restated or retired, is read as the tip has it:
+    that is what merging the default branch gives. Such ids are returned, not reported
+    as problems. Everything else is held to the tip.
+    """
+    if baseline.tip is None or baseline.cut == baseline.tip:
+        return history_problems(baseline.tip, work, baseline.where), []
+    (tip_lines, tip_ledger), (cut_lines, cut_ledger) = _history_of(baseline.tip), _history_of(baseline.cut)
+    lines, ledger = _history_of(work)
+    behind = sorted(vector_id for vector_id in tip_lines.keys() | cut_lines.keys()
+                    if lines.get(vector_id) == cut_lines.get(vector_id) != tip_lines.get(vector_id))
+    for vector_id in behind:
+        lines.pop(vector_id, None)
+        if vector_id in tip_lines:
+            lines[vector_id] = tip_lines[vector_id]
+    spelled = [[canonical(entry) for entry in entries] for entries in (cut_ledger, tip_ledger, ledger)]
+    if spelled[1][:len(cut_ledger)] == spelled[0] == spelled[2][:len(cut_ledger)]:
+        ledger = tip_ledger + ledger[len(cut_ledger):]
+    return _history_problems(tip_lines, tip_ledger, lines, ledger, baseline.where), behind
+
+
+def behind_note(behind: list[str], where: str) -> str:
+    """What to do about vectors the default branch changed after this branch was cut."""
+    return (f"{where} has added or changed {len(behind)} vector(s) of this file since this branch was cut (first: "
+            f"{behind[0]}). Merge the default branch into this one; until then they are read as it has them")
+
+
+def _history_problems(base_lines: dict[str, str], base_ledger: list[dict], work_lines: dict[str, str],
+                      work_ledger: list[dict], where: str) -> list[str]:
     problems = []
     if [canonical(entry) for entry in work_ledger[:len(base_ledger)]] != [canonical(entry) for entry in base_ledger]:
         problems.append(f"the ledger entries on {where} are not all here, first and unchanged; they are permanent")
@@ -694,16 +784,14 @@ def history_problems(base: bytes | None, work: bytes, where: str = "the default 
         elif vector_id not in base_lines:
             problems.append(f"ledger entry for {vector_id}: there is no such vector on {where}")
         elif entry["previous_sha256"] != line_sha256(base_lines[vector_id]):
-            problems.append(f"ledger entry for {vector_id}: previous_sha256 is not the line on {where}; the "
-                            "capture tool writes ledger entries, never a person")
+            problems.append(f"ledger entry for {vector_id}: previous_sha256 is not the sha256 of its line on {where}")
         new[vector_id] = entry
     for vector_id, text in base_lines.items():
         current, entry = work_lines.get(vector_id), new.get(vector_id)
         if entry is None and current is None:
             problems.append(f"{vector_id}: is on {where} and missing here; vectors there are frozen")
         elif entry is None and current != text:
-            problems.append(f"{vector_id}: differs from its line on {where}; vectors there are frozen, and a stem "
-                            "that now behaves differently is the defect they exist to catch")
+            problems.append(f"{vector_id}: differs from its line on {where}; vectors there are frozen")
         elif entry is not None and entry["action"] == "retire" and current is not None:
             problems.append(f"{vector_id}: retired in the ledger but still present")
         elif entry is not None and entry["action"] == "restate" and current in (None, text):
@@ -833,16 +921,31 @@ def class_ref(cls: type, module: ModuleType) -> str:
     return f"{MODULE_ALIASES.get(cls.__module__, cls.__module__)}.{cls.__qualname__}"
 
 
+def _encode_part(what: str, value: Any, module: ModuleType) -> Any:
+    try:
+        return encode(value, module)
+    except Unencodable as error:
+        raise Unencodable(f"{what}: {error}") from None
+
+
 def describe_refusal(error: BaseException, module: ModuleType) -> dict:
     cls = type(error)
     ref = class_ref(cls, module)
     # ``add_note`` keeps its list in the instance dictionary, beside the attributes.
     attributes = {name: item for name, item in vars(error).items() if name != "__notes__"}
+    for base in cls.__mro__:
+        slots = vars(base).get("__slots__", ())
+        for name in (slots,) if type(slots) is str else slots:
+            if name not in ("__dict__", "__weakref__") and hasattr(error, name):
+                attributes[name] = getattr(error, name)
     notes = vars(error).get("__notes__")
     return {"class": ref, "mro": [class_ref(base, module) for base in cls.__mro__ if base is not object],
-            "args": [encode(item, module) for item in error.args], "message": str(error),
-            "attributes": [[name, encode(attributes[name], module)] for name in sorted(attributes)],
-            "notes": None if notes is None else encode(notes, module),
+            "args": [_encode_part(f"exception argument {index}", item, module)
+                     for index, item in enumerate(error.args)],
+            "message": str(error),
+            "attributes": [[name, _encode_part(f"exception attribute {name!r}", attributes[name], module)]
+                           for name in sorted(attributes)],
+            "notes": None if notes is None else _encode_part("exception notes", notes, module),
             "cause": None if error.__cause__ is None else class_ref(type(error.__cause__), module),
             "context": None if error.__context__ is None else class_ref(type(error.__context__), module),
             "suppress_context": error.__suppress_context__}
@@ -860,22 +963,30 @@ def _arguments(spec: dict, module: ModuleType) -> tuple[list, dict]:
             {key: decode(item, module) for key, item in spec["kwargs"].items()})
 
 
-def entered(error: BaseException, module: ModuleType) -> bool:
-    """Did the exception's traceback pass through the stem's own source file?"""
-    stem_file = str(Path(module.__file__).resolve())
-    frame = error.__traceback__
-    while frame is not None:
-        if str(Path(frame.tb_frame.f_code.co_filename).resolve()) == stem_file:
-            return True
-        frame = frame.tb_next
-    return False
+def stem_lines(error: BaseException | None, module: ModuleType, *, chained: bool) -> list[int]:
+    """The lines of the stem's own file on the exception's traceback.
+
+    With ``chained``, also on the tracebacks of the exceptions it replaced or was raised
+    from: the lookup that failed inside a ``try`` whose handler raised this one.
+    """
+    stem_file, lines, seen = str(Path(module.__file__).resolve()), [], set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        frame = error.__traceback__
+        while frame is not None:
+            if str(Path(frame.tb_frame.f_code.co_filename).resolve()) == stem_file:
+                lines.append(frame.tb_lineno)
+            frame = frame.tb_next
+        error = (error.__cause__ or error.__context__) if chained else None
+    return lines
 
 
 def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> dict:
     """Execute one vector against ``module`` and return the outcome in stored form.
 
-    ``trace``, when given, receives ``entered_stem`` for a refusal: whether its
-    traceback passed through the stem's source file.
+    ``trace``, when given, receives for a refusal ``entered_stem`` (whether its traceback
+    passed through the stem's source file) and ``lines`` (the stem lines on its
+    traceback and on those of the exceptions it replaced).
     """
     with decimal.localcontext(fresh_context()):
         if vector["kind"] == "constant":
@@ -909,7 +1020,8 @@ def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> d
         except (Exception, SystemExit) as error:
             outcome = {"refusal": describe_refusal(error, module)}
             if trace is not None:
-                trace["entered_stem"] = entered(error, module)
+                trace["entered_stem"] = bool(stem_lines(error, module, chained=False))
+                trace["lines"] = stem_lines(error, module, chained=True)
         else:
             outcome = {"value": encode(result, module)}
         if receiver is not None:
@@ -965,6 +1077,14 @@ def differences(expected: Any, observed: Any, path: str = "expect", limit: int =
 
     walk(expected, observed, path)
     return found
+
+
+def observed_differences(module: ModuleType, vector: dict) -> list[str]:
+    """How running ``vector`` against ``module`` differs from what it stores."""
+    try:
+        return differences(vector["expect"], run_vector(module, vector))
+    except Unencodable as error:
+        return [f"expect: the stem now produces an outcome that cannot be recorded ({error})"]
 
 
 # --------------------------------------------------------------------------- pytest suite
@@ -1051,13 +1171,14 @@ class HistoryCheck:
     def check(self) -> str | None:
         """Returns a reason when history is unavailable here; raises when it is broken."""
         try:
-            committed, where = HERE.baseline(self.file.path)
+            baseline = HERE.baseline(self.file.path)
         except HistoryUnavailable as reason:
             return f"history not checked: {reason}"
-        problems = history_problems(committed, self.file.path.read_bytes(), where)
-        assert not problems, (f"{self.file.stem} against {where}: " + "; ".join(problems)
-                              + ". If the default branch gained vectors since this branch was cut, merge it.")
-        return None
+        problems, behind = history_report(baseline, self.file.path.read_bytes())
+        note = behind_note(behind, baseline.where) if behind else None
+        assert not problems, (f"{self.file.stem} against {baseline.where}: " + "; ".join(problems)
+                              + (f". Also: {note}" if note else ""))
+        return f"{self.file.stem}: {note}" if note else None
 
 
 @dataclasses.dataclass
@@ -1111,8 +1232,7 @@ class VectorCheck:
         return f"{self.target.name}/{self.stem}/{self.vector['id']}"
 
     def check(self) -> None:
-        observed = run_vector(target_module(self.target, self.stem), self.vector)
-        found = differences(self.vector["expect"], observed)
+        found = observed_differences(target_module(self.target, self.stem), self.vector)
         assert not found, (f"{self}: the stem no longer does what the vector records\n  " + "\n  ".join(found)
                            + f"\n  guards: {_show(self.vector['guards'])}\n  The vector is the reference; the "
                            "behaviour change is in the stem.")
