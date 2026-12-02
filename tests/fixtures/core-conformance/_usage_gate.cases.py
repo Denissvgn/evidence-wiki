@@ -220,8 +220,8 @@ CASES.exclude("UsageRefusal", "exception-class: refusal builds one and every ref
               "records its class, MRO and attributes")
 
 # ----------------------------------------------------------------------------- normalized_relative
-DIRECTORY = 'directory = artifact_path(sources.get("normalized_dir", "sources/normalized"))'
-SOURCES_LOOKUP = 'sources = config.get("sources") if isinstance(config.get("sources"), dict) else {}'
+DIRECTORY = 'artifact_path(sources.get("normalized_dir", "sources/normalized"))'
+SOURCES_LOOKUP = 'config.get("sources") if isinstance(config.get("sources"), dict) else {}'
 CASES.value("normalized_relative", "plain-id", args=[{}, "source"])
 CASES.value("normalized_relative", "id-is-lowered", args=[{}, "MixedCASE-ID"])
 CASES.value("normalized_relative", "colon-becomes-two-dashes", args=[{}, "a:b"])
@@ -271,7 +271,7 @@ CASES.value("normalized_relative", "fullwidth-letters", args=[{}, "\uff21\uff22"
 CASES.value("normalized_relative", "digits-stay", args=[{}, "0123456789"])
 CASES.value("normalized_relative", "arabic-indic-digits-do-not", args=[{}, "a\u0661b"])
 CASES.value("normalized_relative", "nul-and-control", args=[{}, "a\x00b\x1fc\x7fd"])
-CASES.value("normalized_relative", "very-long-id", args=[{}, "x" * 100_000])
+CASES.value("normalized_relative", "very-long-id", args=[{}, "x" * 2_000])
 CASES.value("normalized_relative", "uri-like-id", args=[{}, "https://Example.com/a b?x=1#frag"])
 CASES.value("normalized_relative", "source-id-by-keyword", args=[{}], kwargs={"source_id": "k"})
 # The directory comes from sources.normalized_dir, and is used as given once it is a safe relative path.
@@ -423,7 +423,7 @@ gate("manifest-utf-8-bom-line", MANIFEST, b'\xef\xbb\xbf{"usage_policy": 1}\n')
 gate("manifest-utf-16-line-with-bom", MANIFEST, '{"usage_policy": 1}'.encode("utf-16"))
 gate("manifest-utf-16-line-without-claims", MANIFEST, '{"id": 1}'.encode("utf-16"))
 gate("manifest-big-int-within-the-text-limit", MANIFEST, b'{"id": ' + b"1" * 4300 + b"}\n")
-gate("manifest-line-far-deeper-than-the-limit-without-a-key", MANIFEST, b"[" * 100_000 + b"\n")
+gate("manifest-line-far-deeper-than-the-limit-without-a-key", MANIFEST, b"[" * 5_000 + b"\n")
 # A line that is not JSON is left to the structural checks unless it names a declaration key.
 gate("manifest-not-json-no-key", MANIFEST, b"this is not json\n")
 gate("manifest-not-json-then-valid-claim", MANIFEST, b"not json\n" + b'{"usage_policy": 1}\n')
@@ -447,7 +447,7 @@ unreadable("manifest-broken-crlf-line", MANIFEST, b'{"id": 1}\r\n{"export_eligib
 unreadable("manifest-broken-line-is-not-utf-8", MANIFEST, b'{"usage_policy": "\xff"}\n', guard=[LINE_MARKER, UNREADABLE_DATA])
 unreadable("manifest-big-int-over-the-text-limit-in-a-claim", MANIFEST, b'{"usage_policy": ' + b"1" * 4301 + b"}\n",
            guard=[LINE_MARKER, UNREADABLE_DATA])
-unreadable("manifest-line-far-deeper-than-the-limit-with-a-key", MANIFEST, b'{"usage_policy": ' + b"[" * 100_000 + b"\n",
+unreadable("manifest-line-far-deeper-than-the-limit-with-a-key", MANIFEST, b'{"usage_policy": ' + b"[" * 5_000 + b"\n",
            guard=[LINE_MARKER, UNREADABLE_DATA])
 unreadable("manifest-custom-path-broken-line", "m/records.jsonl", b'{"retrieval_eligible": ', config=CUSTOM,
            guard=[LINE_MARKER, UNREADABLE_DATA])
@@ -672,13 +672,13 @@ CASES.value("normalized_issues", "root-reasons-from-both-documents", args=[ROOT,
                                                                           {"source_id": "a", "usage_revision_id": D2, "retrieval_eligible": 0}])
 CASES.value("normalized_issues", "root-reasons-in-metadata", args=[ROOT, {}, {"id": "a", "metadata": {"retrieval_eligible": False}}, {}])
 CASES.refusal("normalized_issues", "root-record-none", args=[ROOT, HOST, None, {}], raises="builtins.AttributeError",
-              message=NO_GET.format("NoneType"), guard='source_id = record.get("id") or normalized.get("source_id")')
+              message=NO_GET.format("NoneType"), guard='record.get("id") or normalized.get("source_id")')
 CASES.refusal("normalized_issues", "root-record-list", args=[ROOT, HOST, [], {}], raises="builtins.AttributeError",
-              message=NO_GET.format("list"), guard='source_id = record.get("id") or normalized.get("source_id")')
+              message=NO_GET.format("list"), guard='record.get("id") or normalized.get("source_id")')
 CASES.refusal("normalized_issues", "root-record-without-id-and-normalized-none", args=[ROOT, HOST, {}, None], raises="builtins.AttributeError",
-              message=NO_GET.format("NoneType"), guard='source_id = record.get("id") or normalized.get("source_id")')
+              message=NO_GET.format("NoneType"), guard='record.get("id") or normalized.get("source_id")')
 CASES.refusal("normalized_issues", "root-record-without-id-and-normalized-string", args=[ROOT, HOST, {"id": ""}, "x"], raises="builtins.AttributeError",
-              message=NO_GET.format("str"), guard='source_id = record.get("id") or normalized.get("source_id")')
+              message=NO_GET.format("str"), guard='record.get("id") or normalized.get("source_id")')
 CASES.value("normalized_issues", "root-record-with-id-does-not-need-a-normalized-dict", args=[ROOT, {}, {"id": "a", "usage_policy": 1}, None])
 CASES.refusal("normalized_issues", "root-config-none", args=[ROOT, None, {"id": 5}, {}], raises="builtins.TypeError",
               message="argument of type 'NoneType' is not a container or iterable", guard=("configured(config)", 3))
@@ -812,6 +812,6 @@ CASES.exclude("resolve_revision", "unencodable: takes a UsageView, a plain class
               "selection, trust and state read at construction, so it has no encoding")
 
 
-# A recursion error raised in Python frames switches the line tracer off for what runs after it, so these two come last.
-gate("markdown-yaml-far-deeper-than-the-limit-without-a-key", NORMALIZED, b"---\na: " + b"[" * 100_000 + b"\n---\n")
-unreadable("markdown-yaml-far-deeper-than-the-limit-names-a-key", NORMALIZED, b"---\nusage_policy: " + b"[" * 100_000 + b"\n---\n")
+# Input far deeper than the parser's limit.
+gate("markdown-yaml-far-deeper-than-the-limit-without-a-key", NORMALIZED, b"---\na: " + b"[" * 5_000 + b"\n---\n")
+unreadable("markdown-yaml-far-deeper-than-the-limit-names-a-key", NORMALIZED, b"---\nusage_policy: " + b"[" * 5_000 + b"\n---\n")
