@@ -9,6 +9,7 @@ input was chosen.
 """
 
 from decimal import Decimal
+from pathlib import Path
 
 from tests._conformance_cases import Cases, new, obj
 
@@ -268,41 +269,82 @@ CASES.refusal("WorkspaceRevision.describe", "non-bytes-content", receiver=new({"
               raises="builtins.TypeError", message="object supporting the buffer API required",
               guard="hashlib.sha256(data).hexdigest()")
 
-# ----------------------------------------------------------------------------- everything else
-CASES.exclude("refuse", "unencodable: returns a ScriptRefusal exception instance, which has no encoding")
+
+# ----------------------------------------------------------------------------- refuse
+# The error each capture failure is raised as: the code decides whether it can be retried and what to do next.
+REFUSAL = "stem.ScriptRefusal"
+for slug, code in (("changed", "EVIDENCE_REVISION_CHANGED"), ("limit", "EVIDENCE_REVISION_LIMIT"),
+                   ("unsafe", "EVIDENCE_REVISION_UNSAFE"), ("unsupported", "EVIDENCE_REVISION_UNSUPPORTED"),
+                   ("invalid", "EVIDENCE_REVISION_INVALID"), ("unknown", "SOMETHING_ELSE"), ("empty", ""),
+                   ("lowercase-changed", "evidence_revision_changed"), ("changed-with-trailing-space", "EVIDENCE_REVISION_CHANGED "),
+                   ("changed-with-trailing-lf", "EVIDENCE_REVISION_CHANGED\n"), ("non-ascii", "é"), ("lone-surrogate", "\ud800")):
+    CASES.value("refuse", f"code-{slug}", args=[code, "Workspace changed during capture."])
+CASES.value("refuse", "message-empty", args=["EVIDENCE_REVISION_LIMIT", ""])
+CASES.value("refuse", "message-crlf", args=["EVIDENCE_REVISION_LIMIT", "a\r\nb"])
+CASES.value("refuse", "message-lf-cr-and-tab", args=["EVIDENCE_REVISION_LIMIT", "a\nb\rc\td"])
+CASES.value("refuse", "message-non-ascii", args=["EVIDENCE_REVISION_LIMIT", "café 日本 \U0001f600"])
+CASES.value("refuse", "message-lone-surrogate", args=["EVIDENCE_REVISION_LIMIT", "\ud800"])
+CASES.value("refuse", "message-long", args=["EVIDENCE_REVISION_LIMIT", "x" * 100_000])
+CASES.value("refuse", "no-details", args=["EVIDENCE_REVISION_UNSAFE", "m"])
+CASES.value("refuse", "one-detail", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"path": "a/b"})
+# Keyword names are written in alphabetical order: the vector file stores keyword arguments sorted by name, so the
+# order a function sees them in cannot be recorded.
+CASES.value("refuse", "details-of-several-names", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"a": 2, "m": 3, "z": 1})
+CASES.value("refuse", "details-of-every-kind", args=["EVIDENCE_REVISION_LIMIT", "m"], kwargs={
+    "decimal": Decimal("1.50"), "flag": True, "items": [1, (2,), {"k": "v"}], "location": Path("a/b"),
+    "members": {2, 1}, "none": None, "number": 3, "ratio": 0.5, "raw": b"\x00\xff", "text": "é\r\n"})
+CASES.value("refuse", "details-with-the-capture-bounds", args=["EVIDENCE_REVISION_LIMIT", "Workspace exceeds the capture bound."],
+            kwargs={"max_bytes": 256 * 1024 * 1024, "max_file_bytes": 16 * 1024 * 1024, "max_files": 10_000})
+CASES.value("refuse", "keyword-code-and-message", kwargs={"code": "EVIDENCE_REVISION_CHANGED", "message": "m"})
+CASES.value("refuse", "code-is-not-checked-to-be-text", args=[7, "m"])
+CASES.value("refuse", "message-is-not-checked-to-be-text", args=["EVIDENCE_REVISION_LIMIT", None])
+
+# ----------------------------------------------------------------------------- windows_refusal
+# A native read failure is translated into a capture error by the text of the failure alone.
+for slug, error in (("changed", ValueError("usage_workspace_changed")),
+                    ("bound-exceeded", ValueError("usage_workspace_bound_exceeded")),
+                    ("other-reason", ValueError("usage_something_else")), ("no-arguments", ValueError()),
+                    ("empty-message", ValueError("")), ("two-arguments", ValueError("usage_workspace_changed", 1)),
+                    ("number-argument", ValueError(7)), ("trailing-space", ValueError("usage_workspace_changed ")),
+                    ("uppercase", ValueError("USAGE_WORKSPACE_CHANGED")), ("prefix-only", ValueError("usage_workspace_")),
+                    ("trailing-crlf", ValueError("usage_workspace_changed\r\n")), ("non-ascii", ValueError("usage_workspace_é")),
+                    ("lone-surrogate", ValueError("\ud800")), ("long", ValueError("x" * 100_000)),
+                    ("key-error-quotes-its-text", KeyError("usage_workspace_changed")),
+                    ("os-error", OSError("usage_workspace_bound_exceeded")),
+                    ("plain-exception", Exception("usage_workspace_changed")),
+                    ("runtime-error", RuntimeError("usage_workspace_bound_exceeded"))):
+    CASES.value("windows_refusal", slug, args=[error])
+CASES.value("windows_refusal", "keyword-argument", kwargs={"error": ValueError("usage_workspace_changed")})
+
+# ----------------------------------------------------------------------------- capture_workspace
+# Only the argument check runs before the directory tree is read: it refuses a bad attempt count, and a good one
+# goes on to read the tree. The root named here is never opened.
+ROOT = Path("/conformance-root-that-is-never-read")
+ATTEMPTS = "Capture attempts must be between one and three."
+NOT_AN_INT = "type(max_attempts) is not int"
+OUT_OF_RANGE = "not 1 <= max_attempts <= MAX_ATTEMPTS"
+for slug, attempts in (("zero", 0), ("four", 4), ("negative", -1), ("true", True), ("false", False),
+                       ("float-integral", 1.0), ("float", 2.5), ("text", "2"), ("none", None), ("decimal", Decimal("2")),
+                       ("list", [2]), ("bytes", b"2")):
+    CASES.refusal("capture_workspace", f"attempts-{slug}", args=[ROOT], kwargs={"max_attempts": attempts},
+                  raises=REFUSAL, message=ATTEMPTS,
+                  # False is a bool and below one: both operands refuse it, one after the other.
+                  guard=OUT_OF_RANGE if type(attempts) is int else [NOT_AN_INT, OUT_OF_RANGE] if attempts is False else NOT_AN_INT)
+CASES.refusal("capture_workspace", "root-is-not-looked-at-first", args=[None], kwargs={"max_attempts": "1"}, raises=REFUSAL,
+              message=ATTEMPTS, guard=NOT_AN_INT)
+
+# ----------------------------------------------------------------------------- names without vectors
+CASES.refusal_only("capture_workspace", "every call that passes the argument check goes on to read a directory tree from disk")
 CASES.exclude("observation", "unencodable: takes an os.stat_result, which has no encoding")
-CASES.exclude("windows_refusal", "unencodable: takes a ValueError instance and returns a ScriptRefusal; neither has an encoding")
-CASES.exclude("observe_tree", "stateful: its result is whatever the directory tree on disk holds at the moment of the call")
-CASES.exclude("read_observed_file", "stateful: reads one file from disk and compares it with a stat observation of the same moment")
-CASES.exclude("capture_windows_files", "stateful: reads and pins every file of a directory tree on disk and loads a platform module")
-CASES.exclude("capture_workspace", "stateful: captures a directory tree from disk and returns a WorkspaceRevision holding a mappingproxy")
-CASES.exclude("WorkspaceRevision.materialize", "unencodable: returns a context manager that writes a temporary directory tree")
-# Statements of private helpers that only an excluded name reaches.
-for fragment, owner, caller in (
-        ('self.root = root', '_DirectoryPins.__init__', 'capture_workspace and read_observed_file'),
-        ('self.before = before', '_DirectoryPins.__init__', 'capture_workspace and read_observed_file'),
-        ('self.handles: OrderedDict[str, int] = OrderedDict()', '_DirectoryPins.__init__', 'capture_workspace and read_observed_file'),
-        ('self.closed = False', '_DirectoryPins.__init__', 'capture_workspace and read_observed_file'),
-        ('self.root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)', '_DirectoryPins.__init__', 'capture_workspace and read_observed_file'),
-        (('try:', 1), '_DirectoryPins.__init__', 'capture_workspace and read_observed_file'),
-        ('if self.closed or observation(os.fstat(descriptor)) != self.before[relative]:', '_DirectoryPins._check', 'capture_workspace and read_observed_file'),
-        (('self._check(self.root_fd, ".")', 2), '_DirectoryPins.parent', 'capture_workspace and read_observed_file'),
-        (('if observation(self.root.lstat()) != self.before["."]:', 1), '_DirectoryPins.parent', 'capture_workspace and read_observed_file'),
-        ('if not relative:', '_DirectoryPins.parent', 'capture_workspace and read_observed_file'),
-        ('current, prefix = self.root_fd, ""', '_DirectoryPins.parent', 'capture_workspace and read_observed_file'),
-        ('for part in relative.split("/"):', '_DirectoryPins.parent', 'capture_workspace and read_observed_file'),
-        ('return current', '_DirectoryPins.parent', 'capture_workspace and read_observed_file'),
-        (('self._check(self.root_fd, ".")', 3), '_DirectoryPins.verify', 'capture_workspace and read_observed_file'),
-        (('if observation(self.root.lstat()) != self.before["."]:', 2), '_DirectoryPins.verify', 'capture_workspace and read_observed_file'),
-        ('for relative, descriptor in self.handles.items():', '_DirectoryPins.verify', 'capture_workspace and read_observed_file'),
-        ('if self.closed:', '_DirectoryPins.close', 'capture_workspace and read_observed_file'),
-        ('self.closed = True', '_DirectoryPins.close', 'capture_workspace and read_observed_file'),
-        ('descriptors = [*self.handles.values(), self.root_fd]', '_DirectoryPins.close', 'capture_workspace and read_observed_file'),
-        ('self.handles.clear()', '_DirectoryPins.close', 'capture_workspace and read_observed_file'),
-        ('error = None', '_DirectoryPins.close', 'capture_workspace and read_observed_file'),
-        ('for descriptor in descriptors:', '_DirectoryPins.close', 'capture_workspace and read_observed_file'),
-        ('if error is not None:', '_DirectoryPins.close', 'capture_workspace and read_observed_file'),
-        ('descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_CLOEXEC", 0), 0o600)', '_write_read_only', 'WorkspaceRevision.materialize'),
-        (('try:', 9), '_write_read_only', 'WorkspaceRevision.materialize'),
-):
-    CASES.unreached(fragment, f"excluded: {owner} is reached only through {caller}, and every one of those names is excluded")
+CASES.exclude("observe_tree", "effectful: reads the directory tree under the root from disk")
+CASES.exclude("read_observed_file", "effectful: reads one file from disk through directory descriptors and compares it with a stat observation")
+CASES.exclude("capture_windows_files", "effectful: reads and pins every file of a directory tree on disk and loads a platform module")
+CASES.exclude("WorkspaceRevision.materialize", "unencodable: returns a context manager, which has no encoding, and writes a temporary directory tree")
+# What the argument check lets through to the file system.
+CASES.unreached("root = Path(root).expanduser().resolve()", "effectful: resolves the root against the file system")
+CASES.unreached("for attempt in range(max_attempts):", "effectful: every attempt captures the directory tree from disk")
+CASES.unreached('raise AssertionError("bounded capture loop must return or refuse")',
+                "effectful: reached only after attempts that capture the directory tree from disk")
+# Private helpers that only the excluded names use.
+CASES.unreached("class _DirectoryPins", "excluded: read_observed_file, an effectful name, uses it; capture_workspace builds it only in attempts declared effectful")
+CASES.unreached("def _write_read_only(", "excluded: WorkspaceRevision.materialize, an unencodable name, is its only caller")
