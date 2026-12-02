@@ -1,12 +1,14 @@
 """Conformance cases for ``_evidence_authority``: inputs and the intended outcome of each.
 
 The small checkers (``timestamp``, ``name``, ``digest``, ``exact_object``, ``bounded_list``),
-the observation builder and the policy summary are pure functions of their arguments. The
-verifier of an authenticated envelope is pure up to the point where it asks the host which
-controllers may sign; the loader of the host trust policy reads the policy from a file
-after its first three statements. Both are covered up to that point only, and what lies
-beyond is declared unreached as effectful. The function that reads the trust file is
-excluded. A value case names no value; capture stores what the basis returns. A refusal
+the observation builder and the policy summary are pure functions of their arguments. So is
+the verifier of an authenticated envelope: with no host bridge loaded the question of which
+controllers may sign is answered without reading anything, so correctly signed receipts
+(authenticated, or refused at any later check) are covered by value vectors, and only the
+refusal that a host bridge can make is declared unreached as stateful. The loader of the
+host trust policy reads the policy from a file after its first three statements; it is
+covered up to that point only, and what lies beyond is declared unreached as effectful. The
+function that reads the trust file is excluded. A value case names no value; capture stores what the basis returns. A refusal
 case names the class reference and message it expects and, as ``guard``, the expression or
 statement of the stem the exception comes from. Inputs that need a digest or a
 signature are built here from the bytes the stem documents, never copied from a vector.
@@ -14,6 +16,7 @@ Comments say why an input was chosen.
 """
 
 import hashlib
+import hmac
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -713,14 +716,121 @@ verify("signature-mismatch-with-a-controller-that-is-not-text", envelope(), host
 verify("signature-mismatch-with-several-principals", envelope(principal="bob", key_id="key-9"), host=trust(principals={
     "alice": {"controller": "c", "roles": ["evaluator"], "keys": {"key-1": "ab" * 32}},
     "bob": {"controller": "d", "roles": ["evaluator", "generator"], "keys": {"key-8": "cd" * 32, "key-9": "ef" * 32}}}))
+# Receipts signed as the stem documents, with the signature computed here from the standard library alone.
+KEY = "ab" * 32
+DOMAIN = b"evidence-attestation/v1\x00"
+
+
+def mac(key, message):
+    return hmac.new(bytes.fromhex(key), message, hashlib.sha256).hexdigest()
+
+
+def body(payload, metadata, **json_options):
+    options = {"sort_keys": True, "separators": (",", ":"), "ensure_ascii": False, "allow_nan": False}
+    options.update(json_options)
+    return json.dumps({"payload": payload, "authentication": metadata}, **options)
+
+
+def sign(payload=PAYLOAD, key=KEY, domain=DOMAIN, text=None, **changes):
+    """An envelope whose signature covers the domain, the payload and every field but the signature."""
+    metadata = auth(**changes)
+    del metadata["signature"]
+    message = domain + (text(payload, metadata) if text else body(payload, metadata) + "\n").encode("utf-8")
+    return {"payload": payload, "authentication": {**metadata, "signature": mac(key, message)}}
+
+
+def altered(envelope, **changes):
+    """The same envelope after it was signed, with some authentication fields replaced."""
+    return {"payload": envelope["payload"], "authentication": {**envelope["authentication"], **changes}}
+
+
+def holder(key=KEY, controller="ctl-1", roles=("evaluator", "generator"), key_id="key-1"):
+    return {"alice": {"controller": controller, "roles": list(roles), "keys": {key_id: key}}}
+
+
+# A receipt signed as documented is authenticated, and the result names its principal, controller, role, times and authority.
+verify("signed-receipt", sign())
+verify("signed-receipt-for-the-role-generator", sign(role="generator"), role="generator")
+verify("signed-receipt-of-an-empty-payload", sign(payload={}))
+verify("signed-receipt-of-another-payload", sign(payload={"claim": "y", "list": [True, None, 1.5]}))
+verify("signed-receipt-with-text-in-the-payload", sign(payload={"t": "a\r\nb\tc", "u": "\u00e9\U0001f600"}))
+verify("signed-receipt-with-unordered-payload-keys", sign(payload={"n": [1, 2], "claim": "x"}))
+verify("signed-receipt-with-another-key", sign(key="01" * 32), host=trust(principals=holder("01" * 32)))
+verify("signed-receipt-with-the-longest-key", sign(key="cd" * 64), host=trust(principals=holder("cd" * 64)))
+verify("signed-receipt-with-another-key-id", sign(key_id="key-2"), host=trust(principals=holder(key_id="key-2")))
+verify("signed-receipt-with-the-longest-names", sign(principal="p" * 256, key_id="k" * 256, policy_id="i" * 256, policy_revision="r" * 256),
+       host=trust(policy_id="i" * 256, policy_revision="r" * 256,
+                  principals={"p" * 256: {"controller": "ctl-1", "roles": ["evaluator"], "keys": {"k" * 256: KEY}}}))
+verify("signed-receipt-among-several-principals", sign(principal="bob", key_id="key-9", key="ef" * 32), host=trust(principals={
+    "alice": {"controller": "c", "roles": ["evaluator"], "keys": {"key-1": KEY}},
+    "bob": {"controller": "d", "roles": ["generator", "evaluator"], "keys": {"key-8": "cd" * 32, "key-9": "ef" * 32}}}))
+verify("signed-receipt-with-offsets", sign(issued_at="2026-01-01T13:00:00+01:00", expires_at="2026-01-02T13:00:00.5+13:00"))
+verify("signed-receipt-at-the-window-start", sign(issued_at="2026-01-01T12:00:00Z", expires_at="2026-01-02T00:00:00Z"))
+verify("signed-receipt-one-microsecond-before-the-window-end", sign(issued_at="2026-01-01T00:00:00Z", expires_at="2026-01-01T12:00:00.000001Z"))
+verify("signed-receipt-as-long-as-the-policy", sign(issued_at="2025-12-31T00:00:00Z", expires_at="2026-02-01T00:00:00Z"),
+       now=datetime(2026, 1, 15, tzinfo=UTC))
+verify("signed-receipt-with-other-keys-revoked", sign(), host=trust(revoked_keys=["key-2", "key-3"]))
+verify("signed-receipt-with-other-envelopes-revoked", sign(), host=trust(revoked_envelopes=["sha256:" + "0" * 64]))
+verify("signed-receipt-with-a-trust-that-lacks-the-content-hash", sign(), host={"policy": trust_policy()})
+# The signature covers the domain: any other prefix is another message.
+verify("signed-with-the-next-domain-version", sign(domain=b"evidence-attestation/v2\x00"))
+verify("signed-without-the-domain-terminator", sign(domain=b"evidence-attestation/v1"))
+verify("signed-with-the-payload-identity-domain", sign(domain=b"evidence-authenticated-payload/v1\x00"))
+verify("signed-without-any-domain", sign(domain=b""))
+# The signature covers the canonical text of the payload and the metadata, newline included.
+verify("signed-over-text-without-the-newline", sign(text=lambda payload, metadata: body(payload, metadata)))
+verify("signed-over-text-with-two-newlines", sign(text=lambda payload, metadata: body(payload, metadata) + "\n\n"))
+verify("signed-over-text-with-spaces-after-separators",
+       sign(text=lambda payload, metadata: body(payload, metadata, separators=(", ", ": ")) + "\n"))
+verify("signed-over-text-with-keys-in-input-order", sign(text=lambda payload, metadata: body(payload, metadata, sort_keys=False) + "\n"))
+verify("signed-over-text-with-escaped-non-ascii", sign(payload={"u": "\u00e9"}, text=lambda payload, metadata: body(payload, metadata, ensure_ascii=True) + "\n"))
+verify("signed-over-the-payload-alone", sign(text=lambda payload, metadata: json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"))
+verify("signed-over-the-metadata-and-an-empty-signature",
+       sign(text=lambda payload, metadata: body(payload, {**metadata, "signature": ""}) + "\n"))
+# Another key signs another message, however close the key is.
+verify("signed-with-another-key-than-the-policy-holds", sign(key="cd" * 32))
+verify("signed-with-a-key-one-digit-away", sign(key="ab" * 31 + "ac"))
+verify("signed-with-the-key-of-another-key-id", sign(key="cd" * 32), host=trust(principals={"alice": {
+    "controller": "c", "roles": ["evaluator"], "keys": {"key-1": KEY, "key-2": "cd" * 32}}}))
+# Every field that is signed, changed after signing: the receipt no longer matches its signature.
+SIGNED = sign()
+TWO_HOLDERS = trust(principals={**holder(), "bob": holder()["alice"]})
+verify("signature-is-of-another-payload", {"payload": {"claim": "y"}, "authentication": SIGNED["authentication"]})
+verify("principal-changed-after-signing", altered(SIGNED, principal="bob"), host=TWO_HOLDERS)
+verify("key-id-changed-after-signing", altered(SIGNED, key_id="key-2"), host=trust(principals={"alice": {
+    "controller": "ctl-1", "roles": ["evaluator", "generator"], "keys": {"key-1": KEY, "key-2": KEY}}}))
+verify("role-changed-after-signing", altered(SIGNED, role="generator"), role="generator")
+verify("issued-at-changed-after-signing", altered(SIGNED, issued_at="2026-01-01T00:00:01Z"))
+verify("expires-at-changed-after-signing", altered(SIGNED, expires_at="2026-01-01T23:59:59Z"))
+verify("issued-at-respelled-after-signing", altered(SIGNED, issued_at="2026-01-01T00:00:00+00:00"))
+verify("signature-first-digit-changed", altered(SIGNED, signature=("1" if SIGNED["authentication"]["signature"][0] != "1" else "2")
+                                                + SIGNED["authentication"]["signature"][1:]))
+verify("signature-last-digit-changed", altered(SIGNED, signature=SIGNED["authentication"]["signature"][:-1]
+                                               + ("1" if SIGNED["authentication"]["signature"][-1] != "1" else "2")))
+verify("signature-is-of-the-previous-receipt", altered(SIGNED, signature=sign(issued_at="2026-01-01T00:00:01Z")["authentication"]["signature"]))
+# A signature that is right does not make up for any earlier check, and each of those is told apart from a bad signature.
+verify("signed-receipt-not-yet-valid", sign(issued_at="2026-01-01T12:00:00.000001Z"))
+verify("signed-receipt-expires-at-now", sign(expires_at="2026-01-01T12:00:00Z"))
+verify("signed-receipt-expired", sign(issued_at="2025-12-31T00:00:00Z", expires_at="2026-01-01T11:59:59Z"))
+verify("signed-receipt-for-another-policy", sign(policy_id="policy-2"))
+verify("signed-receipt-for-another-policy-revision", sign(policy_revision="rev-2"))
+verify("signed-receipt-starts-before-the-policy", sign(issued_at="2025-12-30T23:59:59Z"))
+verify("signed-receipt-ends-after-the-policy", sign(expires_at="2026-02-01T00:00:01Z"), now=datetime(2026, 1, 15, tzinfo=UTC))
+verify("signed-receipt-of-an-unknown-principal", sign(principal="bob"))
+verify("signed-receipt-with-a-key-that-is-not-held", sign(key_id="key-2"))
+verify("signed-receipt-for-a-role-the-principal-lacks", sign(role="usage"), role="usage")
+verify("signed-receipt-with-a-revoked-key", sign(), host=trust(revoked_keys=["key-1"]))
+verify("signed-receipt-with-a-revoked-envelope", sign(), host=trust(revoked_envelopes=[PAYLOAD_ID]))
+verify("signed-receipt-and-no-trust", sign(), host=None)
+verify("signed-receipt-for-another-role-than-asked", sign(role="generator"))
+
 # A time that leaves the supported years once converted is not caught by the verifier.
-BEYOND_ATTEST = "effectful: a receipt that gets past the signature check goes on to ask the host which controllers may sign"
 CASES.refusal("verify_attestation", "issued-out-of-range-in-utc", args=[envelope(issued_at="0001-01-01T00:00:00+00:01"), "evaluator", trust(), NOW],
-              raises="builtins.OverflowError", message="date value out of range", guard=TS_UTC, beyond=BEYOND_ATTEST)
+              raises="builtins.OverflowError", message="date value out of range", guard=TS_UTC)
 CASES.refusal("verify_attestation", "policy-start-out-of-range-in-utc", args=[envelope(), "evaluator", trust(not_before="0001-01-01T00:00:00+00:01"), NOW],
-              raises="builtins.OverflowError", message="date value out of range", guard=TS_UTC, beyond=BEYOND_ATTEST)
+              raises="builtins.OverflowError", message="date value out of range", guard=TS_UTC)
 CASES.refusal("verify_attestation", "expires-out-of-range-in-utc", args=[envelope(expires_at="9999-12-31T23:59:59-00:01"), "evaluator", trust(), NOW],
-              raises="builtins.OverflowError", message="date value out of range", guard=TS_UTC, beyond=BEYOND_ATTEST)
+              raises="builtins.OverflowError", message="date value out of range", guard=TS_UTC)
 
 # ----------------------------------------------------------------------------- load_trust
 # Only the selection in the configuration is checked before the policy is read from the host's file.
@@ -785,6 +895,5 @@ CASES.unreached('scopes = policy.get("strict_workspaces", {})', "effectful: chec
 CASES.unreached("if not isinstance(scopes, dict) or len(scopes) > 128:", "effectful: checks what was read from the host trust file")
 CASES.unreached("if scopes:", "effectful: loads a sibling script for what was read from the host trust file")
 CASES.unreached('return {"policy": policy, "content_hash"', "effectful: returns what was read from the host trust file")
-CASES.unreached('if not controller_allowed(role, settings["controller"]):',
-                "effectful: asks the host which controllers may sign for a role")
-CASES.unreached("result.update(authenticated=True,", "effectful: reached only for a receipt the host's controllers allow")
+CASES.unreached('raise EvidenceInvalid("authentication_controller_not_selected")',
+                "stateful: refused only while a host bridge is loaded and its selection names another controller for the role")
