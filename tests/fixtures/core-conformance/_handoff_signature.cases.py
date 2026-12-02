@@ -267,10 +267,9 @@ HANDOFF_LOOKUP = 'handoff = project.get("handoff") if isinstance(project.get("ha
 SIGNATURE_LOOKUP = 'signature = project.get("handoff_signature") if isinstance(project.get("handoff_signature"), str) else None'
 for slug, project, kind in (("none", None, "NoneType"), ("list", [], "list"), ("string", "handoff", "str"),
                             ("int", 5, "int"), ("tuple", (), "tuple"), ("bytes", b"x", "bytes")):
-    # Each of the two lookups refuses it the same way.
     CASES.refusal("project_handoff_verification", f"project-not-a-mapping-{slug}", args=[PROJECT_ROOT, project],
-                  raises="builtins.AttributeError", message=HAS_NO_GET.format(kind),
-                  guard=[HANDOFF_LOOKUP, SIGNATURE_LOOKUP])
+                  raises="builtins.AttributeError", message=HAS_NO_GET.format(kind), guard=HANDOFF_LOOKUP,
+                  beyond="effectful: a project that is a mapping goes on to read the secret from the environment and a file")
 
 # ----------------------------------------------------------------------------- names without vectors
 CASES.refusal_only("project_handoff_verification", "every project that is a mapping goes on to read the secret from the environment and a file")

@@ -65,7 +65,7 @@ for name in ("RESULT_STRUCTURED_VIEW_MISSING", "RESULT_STRUCTURED_VIEW_CORRUPT",
              "RESULT_ANCHOR_TARGET_NOT_SCALAR", "RESULT_ANCHOR_VALUE_MISMATCH", "POINTER_FAILURE_INVALID_POINTER",
              "POINTER_FAILURE_INVALID_ESCAPE", "POINTER_FAILURE_MISSING_MEMBER", "POINTER_FAILURE_INVALID_INDEX",
              "POINTER_FAILURE_INDEX_OUT_OF_RANGE", "POINTER_FAILURE_NON_CONTAINER", "ANCHOR_RESULTS",
-             "STRUCTURED_VIEW_FIELD", "SIDECAR_SUFFIX", "CONTENT_HASH_RE"):
+             "STRUCTURED_VIEW_FIELD", "SIDECAR_SUFFIX", "CONTENT_HASH_RE", "PointerFailureKind"):
     CASES.constant(name)
 
 # ----------------------------------------------------------------------------- dataclasses
@@ -514,7 +514,6 @@ CASES.value("resolve_anchor", "target-int-at-text-digit-limit", args=[{}, "unuse
             kwargs={"loaded": loaded({"n": 10**(TEXT_DIGITS - 1)})})
 
 # ----------------------------------------------------------------------------- everything else
-CASES.exclude("PointerFailureKind", "unencodable: a typing.Literal alias, which has no encoding")
 CASES.exclude("safe_source_id", "defined-in: _normalized_contract")
 CASES.exclude("content_hash", "defined-in: _normalized_contract")
 CASES.exclude("load_sidecar", "effectful: reads the sidecar file from disk and checks its bytes against the record's digest")

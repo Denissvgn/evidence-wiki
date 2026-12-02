@@ -287,14 +287,16 @@ CASES.value("refuse", "message-lone-surrogate", args=["EVIDENCE_REVISION_LIMIT",
 CASES.value("refuse", "message-long", args=["EVIDENCE_REVISION_LIMIT", "x" * 100_000])
 CASES.value("refuse", "no-details", args=["EVIDENCE_REVISION_UNSAFE", "m"])
 CASES.value("refuse", "one-detail", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"path": "a/b"})
-# Keyword names are written in alphabetical order: the vector file stores keyword arguments sorted by name, so the
-# order a function sees them in cannot be recorded.
-CASES.value("refuse", "details-of-several-names", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"a": 2, "m": 3, "z": 1})
+# The order of the keyword arguments is part of the vector: the details keep it.
+CASES.value("refuse", "details-keep-their-order", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"z": 1, "a": 2, "m": 3})
+CASES.value("refuse", "details-keep-the-reverse-order", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"m": 3, "a": 2, "z": 1})
+CASES.value("refuse", "details-with-a-non-ascii-name", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"é": 1})
+CASES.value("refuse", "details-with-a-non-ascii-name-after-ascii", args=["EVIDENCE_REVISION_UNSAFE", "m"], kwargs={"b": 1, "日本": 2, "a": 3})
 CASES.value("refuse", "details-of-every-kind", args=["EVIDENCE_REVISION_LIMIT", "m"], kwargs={
-    "decimal": Decimal("1.50"), "flag": True, "items": [1, (2,), {"k": "v"}], "location": Path("a/b"),
-    "members": {2, 1}, "none": None, "number": 3, "ratio": 0.5, "raw": b"\x00\xff", "text": "é\r\n"})
+    "none": None, "flag": True, "number": 3, "ratio": 0.5, "text": "é\r\n", "raw": b"\x00\xff",
+    "items": [1, (2,), {"k": "v"}], "decimal": Decimal("1.50"), "location": Path("a/b"), "members": {2, 1}})
 CASES.value("refuse", "details-with-the-capture-bounds", args=["EVIDENCE_REVISION_LIMIT", "Workspace exceeds the capture bound."],
-            kwargs={"max_bytes": 256 * 1024 * 1024, "max_file_bytes": 16 * 1024 * 1024, "max_files": 10_000})
+            kwargs={"max_files": 10_000, "max_bytes": 256 * 1024 * 1024, "max_file_bytes": 16 * 1024 * 1024})
 CASES.value("refuse", "keyword-code-and-message", kwargs={"code": "EVIDENCE_REVISION_CHANGED", "message": "m"})
 CASES.value("refuse", "code-is-not-checked-to-be-text", args=[7, "m"])
 CASES.value("refuse", "message-is-not-checked-to-be-text", args=["EVIDENCE_REVISION_LIMIT", None])
@@ -323,15 +325,17 @@ ROOT = Path("/conformance-root-that-is-never-read")
 ATTEMPTS = "Capture attempts must be between one and three."
 NOT_AN_INT = "type(max_attempts) is not int"
 OUT_OF_RANGE = "not 1 <= max_attempts <= MAX_ATTEMPTS"
-for slug, attempts in (("zero", 0), ("four", 4), ("negative", -1), ("true", True), ("false", False),
+BEYOND = "effectful: every count that passes the check goes on to read the directory tree"
+for slug, attempts in (("zero", 0), ("four", 4), ("negative", -1), ("huge", 10**30), ("true", True), ("false", False),
                        ("float-integral", 1.0), ("float", 2.5), ("text", "2"), ("none", None), ("decimal", Decimal("2")),
                        ("list", [2]), ("bytes", b"2")):
     CASES.refusal("capture_workspace", f"attempts-{slug}", args=[ROOT], kwargs={"max_attempts": attempts},
-                  raises=REFUSAL, message=ATTEMPTS,
-                  # False is a bool and below one: both operands refuse it, one after the other.
-                  guard=OUT_OF_RANGE if type(attempts) is int else [NOT_AN_INT, OUT_OF_RANGE] if attempts is False else NOT_AN_INT)
+                  raises=REFUSAL, message=ATTEMPTS, beyond=BEYOND,
+                  # False is a bool and below one, but the second operand is not evaluated once the first refuses it.
+                  guard=OUT_OF_RANGE if type(attempts) is int else NOT_AN_INT)
 CASES.refusal("capture_workspace", "root-is-not-looked-at-first", args=[None], kwargs={"max_attempts": "1"}, raises=REFUSAL,
-              message=ATTEMPTS, guard=NOT_AN_INT)
+              message=ATTEMPTS, guard=NOT_AN_INT,
+              beyond=BEYOND)
 
 # ----------------------------------------------------------------------------- names without vectors
 CASES.refusal_only("capture_workspace", "every call that passes the argument check goes on to read a directory tree from disk")
