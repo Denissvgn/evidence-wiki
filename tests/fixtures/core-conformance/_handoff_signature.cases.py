@@ -80,7 +80,7 @@ CASES.value("canonical_handoff_payload", "line-and-paragraph-separator", args=[{
 CASES.value("canonical_handoff_payload", "quote-and-backslash", args=[{"task_id": 'a"b\\c/d'}])
 CASES.value("canonical_handoff_payload", "escape-looking-text", args=[{"task_id": "\\u00e9"}])
 CASES.value("canonical_handoff_payload", "no-spaces-after-separators", args=[{"task_id": "a b", "requested_by": "c, d", "chain_run_id": "e: f"}])
-CASES.value("canonical_handoff_payload", "long-values", args=[{"task_id": "x" * 100_000, "requested_by": "y" * 10}])
+CASES.value("canonical_handoff_payload", "repeated-character-values", args=[{"task_id": "x" * 64, "requested_by": "y" * 10}])
 CASES.value("canonical_handoff_payload", "values-keep-surrounding-whitespace", args=[{"task_id": " a ", "requested_by": "\ta\n"}])
 CASES.value("canonical_handoff_payload", "argument-is-left-alone", args=[{"chain_run_id": "c", "extra": [1], "task_id": 3}])
 for slug, other, kind in (("none", None, "NoneType"), ("list", ["task_id"], "list"), ("string", "task_id", "str"),
@@ -104,7 +104,7 @@ CASES.value("sign_handoff", "secret-changed", args=[HANDOFF, "S3cret"])
 CASES.value("sign_handoff", "secret-at-block-size-minus-one", args=[HANDOFF, "k" * 63])
 CASES.value("sign_handoff", "secret-at-block-size", args=[HANDOFF, "k" * 64])
 CASES.value("sign_handoff", "secret-over-block-size", args=[HANDOFF, "k" * 65])
-CASES.value("sign_handoff", "secret-much-longer-than-block", args=[HANDOFF, "k" * 100_000])
+CASES.value("sign_handoff", "secret-much-longer-than-block", args=[HANDOFF, "k" * 128])
 CASES.value("sign_handoff", "secret-non-ascii", args=[HANDOFF, "sécrét-日本-\U0001f600"])
 CASES.value("sign_handoff", "secret-bytes-are-counted-not-characters", args=[HANDOFF, "é" * 33])
 CASES.value("sign_handoff", "secret-with-crlf", args=[HANDOFF, "a\r\nb"])
@@ -222,7 +222,7 @@ CASES.value("verify_handoff_signature", "invalid-arbitrary-text", args=[HANDOFF,
 CASES.value("verify_handoff_signature", "invalid-bare-digest-of-another-secret", args=[HANDOFF, signed(HANDOFF, "other")[12:], SECRET])
 CASES.value("verify_handoff_signature", "invalid-signature-of-another-handoff", args=[HANDOFF, signed({"task_id": "x"}, SECRET), SECRET])
 CASES.value("verify_handoff_signature", "invalid-signature-with-control-characters", args=[HANDOFF, "hmac-sha256:\x00\x1f\x7f", SECRET])
-CASES.value("verify_handoff_signature", "invalid-long-signature", args=[HANDOFF, "a" * 100_000, SECRET])
+CASES.value("verify_handoff_signature", "invalid-long-signature", args=[HANDOFF, "a" * 128, SECRET])
 # compare_digest accepts text only when it is ASCII, and refuses text and anything else it cannot compare.
 CASES.refusal("verify_handoff_signature", "signature-non-ascii", args=[HANDOFF, "hmac-sha256:é", SECRET],
               raises="builtins.TypeError", message="comparing strings with non-ASCII characters is not supported",

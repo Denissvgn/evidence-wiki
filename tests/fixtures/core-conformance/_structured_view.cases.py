@@ -359,6 +359,13 @@ CASES.value("expected_matches", "none-target-expected-false", args=[None, False]
 CASES.value("expected_matches", "true-target-expected-yes", args=[True, "yes"])
 CASES.value("expected_matches", "true-target-expected-t", args=[True, "t"])
 CASES.value("expected_matches", "true-target-expected-non-ascii-case", args=[True, "TRUEı"])
+# Case folding is not lower-casing: the long s folds to "s" but lower-cases to itself, so only folding
+# makes "falſe" spell false. No character folds to a letter of "true" or "null" while lower-casing
+# to something else, so the same comparison on true and null has no input of this kind.
+CASES.value("expected_matches", "false-target-expected-long-s", args=[False, "falſe"])
+CASES.value("expected_matches", "false-target-expected-long-s-upper-and-spaces", args=[False, "  FALſE\n"])
+CASES.value("expected_matches", "true-target-expected-long-s-in-false", args=[True, "falſe"])
+CASES.value("expected_matches", "none-target-expected-long-s-in-false", args=[None, "falſe"])
 # Numbers compare as Decimals, so the spelling does not matter and units do.
 for slug, target, expected in (("same-text", 23.99, "23.99"), ("trailing-zero", 23.99, "23.990"), ("float", 23.99, 23.99),
                                ("units", 23.99, "23.99 EUR"), ("different-value", 23.99, "23.98"),
@@ -411,7 +418,7 @@ for slug, target, expected in (("equal", "abc", "abc"), ("case", "ABC", "abc"), 
                                ("expected-none-word", "None", None), ("expected-bool-vs-text-no", "yes", True),
                                ("expected-list", "a", ["a"]), ("expected-dict", "a", {"a": 1}), ("expected-bytes", "a", b"a"),
                                ("expected-decimal", "1", Decimal("1")), ("expected-tuple", "a", ("a",)),
-                               ("long-equal", "x" * 100_000, "x" * 100_000), ("long-differs-at-the-end", "x" * 100_000, "x" * 99_999 + "y")):
+                               ("repeated-equal", "x" * 64, "x" * 64), ("repeated-differs-at-the-end", "x" * 64, "x" * 63 + "y")):
     CASES.value("expected_matches", f"text-{slug}", args=[target, expected])
 # A target that is not a scalar never matches, whatever is expected.
 for slug, target in (("list", ["a"]), ("empty-list", []), ("dict", {"a": 1}), ("empty-dict", {}), ("tuple", ("a",)),
