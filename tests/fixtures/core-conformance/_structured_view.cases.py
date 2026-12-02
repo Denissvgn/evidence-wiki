@@ -342,7 +342,7 @@ CASES.value("resolve_pointer", "argument-is-left-alone", args=[{"b": [2, 1], "a"
 # Booleans and null: the expected value must spell the same word, case and surrounding space aside.
 for target in (True, False, None):
     word = {True: "true", False: "false", None: "null"}[target]
-    for slug, expected in ((f"word", word), ("upper", word.upper()), ("title", word.title()), ("spaces", f"  {word}\t"),
+    for slug, expected in (("word", word), ("upper", word.upper()), ("title", word.title()), ("spaces", f"  {word}\t"),
                            ("crlf", f"\r\n{word}\r\n"), ("nbsp", f" {word} "), ("inner-space", word[:2] + " " + word[2:])):
         CASES.value("expected_matches", f"{word}-target-expected-{slug}", args=[target, expected])
 CASES.value("expected_matches", "true-target-expected-true-bool", args=[True, True])
