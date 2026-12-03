@@ -20,15 +20,14 @@ changes one piece of that world, either before it is signed (a record that is va
 signed and still unacceptable) or after (a signature, digest or binding that no longer
 holds), so that exactly one check is the reason.
 
-``validate_snapshot`` takes ``qualify_source``, a function, and the harness has no encoding
-for a function argument. Every call therefore ends at the check that a qualification
-validator was supplied, so a bundle that passes everything before it is shown by that
-refusal (``snapshot_qualification_validator_required``), once for each contract version and
-for the variants that matter. The statements after that check (the comparison of recorded
-and recomputed qualifications, the registration receipt, the validity deadline and the
-success result) cannot be reached by any vector and are declared unreached. For the same
-reason ``validate_snapshot`` has refusal vectors only, and ``verify_snapshot`` reports every
-bundle as not valid.
+``validate_snapshot`` takes ``qualify_source``, a function that reads one source's
+captured files and returns its packet qualifications. It is passed as data: a stand-in
+that returns what a case says (and, where the arguments matter, records the calls it
+receives), or the real qualifier of the sibling script by reference. The result of a
+whole snapshot (its manifest, registration receipt, selected revisions and the instant its
+authority ends) is shown by the accepted cases; the comparison of recorded and recomputed
+qualifications, the registration receipt and the validity deadline each have refusal cases
+built by changing one piece of an otherwise accepted bundle.
 
 A value case names no value; capture stores what the basis returns. A refusal case names
 the class and message it expects and the fragment of the stem it comes from. Where two
@@ -45,7 +44,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tests._conformance_cases import Cases
+from tests._conformance_cases import Cases, function, raises, returns
+from tests._conformance_cases import stub as stand_in
 
 CASES = Cases("_snapshot_verifier")
 
@@ -3043,8 +3043,24 @@ OTHER_EXECUTION = ("execution(originals, source[\"source_id\"], policy, clock, h
 CUTOFF_EXECUTION = ('execution(originals, source["source_id"], policy, instant(request["temporal"]["cutoff"]), historical=historical_inputs)', 1)
 
 
+NO_QUALIFICATIONS = stand_in(returns([]), calls=False)
+
+
+def accepted(slug, data, *, qualifier=NO_QUALIFICATIONS, now=None, superseded=None):
+    """A bundle that passes every check: ``validate_snapshot`` returns its result."""
+    kwargs = {"qualify_source": qualifier}
+    if now is not None:
+        kwargs["current_time"] = now
+    if superseded is not None:
+        kwargs["superseded_validators"] = superseded
+    V("validate_snapshot", slug, [data, trust_for(data)], kwargs)
+
+
 def accept(slug, version, **knobs):
-    check(slug, full(version, realistic=True, **knobs), QUALIFICATION_REQUIRED, QUALIFIER)
+    accepted(slug, full(version, realistic=True, **knobs))
+
+
+check("no-qualification-validator-given", full(1, realistic=True), QUALIFICATION_REQUIRED, QUALIFIER)
 
 
 # the clock may be later than the capture
@@ -3156,7 +3172,7 @@ for slug, changes in (("closure-incomplete", {"artifact_closure_complete": False
     check(f"coverage-{slug}", full(1, manifest=coverage_edit(**changes)), "snapshot_coverage_mismatch", COVERAGE_EQUAL)
 
 # ---- what verify_snapshot reports
-reported("version-1-accepted-up-to-the-qualifier", full(1, realistic=True))
+reported("version-1-succeeds", full(1, realistic=True), qualify_source=NO_QUALIFICATIONS)
 reported("empty-bytes", b"")
 reported("not-json", b"{")
 reported("encoding", tiny(schema_version="x"))
@@ -3221,8 +3237,8 @@ check("input-of-the-first-run-of-a-plain-snapshot-is-not-in-its-lineage", canon(
 check("first-run-authenticated-after-the-cutoff", canon(finish(nested_world(2, temporal=True, top_current=True, middle={"started": "2026-09-01T12:10:00Z", "finished": "2026-09-01T12:20:00Z",
       "generator_issued": "2026-09-01T12:25:00Z", "evaluator_issued": "2026-09-01T12:30:00Z"}))), OUTSIDE,
       ('execution(originals, source["source_id"], policy, instant(request["temporal"]["cutoff"]), historical=historical_inputs)', 2))
-check("first-run-with-an-unlisted-lookalike-file-is-accepted", canon(finish(nested_world(1, top_current=True, bundle_edits={"realistic": True},
-      middle={"source_files": lambda sid, files: files.update({"evidence_x": b"x"}) if sid == "run:middle" else None}))), QUALIFICATION_REQUIRED, QUALIFIER)
+accepted("first-run-with-an-unlisted-lookalike-file-is-accepted", canon(finish(nested_world(1, top_current=True, bundle_edits={"realistic": True},
+      middle={"source_files": lambda sid, files: files.update({"evidence_x": b"x"}) if sid == "run:middle" else None}))))
 check("input-of-the-first-run-names-another-source", canon(finish(nested_world(1, top_current=True, middle={"payload": lambda payload: payload["inputs"][0].update(source_id="src:other")}))),
       INPUT_LINEAGE_REASON, ('sources[parent]["source_id"] == item["source_id"]', 3))
 
@@ -3244,16 +3260,150 @@ def simulation_input_world():
 check("simulation-run-that-is-only-an-input-needs-the-profile-contract", canon(finish(simulation_input_world())), "snapshot_execution_profile_contract_required",
       'not result["execution_profiles"] or profiled')
 
-# ----------------------------------------------------------------------------- what no vector can reach
-# Every statement after the check that a qualification validator was supplied needs ``qualify_source``, a function:
-# the harness has no encoding for a function argument ("no lossless encoding for builtins.function").
-NEEDS_VALIDATOR = "unencodable: reaching it needs the qualify_source argument, a function, which no vector can carry"
-for fragment in ('qualifications = [{"source_revision": revision, **qualification}', 'superseded = canonical(manifest["qualifications"]) != canonical(qualifications)',
-                 "if superseded:", "registration = bundle[\"registration\"]", 'payload = fields(registration.get("payload"), {"schema_version", "state_id", "workspace_binding", "request_id", "expected_checkpoint", "action", "body"})',
-                 'require(payload == {"schema_version": "evidence-usage-command/v1", "state_id": state["state_id"],',
-                 "registration_clock = max(clock, instant(registration[\"authentication\"][\"issued_at\"]))", 'authenticate(registration, "usage", policy, registration_clock)',
-                 "deadline = validity_deadline(manifest, files_by_revision, registration)", 'require(clock < deadline, "snapshot_authority_expired")',
-                 'require(not superseded, "snapshot_packet_validator_superseded")', 'return {"snapshot_id": bundle["snapshot_id"], "manifest": manifest, "registration": registration,',
-                 'return {"schema_version": "evidence-snapshot-verification/v1", "valid": True, "reason": "snapshot_historical_bindings_valid",'):
-    CASES.unreached(fragment, NEEDS_VALIDATOR)
-CASES.refusal_only("validate_snapshot", "every call refuses: an accepted bundle still ends in the refusal that no qualification validator was given, because the validator is a function and has no encoding")
+
+# ----------------------------------------------------------------------------- after the qualifier is known
+PACKET = "snapshot_packet_qualifications_mismatch"
+SUPERSEDED = "snapshot_packet_validator_superseded"
+REGISTRATION_BINDING = "snapshot_registration_binding_mismatch"
+QUALIFIER_CALL = "qualify_source(sources[revision], files_by_revision[revision])"
+QUALIFICATION_ITEM = '{"source_revision": revision, **qualification}'
+QUALIFICATIONS_DIFFER = 'canonical(manifest["qualifications"]) != canonical(qualifications)'
+SUPERSEDED_CHECK = 'superseded_generation(manifest["qualifications"], qualifications, superseded_validators)'
+REGISTRATION_PAYLOAD = 'fields(registration.get("payload"), {"schema_version", "state_id", "workspace_binding", "request_id", "expected_checkpoint", "action", "body"})'
+REGISTRATION_EQUAL = ('payload == {"schema_version": "evidence-usage-command/v1", "state_id": state["state_id"],\n'
+                      '                        "workspace_binding": state["workspace_binding"], "request_id": name(payload["request_id"]),\n'
+                      '                        "expected_checkpoint": state["checkpoint"], "action": "register",\n'
+                      '                        "body": {"node_id": bundle["snapshot_id"], "kind": "snapshot", "parents": selected}}')
+REGISTRATION_ISSUED = 'instant(registration["authentication"]["issued_at"])'
+REGISTRATION_AUTH = 'authenticate(registration, "usage", policy, registration_clock)'
+NEW = {"path": "evidence/packet.json", "validator": "validator-new", "ok": True}
+OLD = {**NEW, "validator": "validator-old"}
+CALLS = stand_in(returns([NEW]))
+NEW_ONLY = stand_in(returns([NEW]), calls=False)
+REAL_QUALIFIER = function("qualify_source", script="_snapshot_qualifications")
+
+
+def hooks(*items):
+    def apply_all(value):
+        for item in items:
+            item(value)
+    return apply_all
+
+
+def qualified(items):
+    """The manifest as an exporter records it: each source's qualifications, in the order of the revisions."""
+    def hook(m):
+        m["qualifications"] = [{"source_revision": item["source_revision"], **q} for item in sorted(m["sources"], key=lambda s: s["source_revision"]) for q in items]
+    return hook
+
+
+def registration(*, issued="2026-09-02T01:00:00Z", expires="2026-12-01T00:00:00Z", role="usage", principal="owner", payload=None, body=None, auth=None):
+    """A registration receipt signed afresh over the bundle's own identifier, with the changes named."""
+    def hook(b):
+        selected = [item["source_revision"] for item in b["manifest"]["examples"]]
+        command = {"schema_version": "evidence-usage-command/v1", "state_id": STATE["state_id"], "workspace_binding": STATE["workspace_binding"],
+                   "request_id": "request", "expected_checkpoint": STATE["checkpoint"], "action": "register",
+                   "body": {"node_id": b["snapshot_id"], "kind": "snapshot", "parents": selected}}
+        command.update(payload or {})
+        command["body"] = {**command["body"], **(body or {})}
+        b["registration"] = sign(command, role, principal, issued, expires, **(auth or {}))
+    return hook
+
+
+def bundle_of(version=1, *, items=(), manifest=None, bundle=None, **knobs):
+    return full(version, realistic=True, manifest=hooks(qualified(items), *([manifest] if manifest else [])), **({"bundle": bundle} if bundle else {}), **knobs)
+
+
+def refused(slug, data, qualifier, reason, guard, **kwargs):
+    options = {"qualify_source": qualifier, **kwargs}
+    now = options.pop("now", None)
+    if now is not None:
+        options["current_time"] = now
+    R("validate_snapshot", slug, reason, guard, [data, trust_for(data)], options)
+
+
+# ---- the result of an accepted snapshot
+accepted("accepted-with-the-calls-recorded", bundle_of(1, items=[NEW]), qualifier=CALLS)
+accepted("accepted-with-the-real-qualifier", bundle_of(1), qualifier=REAL_QUALIFIER)
+accepted("accepted-when-the-qualifier-names-the-revision-itself", bundle_of(1, manifest=lambda m: m.update(qualifications=[{"source_revision": "own", **NEW}] * len(m["sources"]))),
+         qualifier=stand_in(returns([{"source_revision": "own", **NEW}]), calls=False))
+# ---- what the qualifier may do
+NOT_ITERABLE = "builtins.TypeError"
+CASES.refusal("validate_snapshot", "qualifier-returns-nothing", args=[bundle_of(1), trust_for(bundle_of(1))], kwargs={"qualify_source": stand_in(returns(None), calls=False)},
+              raises=NOT_ITERABLE, message="'NoneType' object is not iterable", guard=QUALIFIER_CALL)
+CASES.refusal("validate_snapshot", "qualifier-returns-a-number", args=[bundle_of(1), trust_for(bundle_of(1))], kwargs={"qualify_source": stand_in(returns(5), calls=False)},
+              raises=NOT_ITERABLE, message="'int' object is not iterable", guard=QUALIFIER_CALL)
+CASES.refusal("validate_snapshot", "qualifier-returns-a-qualification-that-is-not-a-mapping", args=[bundle_of(1), trust_for(bundle_of(1))],
+              kwargs={"qualify_source": stand_in(returns([5]), calls=False)}, raises=NOT_ITERABLE,
+              message="'int' object is not a mapping", guard=QUALIFICATION_ITEM)
+refused("qualifier-refuses-a-source", bundle_of(1), stand_in(raises("stem.SnapshotInvalid", "snapshot_packet_artifact_missing"), calls=False), "snapshot_packet_artifact_missing", QUALIFIER_CALL)
+CASES.refusal("validate_snapshot", "qualifier-raises-an-error-of-its-own", args=[bundle_of(1), trust_for(bundle_of(1))],
+              kwargs={"qualify_source": stand_in(raises("builtins.KeyError", "descriptor"), calls=False)}, raises="builtins.KeyError", message="'descriptor'", guard=QUALIFIER_CALL)
+# ---- recorded and recomputed qualifications
+refused("qualifications-recorded-none-recomputed-some", bundle_of(1), NEW_ONLY, PACKET, SUPERSEDED_CHECK)
+refused("qualifications-recorded-some-recomputed-none", bundle_of(1, items=[NEW]), NO_QUALIFICATIONS, PACKET, SUPERSEDED_CHECK)
+refused("qualification-recorded-for-another-path", bundle_of(1, items=[{**NEW, "path": "other"}]), NEW_ONLY, PACKET, SUPERSEDED_CHECK)
+refused("qualifications-recorded-in-another-order", bundle_of(1, items=[NEW], manifest=lambda m: m["qualifications"].reverse()), NEW_ONLY, PACKET, SUPERSEDED_CHECK)
+refused("validator-that-recorded-it-is-not-superseded", bundle_of(1, items=[OLD]), NEW_ONLY, PACKET, SUPERSEDED_CHECK)
+refused("qualifications-differ-before-the-registration-is-read", bundle_of(1, bundle=registration(payload={"action": "revoke"})), NEW_ONLY, PACKET, SUPERSEDED_CHECK)
+# ---- a validator that has been replaced
+for version in (1, 2, 3, 4):
+    refused(f"validator-superseded-in-version-{version}", bundle_of(version, items=[OLD]), NEW_ONLY, SUPERSEDED, 'require(not superseded, "snapshot_packet_validator_superseded")', superseded_validators=frozenset({"validator-old"}))
+
+# ---- the registration receipt
+def registered(slug, reason, guard, **changes):
+    refused(slug, bundle_of(1, bundle=registration(**changes)), NO_QUALIFICATIONS, reason, guard)
+
+
+accepted("registration-names-another-request", bundle_of(1, bundle=registration(payload={"request_id": "another.request:2"})))
+accepted("registration-issued-before-the-clock", bundle_of(1, bundle=registration(issued="2026-09-01T00:00:00Z")), now=datetime(2026, 10, 1, tzinfo=UTC))
+CASES.refusal("validate_snapshot", "registration-not-an-object", args=[bundle_of(1, bundle=lambda b: b.update(registration=[])), trust_for(bundle_of(1))],
+              kwargs={"qualify_source": NO_QUALIFICATIONS}, raises="builtins.AttributeError", message="'list' object has no attribute 'get'", guard='registration.get("payload")')
+for slug, edit in (("without-a-payload", lambda b: b.update(registration={"authentication": b["registration"]["authentication"]})),
+                   ("payload-not-an-object", lambda b: b["registration"].update(payload=[])),
+                   ("payload-without-the-action", lambda b: b["registration"]["payload"].pop("action"))):
+    refused(f"registration-{slug}", bundle_of(1, bundle=edit), NO_QUALIFICATIONS, OBJECT, REGISTRATION_PAYLOAD)
+for slug, changes in (("schema", {"payload": {"schema_version": "evidence-usage-command/v2"}}), ("state", {"payload": {"state_id": "other"}}),
+                      ("workspace", {"payload": {"workspace_binding": D1}}), ("checkpoint", {"payload": {"expected_checkpoint": D1}}),
+                      ("action", {"payload": {"action": "revoke"}}), ("snapshot", {"body": {"node_id": D1}}), ("kind", {"body": {"kind": "dataset"}}),
+                      ("parents", {"body": {"parents": [D1]}}), ("body-extra-field", {"body": {"x": 1}})):
+    registered(f"binding-{slug}-differs", REGISTRATION_BINDING, REGISTRATION_EQUAL, **changes)
+registered("binding-request-invalid", IDENTITY, 'name(payload["request_id"])', payload={"request_id": "a b"})
+registered("binding-request-not-text", IDENTITY, 'name(payload["request_id"])', payload={"request_id": None})
+CASES.refusal("validate_snapshot", "authentication-missing", args=[bundle_of(1, bundle=lambda b: b["registration"].pop("authentication")), trust_for(bundle_of(1))],
+              kwargs={"qualify_source": NO_QUALIFICATIONS}, raises=KEY_ERROR, message="'authentication'", guard=("registration[\"authentication\"]", 2))
+refused("authentication-issue-invalid", bundle_of(1, bundle=lambda b: b["registration"]["authentication"].update(issued_at="noon")), NO_QUALIFICATIONS, TIMESTAMP, REGISTRATION_ISSUED)
+refused("authentication-signature-wrong", bundle_of(1, bundle=lambda b: b["registration"]["authentication"].update(signature="0" * 64)), NO_QUALIFICATIONS, SIGNATURE_MISMATCH, REGISTRATION_AUTH)
+refused("registration-changed-after-signing", bundle_of(1, bundle=lambda b: b["registration"]["payload"].update(request_id="changed")), NO_QUALIFICATIONS, SIGNATURE_MISMATCH, REGISTRATION_AUTH)
+registered("authentication-for-another-role", SUPPORTED, REGISTRATION_AUTH, role="scrubber")
+registered("authentication-unknown-principal", AUTHORIZED, REGISTRATION_AUTH, principal="ghost")
+registered("authentication-expired-before-its-own-issue", OUTSIDE, REGISTRATION_AUTH, expires="2026-09-02T00:30:00Z")
+registered("authentication-expires-at-its-own-issue", OUTSIDE, REGISTRATION_AUTH, expires="2026-09-02T01:00:00Z")
+registered("authentication-outlives-the-policy", OUTSIDE, REGISTRATION_AUTH, expires="2027-01-01T00:00:01Z")
+registered("authentication-issued-before-the-policy-starts", OUTSIDE, REGISTRATION_AUTH, issued="2025-12-31T23:59:59Z")
+refused("registration-clock-is-the-later-of-the-clock-and-the-issue", bundle_of(1, bundle=registration(expires="2026-10-01T00:00:00Z")), NO_QUALIFICATIONS, OUTSIDE, REGISTRATION_AUTH,
+        now=datetime(2026, 10, 1, tzinfo=UTC))
+# ---- the instant the authority ends
+BOUNDED = dict(bundle=registration(expires="2026-10-15T00:00:00Z"))
+accepted("authority-ends-with-the-registration", bundle_of(1, **BOUNDED), now=datetime(2026, 10, 14, 23, 59, 59, 999999, tzinfo=UTC))
+refused("authority-ended-with-the-registration", bundle_of(1, **BOUNDED), NO_QUALIFICATIONS, OUTSIDE, REGISTRATION_AUTH, now=datetime(2026, 10, 15, tzinfo=UTC))
+refused("authority-ended-after-the-registration", bundle_of(1, **BOUNDED), NO_QUALIFICATIONS, OUTSIDE, REGISTRATION_AUTH, now=datetime(2026, 10, 15, 0, 0, 0, 1, tzinfo=UTC))
+BY_RECEIPT = dict(record=EARLY_RECEIPT)
+accepted("authority-ends-with-a-receipt", bundle_of(1, **BY_RECEIPT), now=datetime(2026, 9, 30, 23, 59, 59, 999999, tzinfo=UTC))
+refused("authority-ended-with-a-receipt", bundle_of(1, **BY_RECEIPT), NO_QUALIFICATIONS, OUTSIDE, 'authenticate(envelope, "evaluator", policy, clock)', now=datetime(2026, 10, 1, tzinfo=UTC))
+refused("authority-ended-with-a-grant", bundle_of(1), NO_QUALIFICATIONS, USAGE_VALIDITY, GRANT_VALIDITY, now=datetime(2026, 11, 30, tzinfo=UTC))
+
+# ---- what verify_snapshot reports of a snapshot that passes
+OLD_BUNDLE = bundle_of(1, items=[OLD])
+reported("succeeds-with-the-real-qualifier", bundle_of(1), qualify_source=REAL_QUALIFIER)
+reported("succeeds-with-qualifications-recorded", bundle_of(1, items=[NEW]), qualify_source=CALLS)
+reported("superseded-validator-is-named", OLD_BUNDLE, qualify_source=NEW_ONLY, superseded_validators=frozenset({"validator-old"}))
+reported("superseded-validator-is-not-named", OLD_BUNDLE, qualify_source=NEW_ONLY)
+reported("qualifier-refuses-a-source", bundle_of(1), qualify_source=stand_in(raises("stem.SnapshotInvalid", "snapshot_packet_artifact_missing"), calls=False))
+reported("qualifier-raises-a-value-error", bundle_of(1), qualify_source=stand_in(raises("builtins.ValueError", "bad"), calls=False))
+reported("qualifier-raises-a-key-error", bundle_of(1), qualify_source=stand_in(raises("builtins.KeyError", "descriptor"), calls=False))
+reported("qualifier-returns-nothing-to-iterate", bundle_of(1), qualify_source=stand_in(returns(None), calls=False))
+reported("registration-binding-differs", bundle_of(1, bundle=registration(payload={"action": "revoke"})), qualify_source=NO_QUALIFICATIONS)
+reported("registration-signature-wrong", bundle_of(1, bundle=lambda b: b["registration"]["authentication"].update(signature="0" * 64)), qualify_source=NO_QUALIFICATIONS)
+reported("registration-is-not-an-object", bundle_of(1, bundle=lambda b: b.update(registration=[])), qualify_source=NO_QUALIFICATIONS)
+reported("registration-has-no-authentication", bundle_of(1, bundle=lambda b: b["registration"].pop("authentication")), qualify_source=NO_QUALIFICATIONS)
