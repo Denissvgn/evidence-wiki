@@ -121,6 +121,7 @@ warning with the five largest vectors when the file it wrote is over 1,000,000 b
 | `covered-through: <covered name> ...` | a name whose behaviour other covered names show in full | the reason names a covered target; its body still counts and must be executed through them |
 | `defined-in: <stem>` | a function, class or constant the stem only passes on from a sibling script (`content_hash = _normalized_contract.content_hash`, `from _evidence_usage import CLAIM_KEYS`) | a function or class is defined in `<stem>.py` beside this stem; a constant is the very object that script holds under the same name, and this stem imports it or assigns it from a name, attribute or subscript without computing anything. The vectors of that stem freeze it; nothing here does, and nothing checks that that stem has vectors yet |
 | `exception-class: <reason>` | an exception class of the stem | some vector raises or returns it (itself or a subclass), which records its attributes |
+| `platform-dependent: <what it follows>` | a constant whose value follows the interpreter build or the platform and not the stem alone (`importlib.machinery.EXTENSION_SUFFIXES`, `sys.maxsize`, `os.sep`), so a vector captured on one machine would be wrong on the next | the name is a constant. A function is never this: one that reads the platform is `effectful`, and one that only uses such a constant is covered with inputs whose outcome does not depend on it |
 
 A function that reads a lazily filled module cache is neither stateful nor effectful
 as long as its result does not depend on the cache: cover it.
@@ -132,6 +133,11 @@ executed through the public functions that call it. Name one as a target
 only when no pure caller reaches it: a helper that computes on its arguments alone
 while every function that calls it reads outside state and is excluded as `effectful`.
 Its behaviour is then frozen by its own vectors instead of being declared unreached.
+A private name is never excluded: `CASES.exclude("_helper", ...)` is refused at
+capture, whatever the category, because an exclusion would take the helper's whole
+body out of the lines the vectors must run on the strength of its name. Each line of a
+private helper that no vector runs is declared with `CASES.unreached` (see *Executed
+lines*), where the declaration is checked against what the vectors execute.
 The helper must be defined in the stem itself, by `def`, `class` or assignment; a
 private name the stem imports is refused like a public one. Once it is a target its
 lines count like those of any covered function, and a function among such targets
@@ -434,15 +440,22 @@ two forms, both written out in the vector file, so the file alone says what the
 callable did:
 
 - *A reference*, `function("qualify", script="_snapshot_qualifications")`: a
-  module-level function defined in the stem (no `script=`) or in a script of the same
-  directory. Only its script and name are recorded. Each tree the vectors run against
-  looks the function up for itself: in the stem, or in the copy of the sibling the stem
-  imported (as a module or through `from _sibling import name`), or, where the stem
-  imports neither, in a copy of the sibling loaded once for that stem. The function is
-  real code of the scripts directory: its lines run, and the replay's tripwire refuses
-  a vector in which it reads outside like any other. A lambda, a closure, a function
-  defined inside another, a method, a built-in and a function from anywhere outside
-  the scripts directory have no reference.
+  module-level function that the stem (no `script=`) or a script of the same directory
+  has under the function's own name. Only that script and the name are recorded. Each
+  tree the vectors run against looks the name up for itself: in the stem, or in the
+  copy of the sibling the stem imported (as a module or through `from _sibling import
+  name`), or, where the stem imports neither, in a copy of the sibling loaded once for
+  that stem. The script is where the name is found, not where the function has to be
+  written: a function of the stem that moves to a sibling, with the stem importing it
+  under the same name, keeps its reference, as a class keeps `stem.X`. For the same
+  reason there is one spelling: a function the stem itself has under its name is
+  written without `script=`, also when a sibling defines it, and a returned function
+  is recorded that way; `script=` is for a function the stem does not have by name.
+  The function is real code of the scripts directory: its lines run, and the replay's
+  tripwire refuses a vector in which it reads outside like any other. A lambda, a
+  closure, a function defined inside another, a method, a function bound to another
+  name than its own (`alias = qualify`), a built-in and a function from anywhere
+  outside the scripts directory have no reference.
 - *A stub*, `stub(...)`: a callable built from data. `returns(value)` hands that value
   back for any call, as a fresh copy each time; `raises("builtins.KeyError", "k")`
   raises a new instance of that class of builtins or of the stem (`"stem.X"`) with
@@ -460,8 +473,18 @@ the vector red even when its result is unchanged. `stub(..., calls=False)` recor
 none; use it where the calls are beside the point or an argument the stem passes has
 no encoding (with recording on, such a call leaves the vector without an outcome).
 
+A stub among the arguments a method vector's receiver is made from (`receiver=new(stub(...))`)
+records from before the receiver exists: what making the receiver did to its
+arguments -- a call to the stub from `__post_init__`, an item appended to a list --
+shows under `receiver_args_after` or `receiver_kwargs_after`, read once the receiver is
+made and before the method is called. What the method call then changes shows in the
+receiver's fields, under `receiver_changes`, as before.
+
 As results only: a class, by its class reference (`decimal.InvalidOperation` carries
-a list of signal classes in its arguments); `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
+a list of signal classes in its arguments), and a class the stem provides by that
+reference followed by those of its bases, since `stem.X` is whatever the stem has as
+`X` -- its own class or `decimal.X` imported -- and only the bases tell which;
+`re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
 `dict[str, int]` or `int | None`, recorded by what they are built from and of what (so
 a public constant that is one is covered with `CASES.constant`); and from PyYAML the
 `Mark` objects it puts into its errors and the nodes `yaml.compose` returns.
@@ -718,7 +741,8 @@ header has `format`, `format_version`, `stem`, `module`, `capture` (`commit`, `t
 (`[[name, value], ...]` in call order), `guards` and `backstops` (`[[fragment,
 occurrence], ...]`), `beyond` (`null` or `"effectful: ..."`), `setup` (`[[fragment,
 occurrence, reason], ...]`) and `expect`: `{"value": ...}` or `{"refusal": ...}`, plus `receiver_changes`,
-`args_after` and `kwargs_after` only when the call changed them. A refusal has `class`,
+`args_after` and `kwargs_after` only when the call changed them, and `receiver_args_after`
+and `receiver_kwargs_after` only when making the receiver changed its arguments. A refusal has `class`,
 `mro`, `args`, `message`, `attributes`, `notes`, `cause`, `context` and
 `suppress_context`. A class reference is `builtins.X`, `stem.X` (exposed by the stem
 under its own name), `stem-private.<qualname>` or `<module>.<qualname>`, with module
@@ -733,14 +757,17 @@ other string is plain JSON; a refusal's `message` and a path's text use the same
 `{"$tuple": [...]}`, `{"$dict": [[key, value], ...]}`, `{"$set": [...]}` and
 `{"$frozenset": [...]}` (sorted by canonical text), `{"$object": ["Class", [[field,
 value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": iso}`,
-`{"$exception": {refusal record}}`, `{"$function": [script, name]}`, `{"$stub":
+`{"$exception": {refusal record}}`, `{"$function": [script, name]}` (the stem itself
+as the script for every function it has under that name), `{"$stub":
 [behaviour, calls]}` with behaviour `["returns", value]`, `["raises", class reference,
 [argument, ...]]` or `["answers", [[args, kwargs, returns-or-raises], ...]]` and calls
 `null` (not recorded) or `[[args, kwargs], ...]` (empty in an argument, filled where
 the outcome repeats the argument), and for results `{"$pattern": [pattern, flags]}`,
 `{"$ast": ast.dump(node, include_attributes=True)}`, `{"$typing": [origin, [argument,
 ...]]}` with an origin that is a class of the stem as its class reference, `{"$type":
-class reference}` for a class, among those arguments or anywhere else, `{"$mark":
+class reference}` for a class, among those arguments or anywhere else, and `{"$type":
+[class reference, base, ...]}` (its bases in method resolution order, without `object`)
+where that reference is `stem.X` or `stem-private.X`, `{"$mark":
 [name, index, line, column]}` for a mark of PyYAML's own parser and `{"$mark": [name,
 index, line, column, "yaml._yaml.Mark"]}` for one of LibYAML's, and `{"$node": [kind,
 tag, value, start mark, end mark, style]}` with kind `scalar`, `sequence` or `mapping`,

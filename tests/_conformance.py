@@ -355,7 +355,7 @@ def encode(value: Any, module: ModuleType, depth: int = 0) -> Any:
         return _encode_function(value, module)
     if isinstance(value, type):
         # A class as a value, such as the signal classes ``decimal.InvalidOperation`` carries in its arguments.
-        return {"$type": class_ref(value, module)}
+        return {"$type": type_ref(value, module)}
     raise Unencodable(f"no lossless encoding for {kind.__module__}.{kind.__qualname__}")
 
 
@@ -409,7 +409,7 @@ def _typing_name(form: Any, module: ModuleType) -> str:
 def _encode_typing_argument(item: Any, module: ModuleType, depth: int) -> Any:
     """One argument of a typing alias: a class, a bare typing form, or a value or alias like any other."""
     if isinstance(item, type):
-        return {"$type": class_ref(item, module)}
+        return {"$type": type_ref(item, module)}
     if item is Ellipsis or (typing.get_origin(item) is None and getattr(item, "__module__", None) == "typing"):
         return {"$typing": ["builtins.Ellipsis" if item is Ellipsis else _typing_name(item, module), []]}
     return encode(item, module, depth)
@@ -536,7 +536,10 @@ def check_value(tree: Any, where: str, *, output: bool, depth: int = 0) -> None:
         for index, item in enumerate(payload[1]):
             check_value(item, f"{inner}[{index}]", output=output, depth=deeper)
     elif tag == "$type":
-        _require(type(payload) is str and CLASS_REF.fullmatch(payload) is not None, inner, "a class reference")
+        refs = payload if type(payload) is list else [payload]
+        _require(bool(refs) and all(type(item) is str and CLASS_REF.fullmatch(item) is not None for item in refs)
+                 and (type(payload) is list) == refs[0].startswith(STEM_REFS), inner,
+                 "a class reference, or for a class the stem provides its reference followed by those of its bases")
     elif tag == "$function":
         _require(type(payload) is list and len(payload) == 2 and all(type(item) is str for item in payload)
                  and STEM.fullmatch(payload[0]) is not None and IDENTIFIER.fullmatch(payload[1]) is not None,
@@ -745,11 +748,15 @@ _SIBLINGS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 def stem_function(module: ModuleType, script: str, name: str) -> Any:
-    """The module-level function ``name`` of ``<script>.py`` beside the stem ``module``, as that stem meets it.
+    """The module-level function ``<script>.py`` beside the stem ``module`` has as ``name``, as that stem meets it.
 
-    For the stem's own file that is the stem's function. For a sibling it is the
-    function of the copy the stem itself imported, where it holds that module or a
-    function of it; otherwise of a copy loaded for this stem alone, once.
+    For the stem's own file that is what the stem holds under the name. For a sibling
+    it is what the copy the stem itself imported holds, where the stem has that module
+    or a function of it; otherwise what a copy loaded for this stem alone, once, holds.
+
+    The script is where the name is looked up, not where the function must be written:
+    a function the script imports from another script of the directory under its own
+    name is the same reference as before it moved there.
     """
     if STEM.fullmatch(script) is None or IDENTIFIER.fullmatch(name) is None or not getattr(module, "__file__", None):
         raise VectorFormatError(f"$function: {script!r}, {name!r} names no function of a script beside the stem")
@@ -771,14 +778,21 @@ def stem_function(module: ModuleType, script: str, name: str) -> Any:
         space = kept[path]
     found = space.get(name)
     if not (type(found) is FunctionType and found.__closure__ is None and found.__qualname__ == name
-            and Path(found.__code__.co_filename).resolve() == path):
-        raise VectorFormatError(f"$function: {script}.py defines no module-level function {name} of its own (a "
-                                "lambda, a closure, a method, a class and an imported function are none)")
+            and Path(found.__code__.co_filename).resolve().parent == own.parent):
+        raise VectorFormatError(f"$function: {script}.py has no module-level function {name} of the scripts "
+                                "directory (a lambda, a closure, a method, a class, a function held under another "
+                                "name than its own and one imported from outside the directory are none)")
     return found
 
 
 def _encode_function(value: Any, module: ModuleType) -> dict:
-    """A reference to a module-level function of the stem or of a script beside it; nothing else has one."""
+    """A reference to a module-level function of the stem or of a script beside it; nothing else has one.
+
+    A function the stem holds under the function's own name is a function of the stem,
+    wherever in the scripts directory it is written: like a class, it keeps its
+    reference when it moves to a sibling and the stem goes on providing it. Any other
+    is named by the script that defines it.
+    """
     name, path = value.__name__, Path(value.__code__.co_filename).resolve()
     if value.__closure__ is not None or value.__qualname__ != name or IDENTIFIER.fullmatch(name) is None:
         raise Unencodable(f"a function that is a lambda, a closure or defined inside another definition "
@@ -787,6 +801,8 @@ def _encode_function(value: Any, module: ModuleType) -> dict:
     if not getattr(module, "__file__", None) or path.parent != Path(module.__file__).resolve().parent:
         raise Unencodable(f"a function defined outside the scripts directory ({value.__module__}.{name}); pass a "
                           "function of the stem or of a script beside it, or a stub")
+    if vars(module).get(name) is value:
+        return {"$function": [Path(module.__file__).stem, name]}
     try:
         same = stem_function(module, path.stem, name) is value
     except VectorFormatError as error:
@@ -834,7 +850,8 @@ def _check_stub(payload: Any, where: str, *, output: bool, depth: int) -> None:
     else:
         _check_answer(behaviour, where, depth)
     for index, call in enumerate(calls or []):
-        _require(len(call) == 2, f"{where}.calls[{index}]", "[positional arguments, [[name, value], ...]]")
+        _require(type(call) is list and len(call) == 2, f"{where}.calls[{index}]",
+                 "[positional arguments, [[name, value], ...]]")
         _check_call(call, f"{where}.calls[{index}]", output=output, depth=depth)
 
 
@@ -851,11 +868,15 @@ VECTOR_KEYS = frozenset({"args", "backstops", "beyond", "expect", "guards", "id"
                          "setup", "target"})
 REFUSAL_KEYS = frozenset({"args", "attributes", "cause", "class", "context", "message", "mro", "notes",
                           "suppress_context"})
-OBSERVED_AFTER = frozenset({"receiver_changes", "args_after", "kwargs_after"})
+OBSERVED_AFTER = frozenset({"receiver_changes", "args_after", "kwargs_after", "receiver_args_after",
+                            "receiver_kwargs_after"})
+#: Those of them that only a vector with a receiver can have.
+RECEIVER_AFTER = frozenset({"receiver_changes", "receiver_args_after", "receiver_kwargs_after"})
 LEDGER_KEYS = frozenset({"action", "id", "previous_sha256", "reason"})
 KINDS = frozenset({"call", "method", "constant"})
 #: The closed set of reasons a public name may be left without vectors.
-EXCLUSION_CATEGORIES = ("exception-class", "unencodable", "stateful", "effectful", "covered-through", "defined-in")
+EXCLUSION_CATEGORIES = ("exception-class", "unencodable", "stateful", "effectful", "covered-through", "defined-in",
+                        "platform-dependent")
 #: The exclusions whose function bodies the vectors need not execute.
 UNEXECUTED_EXCLUSIONS = ("unencodable", "stateful", "effectful")
 #: The closed set of reasons a statement line may be left unexecuted by every vector.
@@ -864,6 +885,8 @@ TARGET = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?\Z")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 MAX_SLUG = 64
 CLASS_REF = re.compile(r"(?:builtins|stem|stem-private|[A-Za-z_][A-Za-z0-9_.]*)\.[A-Za-z_][A-Za-z0-9_.<>]*\Z")
+#: How the reference of a class the stem provides starts. Such a name says nothing about where the class is from.
+STEM_REFS = ("stem.", "stem-private.")
 STEM = re.compile(r"_?[a-z][a-z0-9_]*\Z")
 OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -1112,11 +1135,11 @@ def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
         _validate_arguments(receiver["args"], receiver["kwargs"], f"{where}.receiver")
     expect = vector["expect"]
     outcome = "refusal" if type(expect) is dict and "refusal" in expect else "value"
-    after = (OBSERVED_AFTER if receiver is not None else OBSERVED_AFTER - {"receiver_changes"})
+    after = (OBSERVED_AFTER if receiver is not None else OBSERVED_AFTER - RECEIVER_AFTER)
     _exact_keys(expect, frozenset({outcome}), f"{where}.expect", optional=after if kind != "constant" else frozenset())
     for key in sorted(after & set(expect)):
         # A list of arguments, or of [name, value] pairs: neither wrapper is part of a value.
-        check_value(expect[key], f"{where}.expect.{key}", output=True, depth=-1 if key == "args_after" else -2)
+        check_value(expect[key], f"{where}.expect.{key}", output=True, depth=-1 if key in ("args_after", "receiver_args_after") else -2)
     changes = expect.get("receiver_changes")
     if changes is not None and (not changes or not all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str
                                                        and IDENTIFIER.fullmatch(pair[0]) for pair in changes)):
@@ -1425,6 +1448,9 @@ def surface_problems(document: dict, source: str | None, module: ModuleType) -> 
                                 + (f"defined in {found}.py" if found else
                                    f"not the object {owner}.py holds under that name, or the stem computes it"
                                    if provided[name] == "constant" else "not a function or class of a sibling"))
+        if category == "platform-dependent" and provided.get(name) not in (None, "constant"):
+            problems.append(f"excluded {name}: 'platform-dependent' is for a constant whose value follows the "
+                            f"interpreter build or the platform; this is a {provided[name]}")
         if category == "exception-class" and provided.get(name) is not None:
             cls = getattr(module, name)
             if not (isinstance(cls, type) and issubclass(cls, BaseException)):
@@ -1542,6 +1568,21 @@ def class_ref(cls: type, module: ModuleType) -> str:
     if cls.__module__ == module.__name__:
         return f"stem-private.{cls.__qualname__}"
     return f"{MODULE_ALIASES.get(cls.__module__, cls.__module__)}.{cls.__qualname__}"
+
+
+def type_ref(cls: type, module: ModuleType) -> Any:
+    """A class as a value: its reference, and for a class the stem provides the references of its bases as well.
+
+    ``stem.X`` names whatever the stem has as ``X``: a class it defines, one a sibling
+    defines, or ``decimal.X`` imported under that name. That keeps the record through
+    a move, and it is why the name alone does not say which class it is. The bases
+    do, as the ``mro`` of a refusal does: ``[reference, base, ..., ]`` without
+    ``object``. Any other reference names one class and stands alone.
+    """
+    ref = class_ref(cls, module)
+    if not ref.startswith(STEM_REFS):
+        return ref
+    return [class_ref(base, module) for base in cls.__mro__ if base is not object]
 
 
 def _encode_part(what: str, value: Any, module: ModuleType, depth: int) -> Any:
@@ -1755,9 +1796,10 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
     with pinned_environment():
         if vector["kind"] == "constant":
             return {"value": encode(getattr(module, vector["target"]), module)}
-        _RUN.stubs = made = []
+        _RUN.stubs = stubs = []
         args, kwargs = _arguments(vector, module)
         receiver = None
+        made: dict = {}
         call: Callable[[], Any]
         if vector["kind"] == "call":
             function = getattr(module, vector["target"])
@@ -1770,7 +1812,18 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
                     raise VectorFormatError(f"{vector['id']}: receiver class {class_name} is not a dataclass, so its "
                                             "state cannot be recorded; call on the class or exclude the method")
                 receiver_args, receiver_kwargs = _arguments(vector["receiver"], module)
-                receiver = cls(*receiver_args, **receiver_kwargs)
+                try:
+                    receiver = cls(*receiver_args, **receiver_kwargs)
+                except _StubMiss as miss:
+                    raise StubRefused(f"{vector['id']}: a stub {miss}, while the receiver was made") from None
+                # What making the receiver did to its arguments, a call to a stub among them included, is part
+                # of the outcome. It is read here, before the call: what the call changes shows in the fields.
+                after = [encode(item, module) for item in receiver_args]
+                if canonical(after) != canonical(vector["receiver"]["args"]):
+                    made["receiver_args_after"] = after
+                after = [[key, encode(item, module)] for key, item in receiver_kwargs.items()]
+                if canonical(after) != canonical(vector["receiver"]["kwargs"]):
+                    made["receiver_kwargs_after"] = after
             owner = cls if receiver is None else receiver
             if isinstance(inspect.getattr_static(cls, member), property):
                 if args or kwargs:
@@ -1794,7 +1847,7 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
         else:
             outcome = {"value": encode(result, module)}
         # Whatever the stem made of it: a stub that could not answer leaves the vector without an outcome.
-        unanswered = [what for stub in made for what in stub.failures]
+        unanswered = [what for stub in stubs for what in stub.failures]
         if unanswered:
             raise StubRefused(f"{vector['id']}: a stub {unanswered[0]}")
         if receiver is not None:
@@ -1810,7 +1863,7 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
         kwargs_after = [[key, encode(item, module)] for key, item in kwargs.items()]
         if canonical(kwargs_after) != canonical(vector["kwargs"]):
             outcome["kwargs_after"] = kwargs_after
-        return outcome
+        return {**outcome, **made}
 
 
 def _show(tree: Any, limit: int = 160) -> str:
