@@ -51,6 +51,11 @@ conformance.define_tests(__file__, globals())
    - `obj("Class", **fields)` for a stem dataclass argument; `new(*args, **kwargs)` for a
      method's receiver, or `ON_CLASS` to call on the class. Paths, dates and built-in
      exception instances are written as themselves (`Path("a/b")`, `ValueError("x")`).
+   - `function("name")` for a module-level function of the stem passed as an argument,
+     `function("name", script="_sibling")` for one of a script beside it, and
+     `stub(returns(value))`, `stub(raises("builtins.ValueError", "text"))` or
+     `stub(answers((call(...), returns(...)), ...))` for a callable that is nothing but
+     that data (see *Callable arguments*).
    - `kwargs={...}` reaches the function in the order you write it, and that order is
      recorded: for a function that takes `**details`, the order is part of the vector.
      Any Python identifier is a valid name, non-ASCII ones included.
@@ -120,6 +125,20 @@ warning with the five largest vectors when the file it wrote is over 1,000,000 b
 A function that reads a lazily filled module cache is neither stateful nor effectful
 as long as its result does not depend on the cache: cover it.
 
+**A private helper as a target.** A name that starts with `_` is not part of the
+function list: it needs neither vectors nor an exclusion, and its lines are normally
+executed through the public functions that call it. Name one as a target
+(`CASES.value("_within", ...)`, `CASES.refusal("_failure", ...)`, `CASES.constant("_LIMIT")`)
+only when no pure caller reaches it: a helper that computes on its arguments alone
+while every function that calls it reads outside state and is excluded as `effectful`.
+Its behaviour is then frozen by its own vectors instead of being declared unreached.
+The helper must be defined in the stem itself, by `def`, `class` or assignment; a
+private name the stem imports is refused like a public one. Once it is a target its
+lines count like those of any covered function, and a function among such targets
+needs a value vector or `refusal_only` like any covered callable. Where a public
+function does reach the helper, cover that function: its vectors already hold the
+helper's behaviour.
+
 A name the stem imports is not a public definition and needs no entry. It may be listed
 all the same, as `defined-in:` and in no other way, to say where its vectors belong.
 
@@ -151,7 +170,9 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
 - in those processes a vector's call reaches outside its arguments: it opens, lists
   or stats a path outside the scripts directory, asks for the working directory, or
   looks up or lists environment variables (see *Known blind spots* for what this
-  tripwire cannot see);
+  tripwire cannot see). Time zones are the one exception: a zone is read from the
+  installed `tzdata` package, which is allowed (see *Values that can be recorded*);
+- a vector looks up a time zone and `tzdata` is not installed;
 - the function list is incomplete (see *Function-list rules*);
 - a statement line is neither executed nor declared (see *Executed lines*);
 - a guard or setup line breaks its rule (see *Refusals and guards*);
@@ -163,7 +184,8 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
   while the vectors run is taken from the replay processes and recorded as
   `capture.dependencies`: each distribution with its version and, where its build is
   known to matter, with that fact (for PyYAML whether the C parser is there:
-  `["PyYAML", "6.0.3", {"with_libyaml": true}]`);
+  `["PyYAML", "6.0.3", {"with_libyaml": true}]`). A stem whose vectors look up a time
+  zone gets `tzdata` and its version there in the same way;
 - a vector line at the tip of `origin/main` would change or disappear, or `origin/main`
   has changed the vector file since your branch was cut (merge it, then capture).
 
@@ -407,18 +429,72 @@ Recorded exactly, as arguments and as results:
   class (`ValueError("x")`), without cause or context; there is no way yet to write an
   instance of one of the stem's own exception classes as an argument.
 
-As results only: `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
+**Callable arguments.** A function takes a callable (`qualify_source=...`) in one of
+two forms, both written out in the vector file, so the file alone says what the
+callable did:
+
+- *A reference*, `function("qualify", script="_snapshot_qualifications")`: a
+  module-level function defined in the stem (no `script=`) or in a script of the same
+  directory. Only its script and name are recorded. Each tree the vectors run against
+  looks the function up for itself: in the stem, or in the copy of the sibling the stem
+  imported (as a module or through `from _sibling import name`), or, where the stem
+  imports neither, in a copy of the sibling loaded once for that stem. The function is
+  real code of the scripts directory: its lines run, and the replay's tripwire refuses
+  a vector in which it reads outside like any other. A lambda, a closure, a function
+  defined inside another, a method, a built-in and a function from anywhere outside
+  the scripts directory have no reference.
+- *A stub*, `stub(...)`: a callable built from data. `returns(value)` hands that value
+  back for any call, as a fresh copy each time; `raises("builtins.KeyError", "k")`
+  raises a new instance of that class of builtins or of the stem (`"stem.X"`) with
+  those arguments; `answers((call("a", strict=True), returns(1)), (call("b"),
+  raises(...)))` answers the listed calls, matched on their recorded positional and
+  keyword arguments, and nothing else. A call the table does not hold leaves the
+  vector without an outcome: capture refuses the case, and a test run reports it as a
+  difference, also where the stem would catch the exception.
+
+A stub records the calls it receives, each with its arguments, and they are part of
+the vector's outcome: after the call the stub is no longer what it was passed as, so
+it shows under `args_after` or `kwargs_after` with its calls, in order. A stem that
+stops calling the callable, calls it twice or passes it something else therefore turns
+the vector red even when its result is unchanged. `stub(..., calls=False)` records
+none; use it where the calls are beside the point or an argument the stem passes has
+no encoding (with recording on, such a call leaves the vector without an outcome).
+
+As results only: a class, by its class reference (`decimal.InvalidOperation` carries
+a list of signal classes in its arguments); `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
 `dict[str, int]` or `int | None`, recorded by what they are built from and of what (so
-a public constant that is one is covered with `CASES.constant`); and the `Mark` objects
-PyYAML puts into its errors, which are recorded as name, index, line and column; the
-copy of the parsed text a mark points into is left out, since the input already holds
-it.
+a public constant that is one is covered with `CASES.constant`); and from PyYAML the
+`Mark` objects it puts into its errors and the nodes `yaml.compose` returns.
+
+A mark is recorded as name, index, line and column; the copy of the parsed text a
+mark of the pure-Python parser points into is left out, since the input already holds
+it. The mark LibYAML's parser makes (`CSafeLoader`) is another class, keeps no such
+copy, and counts lines and columns in its own way; it is recorded as what it is and
+never equals a mark of the Python parser, also at the same position.
+
+A node (`ScalarNode`, `SequenceNode`, `MappingNode`) is recorded with its tag, its
+value (text for a scalar, the nodes below for a sequence, pairs of key node and value
+node for a mapping), its start and end marks, and its style: `style` for a scalar,
+`flow_style` for a collection. A node that contains itself -- an alias inside the node
+its anchor names, `&x [*x]` -- has no finite record and is refused. A node reached
+twice without a cycle (`a: &x [1]` and `b: *x`) is written out at both places: that
+the two are one object is not recorded.
+
+**A vector captured with LibYAML on a build without it.** The marks, the wording of
+errors and the plain scalar style (`""` from LibYAML, `None` from the Python parser)
+are those of the parser that ran, and `capture.dependencies` records which build that
+was (`{"with_libyaml": true}`). On a build without LibYAML a stem that asks for
+`CSafeLoader` fails, and one that falls back on the Python parser gives other marks,
+so such vectors differ there. That shows as the one failure of
+`test_vector_file_is_well_formed`, which names the build difference and the first
+differing vector (see *What a test run checks*); it is not a change in the stem. Run
+the tests with the build the capture names.
 
 Exact types only: a subclass (an `IntEnum`, a named tuple) has no encoding. Nor have
 `datetime.time`, `timedelta`, a datetime with a named or `zoneinfo` zone or with
 `fold=1` (their ISO text does not keep those), `os.stat_result`, modules, `complex`,
-`range`, generators, context managers, functions and classes. Capture names the case
-and the value's type.
+`range`, generators, context managers and functions. Capture names the case and the
+value's type.
 
 **Depth.** A recorded value nests at most 200 containers deep: a list in a dict in a
 tuple is three, and so is an exception in a list in a set. This holds for arguments,
@@ -432,8 +508,20 @@ started with: a fully spelled-out default decimal context, an integer-to-text li
 1,000. The file records the two limits as `capture.pinned`. The warnings filters are
 those of an interpreter started without `-W` and `PYTHONWARNINGS`, so a warning the
 stem gives is never turned into an exception by how the process was started, and a
-stem that records warnings sees the same ones everywhere. Each vector also runs on a
-thread of its own, started for it: the stem is called with exactly three harness frames below
+stem that records warnings sees the same ones everywhere.
+
+**Time zones come from `tzdata` alone.** For every vector the search path of `zoneinfo`
+is empty and its cache of zones is emptied, before and after, so `zoneinfo.ZoneInfo(name)`
+reads the installed `tzdata` distribution each time: never the zone database of the
+machine, whatever `PYTHONTZPATH` says, and never a zone some earlier lookup in the
+process made. Capture, the replay and guard-removal processes and the tests all do the
+same, and afterwards the process has its own search path back. A name that is no zone
+(`No/Such_Zone`, a directory such as `Europe`, `../x`, `/etc/localtime`) keeps the
+`ZoneInfoNotFoundError` or `ValueError` it gets by nature. Where `tzdata` is not
+installed, a vector that looks up a zone is refused, in capture and in the tests,
+with a message that says so; it is not given the system's database instead.
+
+Each vector also runs on a thread of its own, started for it: the stem is called with exactly three harness frames below
 it, an empty `contextvars` context and a C stack of 16 MiB, whether pytest, the capture
 tool or a bare interpreter runs it. So where a recursion limit is met depends on the
 stem and its input, and not on who calls.
@@ -544,6 +632,15 @@ and the arguments, all by value. It does not see:
 - behaviour across a sequence of calls on one object, and changes to module globals;
 - flags a call leaves on the ambient decimal context (each vector runs in a fresh one);
 - subclass inputs (they have no encoding);
+- that two places in a composed YAML node graph hold the same node object;
+- the calls of a stub the call under test does not hold as an argument afterwards: one
+  handed to a receiver's constructor and not kept in a dataclass field, or one placed
+  inside an object without an encoding. Nor when a stub was called relative to other
+  effects, or what the stem did with what it returned beyond the recorded outcome;
+- for a referenced function of a sibling that the stem does not import itself: that
+  sibling is loaded on its own, with its own copies of the scripts it imports, so an
+  exception class it takes from a third script is not the class object the stem
+  holds, and an `except` in the stem that names that class does not catch it;
 - the receiver's non-field attributes (such as `Evaluator.context`);
 - the exception a refusal was raised from or replaced: `cause` and `context` are
   recorded by class only, so its message, arguments and attributes, and anything
@@ -555,8 +652,12 @@ and the arguments, all by value. It does not see:
 - class-level attributes, of exception classes and others, and attributes a built-in
   exception keeps outside `vars()` and `__slots__` (`AttributeError.name`);
 - output to files, logs or the environment;
-- anything that depends on the locale, the time zone, the clock or random numbers.
-  These are not pinned and nothing detects a vector that reads them;
+- anything that depends on the locale, the local time zone of the machine, the clock
+  or random numbers. These are not pinned and nothing detects a vector that reads them;
+- a zone object the stem made while it was loaded (`UTC = ZoneInfo("UTC")` at module
+  level): it was read under the search path of the process, and it is not the object
+  a lookup of the same key gives inside a vector, although in a running program the
+  two are one;
 - reads of the file system, the working directory and the environment are caught only
   by the replay's tripwire, and only so far as it sees: audited events (`open`,
   `os.listdir`, `os.scandir`, `os.mkdir`, `os.remove`, `subprocess.Popen`,
@@ -567,6 +668,8 @@ and the arguments, all by value. It does not see:
   asked for a file's bytes (`pkgutil.get_data`, a loader's `get_data`) is seen like
   any other read. It lets every path inside the scripts directory through, and a
   `stat` of the directories above it (a loader resolving the directory's own path),
+  and every path inside the installed `tzdata` package (a read of the system's zone
+  directories, or of a zone file anywhere else, is refused like any outside read),
   and it does not see what an extension module does without an audit event, `stat`
   results taken from a directory entry, `len(os.environ)`, the top-level code of a
   module or sibling that the call imports or loads, or reads through a file object
@@ -630,11 +733,19 @@ other string is plain JSON; a refusal's `message` and a path's text use the same
 `{"$tuple": [...]}`, `{"$dict": [[key, value], ...]}`, `{"$set": [...]}` and
 `{"$frozenset": [...]}` (sorted by canonical text), `{"$object": ["Class", [[field,
 value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": iso}`,
-`{"$exception": {refusal record}}`, and for results `{"$pattern": [pattern, flags]}`,
+`{"$exception": {refusal record}}`, `{"$function": [script, name]}`, `{"$stub":
+[behaviour, calls]}` with behaviour `["returns", value]`, `["raises", class reference,
+[argument, ...]]` or `["answers", [[args, kwargs, returns-or-raises], ...]]` and calls
+`null` (not recorded) or `[[args, kwargs], ...]` (empty in an argument, filled where
+the outcome repeats the argument), and for results `{"$pattern": [pattern, flags]}`,
 `{"$ast": ast.dump(node, include_attributes=True)}`, `{"$typing": [origin, [argument,
-...]]}` with classes among the arguments as `{"$type": class reference}` and an origin
-that is a class of the stem as its class reference, and `{"$mark":
-[name, index, line, column]}`. To add a type: one tag in `encode`,
+...]]}` with an origin that is a class of the stem as its class reference, `{"$type":
+class reference}` for a class, among those arguments or anywhere else, `{"$mark":
+[name, index, line, column]}` for a mark of PyYAML's own parser and `{"$mark": [name,
+index, line, column, "yaml._yaml.Mark"]}` for one of LibYAML's, and `{"$node": [kind,
+tag, value, start mark, end mark, style]}` with kind `scalar`, `sequence` or `mapping`,
+value a text, a list of nodes or a list of `[key node, value node]`, and a mark or a
+style that is not set as `null`. To add a type: one tag in `encode`,
 `check_value` and `_decode`, a round-trip and a refusal case in
 `tests/test_conformance_harness.py`, a mention under *Values that can be recorded*, and
 a new `FORMAT_VERSION` if existing files change. A container type also counts its

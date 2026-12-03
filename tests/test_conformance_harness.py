@@ -16,6 +16,8 @@ import ctypes
 import datetime
 import decimal
 import hashlib
+import importlib.metadata
+import importlib.resources
 import json
 import os
 import re
@@ -27,6 +29,7 @@ import threading
 import time
 import typing
 import warnings
+import zoneinfo
 from collections import namedtuple
 from enum import IntEnum
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -1374,6 +1377,72 @@ def test_the_basis_stem_must_define_what_the_vectors_cover():
     assert problems[-1].startswith("vectors are captured only from a commit where the stem defines these names")
 
 
+PRIVATE_STEM = '''import os
+from posixpath import join as _join
+
+_LIMIT = 3
+
+
+def _within(root, location):
+    if not location.startswith(root + "/"):
+        return None
+    return location[len(root) + 1:][:_LIMIT]
+
+
+def _spare(value):
+    return value + 1
+
+
+def resolve(root, location):
+    return _within(root, os.path.realpath(location))
+'''
+
+
+def private_cases(*, spare: bool) -> cases_api.Cases:
+    cases = cases_api.Cases("_private_stem")
+    cases.exclude("resolve", "effectful: reads the file system to resolve the location")
+    cases.constant("_LIMIT")
+    cases.value("_within", "inside", args=["/root", "/root/file"])
+    cases.value("_within", "outside", args=["/root", "/other"])
+    if spare:
+        cases.value("_spare", "one", args=[1])
+    return cases
+
+
+def test_a_private_name_the_stem_defines_can_be_a_target_and_one_it_imports_cannot(tmp_path):
+    (tmp_path / "_private_stem.py").write_text(PRIVATE_STEM, encoding="utf-8")
+
+    def fresh():
+        return conformance.ScriptTree("private", tmp_path).fresh("_private_stem")
+
+    document = document_for(private_cases(spare=True), fresh, PRIVATE_STEM)
+    assert document["surface"]["covered"] == ["_LIMIT", "_spare", "_within"]
+    assert vector(document, "_within:inside")["expect"] == {"value": "fil"}
+    assert vector(document, "_LIMIT:value")["expect"] == {"value": 3}
+    conformance.parse_document(conformance.render_file(document), name="_private_stem.json")
+    assert basis.own_source_problems(document, PRIVATE_STEM) == []
+    assert conformance.surface_problems(document, PRIVATE_STEM, fresh()) == []
+    assert cases_api.cases_problems(document, private_cases(spare=True), fresh()) == []
+    # Nothing obliges a private name to have vectors: the function list is the same without them ...
+    assert conformance.unlisted_names({"resolve"}, PRIVATE_STEM) == []
+    assert set(conformance.public_surface(PRIVATE_STEM)) == {"resolve"}
+    # ... but its lines count like those of any function, covered or not.
+    cases = private_cases(spare=False)
+    built = fresh()
+    vectors = [cases_api.build_vector(case, built)[0] for case in cases.cases]
+    found = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, PRIVATE_STEM, fresh)[1]
+    assert len(found) == 1 and "line 14: return value + 1" in found[0]
+    # A private name the stem imports, under its own name or another, is not the stem's to freeze.
+    imported = PRIVATE_STEM.replace("_LIMIT = 3\n", "from elsewhere import _LIMIT\n").replace(
+        "def _spare(value):\n    return value + 1\n", "from elsewhere import _spare\n")
+    assert basis.own_source_problems(document, imported) == [
+        "_LIMIT is not defined in _private_stem.py at the basis (it is imported or re-exported there)",
+        "_spare is not defined in _private_stem.py at the basis (it is imported or re-exported there)",
+        basis.OWN_SOURCE_RULE]
+    document["surface"]["covered"].append("_join")
+    assert basis.own_source_problems(document, PRIVATE_STEM)[0].startswith("_join is not defined in _private_stem.py")
+
+
 PYPROJECT = '''[project]
 name = "sample-project"
 dependencies = ["PyYAML>=6.0", "Dotted.Name[extra]==1.0", "not-installed-here>=1"]
@@ -2154,6 +2223,18 @@ def test_capture_refuses_a_thin_cases_file_and_a_guard_that_does_not_matter(scra
     scratch.cases.write_text(text.replace(', backstop=("value < 0", 1)', ""), encoding="utf-8")
     with pytest.raises(capture.CaptureRefused, match="small:negative-fraction: still refused identically"):
         scratch.build()
+
+
+@needs_git
+def test_capture_takes_a_private_function_of_the_basis_stem_as_a_target(scratch):
+    stem = scratch.scripts / f"{STEM}.py"
+    stem.write_text(stem.read_text(encoding="utf-8") + "\n\ndef _half(value):\n    return value // 2\n",
+                    encoding="utf-8")
+    scratch.commit("a private helper")
+    scratch.publish()
+    scratch.edit_cases(TWO, TWO + '\nCASES.value("_half", "four", args=[4])')
+    document = conformance.parse_document(scratch.build(), name=NAME)
+    assert vector(document, "_half:four")["expect"] == {"value": 2} and "_half" in document["surface"]["covered"]
 
 
 @needs_git
@@ -3286,6 +3367,524 @@ def test_an_alias_of_a_generic_class_of_the_stem_is_recorded_the_same_in_every_t
     conformance.check_value(crated[0], "value", output=True)
     # An alias of a class from elsewhere keeps the name of where it is defined.
     assert conformance.encode(re.Pattern[str], modules[0])["$typing"][0] == "re.Pattern"
+
+
+# ------------------------------------------------------------------------- time zones
+
+ZONE_STEM = '''import datetime
+import zoneinfo
+
+SYSTEM = %r
+
+
+def offset(name):
+    return int(zoneinfo.ZoneInfo(name).utcoffset(datetime.datetime(2024, 1, 1)).total_seconds())
+
+
+def known(name):
+    try:
+        zoneinfo.ZoneInfo(name)
+    except zoneinfo.ZoneInfoNotFoundError:
+        return False
+    return True
+
+
+def system(name):
+    zoneinfo.reset_tzpath(to=SYSTEM)
+    return offset(name)
+'''
+ZONE_REFUSALS = {"No/Such_Zone": "ZoneInfoNotFoundError", "Europe": "ZoneInfoNotFoundError",
+                 "../x": "builtins.ValueError", "/etc/localtime": "builtins.ValueError"}
+
+
+def zone_module(directory, system=()) -> ModuleType:
+    directory.mkdir()
+    (directory / "_zone_stem.py").write_text(ZONE_STEM % (list(system),), encoding="utf-8")
+    return conformance.ScriptTree(f"zone-{directory.parent.name}", directory).load("_zone_stem")
+
+
+@pytest.fixture
+def other_zones(tmp_path):
+    """A zone database on the search path of this process in which Europe/Paris holds the rules of Asia/Tokyo."""
+    pytest.importorskip("tzdata")
+    place = tmp_path / "zones" / "Europe"
+    place.mkdir(parents=True)
+    (place / "Paris").write_bytes(importlib.resources.files("tzdata.zoneinfo.Asia").joinpath("Tokyo").read_bytes())
+    path = zoneinfo.TZPATH
+    zoneinfo.reset_tzpath(to=[str(tmp_path / "zones")])
+    zoneinfo.ZoneInfo.clear_cache()
+    try:
+        yield str(tmp_path / "zones")
+    finally:
+        zoneinfo.reset_tzpath(to=path)
+        zoneinfo.ZoneInfo.clear_cache()
+
+
+def paris_offset() -> int:
+    return int(zoneinfo.ZoneInfo("Europe/Paris").utcoffset(datetime.datetime(2024, 1, 1)).total_seconds())
+
+
+def test_a_vector_reads_its_time_zones_from_tzdata_whatever_database_and_cache_the_process_has(tmp_path, other_zones):
+    module = zone_module(tmp_path / "scripts")
+    # The process finds its own database first, and has the zone it made from it in the cache.
+    assert paris_offset() == 9 * 3600
+    for _ in range(2):  # the second lookup of the key is a lookup like the first
+        assert run("offset", "Europe/Paris", module=module) == {"value": 3600}
+        # Afterwards the process has its search path back, and no zone a vector made.
+        assert zoneinfo.TZPATH == (other_zones,)
+        assert paris_offset() == 9 * 3600
+    # A name that is no zone keeps the outcome it has by nature.
+    for name, expected in ZONE_REFUSALS.items():
+        assert run("offset", name, module=module)["refusal"]["class"].endswith(expected)
+    assert run("known", "No/Such_Zone", module=module) == {"value": False}
+
+
+def test_a_replay_lets_a_zone_come_from_tzdata_and_refuses_one_from_the_system_database(tmp_path, monkeypatch):
+    pytest.importorskip("tzdata")
+    system = [place for place in ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo")
+              if os.path.isfile(os.path.join(place, "Europe", "Paris"))][:1]
+    scripts = tmp_path / "scripts"
+    module = zone_module(scripts, system)
+    cases = cases_api.Cases("_zone_stem")
+    cases.exclude("SYSTEM", "covered-through: system reads the one directory it names")
+    cases.value("offset", "paris", args=["Europe/Paris"])
+    cases.value("offset", "paris-again", args=["Europe/Paris"])
+    cases.value("known", "paris", args=["Europe/Paris"])
+    cases.value("known", "nothing", args=["No/Such_Zone"])
+    for slug, name in (("unknown", "No/Such_Zone"), ("directory", "Europe"), ("upwards", "../x"),
+                       ("absolute", "/etc/localtime")):
+        cases.refusal("offset", slug, args=[name], raises=("builtins.ValueError" if "ValueError" in ZONE_REFUSALS[name]
+                                                           else "zoneinfo._common.ZoneInfoNotFoundError"),
+                      message=str(run("offset", name, module=module)["refusal"]["message"]),
+                      guard="zoneinfo.ZoneInfo(name)")
+    if system:
+        cases.value("system", "paris", args=["Europe/Paris"])
+        cases.value("system", "paris-again", args=["Europe/Paris"])
+    else:
+        cases.exclude("system", "effectful: reads a zone database this machine does not have")
+    document = document_for(cases, module, ZONE_STEM % (system,))
+    document["capture"]["source"] = "scripts/_zone_stem.py"
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    problems, modules = capture.replay_report(scripts, "_zone_stem", conformance.render_file(document))
+    # The zones came from the installed distribution, which is recorded with its version like any dependency.
+    assert modules == {"tzdata"}
+    assert capture.dependency_report(modules, conformance.REPO_ROOT / "pyproject.toml", "_zone_stem") == (
+        [["tzdata", importlib.metadata.version("tzdata")]], [])
+    # Reading there is no outside read, for an unknown or malformed name either. Reading the system's database
+    # is one, and the second vector that asks for the same zone is refused like the first.
+    said = {item.split(": its call reaches outside its arguments (")[0]: item.split("(", 1)[1].split("). What")[0]
+            for item in problems}
+    assert sorted(said) == (["system:paris", "system:paris-again"] if system else [])
+    assert len(set(said.values())) <= 1
+    assert all(os.path.join(system[0], "Europe", "Paris") in found for found in said.values())
+
+
+class NoZoneData:
+    """An import system in which the ``tzdata`` distribution is not installed."""
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name.partition(".")[0] == "tzdata":
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+        return None
+
+
+def test_without_tzdata_a_vector_that_looks_up_a_zone_is_refused_and_not_given_the_system_database(
+        tmp_path, monkeypatch):
+    module = zone_module(tmp_path / "scripts")
+    for name in [name for name in sys.modules if name.partition(".")[0] == "tzdata"]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(sys, "meta_path", [NoZoneData, *sys.meta_path])
+    assert not conformance.zone_data_installed()
+    path = zoneinfo.TZPATH
+    for target in ("offset", "known"):  # also where the stem takes the failed lookup for an unknown zone
+        with pytest.raises(conformance.ZoneDataMissing, match="the tzdata distribution is not installed here"):
+            run(target, "Europe/Paris", module=module)
+    assert zoneinfo.TZPATH == path and sys.meta_path[0] is NoZoneData
+    # Capture says so under the case; a vector that looks up no zone is not concerned.
+    cases = cases_api.Cases("_zone_stem")
+    cases.value("known", "paris", args=["Europe/Paris"])
+    assert cases_api.build_vector(cases.cases[0], module) == (None, [
+        "known:paris: the vector looks up a time zone, and the tzdata distribution is not installed here. Vectors "
+        "read time zones from tzdata alone and never from the system's zone database, so without it there is no "
+        "outcome to record or compare; install tzdata"])
+    assert run("offset", "../x", module=module)["refusal"]["class"] == "builtins.ValueError"
+    assert conformance.observed_differences(sample_module(), vector(sample_document(), "double:two")) == []
+
+
+# ------------------------------------------------------------------------- classes as values
+
+def test_a_class_is_recorded_by_its_reference_also_inside_the_arguments_of_an_exception(tmp_path):
+    source = "import decimal\n\n\ndef number(text):\n    return decimal.Decimal(text)\n\n\ndef kinds():\n    return [int, decimal.Inexact]\n"
+    (tmp_path / "_class_stem.py").write_text(source, encoding="utf-8")
+    module = conformance.ScriptTree("class", tmp_path).load("_class_stem")
+    assert conformance.encode(decimal.ConversionSyntax, PLAIN) == {"$type": "decimal.ConversionSyntax"}
+    assert conformance.encode(module.decimal.Decimal, module) == {"$type": "decimal.Decimal"}
+    cases = cases_api.Cases("_class_stem")
+    cases.value("number", "one", args=["1"])
+    cases.refusal("number", "no-number", args=["x"], raises="decimal.InvalidOperation",
+                  message="[<class 'decimal.ConversionSyntax'>]", guard="decimal.Decimal(text)")
+    cases.value("kinds", "two")
+    document = document_for(cases, module, source)
+    refusal = vector(document, "number:no-number")["expect"]["refusal"]
+    assert refusal["args"] == [[{"$type": "decimal.ConversionSyntax"}]]
+    assert vector(document, "kinds:two")["expect"] == {"value": [{"$type": "builtins.int"},
+                                                                 {"$type": "decimal.Inexact"}]}
+    # Through the file and back, and compared with what the stem does.
+    read = conformance.parse_document(conformance.render_file(document), name="_class_stem.json")
+    assert read["vectors"] == document["vectors"]
+    assert [conformance.observed_differences(module, item) for item in read["vectors"]] == [[], [], []]
+    changed = copy.deepcopy(vector(read, "number:no-number"))
+    changed["expect"]["refusal"]["args"] = [[{"$type": "decimal.Inexact"}]]
+    assert conformance.observed_differences(module, changed)
+    # A class describes a result; it is no input.
+    with pytest.raises(conformance.VectorFormatError, match="describes a result"):
+        conformance.check_value({"$type": "builtins.int"}, "value", output=False)
+
+
+# ------------------------------------------------------------------------- what PyYAML hands back
+
+YAML_STEM = '''import yaml
+
+
+def %s(text, fast):
+    return yaml.%s(text, Loader=yaml.CSafeLoader if fast else yaml.SafeLoader)
+'''
+
+
+def yaml_module(tmp_path, *names: str) -> tuple[ModuleType, str]:
+    """A stem with one function, ``names[0]``, that hands ``yaml.<names[1]>`` a text and one of the two parsers."""
+    (tmp_path / "_yaml_stem.py").write_text(YAML_STEM % names, encoding="utf-8")
+    return conformance.ScriptTree("yaml", tmp_path).load("_yaml_stem"), YAML_STEM % names
+
+
+def through_a_file(cases: cases_api.Cases, module: ModuleType, source: str) -> dict:
+    """The document for ``cases`` as a vector file holds it, checked against the stem once more."""
+    document = document_for(cases, module, source)
+    read = conformance.parse_document(conformance.render_file(document), name="_yaml_stem.json")
+    assert read["vectors"] == document["vectors"]
+    assert [conformance.observed_differences(module, item) for item in read["vectors"]] == [[]] * len(read["vectors"])
+    return read
+
+
+def test_the_mark_of_the_c_parser_is_recorded_as_itself_and_apart_from_the_python_one(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    if not yaml.__with_libyaml__:
+        pytest.skip("this PyYAML is built without LibYAML, which makes the mark")
+    module, source = yaml_module(tmp_path, "parse", "load")
+    cases = cases_api.Cases("_yaml_stem")
+    cases.value("parse", "mapping", args=["a: 1", True])
+    cases.refusal("parse", "open-sequence", args=["a: [1", True], raises="yaml.parser.ParserError",
+                  message=str(run("parse", "a: [1", True, module=module)["refusal"]["message"]),
+                  guard="yaml.load(text, Loader=yaml.CSafeLoader if fast else yaml.SafeLoader)")
+    read = through_a_file(cases, module, source)
+    marks = dict(vector(read, "parse:open-sequence")["expect"]["refusal"]["attributes"])
+    assert marks["problem_mark"] == {"$mark": ["<unicode string>", 5, 1, 0, "yaml._yaml.Mark"]}
+    assert marks["context_mark"] == {"$mark": ["<unicode string>", 3, 0, 3, "yaml._yaml.Mark"]}
+    # The same position in a mark of the pure-Python parser is another record: its class is part of the outcome.
+    assert conformance.encode(yaml.error.Mark("<unicode string>", 5, 1, 0, None, None), PLAIN) == {
+        "$mark": ["<unicode string>", 5, 1, 0]}
+    # So a stem that falls back on the Python parser, as on a build without LibYAML, does not match the vector.
+    slow = dict(vector(read, "parse:open-sequence"), args=["a: [1", False])
+    assert any("refusal" in item for item in conformance.observed_differences(module, slow))
+    for broken in (["x", 5, 1, 0, "yaml.error.Mark"], ["x", 5, 1, "0", "yaml._yaml.Mark"],
+                   ["x", 5, 1, 0, "yaml._yaml.Mark", None]):
+        with pytest.raises(conformance.VectorFormatError, match=r"value\.\$mark: expected \[name, index, line, col"):
+            conformance.check_value({"$mark": broken}, "value", output=True)
+
+
+@pytest.mark.parametrize("fast", [False, True], ids=["python-parser", "c-parser"])
+def test_a_composed_node_is_recorded_with_its_tag_value_marks_and_style(tmp_path, fast):
+    yaml = pytest.importorskip("yaml")
+    if fast and not yaml.__with_libyaml__:
+        pytest.skip("this PyYAML is built without LibYAML")
+    module, source = yaml_module(tmp_path, "tree", "compose")
+    cases = cases_api.Cases("_yaml_stem")
+    cases.value("tree", "nested", args=["a: [1, 'q']\n", fast])
+    cases.value("tree", "shared", args=["a: &x [1]\nb: *x\n", fast])
+    cases.value("tree", "empty", args=["", fast])
+    read = through_a_file(cases, module, source)
+    # The two parsers differ in the class of their marks and in how they name the plain scalar style.
+    mark = (lambda *where: {"$mark": ["<unicode string>", *where, *(["yaml._yaml.Mark"] if fast else [])]})
+    assert vector(read, "tree:empty")["expect"] == {"value": None}
+    assert vector(read, "tree:nested")["expect"] == {"value": {"$node": [
+        "mapping", "tag:yaml.org,2002:map", [[
+            {"$node": ["scalar", "tag:yaml.org,2002:str", "a", mark(0, 0, 0), mark(1, 0, 1), "" if fast else None]},
+            {"$node": ["sequence", "tag:yaml.org,2002:seq", [
+                {"$node": ["scalar", "tag:yaml.org,2002:int", "1", mark(4, 0, 4), mark(5, 0, 5),
+                           "" if fast else None]},
+                {"$node": ["scalar", "tag:yaml.org,2002:str", "q", mark(7, 0, 7), mark(10, 0, 10), "'"]}],
+                mark(3, 0, 3), mark(11, 0, 11), True]}]],
+        mark(0, 0, 0), mark(12, 1, 0), False]}}
+    # A node under two keys is written out under both; that the two are one object is not in the record.
+    (_, first), (_, second) = vector(read, "tree:shared")["expect"]["value"]["$node"][2]
+    assert first == second and first["$node"][0] == "sequence"
+    # Each field decides the outcome.
+    for index, other in ((1, "tag:yaml.org,2002:set"), (5, True)):
+        changed = copy.deepcopy(vector(read, "tree:nested"))
+        changed["expect"]["value"]["$node"][index] = other
+        assert conformance.observed_differences(module, changed)
+    # An alias inside the node its anchor names has no finite record, and capture says that.
+    loop = cases_api.Cases("_yaml_stem")
+    loop.value("tree", "contains-itself", args=["&x [*x]\n", fast])
+    built, said = cases_api.build_vector(loop.cases[0], module)
+    assert built is None and len(said) == 1
+    assert said[0].startswith("tree:contains-itself: its outcome cannot be recorded: a YAML node that contains "
+                              "itself (an alias inside the node its anchor names); a cyclic node graph cannot be "
+                              "written out.")
+
+
+def test_a_node_that_is_not_what_the_file_format_describes_is_refused():
+    yaml = pytest.importorskip("yaml")
+    node = yaml.compose("a: 1\n", Loader=yaml.SafeLoader)
+    encoded = conformance.encode(node, PLAIN)
+    conformance.check_value(encoded, "value", output=True)
+    with pytest.raises(conformance.VectorFormatError, match=r"\$node describes a result"):
+        conformance.check_value(encoded, "value", output=False)
+    for change, pattern in (
+            (lambda fields: fields.__setitem__(0, "document"), "expected .scalar, sequence or mapping, tag"),
+            (lambda fields: fields.pop(), "expected .scalar, sequence or mapping, tag"),
+            (lambda fields: fields.__setitem__(3, "0:0"), "expected a mark or null"),
+            (lambda fields: fields.__setitem__(5, "block"), "expected a flow style or null"),
+            (lambda fields: fields.__setitem__(2, [fields[2][0][0]]), "expected a list of .key node, value node."),
+            (lambda fields: fields[2][0].__setitem__(1, "1"), "expected a node"),
+            (lambda fields: fields[2][0][0]["$node"].__setitem__(2, 1), "expected a string")):
+        broken = copy.deepcopy(encoded)
+        change(broken["$node"])
+        with pytest.raises(conformance.VectorFormatError, match=pattern):
+            conformance.check_value(broken, "value", output=True)
+    # What a node holds besides the recorded fields, or in place of them, is no node the record can keep.
+    node.anchor = "x"
+    with pytest.raises(conformance.Unencodable, match="only tag, value, start_mark, end_mark and flow_style"):
+        conformance.encode(node, PLAIN)
+    with pytest.raises(conformance.Unencodable, match="holds a builtins.str where a node belongs"):
+        conformance.encode(yaml.SequenceNode("tag:yaml.org,2002:seq", ["text"]), PLAIN)
+    subclass = type("Scalar", (yaml.ScalarNode,), {})("tag:yaml.org,2002:str", "text")
+    with pytest.raises(conformance.Unencodable, match="no lossless encoding"):
+        conformance.encode(subclass, PLAIN)
+
+
+# ------------------------------------------------------------------------- callables as inputs
+
+CALLING_SIBLING = '''import os
+
+
+class Unfit(ValueError):
+    pass
+
+
+def qualify(source):
+    if not source.strip():
+        raise Unfit("blank")
+    return source.upper()
+
+
+def peek(path):
+    return os.path.exists(path)
+'''
+CALLING_STEM = '''%s
+
+
+class Rejected(ValueError):
+    pass
+
+
+def reverse(source):
+    return source[::-1]
+
+
+def check(source, qualify_source=None):
+    if qualify_source is None:
+        raise Rejected("no qualifier")
+    if not source:
+        raise Rejected("empty")
+    try:
+        return ["qualified", qualify_source(source)]
+    except ValueError as error:
+        return ["unfit", type(error).__name__, str(error)]
+
+
+def both(source, first, second):
+    return [first(source, strict=True), second(source)]
+'''
+QUALIFY, PEEK = (cases_api.function(name, script="_calling_sibling") for name in ("qualify", "peek"))
+
+
+def calling_tree(directory, imports: str = "import _calling_sibling  # noqa: F401", stem=None) -> conformance.ScriptTree:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "_calling_stem.py").write_text(stem or CALLING_STEM % imports, encoding="utf-8")
+    (directory / "_calling_sibling.py").write_text(CALLING_SIBLING, encoding="utf-8")
+    # The loader the shipped trees have: with it a script's plain import of its sibling resolves beside it.
+    shutil.copy(conformance.TARGETS[0].directory / "_workspace_module_loader.py", directory)
+    return conformance.ScriptTree(f"calling-{directory.name}", directory)
+
+
+def calling_cases() -> cases_api.Cases:
+    cases = cases_api.Cases("_calling_stem")
+    cases.exclude("Rejected", "exception-class: the refusal of every check")
+    cases.refusal("check", "no-qualifier", args=["text"], raises="stem.Rejected", message="no qualifier",
+                  guard="qualify_source is None")
+    cases.refusal("check", "empty", args=["", cases_api.stub(cases_api.returns("never asked"))],
+                  raises="stem.Rejected", message="empty", guard="not source")
+    cases.value("check", "own-function", args=["text", cases_api.function("reverse")])
+    cases.value("check", "sibling-function", args=["text"], kwargs={"qualify_source": QUALIFY})
+    cases.value("check", "sibling-function-refuses", args=[" ", QUALIFY])
+    cases.value("check", "stub-returns", args=["text", cases_api.stub(cases_api.returns({"fit": True}))])
+    cases.value("check", "stub-raises", args=["text", cases_api.stub(cases_api.raises("builtins.ValueError", "no", 2))])
+    cases.value("check", "stub-raises-a-class-of-the-stem",
+                args=["text", cases_api.stub(cases_api.raises("stem.Rejected", "by the stub"), calls=False)])
+    cases.value("reverse", "text", args=["abc"])
+    cases.value("both", "answers-from-a-table", args=["text"], kwargs={
+        "first": cases_api.stub(cases_api.answers(
+            (cases_api.call("text", strict=True), cases_api.returns(1)),
+            (cases_api.call("other", strict=True), cases_api.raises("builtins.KeyError", "other")))),
+        "second": cases_api.stub(cases_api.returns(None), calls=False)})
+    return cases
+
+
+def test_a_function_of_the_stem_or_a_sibling_is_an_argument_by_reference_resolved_in_each_tree(tmp_path):
+    first, second = calling_tree(tmp_path / "one"), calling_tree(tmp_path / "two")
+    module, other = first.load("_calling_stem"), second.load("_calling_stem")
+    document = document_for(calling_cases(), module, first.source("_calling_stem"))
+    read = conformance.parse_document(conformance.render_file(document), name="_calling_stem.json")
+    assert read["vectors"] == document["vectors"]
+    own, sibling = vector(read, "check:own-function"), vector(read, "check:sibling-function")
+    assert own["args"][1] == {"$function": ["_calling_stem", "reverse"]}
+    assert sibling["kwargs"] == [["qualify_source", {"$function": ["_calling_sibling", "qualify"]}]]
+    assert own["expect"] == {"value": ["qualified", "txet"]} and sibling["expect"] == {"value": ["qualified", "TEXT"]}
+    # The exception the sibling's function raises is the one the stem's own import of that sibling knows.
+    assert vector(read, "check:sibling-function-refuses")["expect"] == {"value": ["unfit", "Unfit", "blank"]}
+    # Each tree gets its own function: the one its stem holds, or the one of the sibling its stem imported.
+    for tree_module in (module, other):
+        assert conformance.decode(own["args"][1], tree_module) is tree_module.reverse
+        assert conformance.decode(sibling["kwargs"][0][1], tree_module) is tree_module._calling_sibling.qualify
+        assert [conformance.observed_differences(tree_module, item) for item in read["vectors"]] == [[]] * 10
+    assert module.reverse is not other.reverse
+    # A stem that does not import the sibling gets one load of it for all its references.
+    alone = calling_tree(tmp_path / "three", imports="").load("_calling_stem")
+    found = conformance.decode(sibling["kwargs"][0][1], alone)
+    assert found is conformance.decode(sibling["kwargs"][0][1], alone) and found is not module._calling_sibling.qualify
+    assert found.__code__.co_filename == str((tmp_path / "three" / "_calling_sibling.py").resolve())
+    assert conformance.observed_differences(alone, sibling) == []
+    # What is no module-level function of the scripts directory has no reference.
+    def nested(source):
+        return source
+
+    for value, pattern in ((lambda source: source, "a lambda, a closure or defined inside another definition"),
+                           (nested, "a lambda, a closure or defined inside another definition"),
+                           (first.fresh("_calling_stem").reverse, "of another load of that script"),
+                           (other.reverse, "defined outside the scripts directory"),
+                           (calling_cases, "defined outside the scripts directory"),
+                           (len, "no lossless encoding for builtins.builtin_function_or_method"),
+                           ("text".upper, "no lossless encoding for builtins.builtin_function_or_method"),
+                           (cases_api.Cases("x").exclude, "no lossless encoding for builtins.method")):
+        with pytest.raises(conformance.Unencodable, match=pattern):
+            conformance.encode(value, module)
+    for tree, pattern in (({"$function": ["_calling_stem", "Rejected"]}, "defines no module-level function Rejected"),
+                          ({"$function": ["_calling_stem", "os"]}, "defines no module-level function os"),
+                          ({"$function": ["_missing_sibling", "qualify"]}, "there is no _missing_sibling.py beside"),
+                          ({"$function": ["../elsewhere", "qualify"]}, r"expected \[script, function name\]"),
+                          ({"$function": "_calling_stem.reverse"}, r"expected \[script, function name\]")):
+        with pytest.raises(conformance.VectorFormatError, match=pattern):
+            conformance.decode(tree, module)
+
+
+def test_a_stub_is_data_in_the_vector_file_and_the_calls_it_receives_are_part_of_the_outcome(tmp_path):
+    tree = calling_tree(tmp_path / "scripts")
+    module = tree.load("_calling_stem")
+    document = document_for(calling_cases(), module, tree.source("_calling_stem"))
+    read = conformance.parse_document(conformance.render_file(document), name="_calling_stem.json")
+    returned, raised = vector(read, "check:stub-returns"), vector(read, "check:stub-raises")
+    # The whole behaviour is written out, and what the stub was called with is recorded after the call.
+    assert returned["args"][1] == {"$stub": [["returns", {"$dict": [["fit", True]]}], []]}
+    assert returned["expect"] == {"value": ["qualified", {"$dict": [["fit", True]]}], "args_after": [
+        "text", {"$stub": [["returns", {"$dict": [["fit", True]]}], [[["text"], []]]]}]}
+    assert raised["args"][1] == {"$stub": [["raises", "builtins.ValueError", ["no", 2]], []]}
+    assert raised["expect"]["value"] == ["unfit", "ValueError", "('no', 2)"]
+    assert raised["expect"]["args_after"][1]["$stub"][1] == [[["text"], []]]
+    # A stub that is never called stays as it was passed; one told not to keep its calls records none.
+    assert "args_after" not in vector(read, "check:empty")["expect"]
+    quiet = vector(read, "check:stub-raises-a-class-of-the-stem")
+    assert quiet["args"][1] == {"$stub": [["raises", "stem.Rejected", ["by the stub"]], None]}
+    assert quiet["expect"] == {"value": ["unfit", "Rejected", "by the stub"]}
+    table = vector(read, "both:answers-from-a-table")
+    assert table["kwargs"][0][1] == {"$stub": [["answers", [
+        [["text"], [["strict", True]], ["returns", 1]],
+        [["other"], [["strict", True]], ["raises", "builtins.KeyError", ["other"]]]]], []]}
+    assert table["expect"]["value"] == [1, None]
+    assert table["expect"]["kwargs_after"][0][1]["$stub"][1] == [[["text"], [["strict", True]]]]
+    assert table["expect"]["kwargs_after"][1] == table["kwargs"][1]
+    assert [conformance.observed_differences(module, item) for item in read["vectors"]] == [[]] * 10
+
+    def mutant(name: str, old: str, new: str) -> ModuleType:
+        assert CALLING_STEM.count(old) == 1
+        return calling_tree(tmp_path / name, stem=(CALLING_STEM % "import _calling_sibling").replace(old, new)
+                            ).load("_calling_stem")
+
+    # A stem that no longer calls the qualifier, calls it twice or with something else turns the vector red,
+    # although the value it returns is the same.
+    stopped = mutant("stopped", "qualify_source(source)]", '{"fit": True}]')
+    assert conformance.observed_differences(stopped, returned) == [
+        'expect.args_after: expected ["text", {"$stub": [["returns", {"$dict": [["fit", true]]}], [[["text"], []]]]}], '
+        "observed nothing"]
+    twice = mutant("twice", "qualify_source(source)]", "(qualify_source(source), qualify_source(source))[1]]")
+    assert "args_after" in conformance.observed_differences(twice, returned)[0]
+    padded = mutant("padded", "qualify_source(source)]", 'qualify_source(source + " ")]')
+    assert "args_after" in conformance.observed_differences(padded, returned)[0]
+    assert conformance.observed_differences(padded, quiet) == []  # this stub keeps no calls
+    # A call the table of answers does not hold leaves the vector without an outcome: a difference in a test
+    # run and, at capture, a problem under the case -- also where the stem would handle any exception.
+    loose = mutant("loose", "first(source, strict=True)", "first(source)")
+    assert conformance.observed_differences(loose, table) == [
+        "expect: the stem now calls a stub in a way the vector does not provide for (both:answers-from-a-table: "
+        'a stub was called with [["text"], []], which its table of answers does not hold)']
+    cases = cases_api.Cases("_calling_stem")
+    cases.value("check", "unknown-call", args=["text", cases_api.stub(cases_api.answers(
+        (cases_api.call("other"), cases_api.returns(1))))])
+    assert cases_api.build_vector(cases.cases[0], module) == (None, [
+        'check:unknown-call: a stub was called with [["text"], []], which its table of answers does not hold'])
+    # What is not such data is no stub.
+    for broken, pattern in (
+            ([["returns"], []], r"expected \[behaviour, calls or null\]"),
+            ([["calls", 1], []], r'expected \["returns", value\] or \["raises"'),
+            ([["raises", "_calling_sibling.Unfit", []], []], "expected an exception class of builtins or the stem"),
+            ([["returns", {"$type": "builtins.int"}], []], r"\$type describes a result"),
+            ([["answers", []], []], "with at least one entry"),
+            ([["answers", [[[1], [], ["returns", 1]], [[1], [], ["returns", 2]]]], []], "one answer for each call"),
+            ([["returns", 1], [[1]]], r"expected \[positional arguments, \[\[name, value\], \.\.\.\]\]")):
+        with pytest.raises(conformance.VectorFormatError, match=pattern):
+            conformance.check_value({"$stub": broken}, "value", output=True)
+    with pytest.raises(conformance.VectorFormatError, match="stem.Missing is not an exception class"):
+        conformance.decode({"$stub": [["raises", "stem.Missing", []], None]}, module)
+    with pytest.raises(ValueError, match="takes pairs of call"):
+        cases_api.answers((cases_api.call(1), 2))
+
+
+def test_callable_arguments_work_in_the_replay_and_guard_removal_processes_and_under_the_tripwire(
+        tmp_path, monkeypatch):
+    scripts = tmp_path / "scripts"
+    tree = calling_tree(scripts)
+    module = tree.load("_calling_stem")
+    cases = calling_cases()
+    missing = "/no-such-directory-for-conformance/file.txt"
+    cases.value("check", "sibling-function-reads-outside", args=[missing, PEEK])
+    document = document_for(cases, module, tree.source("_calling_stem"))
+    document["capture"]["source"] = "scripts/_calling_stem.py"
+    raw = conformance.render_file(document)
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    monkeypatch.chdir(tmp_path)
+    # In a new process every reference and stub is built from the file alone. A sibling's function that
+    # reads outside the scripts directory is refused like any code of the scripts directory.
+    problems, modules = capture.replay_report(scripts, "_calling_stem", raw)
+    assert modules == set() and len(problems) == 1
+    assert problems[0].startswith("check:sibling-function-reads-outside: its call reaches outside its arguments "
+                                  f"(os.stat {missing!r})")
+    # With its guard removed, check:empty goes on to call its stub and returns: the vector goes red, as it must.
+    assert capture.contained_guard_removal(scripts, "_calling_stem", raw) == []
+    document["vectors"] = [item for item in document["vectors"] if item["id"] != "check:no-qualifier"]
+    vector(document, "check:empty")["guards"] = [["qualify_source is None", 1]]
+    assert capture.contained_guard_removal(scripts, "_calling_stem", conformance.render_file(document))[0].startswith(
+        "check:empty: ")
 
 
 # ------------------------------------------------------------------------- trees
