@@ -33,6 +33,7 @@ import decimal
 import gc
 import hashlib
 import importlib.metadata
+import importlib.util
 import inspect
 import json
 import pathlib
@@ -42,6 +43,7 @@ import sys
 import threading
 import typing
 import warnings
+import zoneinfo
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
@@ -208,6 +210,10 @@ class VectorFormatError(ValueError):
     """A vector file, an encoded value or a vector's setup does not follow the format."""
 
 
+class ZoneDataMissing(VectorFormatError):
+    """A vector looked up a time zone where the ``tzdata`` distribution is not installed."""
+
+
 class Unencodable(TypeError):
     """A value has no lossless encoding; extend the codec rather than approximating it."""
 
@@ -218,11 +224,16 @@ class Unencodable(TypeError):
 VALUE_TAGS = frozenset({"$int", "$float", "$decimal", "$bytes", "$bytearray", "$tuple", "$dict", "$set",
                         "$frozenset", "$object", "$exception", "$path", "$date", "$datetime", "$str"})
 #: Tags that only describe an observed result; an argument carrying one is refused.
-OUTPUT_ONLY_TAGS = frozenset({"$pattern", "$ast", "$mark", "$typing", "$type"})
+OUTPUT_ONLY_TAGS = frozenset({"$pattern", "$ast", "$mark", "$typing", "$type", "$node"})
 #: Path classes recorded by name and text. They are values: recording one touches no file system.
 PATH_TYPES = {cls.__name__: cls for cls in (pathlib.PurePosixPath, pathlib.PosixPath, pathlib.PureWindowsPath)}
 #: Trees with these tags are left out of the hashing that checks set members and dict keys for collisions.
-UNHASHED_TAGS = ("$object", "$ast", "$pattern", "$exception", "$mark", "$typing", "$type")
+UNHASHED_TAGS = ("$object", "$ast", "$pattern", "$exception", "$mark", "$typing", "$type", "$node")
+#: The mark LibYAML's parser makes, named as the fifth member of its ``$mark``; PyYAML's own mark has four.
+C_MARK = "yaml._yaml.Mark"
+#: The node classes of ``yaml.nodes``, with what a ``$node`` calls each and the name of its style field.
+NODE_KINDS = {"ScalarNode": ("scalar", "style"), "SequenceNode": ("sequence", "flow_style"),
+              "MappingNode": ("mapping", "flow_style")}
 #: Integers wider than this many bits are spelled ``{"$int": "<hex>"}``: Python's JSON
 #: reader refuses integers longer than 4,300 decimal digits. Narrower ones are plain JSON.
 JSON_INT_BITS = 4096
@@ -322,13 +333,63 @@ def encode(value: Any, module: ModuleType, depth: int = 0) -> Any:
     if (kind.__module__, kind.__qualname__) == ("yaml.error", "Mark"):
         # A position in parsed text. The buffer it points into repeats the input and is left out.
         return {"$mark": [encode(value.name, module), value.index, value.line, value.column]}
+    if f"{kind.__module__}.{kind.__qualname__}" == C_MARK:
+        # The same position as LibYAML's parser reports it. It is another class and counts lines and columns
+        # in its own way, so it is recorded as what it is; it keeps no buffer, and one that did is not this.
+        if value.buffer is not None or value.pointer is not None:
+            raise Unencodable(f"a {C_MARK} that holds a buffer or a pointer")
+        return {"$mark": [encode(value.name, module), value.index, value.line, value.column, C_MARK]}
+    if kind.__module__ == "yaml.nodes" and kind.__qualname__ in NODE_KINDS:
+        return _encode_node(value, module, depth, frozenset())
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         if getattr(module, kind.__name__, None) is not kind:
             raise Unencodable(f"dataclass {kind.__module__}.{kind.__qualname__} is not exposed by the stem")
         inner = _deeper(depth)
         return {"$object": [kind.__name__, [[item.name, encode(getattr(value, item.name), module, inner)]
                                             for item in dataclasses.fields(value)]]}
+    if isinstance(value, type):
+        # A class as a value, such as the signal classes ``decimal.InvalidOperation`` carries in its arguments.
+        return {"$type": class_ref(value, module)}
     raise Unencodable(f"no lossless encoding for {kind.__module__}.{kind.__qualname__}")
+
+
+def _encode_node(node: Any, module: ModuleType, depth: int, above: frozenset) -> dict:
+    """A node PyYAML composed: its kind, tag, value, marks and style, the nodes below it likewise.
+
+    ``above`` holds the ids of the nodes this one lies in. An alias inside the node
+    its anchor names makes the graph cyclic, and that has no finite record. A node
+    reached twice without a cycle is written out at both places: that the two are
+    one object is not recorded.
+    """
+    kind = type(node)
+    if kind.__module__ != "yaml.nodes" or kind.__qualname__ not in NODE_KINDS:
+        raise Unencodable(f"a YAML node that holds a {kind.__module__}.{kind.__qualname__} where a node belongs")
+    shape, style = NODE_KINDS[kind.__qualname__]
+    if id(node) in above:
+        raise Unencodable("a YAML node that contains itself (an alias inside the node its anchor names); a cyclic "
+                          "node graph cannot be written out")
+    if set(vars(node)) != {"tag", "value", "start_mark", "end_mark", style}:
+        raise Unencodable(f"a YAML {shape} node with attributes {sorted(vars(node))}; only tag, value, start_mark, "
+                          f"end_mark and {style} are recorded")
+    inner, below = _deeper(depth), above | {id(node)}
+    held, kept = node.value, getattr(node, style)
+    if type(node.tag) is not str or not (type(held) is str if shape == "scalar" else type(held) is list):
+        raise Unencodable(f"a YAML {shape} node whose tag is no string or whose value is not what such a node holds")
+    if not (kept is None or type(kept) is (str if shape == "scalar" else bool)):
+        raise Unencodable(f"a YAML {shape} node whose {style} is a {type(kept).__name__}")
+    if shape == "scalar":
+        value = encode_text(held)
+    elif shape == "sequence":
+        value = [_encode_node(item, module, inner, below) for item in held]
+    else:
+        if not all(type(pair) is tuple and len(pair) == 2 for pair in held):
+            raise Unencodable("a YAML mapping node whose value is not a list of (key node, value node) pairs")
+        value = [[_encode_node(key, module, inner, below), _encode_node(item, module, inner, below)]
+                 for key, item in held]
+    marks = [None if mark is None else encode(mark, module, inner) for mark in (node.start_mark, node.end_mark)]
+    if not all(mark is None or (type(mark) is dict and "$mark" in mark) for mark in marks):
+        raise Unencodable(f"a YAML {shape} node whose mark is no mark")
+    return {"$node": [shape, encode_text(node.tag), value, *marks, None if kept is None else encode(kept, module)]}
 
 
 def _typing_name(form: Any, module: ModuleType) -> str:
@@ -471,9 +532,32 @@ def check_value(tree: Any, where: str, *, output: bool, depth: int = 0) -> None:
     elif tag == "$type":
         _require(type(payload) is str and CLASS_REF.fullmatch(payload) is not None, inner, "a class reference")
     elif tag == "$mark":
-        _require(type(payload) is list and len(payload) == 4 and all(type(item) is int for item in payload[1:]),
-                 inner, "[name, index, line, column]")
+        _require(type(payload) is list and len(payload) in (4, 5)
+                 and all(type(item) is int for item in payload[1:4]) and payload[4:] in ([], [C_MARK]),
+                 inner, f"[name, index, line, column] or [name, index, line, column, {C_MARK!r}]")
         check_value(payload[0], inner, output=output)
+    elif tag == "$node":
+        _require(type(payload) is list and len(payload) == 6
+                 and payload[0] in [shape for shape, _ in NODE_KINDS.values()], inner,
+                 "[scalar, sequence or mapping, tag, value, start mark, end mark, style]")
+        shape, label, held, start, end, kept = payload
+        _check_text(label, f"{inner}[1]")
+        for index, mark in ((3, start), (4, end)):
+            _require(mark is None or (type(mark) is dict and list(mark) == ["$mark"]), f"{inner}[{index}]",
+                     "a mark or null")
+            check_value(mark, f"{inner}[{index}]", output=output)
+        if shape == "scalar":
+            _check_text(held, f"{inner}[2]")
+            _require(kept is None or type(kept) is str, f"{inner}[5]", "a scalar style or null")
+            return
+        _require(kept is None or type(kept) is bool, f"{inner}[5]", "a flow style or null")
+        _require(type(held) is list and (shape == "sequence" or all(type(pair) is list and len(pair) == 2
+                                                                    for pair in held)),
+                 f"{inner}[2]", "a list of nodes" if shape == "sequence" else "a list of [key node, value node]")
+        deeper = _inside(depth, where)
+        for index, below in enumerate(held if shape == "sequence" else [node for pair in held for node in pair]):
+            _require(type(below) is dict and list(below) == ["$node"], f"{inner}[2][{index}]", "a node")
+            check_value(below, f"{inner}[2][{index}]", output=output, depth=deeper)
     elif tag == "$ast":
         _require(type(payload) is str, inner, "a string")
 
@@ -1314,21 +1398,82 @@ WARNING_FILTERS = (("default", DeprecationWarning, "__main__"), ("ignore", Depre
                    ("ignore", ResourceWarning, ""))
 
 
+#: The distribution every time zone a vector looks up is read from.
+ZONE_DATA = "tzdata"
+
+
+class _ZoneDataAsked:
+    """On ``sys.meta_path`` where ``ZONE_DATA`` is not installed: notes that a vector went looking for it."""
+
+    def __init__(self) -> None:
+        self.asked = False
+
+    def find_spec(self, name: str, path: Any = None, target: Any = None) -> None:
+        self.asked = self.asked or name.partition(".")[0] == ZONE_DATA
+        return None
+
+
+def zone_data_installed() -> bool:
+    try:
+        return importlib.util.find_spec(ZONE_DATA) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+@contextlib.contextmanager
+def pinned_zones() -> Iterator[None]:
+    """Let ``zoneinfo`` read time zones from the installed ``tzdata`` distribution and from nowhere else.
+
+    With an empty search path ``zoneinfo`` never opens the system's zone database,
+    whose content and location differ from machine to machine, and falls back on
+    ``tzdata``. Its cache of zones is emptied first, so that a zone an earlier
+    lookup in this process made -- from whatever source -- is not handed out and
+    every vector reads what it looks up; and emptied again afterwards, so that the
+    process does not go on with zones made under the empty path. The search path the
+    process had is put back, also when the stem changed it.
+
+    Without ``tzdata`` every lookup would fail as if the zone did not exist. A vector
+    that goes looking for it then is refused with ``ZoneDataMissing`` instead.
+
+    Zones are the same object only between two clearings: one the stem made when it
+    was loaded is not the object a lookup of the same key gives inside a vector.
+    """
+    watch = None if zone_data_installed() else _ZoneDataAsked()
+    path = zoneinfo.TZPATH
+    zoneinfo.reset_tzpath(to=())
+    zoneinfo.ZoneInfo.clear_cache()
+    if watch is not None:
+        sys.meta_path.insert(0, watch)
+    try:
+        yield
+    finally:
+        if watch is not None:
+            sys.meta_path.remove(watch)
+        zoneinfo.reset_tzpath(to=path)
+        zoneinfo.ZoneInfo.clear_cache()
+    if watch is not None and watch.asked:
+        raise ZoneDataMissing(f"the vector looks up a time zone, and the {ZONE_DATA} distribution is not installed "
+                              f"here. Vectors read time zones from {ZONE_DATA} alone and never from the system's "
+                              f"zone database, so without it there is no outcome to record or compare; install "
+                              f"{ZONE_DATA}")
+
+
 @contextlib.contextmanager
 def pinned_environment() -> Iterator[None]:
-    """Run a vector under ``PINNED``, a fresh decimal context and ``WARNING_FILTERS``, then put back what was.
+    """Run a vector under ``PINNED``, a fresh decimal context, ``WARNING_FILTERS`` and ``pinned_zones``.
 
     The integer-to-text digit limit can come from ``PYTHONINTMAXSTRDIGITS``, the
     recursion limit from whoever started the process, and the warnings filters from
     ``-W``, ``PYTHONWARNINGS`` or a test runner, which can turn a warning the stem
-    gives into an exception; none of them may decide an outcome. How deep the stack
-    already is when the stem is called is settled by ``run_vector``.
+    gives into an exception; none of them may decide an outcome. Nor may the zone
+    database of the machine. How deep the stack already is when the stem is called
+    is settled by ``run_vector``. What the process had is put back afterwards.
     """
     digits, depth = sys.get_int_max_str_digits(), sys.getrecursionlimit()
     sys.set_int_max_str_digits(PINNED["int_max_str_digits"])
     sys.setrecursionlimit(PINNED["recursion_limit"])
     try:
-        with decimal.localcontext(fresh_context()), warnings.catch_warnings():
+        with decimal.localcontext(fresh_context()), warnings.catch_warnings(), pinned_zones():
             warnings.resetwarnings()
             for action, category, where in WARNING_FILTERS:
                 warnings.filterwarnings(action, category=category, module=where, append=True)

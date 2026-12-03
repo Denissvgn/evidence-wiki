@@ -16,6 +16,8 @@ import ctypes
 import datetime
 import decimal
 import hashlib
+import importlib.metadata
+import importlib.resources
 import json
 import os
 import re
@@ -27,6 +29,7 @@ import threading
 import time
 import typing
 import warnings
+import zoneinfo
 from collections import namedtuple
 from enum import IntEnum
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -3286,6 +3289,301 @@ def test_an_alias_of_a_generic_class_of_the_stem_is_recorded_the_same_in_every_t
     conformance.check_value(crated[0], "value", output=True)
     # An alias of a class from elsewhere keeps the name of where it is defined.
     assert conformance.encode(re.Pattern[str], modules[0])["$typing"][0] == "re.Pattern"
+
+
+# ------------------------------------------------------------------------- time zones
+
+ZONE_STEM = '''import datetime
+import zoneinfo
+
+SYSTEM = %r
+
+
+def offset(name):
+    return int(zoneinfo.ZoneInfo(name).utcoffset(datetime.datetime(2024, 1, 1)).total_seconds())
+
+
+def known(name):
+    try:
+        zoneinfo.ZoneInfo(name)
+    except zoneinfo.ZoneInfoNotFoundError:
+        return False
+    return True
+
+
+def system(name):
+    zoneinfo.reset_tzpath(to=SYSTEM)
+    return offset(name)
+'''
+ZONE_REFUSALS = {"No/Such_Zone": "ZoneInfoNotFoundError", "Europe": "ZoneInfoNotFoundError",
+                 "../x": "builtins.ValueError", "/etc/localtime": "builtins.ValueError"}
+
+
+def zone_module(directory, system=()) -> ModuleType:
+    directory.mkdir()
+    (directory / "_zone_stem.py").write_text(ZONE_STEM % (list(system),), encoding="utf-8")
+    return conformance.ScriptTree(f"zone-{directory.parent.name}", directory).load("_zone_stem")
+
+
+@pytest.fixture
+def other_zones(tmp_path):
+    """A zone database on the search path of this process in which Europe/Paris holds the rules of Asia/Tokyo."""
+    pytest.importorskip("tzdata")
+    place = tmp_path / "zones" / "Europe"
+    place.mkdir(parents=True)
+    (place / "Paris").write_bytes(importlib.resources.files("tzdata.zoneinfo.Asia").joinpath("Tokyo").read_bytes())
+    path = zoneinfo.TZPATH
+    zoneinfo.reset_tzpath(to=[str(tmp_path / "zones")])
+    zoneinfo.ZoneInfo.clear_cache()
+    try:
+        yield str(tmp_path / "zones")
+    finally:
+        zoneinfo.reset_tzpath(to=path)
+        zoneinfo.ZoneInfo.clear_cache()
+
+
+def paris_offset() -> int:
+    return int(zoneinfo.ZoneInfo("Europe/Paris").utcoffset(datetime.datetime(2024, 1, 1)).total_seconds())
+
+
+def test_a_vector_reads_its_time_zones_from_tzdata_whatever_database_and_cache_the_process_has(tmp_path, other_zones):
+    module = zone_module(tmp_path / "scripts")
+    # The process finds its own database first, and has the zone it made from it in the cache.
+    assert paris_offset() == 9 * 3600
+    for _ in range(2):  # the second lookup of the key is a lookup like the first
+        assert run("offset", "Europe/Paris", module=module) == {"value": 3600}
+        # Afterwards the process has its search path back, and no zone a vector made.
+        assert zoneinfo.TZPATH == (other_zones,)
+        assert paris_offset() == 9 * 3600
+    # A name that is no zone keeps the outcome it has by nature.
+    for name, expected in ZONE_REFUSALS.items():
+        assert run("offset", name, module=module)["refusal"]["class"].endswith(expected)
+    assert run("known", "No/Such_Zone", module=module) == {"value": False}
+
+
+def test_a_replay_lets_a_zone_come_from_tzdata_and_refuses_one_from_the_system_database(tmp_path, monkeypatch):
+    pytest.importorskip("tzdata")
+    system = [place for place in ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo")
+              if os.path.isfile(os.path.join(place, "Europe", "Paris"))][:1]
+    scripts = tmp_path / "scripts"
+    module = zone_module(scripts, system)
+    cases = cases_api.Cases("_zone_stem")
+    cases.exclude("SYSTEM", "covered-through: system reads the one directory it names")
+    cases.value("offset", "paris", args=["Europe/Paris"])
+    cases.value("offset", "paris-again", args=["Europe/Paris"])
+    cases.value("known", "paris", args=["Europe/Paris"])
+    cases.value("known", "nothing", args=["No/Such_Zone"])
+    for slug, name in (("unknown", "No/Such_Zone"), ("directory", "Europe"), ("upwards", "../x"),
+                       ("absolute", "/etc/localtime")):
+        cases.refusal("offset", slug, args=[name], raises=("builtins.ValueError" if "ValueError" in ZONE_REFUSALS[name]
+                                                           else "zoneinfo._common.ZoneInfoNotFoundError"),
+                      message=str(run("offset", name, module=module)["refusal"]["message"]),
+                      guard="zoneinfo.ZoneInfo(name)")
+    if system:
+        cases.value("system", "paris", args=["Europe/Paris"])
+        cases.value("system", "paris-again", args=["Europe/Paris"])
+    else:
+        cases.exclude("system", "effectful: reads a zone database this machine does not have")
+    document = document_for(cases, module, ZONE_STEM % (system,))
+    document["capture"]["source"] = "scripts/_zone_stem.py"
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    problems, modules = capture.replay_report(scripts, "_zone_stem", conformance.render_file(document))
+    # The zones came from the installed distribution, which is recorded with its version like any dependency.
+    assert modules == {"tzdata"}
+    assert capture.dependency_report(modules, conformance.REPO_ROOT / "pyproject.toml", "_zone_stem") == (
+        [["tzdata", importlib.metadata.version("tzdata")]], [])
+    # Reading there is no outside read, for an unknown or malformed name either. Reading the system's database
+    # is one, and the second vector that asks for the same zone is refused like the first.
+    said = {item.split(": its call reaches outside its arguments (")[0]: item.split("(", 1)[1].split("). What")[0]
+            for item in problems}
+    assert sorted(said) == (["system:paris", "system:paris-again"] if system else [])
+    assert len(set(said.values())) <= 1
+    assert all(os.path.join(system[0], "Europe", "Paris") in found for found in said.values())
+
+
+class NoZoneData:
+    """An import system in which the ``tzdata`` distribution is not installed."""
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name.partition(".")[0] == "tzdata":
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+        return None
+
+
+def test_without_tzdata_a_vector_that_looks_up_a_zone_is_refused_and_not_given_the_system_database(
+        tmp_path, monkeypatch):
+    module = zone_module(tmp_path / "scripts")
+    for name in [name for name in sys.modules if name.partition(".")[0] == "tzdata"]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(sys, "meta_path", [NoZoneData, *sys.meta_path])
+    assert not conformance.zone_data_installed()
+    path = zoneinfo.TZPATH
+    for target in ("offset", "known"):  # also where the stem takes the failed lookup for an unknown zone
+        with pytest.raises(conformance.ZoneDataMissing, match="the tzdata distribution is not installed here"):
+            run(target, "Europe/Paris", module=module)
+    assert zoneinfo.TZPATH == path and sys.meta_path[0] is NoZoneData
+    # Capture says so under the case; a vector that looks up no zone is not concerned.
+    cases = cases_api.Cases("_zone_stem")
+    cases.value("known", "paris", args=["Europe/Paris"])
+    assert cases_api.build_vector(cases.cases[0], module) == (None, [
+        "known:paris: the vector looks up a time zone, and the tzdata distribution is not installed here. Vectors "
+        "read time zones from tzdata alone and never from the system's zone database, so without it there is no "
+        "outcome to record or compare; install tzdata"])
+    assert run("offset", "../x", module=module)["refusal"]["class"] == "builtins.ValueError"
+    assert conformance.observed_differences(sample_module(), vector(sample_document(), "double:two")) == []
+
+
+# ------------------------------------------------------------------------- classes as values
+
+def test_a_class_is_recorded_by_its_reference_also_inside_the_arguments_of_an_exception(tmp_path):
+    source = "import decimal\n\n\ndef number(text):\n    return decimal.Decimal(text)\n\n\ndef kinds():\n    return [int, decimal.Inexact]\n"
+    (tmp_path / "_class_stem.py").write_text(source, encoding="utf-8")
+    module = conformance.ScriptTree("class", tmp_path).load("_class_stem")
+    assert conformance.encode(decimal.ConversionSyntax, PLAIN) == {"$type": "decimal.ConversionSyntax"}
+    assert conformance.encode(module.decimal.Decimal, module) == {"$type": "decimal.Decimal"}
+    cases = cases_api.Cases("_class_stem")
+    cases.value("number", "one", args=["1"])
+    cases.refusal("number", "no-number", args=["x"], raises="decimal.InvalidOperation",
+                  message="[<class 'decimal.ConversionSyntax'>]", guard="decimal.Decimal(text)")
+    cases.value("kinds", "two")
+    document = document_for(cases, module, source)
+    refusal = vector(document, "number:no-number")["expect"]["refusal"]
+    assert refusal["args"] == [[{"$type": "decimal.ConversionSyntax"}]]
+    assert vector(document, "kinds:two")["expect"] == {"value": [{"$type": "builtins.int"},
+                                                                 {"$type": "decimal.Inexact"}]}
+    # Through the file and back, and compared with what the stem does.
+    read = conformance.parse_document(conformance.render_file(document), name="_class_stem.json")
+    assert read["vectors"] == document["vectors"]
+    assert [conformance.observed_differences(module, item) for item in read["vectors"]] == [[], [], []]
+    changed = copy.deepcopy(vector(read, "number:no-number"))
+    changed["expect"]["refusal"]["args"] = [[{"$type": "decimal.Inexact"}]]
+    assert conformance.observed_differences(module, changed)
+    # A class describes a result; it is no input.
+    with pytest.raises(conformance.VectorFormatError, match="describes a result"):
+        conformance.check_value({"$type": "builtins.int"}, "value", output=False)
+
+
+# ------------------------------------------------------------------------- what PyYAML hands back
+
+YAML_STEM = '''import yaml
+
+
+def %s(text, fast):
+    return yaml.%s(text, Loader=yaml.CSafeLoader if fast else yaml.SafeLoader)
+'''
+
+
+def yaml_module(tmp_path, *names: str) -> tuple[ModuleType, str]:
+    """A stem with one function, ``names[0]``, that hands ``yaml.<names[1]>`` a text and one of the two parsers."""
+    (tmp_path / "_yaml_stem.py").write_text(YAML_STEM % names, encoding="utf-8")
+    return conformance.ScriptTree("yaml", tmp_path).load("_yaml_stem"), YAML_STEM % names
+
+
+def through_a_file(cases: cases_api.Cases, module: ModuleType, source: str) -> dict:
+    """The document for ``cases`` as a vector file holds it, checked against the stem once more."""
+    document = document_for(cases, module, source)
+    read = conformance.parse_document(conformance.render_file(document), name="_yaml_stem.json")
+    assert read["vectors"] == document["vectors"]
+    assert [conformance.observed_differences(module, item) for item in read["vectors"]] == [[]] * len(read["vectors"])
+    return read
+
+
+def test_the_mark_of_the_c_parser_is_recorded_as_itself_and_apart_from_the_python_one(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    if not yaml.__with_libyaml__:
+        pytest.skip("this PyYAML is built without LibYAML, which makes the mark")
+    module, source = yaml_module(tmp_path, "parse", "load")
+    cases = cases_api.Cases("_yaml_stem")
+    cases.value("parse", "mapping", args=["a: 1", True])
+    cases.refusal("parse", "open-sequence", args=["a: [1", True], raises="yaml.parser.ParserError",
+                  message=str(run("parse", "a: [1", True, module=module)["refusal"]["message"]),
+                  guard="yaml.load(text, Loader=yaml.CSafeLoader if fast else yaml.SafeLoader)")
+    read = through_a_file(cases, module, source)
+    marks = dict(vector(read, "parse:open-sequence")["expect"]["refusal"]["attributes"])
+    assert marks["problem_mark"] == {"$mark": ["<unicode string>", 5, 1, 0, "yaml._yaml.Mark"]}
+    assert marks["context_mark"] == {"$mark": ["<unicode string>", 3, 0, 3, "yaml._yaml.Mark"]}
+    # The same position in a mark of the pure-Python parser is another record: its class is part of the outcome.
+    assert conformance.encode(yaml.error.Mark("<unicode string>", 5, 1, 0, None, None), PLAIN) == {
+        "$mark": ["<unicode string>", 5, 1, 0]}
+    # So a stem that falls back on the Python parser, as on a build without LibYAML, does not match the vector.
+    slow = dict(vector(read, "parse:open-sequence"), args=["a: [1", False])
+    assert any("refusal" in item for item in conformance.observed_differences(module, slow))
+    for broken in (["x", 5, 1, 0, "yaml.error.Mark"], ["x", 5, 1, "0", "yaml._yaml.Mark"],
+                   ["x", 5, 1, 0, "yaml._yaml.Mark", None]):
+        with pytest.raises(conformance.VectorFormatError, match=r"value\.\$mark: expected \[name, index, line, col"):
+            conformance.check_value({"$mark": broken}, "value", output=True)
+
+
+@pytest.mark.parametrize("fast", [False, True], ids=["python-parser", "c-parser"])
+def test_a_composed_node_is_recorded_with_its_tag_value_marks_and_style(tmp_path, fast):
+    yaml = pytest.importorskip("yaml")
+    if fast and not yaml.__with_libyaml__:
+        pytest.skip("this PyYAML is built without LibYAML")
+    module, source = yaml_module(tmp_path, "tree", "compose")
+    cases = cases_api.Cases("_yaml_stem")
+    cases.value("tree", "nested", args=["a: [1, 'q']\n", fast])
+    cases.value("tree", "shared", args=["a: &x [1]\nb: *x\n", fast])
+    cases.value("tree", "empty", args=["", fast])
+    read = through_a_file(cases, module, source)
+    # The two parsers differ in the class of their marks and in how they name the plain scalar style.
+    mark = (lambda *where: {"$mark": ["<unicode string>", *where, *(["yaml._yaml.Mark"] if fast else [])]})
+    assert vector(read, "tree:empty")["expect"] == {"value": None}
+    assert vector(read, "tree:nested")["expect"] == {"value": {"$node": [
+        "mapping", "tag:yaml.org,2002:map", [[
+            {"$node": ["scalar", "tag:yaml.org,2002:str", "a", mark(0, 0, 0), mark(1, 0, 1), "" if fast else None]},
+            {"$node": ["sequence", "tag:yaml.org,2002:seq", [
+                {"$node": ["scalar", "tag:yaml.org,2002:int", "1", mark(4, 0, 4), mark(5, 0, 5),
+                           "" if fast else None]},
+                {"$node": ["scalar", "tag:yaml.org,2002:str", "q", mark(7, 0, 7), mark(10, 0, 10), "'"]}],
+                mark(3, 0, 3), mark(11, 0, 11), True]}]],
+        mark(0, 0, 0), mark(12, 1, 0), False]}}
+    # A node under two keys is written out under both; that the two are one object is not in the record.
+    (_, first), (_, second) = vector(read, "tree:shared")["expect"]["value"]["$node"][2]
+    assert first == second and first["$node"][0] == "sequence"
+    # Each field decides the outcome.
+    for index, other in ((1, "tag:yaml.org,2002:set"), (5, True)):
+        changed = copy.deepcopy(vector(read, "tree:nested"))
+        changed["expect"]["value"]["$node"][index] = other
+        assert conformance.observed_differences(module, changed)
+    # An alias inside the node its anchor names has no finite record, and capture says that.
+    loop = cases_api.Cases("_yaml_stem")
+    loop.value("tree", "contains-itself", args=["&x [*x]\n", fast])
+    built, said = cases_api.build_vector(loop.cases[0], module)
+    assert built is None and len(said) == 1
+    assert said[0].startswith("tree:contains-itself: its outcome cannot be recorded: a YAML node that contains "
+                              "itself (an alias inside the node its anchor names); a cyclic node graph cannot be "
+                              "written out.")
+
+
+def test_a_node_that_is_not_what_the_file_format_describes_is_refused():
+    yaml = pytest.importorskip("yaml")
+    node = yaml.compose("a: 1\n", Loader=yaml.SafeLoader)
+    encoded = conformance.encode(node, PLAIN)
+    conformance.check_value(encoded, "value", output=True)
+    with pytest.raises(conformance.VectorFormatError, match=r"\$node describes a result"):
+        conformance.check_value(encoded, "value", output=False)
+    for change, pattern in (
+            (lambda fields: fields.__setitem__(0, "document"), "expected .scalar, sequence or mapping, tag"),
+            (lambda fields: fields.pop(), "expected .scalar, sequence or mapping, tag"),
+            (lambda fields: fields.__setitem__(3, "0:0"), "expected a mark or null"),
+            (lambda fields: fields.__setitem__(5, "block"), "expected a flow style or null"),
+            (lambda fields: fields.__setitem__(2, [fields[2][0][0]]), "expected a list of .key node, value node."),
+            (lambda fields: fields[2][0].__setitem__(1, "1"), "expected a node"),
+            (lambda fields: fields[2][0][0]["$node"].__setitem__(2, 1), "expected a string")):
+        broken = copy.deepcopy(encoded)
+        change(broken["$node"])
+        with pytest.raises(conformance.VectorFormatError, match=pattern):
+            conformance.check_value(broken, "value", output=True)
+    # What a node holds besides the recorded fields, or in place of them, is no node the record can keep.
+    node.anchor = "x"
+    with pytest.raises(conformance.Unencodable, match="only tag, value, start_mark, end_mark and flow_style"):
+        conformance.encode(node, PLAIN)
+    with pytest.raises(conformance.Unencodable, match="holds a builtins.str where a node belongs"):
+        conformance.encode(yaml.SequenceNode("tag:yaml.org,2002:seq", ["text"]), PLAIN)
+    subclass = type("Scalar", (yaml.ScalarNode,), {})("tag:yaml.org,2002:str", "text")
+    with pytest.raises(conformance.Unencodable, match="no lossless encoding"):
+        conformance.encode(subclass, PLAIN)
 
 
 # ------------------------------------------------------------------------- trees
