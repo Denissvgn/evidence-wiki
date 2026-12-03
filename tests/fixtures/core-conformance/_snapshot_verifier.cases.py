@@ -713,6 +713,24 @@ R("document", "depth-one-past-the-limit", STRUCTURE, "depth <= 64", [nest(65)])
 R("document", "list-depth-one-past-the-limit", STRUCTURE, "depth <= 64", [b'{"a":' + b"[" * 64 + b"[]" + b"]" * 64 + b"}"])
 R("document", "depth-far-past-the-limit", STRUCTURE, "depth <= 64", [nest(200)])
 
+
+# The structure bound counts every value of the document, the root and each container included. A flat list of one-digit
+# numbers is the smallest input per counted value: the root object and the list are two, each number one more.
+NODE_BOUND = 250_000
+
+
+def flat(nodes, first=b"0"):
+    """A document of exactly ``nodes`` counted values whose first list element is ``first``."""
+    return b'{"a":[' + first + b",0" * (nodes - 3) + b"]}"
+
+
+# A lone surrogate cannot be written out by ``canonical``, which runs only after the whole structure has been counted:
+# the refusal's reason shows that a document of exactly the bound was counted through to its end.
+R("document", "values-at-the-limit-are-counted-to-the-end", INVALID_JSON, "canonical(result)", [flat(NODE_BOUND, b'"\\ud800"')])
+R("document", "values-one-past-the-limit", STRUCTURE, "visited <= 250000", [flat(NODE_BOUND + 1)])
+# Far past the depth the parser itself runs out of stack; that is reported as invalid JSON, not as a bound.
+R("document", "parser-recursion-lists", INVALID_JSON, PARSE, [b'{"a":' + b"[" * 150_000])
+
 # ----------------------------------------------------------------------------- fields
 FIELDS = "isinstance(value, dict) and value.keys() == expected"
 OBJECT = "snapshot_object_fields_invalid"
@@ -1146,6 +1164,17 @@ for slug, value in (("short", "a" * 63),
 MISMATCH = "snapshot_signature_mismatch"
 COMPARE = 'hmac.compare_digest(signature, auth["signature"])'
 R("authenticate", "signature-of-zeros", MISMATCH, COMPARE, authenticate_with(tampered(good, signature="0" * 64)))
+
+
+def flipped(signature, index):
+    """The signature with the hex digit at ``index`` replaced by another one: correct everywhere else."""
+    return signature[:index] + ("1" if signature[index] == "0" else "0") + signature[index + 1:]
+
+
+# The whole signature is compared, not a prefix of it.
+for position in (0, 59, 60, 63):
+    R("authenticate", f"signature-differs-only-at-digit-{position}", MISMATCH, COMPARE,
+      authenticate_with(tampered(good, signature=flipped(good["authentication"]["signature"], position))))
 for field, value in (("scheme", "hmac-sha256"),
                      ("policy_revision", "1")):
     if field == "principal":
@@ -2418,6 +2447,42 @@ R("execution_input_context", "parent-run-issued-after-the-cutoff", OUTSIDE, CHEC
     "generator_issued": "2026-09-01T00:20:00Z", "evaluator_issued": "2026-09-01T00:30:00Z"})))
 
 
+# ---- the number of distinct temporal checks
+# One check is made for each distinct (ancestor revision, mode, cutoff). The data revision here descends through ``links``
+# further revisions, so each generation record over it adds ``links + 1`` checks at its own input cutoff; one more
+# generation record names the ``index``-th revision of that chain as its input and adds ``index + 1`` checks at a cutoff of
+# its own. (The chain revisions hold the same bytes as the input file: a record names its input by those bytes.)
+def cutoffs_over(count, index, ancestors):
+    def hook(record):
+        first = first_payload(record)
+        for number in range(1, count + 1):
+            cutoff = f"2026-08-30T{number // 60:02d}:{number % 60:02d}:00Z"
+            changes = {"temporal": {"mode": "historical-audit", "cutoff": cutoff, "limitations": []}}
+            if number == count:
+                changes["inputs"] = [{**first["inputs"][0], "source_id": f"src:link{index}", "revision_id": ancestors[index]}]
+            record["records"].append(later(record, **changes))
+    return hook
+
+
+def checks_of(links, plain, index):
+    """The arguments for ``links + 1`` ancestors, ``plain`` generation records over the data revision and one over a chain revision."""
+    chain, files, previous = [], {}, []
+    for number in range(links):
+        source, source_files = make_source(f"src:link{number}", {"link.txt": b"i"}, descriptor(f"src:link{number}", previous, source_clock(PARENT_PUBLISHED)),
+                                           PARENT_OBSERVED, {})
+        chain.append(source)
+        files[source["source_revision"]] = source_files
+        previous = [source["source_revision"]]
+    world = assemble(3, parent_descriptor=lambda desc: desc.update(parents=previous) if desc["source_id"] == "src:input" else None,
+                     record=cutoffs_over(plain, index, [source["source_revision"] for source in chain]))
+    return context([*chain, *world["sources"]], {**files, **world["files"]})
+
+
+TEMPORAL_BOUND = "execution_temporal_check_bound_exceeded"
+# 63 * 65 checks from the plain records (the first record is one of the 65) and one more for each ancestor of the chain revision.
+V("execution_input_context", "checks-at-the-limit", checks_of(62, 65, 0))
+R("execution_input_context", "checks-one-past-the-limit", TEMPORAL_BOUND, "len(checked) < 4096", checks_of(62, 65, 1))
+
 # ----------------------------------------------------------------------------- validate_snapshot and verify_snapshot
 TRUST = trust_bytes()
 ONE_BLOB = {bind(b"x")["content_hash"]: base64.b64encode(b"x").decode("ascii")}
@@ -3206,6 +3271,12 @@ exec_value("input-that-is-a-context-file", **packet_as_input("context"))
 FILES_LLM, RECORD_LLM = both(extra_file("context.json", canon({"schema_version": "llm-wiki-other/v1"}), "context"))
 exec_value("context-artifact-of-another-llm-wiki-schema", files_edit=FILES_LLM, record=RECORD_LLM,
            payload=lambda payload: payload["model"].update(context=ref("context.json", canon({"schema_version": "llm-wiki-other/v1"}))))
+# The schema name must be followed by its slash to count as a qualified packet.
+for slug, schema in (("without-the-slash", "llm-wiki-qualified-context-packet"), ("with-a-suffix-in-place-of-the-slash", "llm-wiki-qualified-context-packet-v1")):
+    unslashed = canon({"schema_version": schema})
+    files_hook, record_hook = both(extra_file("context.json", unslashed, "context"))
+    exec_value(f"context-artifact-schema-{slug}", files_edit=files_hook, record=record_hook,
+               payload=lambda payload, unslashed=unslashed: payload["model"].update(context=ref("context.json", unslashed)))
 exec_value("receipt-issued-at-its-finish", receipt=set_receipt(finished_at=EVALUATOR_ISSUED))
 # ---- execution_input_context: proofs, deadlines
 AVAILABLE_WORLD = assemble(3, input_mode="available")
