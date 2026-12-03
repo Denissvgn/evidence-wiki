@@ -18,7 +18,6 @@ from types import ModuleType
 from typing import Any
 
 from tests import _conformance as conformance
-from tests._script_loader import load_module_uncached
 
 
 @dataclasses.dataclass(frozen=True)
@@ -255,11 +254,19 @@ def load_cases(stem: str, path: Path | None = None) -> Cases:
     if not path.is_file():
         raise conformance.VectorFormatError(f"cannot read {path}")
     name = f"conformance_cases_{stem}"
+    module = ModuleType(name)
+    module.__file__ = str(path)
+    held = sys.modules.get(name)
+    sys.modules[name] = module
     try:
-        # Uncached: a cases file is read again after every edit, and holds no state worth sharing.
-        module = load_module_uncached(name, path)
+        # Compiled from the bytes on disk, never taken from a bytecode cache: a cache goes by the file's
+        # size and its modification time in whole seconds, and an edit that changes one digit keeps both.
+        exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), vars(module))  # noqa: S102
     finally:
-        sys.modules.pop(name, None)
+        if held is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = held
     cases = getattr(module, "CASES", None)
     if not isinstance(cases, Cases) or cases.stem != stem:
         raise conformance.VectorFormatError(f"{path.name} must define CASES = Cases({stem!r}, ...)")
