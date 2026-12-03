@@ -812,11 +812,14 @@ CASES.exclude("resolve_revision", "unencodable: takes a UsageView, a plain class
               "selection, trust and state read at construction, so it has no encoding")
 
 
-# Thousands of unclosed brackets are a syntax error for each parser, which no recursion limit decides.
+# Unclosed brackets are a syntax error for each parser, which no recursion limit decides. The error that names a key
+# uses a count well under the nesting depth at which the YAML C scanner starts refusing on its own, so the class of the
+# error is the parser's and does not follow the PyYAML or libyaml build.
 gate("markdown-yaml-of-5000-unclosed-brackets-without-a-key", NORMALIZED, b"---\na: " + b"[" * 5_000 + b"\n---\n")
-unreadable("markdown-yaml-of-5000-unclosed-brackets-names-a-key", NORMALIZED, b"---\nusage_policy: " + b"[" * 5_000 + b"\n---\n")
-# Brackets nested deeper than either parser can recurse make it give up with a RecursionError instead. The manifest reader
-# then goes on with the next line, and the markdown reader treats the file as one that holds no claim.
+unreadable("markdown-yaml-of-500-unclosed-brackets-names-a-key", NORMALIZED, b"---\nusage_policy: " + b"[" * 500 + b"\n---\n")
+# Brackets nested deeper than either parser accepts make it give up, as a RecursionError or as a scanner error depending
+# on the build. The manifest reader then goes on with the next line, and the markdown reader treats the file as one that
+# holds no claim.
 DEEPEST = 100_000
 gate("manifest-line-too-deep-to-parse-then-a-claim", MANIFEST, b"[" * DEEPEST + b"\n" + b'{"usage_policy": 1}\n')
 gate("markdown-yaml-too-deep-to-parse-without-a-key", NORMALIZED, b"---\na: " + b"[" * DEEPEST + b"\n---\n")
