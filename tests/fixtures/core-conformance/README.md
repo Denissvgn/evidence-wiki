@@ -120,6 +120,20 @@ warning with the five largest vectors when the file it wrote is over 1,000,000 b
 A function that reads a lazily filled module cache is neither stateful nor effectful
 as long as its result does not depend on the cache: cover it.
 
+**A private helper as a target.** A name that starts with `_` is not part of the
+function list: it needs neither vectors nor an exclusion, and its lines are normally
+executed through the public functions that call it. Name one as a target
+(`CASES.value("_within", ...)`, `CASES.refusal("_failure", ...)`, `CASES.constant("_LIMIT")`)
+only when no pure caller reaches it: a helper that computes on its arguments alone
+while every function that calls it reads outside state and is excluded as `effectful`.
+Its behaviour is then frozen by its own vectors instead of being declared unreached.
+The helper must be defined in the stem itself, by `def`, `class` or assignment; a
+private name the stem imports is refused like a public one. Once it is a target its
+lines count like those of any covered function, and a function among such targets
+needs a value vector or `refusal_only` like any covered callable. Where a public
+function does reach the helper, cover that function: its vectors already hold the
+helper's behaviour.
+
 A name the stem imports is not a public definition and needs no entry. It may be listed
 all the same, as `defined-in:` and in no other way, to say where its vectors belong.
 

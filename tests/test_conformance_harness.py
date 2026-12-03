@@ -1377,6 +1377,72 @@ def test_the_basis_stem_must_define_what_the_vectors_cover():
     assert problems[-1].startswith("vectors are captured only from a commit where the stem defines these names")
 
 
+PRIVATE_STEM = '''import os
+from posixpath import join as _join
+
+_LIMIT = 3
+
+
+def _within(root, location):
+    if not location.startswith(root + "/"):
+        return None
+    return location[len(root) + 1:][:_LIMIT]
+
+
+def _spare(value):
+    return value + 1
+
+
+def resolve(root, location):
+    return _within(root, os.path.realpath(location))
+'''
+
+
+def private_cases(*, spare: bool) -> cases_api.Cases:
+    cases = cases_api.Cases("_private_stem")
+    cases.exclude("resolve", "effectful: reads the file system to resolve the location")
+    cases.constant("_LIMIT")
+    cases.value("_within", "inside", args=["/root", "/root/file"])
+    cases.value("_within", "outside", args=["/root", "/other"])
+    if spare:
+        cases.value("_spare", "one", args=[1])
+    return cases
+
+
+def test_a_private_name_the_stem_defines_can_be_a_target_and_one_it_imports_cannot(tmp_path):
+    (tmp_path / "_private_stem.py").write_text(PRIVATE_STEM, encoding="utf-8")
+
+    def fresh():
+        return conformance.ScriptTree("private", tmp_path).fresh("_private_stem")
+
+    document = document_for(private_cases(spare=True), fresh, PRIVATE_STEM)
+    assert document["surface"]["covered"] == ["_LIMIT", "_spare", "_within"]
+    assert vector(document, "_within:inside")["expect"] == {"value": "fil"}
+    assert vector(document, "_LIMIT:value")["expect"] == {"value": 3}
+    conformance.parse_document(conformance.render_file(document), name="_private_stem.json")
+    assert basis.own_source_problems(document, PRIVATE_STEM) == []
+    assert conformance.surface_problems(document, PRIVATE_STEM, fresh()) == []
+    assert cases_api.cases_problems(document, private_cases(spare=True), fresh()) == []
+    # Nothing obliges a private name to have vectors: the function list is the same without them ...
+    assert conformance.unlisted_names({"resolve"}, PRIVATE_STEM) == []
+    assert set(conformance.public_surface(PRIVATE_STEM)) == {"resolve"}
+    # ... but its lines count like those of any function, covered or not.
+    cases = private_cases(spare=False)
+    built = fresh()
+    vectors = [cases_api.build_vector(case, built)[0] for case in cases.cases]
+    found = basis.coverage_record(vectors, cases.excluded, cases.unreached_lines, PRIVATE_STEM, fresh)[1]
+    assert len(found) == 1 and "line 14: return value + 1" in found[0]
+    # A private name the stem imports, under its own name or another, is not the stem's to freeze.
+    imported = PRIVATE_STEM.replace("_LIMIT = 3\n", "from elsewhere import _LIMIT\n").replace(
+        "def _spare(value):\n    return value + 1\n", "from elsewhere import _spare\n")
+    assert basis.own_source_problems(document, imported) == [
+        "_LIMIT is not defined in _private_stem.py at the basis (it is imported or re-exported there)",
+        "_spare is not defined in _private_stem.py at the basis (it is imported or re-exported there)",
+        basis.OWN_SOURCE_RULE]
+    document["surface"]["covered"].append("_join")
+    assert basis.own_source_problems(document, PRIVATE_STEM)[0].startswith("_join is not defined in _private_stem.py")
+
+
 PYPROJECT = '''[project]
 name = "sample-project"
 dependencies = ["PyYAML>=6.0", "Dotted.Name[extra]==1.0", "not-installed-here>=1"]
@@ -2157,6 +2223,18 @@ def test_capture_refuses_a_thin_cases_file_and_a_guard_that_does_not_matter(scra
     scratch.cases.write_text(text.replace(', backstop=("value < 0", 1)', ""), encoding="utf-8")
     with pytest.raises(capture.CaptureRefused, match="small:negative-fraction: still refused identically"):
         scratch.build()
+
+
+@needs_git
+def test_capture_takes_a_private_function_of_the_basis_stem_as_a_target(scratch):
+    stem = scratch.scripts / f"{STEM}.py"
+    stem.write_text(stem.read_text(encoding="utf-8") + "\n\ndef _half(value):\n    return value // 2\n",
+                    encoding="utf-8")
+    scratch.commit("a private helper")
+    scratch.publish()
+    scratch.edit_cases(TWO, TWO + '\nCASES.value("_half", "four", args=[4])')
+    document = conformance.parse_document(scratch.build(), name=NAME)
+    assert vector(document, "_half:four")["expect"] == {"value": 2} and "_half" in document["surface"]["covered"]
 
 
 @needs_git
