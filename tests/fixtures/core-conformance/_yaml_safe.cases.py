@@ -22,13 +22,14 @@ The two parsers differ in three ways that show in vectors, and those vectors are
   refuses or reads differently; and a lone surrogate escapes it as a
   ``UnicodeEncodeError``, which is not a YAML error and so is not retried.
 
-Every other vector gives the same outcome under both parsers. Two things have no encoding
-in the vector format and so no vector: a ``yaml.compose`` result is a node object, so
-``compose_current`` has value vectors only for streams with no document (``None``) and
-refusal vectors for everything else; and the marks inside a YAML error that LibYAML raises
-are of another class than the pure-Python parser's, so ``safe_load`` has no vector for a
-Scanner, Parser, Composer or Constructor error of LibYAML (its Reader errors, which carry
-no marks, and the errors the shared constructor raises are covered).
+Every other vector gives the same outcome under both parsers. The marks, wording, node
+styles and nodes of a vector named ``accelerated-...`` are LibYAML's; the harness records a
+LibYAML mark as another class than a mark of the pure-Python parser. ``compose_current``
+returns the nodes ``yaml.compose`` builds; a plain scalar's style is ``""`` from LibYAML
+and ``None`` from the pure-Python parser, so the nodes of the vectors that LibYAML composes
+are named ``accelerated-...`` and those that the pure-Python parser composes (a tab or a
+version directive in the text, or a text LibYAML refuses and the pure-Python parser reads)
+are not. A node that contains itself (``&x [*x]``) has no record and has no vector.
 Messages are PyYAML's wording and frozen as such.
 """
 
@@ -124,12 +125,57 @@ CASES.value('safe_load', 'accelerated-tab-in-a-flow-sequence', args=['[\t1]'])
 CASES.value('safe_load', 'accelerated-tab-after-colon-in-bytes', args=[b'a:\t1'])
 # A version directive: 1.1 is read by both parsers, and above it LibYAML refuses.
 CASES.value('safe_load', 'version-directive-one-one', args=['%YAML 1.1\n---\na: 1'])
+CASES.refusal('safe_load', 'accelerated-version-directive-one-three', args=['%YAML 1.3\n---\na: 1'], raises='yaml.parser.ParserError',
+              message='found incompatible YAML document\n  in "<unicode string>", line 1, column 1',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-version-directive-two', args=['%YAML 2.0\n---\na: 1'], raises='yaml.parser.ParserError',
+              message='found incompatible YAML document\n  in "<unicode string>", line 1, column 1',
+              guard=LOAD)
 # YAML errors as LibYAML words them: one for each kind of error.
 CASES.refusal('safe_load', 'accelerated-reader-error-control-character', args=['a: \x01'], raises='yaml.reader.ReaderError',
               message='unacceptable character #x0001: control characters are not allowed\n  in "<unicode string>", position 3',
               guard=LOAD)
 CASES.refusal('safe_load', 'accelerated-reader-error-invalid-byte', args=[b'a: \xff'], raises='yaml.reader.ReaderError',
               message='unacceptable character #x00ff: invalid leading UTF-8 octet\n  in "<byte string>", position 3',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-scanner-error-mapping-value', args=['a: b: c'], raises='yaml.scanner.ScannerError',
+              message='mapping values are not allowed in this context\n  in "<unicode string>", line 1, column 5',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-scanner-error-tab-at-line-start', args=['\ta: 1'], raises='yaml.scanner.ScannerError',
+              message='while scanning for the next token\nfound character that cannot start any token\n  in "<unicode string>", line 1, column 1',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-scanner-error-unknown-escape', args=['a: "\\q"'], raises='yaml.scanner.ScannerError',
+              message='while parsing a quoted scalar\n  in "<unicode string>", line 1, column 4\nfound unknown escape character\n  in "<unicode string>", line 1, column 5',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-scanner-error-unterminated-quote', args=["a: 'x"], raises='yaml.scanner.ScannerError',
+              message='while scanning a quoted scalar\n  in "<unicode string>", line 1, column 4\nfound unexpected end of stream\n  in "<unicode string>", line 1, column 6',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-parser-error-open-flow-sequence', args=['a: [1'], raises='yaml.parser.ParserError',
+              message='while parsing a flow sequence\n  in "<unicode string>", line 1, column 4\ndid not find expected \',\' or \']\'\n  in "<unicode string>", line 2, column 1',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-parser-error-block-mapping', args=['a:\n  - b\n -c'], raises='yaml.parser.ParserError',
+              message='while parsing a block mapping\n  in "<unicode string>", line 1, column 1\ndid not find expected key\n  in "<unicode string>", line 3, column 2',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-composer-error-undefined-alias', args=['a: *u'], raises='yaml.composer.ComposerError',
+              message='found undefined alias\n  in "<unicode string>", line 1, column 4',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-composer-error-two-documents', args=['a: 1\n---\nb: 2'], raises='yaml.composer.ComposerError',
+              message='expected a single document in the stream\n  in "<unicode string>", line 1, column 1\nbut found another document\n  in "<unicode string>", line 2, column 1',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-composer-error-duplicate-anchor', args=['&a a: &a b'], raises='yaml.composer.ComposerError',
+              message='found duplicate anchor; first occurrence\n  in "<unicode string>", line 1, column 1\nsecond occurrence\n  in "<unicode string>", line 1, column 7',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-constructor-error-unknown-tag', args=['a: !unknown 1'], raises='yaml.constructor.ConstructorError',
+              message='could not determine a constructor for the tag \'!unknown\'\n  in "<unicode string>", line 1, column 4',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-constructor-error-python-tag', args=['a: !!python/object:os.system x'], raises='yaml.constructor.ConstructorError',
+              message='could not determine a constructor for the tag \'tag:yaml.org,2002:python/object:os.system\'\n  in "<unicode string>", line 1, column 4',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-constructor-error-unhashable-key', args=['{[k]: v}'], raises='yaml.constructor.ConstructorError',
+              message='while constructing a mapping\n  in "<unicode string>", line 1, column 1\nfound unhashable key\n  in "<unicode string>", line 1, column 2',
+              guard=LOAD)
+CASES.refusal('safe_load', 'accelerated-constructor-error-merge-of-a-scalar', args=['<<: 1'], raises='yaml.constructor.ConstructorError',
+              message='while constructing a mapping\n  in "<unicode string>", line 1, column 1\nexpected a mapping or list of mappings for merging, but found scalar\n  in "<unicode string>", line 1, column 5',
               guard=LOAD)
 CASES.refusal('safe_load', 'accelerated-surrogate-is-not-encodable', args=['a: \ud800'], raises='builtins.UnicodeEncodeError',
               message="'utf-8' codec can't encode character '\\ud800' in position 3: surrogates not allowed",
@@ -346,6 +392,47 @@ CASES.value('compose_current', 'tab-inside-a-comment', args=['# \t'])
 CASES.value('compose_current', 'tab-inside-a-comment-as-bytes', args=[b'# \t'])
 CASES.value('compose_current', 'version-directive-text-inside-a-comment', args=['# %YAML'])
 CASES.value('compose_current', 'version-directive-text-inside-a-comment-as-bytes', args=[b'# %YAML'])
+# Nodes LibYAML composes: its marks, and the style "" for a plain scalar.
+CASES.value('compose_current', 'accelerated-plain-scalar', args=['x'])
+CASES.value('compose_current', 'accelerated-single-quoted-scalar', args=["'x'"])
+CASES.value('compose_current', 'accelerated-double-quoted-scalar', args=['"x"'])
+CASES.value('compose_current', 'accelerated-literal-scalar', args=['|\n x\n y\n'])
+CASES.value('compose_current', 'accelerated-folded-scalar', args=['>-\n x\n y\n'])
+CASES.value('compose_current', 'accelerated-empty-document', args=['---\n'])
+CASES.value('compose_current', 'accelerated-block-sequence', args=['- 1\n- 2'])
+CASES.value('compose_current', 'accelerated-flow-sequence', args=['[1, 2]'])
+CASES.value('compose_current', 'accelerated-empty-flow-sequence', args=['[]'])
+CASES.value('compose_current', 'accelerated-block-mapping', args=['a: 1\nb: 2'])
+CASES.value('compose_current', 'accelerated-flow-mapping', args=['{a: 1}'])
+CASES.value('compose_current', 'accelerated-empty-flow-mapping', args=['{}'])
+CASES.value('compose_current', 'accelerated-nested-collections', args=['a:\n  - b: [1, {c: d}]\n  - e'])
+CASES.value('compose_current', 'accelerated-explicit-tags', args=['a: !!str 1\nb: !!binary aGk=\nc: !local x'])
+CASES.value('compose_current', 'accelerated-alias-reached-twice', args=['a: &x [1]\nb: *x'])
+CASES.value('compose_current', 'accelerated-anchored-scalar', args=['- &x y\n- *x'])
+CASES.value('compose_current', 'accelerated-merge-key', args=['a: 1\n<<: {b: 2}'])
+CASES.value('compose_current', 'accelerated-complex-key', args=['? [a]\n: b'])
+CASES.value('compose_current', 'accelerated-document-markers', args=['---\na: 1\n...\n'])
+CASES.value('compose_current', 'accelerated-comment-and-blank-lines', args=['# c\n\na: 1 # d\n'])
+CASES.value('compose_current', 'accelerated-text-as-bytes', args=[b'a: 1'])
+CASES.value('compose_current', 'accelerated-non-ascii', args=['a: é😀'])
+CASES.value('compose_current', 'accelerated-line-ends', args=['a: 1\r\nb: 2\rc: 3'])
+CASES.value('compose_current', 'accelerated-utf-16-bytes', args=[b'\xff\xfea\x00:\x001\x00'])
+CASES.value('compose_current', 'accelerated-byte-order-mark-after-document-end', args=['a: 1\n...\n\ufeff'])
+# Nodes the pure-Python parser composes: a tab or a version directive routes there, or LibYAML refused the text first. Plain scalars have the style None.
+CASES.value('compose_current', 'plain-scalar-with-a-tab-in-a-comment', args=['x # \t'])
+CASES.value('compose_current', 'tab-inside-a-quoted-scalar', args=['a: "x\ty"'])
+CASES.value('compose_current', 'tab-inside-a-quoted-scalar-as-bytes', args=[b'a: "x\ty"'])
+CASES.value('compose_current', 'tab-in-a-comment-after-a-sequence', args=['- 1\n- 2 # \t'])
+CASES.value('compose_current', 'tab-in-a-single-quoted-scalar', args=["'x\ty'"])
+CASES.value('compose_current', 'tab-in-a-literal-scalar-text', args=['a: |\n x\ty\n'])
+CASES.value('compose_current', 'version-directive-one-one', args=['%YAML 1.1\n---\na: 1'])
+CASES.value('compose_current', 'version-directive-one-one-as-bytes', args=[b'%YAML 1.1\n---\na: 1'])
+CASES.value('compose_current', 'version-directive-above-what-libyaml-reads', args=['%YAML 1.3\n---\na: 1'])
+CASES.value('compose_current', 'version-directive-one-zero', args=['%YAML 1.0\n---\n!!str x'])
+CASES.value('compose_current', 'version-directive-text-inside-a-scalar', args=["a: '%YAML'"])
+CASES.value('compose_current', 'version-directive-and-a-sequence', args=['%YAML 1.1\n---\n- &x a\n- *x'])
+CASES.value('compose_current', 'version-directive-and-an-empty-document', args=['%YAML 1.1\n---\n'])
+CASES.value('compose_current', 'pure-loader-reads-what-libyaml-refuses', args=['---\n\ufeff]'])
 CASES.refusal('compose_current', 'tab-after-colon', args=['a:\t1'], raises='yaml.scanner.ScannerError',
               message='while scanning for the next token\nfound character \'\\t\' that cannot start any token\n  in "<unicode string>", line 1, column 3:\n    a:\t1\n      ^',
               guard=(PURE_COMPOSE, 1))
