@@ -2263,6 +2263,26 @@ def test_a_committed_vector_cannot_change_or_vanish_through_a_new_capture(scratc
         scratch.build(scratch.first)
 
 
+def test_a_cases_file_is_read_from_its_source_and_never_from_cached_bytecode(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    path = tmp_path / f"{STEM}.cases.py"
+    text = (SAMPLE_DIR / f"{STEM}.cases.py").read_text(encoding="utf-8")
+    assert text.count(TWO) == 1
+    path.write_text(text, encoding="utf-8")
+    before = path.stat()
+
+    def double_two() -> tuple:
+        return next(case.args for case in cases_api.load_cases(STEM, path).cases if case.id == "double:two")
+
+    assert double_two() == (2,)
+    # An edit of one digit, with the size and the modification time the file had: all a bytecode cache checks.
+    path.write_text(text.replace(TWO, TWO.replace("[2]", "[5]")), encoding="utf-8")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert (path.stat().st_size, path.stat().st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert double_two() == (5,)
+    assert not (tmp_path / "__pycache__").exists() and f"conformance_cases_{STEM}" not in sys.modules
+
+
 @needs_git
 def test_a_ledger_entry_is_written_by_capture_and_must_record_a_real_change(scratch):
     base = scratch.land()
