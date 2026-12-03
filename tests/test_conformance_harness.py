@@ -3464,6 +3464,128 @@ def test_a_class_is_recorded_by_its_reference_also_inside_the_arguments_of_an_ex
         conformance.check_value({"$type": "builtins.int"}, "value", output=False)
 
 
+# ------------------------------------------------------------------------- what PyYAML hands back
+
+YAML_STEM = '''import yaml
+
+
+def %s(text, fast):
+    return yaml.%s(text, Loader=yaml.CSafeLoader if fast else yaml.SafeLoader)
+'''
+
+
+def yaml_module(tmp_path, *names: str) -> tuple[ModuleType, str]:
+    """A stem with one function, ``names[0]``, that hands ``yaml.<names[1]>`` a text and one of the two parsers."""
+    (tmp_path / "_yaml_stem.py").write_text(YAML_STEM % names, encoding="utf-8")
+    return conformance.ScriptTree("yaml", tmp_path).load("_yaml_stem"), YAML_STEM % names
+
+
+def through_a_file(cases: cases_api.Cases, module: ModuleType, source: str) -> dict:
+    """The document for ``cases`` as a vector file holds it, checked against the stem once more."""
+    document = document_for(cases, module, source)
+    read = conformance.parse_document(conformance.render_file(document), name="_yaml_stem.json")
+    assert read["vectors"] == document["vectors"]
+    assert [conformance.observed_differences(module, item) for item in read["vectors"]] == [[]] * len(read["vectors"])
+    return read
+
+
+def test_the_mark_of_the_c_parser_is_recorded_as_itself_and_apart_from_the_python_one(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    if not yaml.__with_libyaml__:
+        pytest.skip("this PyYAML is built without LibYAML, which makes the mark")
+    module, source = yaml_module(tmp_path, "parse", "load")
+    cases = cases_api.Cases("_yaml_stem")
+    cases.value("parse", "mapping", args=["a: 1", True])
+    cases.refusal("parse", "open-sequence", args=["a: [1", True], raises="yaml.parser.ParserError",
+                  message=str(run("parse", "a: [1", True, module=module)["refusal"]["message"]),
+                  guard="yaml.load(text, Loader=yaml.CSafeLoader if fast else yaml.SafeLoader)")
+    read = through_a_file(cases, module, source)
+    marks = dict(vector(read, "parse:open-sequence")["expect"]["refusal"]["attributes"])
+    assert marks["problem_mark"] == {"$mark": ["<unicode string>", 5, 1, 0, "yaml._yaml.Mark"]}
+    assert marks["context_mark"] == {"$mark": ["<unicode string>", 3, 0, 3, "yaml._yaml.Mark"]}
+    # The same position in a mark of the pure-Python parser is another record: its class is part of the outcome.
+    assert conformance.encode(yaml.error.Mark("<unicode string>", 5, 1, 0, None, None), PLAIN) == {
+        "$mark": ["<unicode string>", 5, 1, 0]}
+    # So a stem that falls back on the Python parser, as on a build without LibYAML, does not match the vector.
+    slow = dict(vector(read, "parse:open-sequence"), args=["a: [1", False])
+    assert any("refusal" in item for item in conformance.observed_differences(module, slow))
+    for broken in (["x", 5, 1, 0, "yaml.error.Mark"], ["x", 5, 1, "0", "yaml._yaml.Mark"],
+                   ["x", 5, 1, 0, "yaml._yaml.Mark", None]):
+        with pytest.raises(conformance.VectorFormatError, match=r"value\.\$mark: expected \[name, index, line, col"):
+            conformance.check_value({"$mark": broken}, "value", output=True)
+
+
+@pytest.mark.parametrize("fast", [False, True], ids=["python-parser", "c-parser"])
+def test_a_composed_node_is_recorded_with_its_tag_value_marks_and_style(tmp_path, fast):
+    yaml = pytest.importorskip("yaml")
+    if fast and not yaml.__with_libyaml__:
+        pytest.skip("this PyYAML is built without LibYAML")
+    module, source = yaml_module(tmp_path, "tree", "compose")
+    cases = cases_api.Cases("_yaml_stem")
+    cases.value("tree", "nested", args=["a: [1, 'q']\n", fast])
+    cases.value("tree", "shared", args=["a: &x [1]\nb: *x\n", fast])
+    cases.value("tree", "empty", args=["", fast])
+    read = through_a_file(cases, module, source)
+    # The two parsers differ in the class of their marks and in how they name the plain scalar style.
+    mark = (lambda *where: {"$mark": ["<unicode string>", *where, *(["yaml._yaml.Mark"] if fast else [])]})
+    assert vector(read, "tree:empty")["expect"] == {"value": None}
+    assert vector(read, "tree:nested")["expect"] == {"value": {"$node": [
+        "mapping", "tag:yaml.org,2002:map", [[
+            {"$node": ["scalar", "tag:yaml.org,2002:str", "a", mark(0, 0, 0), mark(1, 0, 1), "" if fast else None]},
+            {"$node": ["sequence", "tag:yaml.org,2002:seq", [
+                {"$node": ["scalar", "tag:yaml.org,2002:int", "1", mark(4, 0, 4), mark(5, 0, 5),
+                           "" if fast else None]},
+                {"$node": ["scalar", "tag:yaml.org,2002:str", "q", mark(7, 0, 7), mark(10, 0, 10), "'"]}],
+                mark(3, 0, 3), mark(11, 0, 11), True]}]],
+        mark(0, 0, 0), mark(12, 1, 0), False]}}
+    # A node under two keys is written out under both; that the two are one object is not in the record.
+    (_, first), (_, second) = vector(read, "tree:shared")["expect"]["value"]["$node"][2]
+    assert first == second and first["$node"][0] == "sequence"
+    # Each field decides the outcome.
+    for index, other in ((1, "tag:yaml.org,2002:set"), (5, True)):
+        changed = copy.deepcopy(vector(read, "tree:nested"))
+        changed["expect"]["value"]["$node"][index] = other
+        assert conformance.observed_differences(module, changed)
+    # An alias inside the node its anchor names has no finite record, and capture says that.
+    loop = cases_api.Cases("_yaml_stem")
+    loop.value("tree", "contains-itself", args=["&x [*x]\n", fast])
+    built, said = cases_api.build_vector(loop.cases[0], module)
+    assert built is None and len(said) == 1
+    assert said[0].startswith("tree:contains-itself: its outcome cannot be recorded: a YAML node that contains "
+                              "itself (an alias inside the node its anchor names); a cyclic node graph cannot be "
+                              "written out.")
+
+
+def test_a_node_that_is_not_what_the_file_format_describes_is_refused():
+    yaml = pytest.importorskip("yaml")
+    node = yaml.compose("a: 1\n", Loader=yaml.SafeLoader)
+    encoded = conformance.encode(node, PLAIN)
+    conformance.check_value(encoded, "value", output=True)
+    with pytest.raises(conformance.VectorFormatError, match=r"\$node describes a result"):
+        conformance.check_value(encoded, "value", output=False)
+    for change, pattern in (
+            (lambda fields: fields.__setitem__(0, "document"), "expected .scalar, sequence or mapping, tag"),
+            (lambda fields: fields.pop(), "expected .scalar, sequence or mapping, tag"),
+            (lambda fields: fields.__setitem__(3, "0:0"), "expected a mark or null"),
+            (lambda fields: fields.__setitem__(5, "block"), "expected a flow style or null"),
+            (lambda fields: fields.__setitem__(2, [fields[2][0][0]]), "expected a list of .key node, value node."),
+            (lambda fields: fields[2][0].__setitem__(1, "1"), "expected a node"),
+            (lambda fields: fields[2][0][0]["$node"].__setitem__(2, 1), "expected a string")):
+        broken = copy.deepcopy(encoded)
+        change(broken["$node"])
+        with pytest.raises(conformance.VectorFormatError, match=pattern):
+            conformance.check_value(broken, "value", output=True)
+    # What a node holds besides the recorded fields, or in place of them, is no node the record can keep.
+    node.anchor = "x"
+    with pytest.raises(conformance.Unencodable, match="only tag, value, start_mark, end_mark and flow_style"):
+        conformance.encode(node, PLAIN)
+    with pytest.raises(conformance.Unencodable, match="holds a builtins.str where a node belongs"):
+        conformance.encode(yaml.SequenceNode("tag:yaml.org,2002:seq", ["text"]), PLAIN)
+    subclass = type("Scalar", (yaml.ScalarNode,), {})("tag:yaml.org,2002:str", "text")
+    with pytest.raises(conformance.Unencodable, match="no lossless encoding"):
+        conformance.encode(subclass, PLAIN)
+
+
 # ------------------------------------------------------------------------- trees
 
 def test_each_tree_loads_its_own_module_without_leaking_a_bare_stem():

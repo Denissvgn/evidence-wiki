@@ -413,10 +413,32 @@ Recorded exactly, as arguments and as results:
 As results only: a class, by its class reference (`decimal.InvalidOperation` carries
 a list of signal classes in its arguments); `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
 `dict[str, int]` or `int | None`, recorded by what they are built from and of what (so
-a public constant that is one is covered with `CASES.constant`); and the `Mark` objects
-PyYAML puts into its errors, which are recorded as name, index, line and column; the
-copy of the parsed text a mark points into is left out, since the input already holds
-it.
+a public constant that is one is covered with `CASES.constant`); and from PyYAML the
+`Mark` objects it puts into its errors and the nodes `yaml.compose` returns.
+
+A mark is recorded as name, index, line and column; the copy of the parsed text a
+mark of the pure-Python parser points into is left out, since the input already holds
+it. The mark LibYAML's parser makes (`CSafeLoader`) is another class, keeps no such
+copy, and counts lines and columns in its own way; it is recorded as what it is and
+never equals a mark of the Python parser, also at the same position.
+
+A node (`ScalarNode`, `SequenceNode`, `MappingNode`) is recorded with its tag, its
+value (text for a scalar, the nodes below for a sequence, pairs of key node and value
+node for a mapping), its start and end marks, and its style: `style` for a scalar,
+`flow_style` for a collection. A node that contains itself -- an alias inside the node
+its anchor names, `&x [*x]` -- has no finite record and is refused. A node reached
+twice without a cycle (`a: &x [1]` and `b: *x`) is written out at both places: that
+the two are one object is not recorded.
+
+**A vector captured with LibYAML on a build without it.** The marks, the wording of
+errors and the plain scalar style (`""` from LibYAML, `None` from the Python parser)
+are those of the parser that ran, and `capture.dependencies` records which build that
+was (`{"with_libyaml": true}`). On a build without LibYAML a stem that asks for
+`CSafeLoader` fails, and one that falls back on the Python parser gives other marks,
+so such vectors differ there. That shows as the one failure of
+`test_vector_file_is_well_formed`, which names the build difference and the first
+differing vector (see *What a test run checks*); it is not a change in the stem. Run
+the tests with the build the capture names.
 
 Exact types only: a subclass (an `IntEnum`, a named tuple) has no encoding. Nor have
 `datetime.time`, `timedelta`, a datetime with a named or `zoneinfo` zone or with
@@ -560,6 +582,7 @@ and the arguments, all by value. It does not see:
 - behaviour across a sequence of calls on one object, and changes to module globals;
 - flags a call leaves on the ambient decimal context (each vector runs in a fresh one);
 - subclass inputs (they have no encoding);
+- that two places in a composed YAML node graph hold the same node object;
 - the receiver's non-field attributes (such as `Evaluator.context`);
 - the exception a refusal was raised from or replaced: `cause` and `context` are
   recorded by class only, so its message, arguments and attributes, and anything
@@ -655,8 +678,12 @@ value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": is
 `{"$exception": {refusal record}}`, and for results `{"$pattern": [pattern, flags]}`,
 `{"$ast": ast.dump(node, include_attributes=True)}`, `{"$typing": [origin, [argument,
 ...]]}` with an origin that is a class of the stem as its class reference, `{"$type":
-class reference}` for a class, among those arguments or anywhere else, and `{"$mark":
-[name, index, line, column]}`. To add a type: one tag in `encode`,
+class reference}` for a class, among those arguments or anywhere else, `{"$mark":
+[name, index, line, column]}` for a mark of PyYAML's own parser and `{"$mark": [name,
+index, line, column, "yaml._yaml.Mark"]}` for one of LibYAML's, and `{"$node": [kind,
+tag, value, start mark, end mark, style]}` with kind `scalar`, `sequence` or `mapping`,
+value a text, a list of nodes or a list of `[key node, value node]`, and a mark or a
+style that is not set as `null`. To add a type: one tag in `encode`,
 `check_value` and `_decode`, a round-trip and a refusal case in
 `tests/test_conformance_harness.py`, a mention under *Values that can be recorded*, and
 a new `FORMAT_VERSION` if existing files change. A container type also counts its
