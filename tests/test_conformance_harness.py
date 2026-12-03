@@ -4291,7 +4291,129 @@ def test_define_tests_gives_a_module_every_test_at_once():
         (mark,) = namespace[name].pytestmark
         assert mark.name == "parametrize" and mark.args[1], name
     document = suite.files[0].document
-    assert len(namespace["test_vector"].pytestmark[0].args[1]) == len(document["vectors"]) * len(conformance.TARGETS)
+    groups = namespace["test_vectors"].pytestmark[0].args[1]
+    functions = list(dict.fromkeys(item["target"] for item in document["vectors"]))
+    # One test for each tree and function, and between them every vector once for each tree, in file order.
+    assert [str(group) for group in groups] == [f"{target.name}/{SHIPPED_STEM}/{function}"
+                                                for target in conformance.TARGETS for function in functions]
+    for target in conformance.TARGETS:
+        held = [item["id"] for group in groups if group.target is target for item in group.vectors]
+        assert sorted(held) == sorted(item["id"] for item in document["vectors"]) and len(set(held)) == len(held)
+    assert all(item["target"] == group.function for group in groups for item in group.vectors)
+
+
+def sample_groups(file=None) -> dict:
+    suite = conformance.Suite("module", [file or with_capture()], targets=(SAMPLE,))
+    return {group.function: group for group in suite.vector_checks()}
+
+
+def test_a_changed_vector_turns_the_test_of_its_function_red_and_is_named():
+    file = with_capture()
+    namespace: dict = {}
+    conformance.define_tests(str(conformance.REPO_ROOT / conformance.module_for(SHIPPED_STEM)), namespace)
+    test = namespace["test_vectors"]
+    groups = sample_groups(file)
+    assert len(groups) > 1 and len(groups["double"].vectors) > 1
+    assert sum(len(group.vectors) for group in groups.values()) == len(file.document["vectors"])
+    for group in groups.values():
+        assert str(group) == f"harness-sample/{STEM}/{group.function}"
+        test(group)  # green as captured
+    vector(file.document, "double:two")["expect"] = {"value": 5}
+    with pytest.raises(AssertionError) as failure:
+        test(groups["double"])
+    message = str(failure.value)
+    assert message.startswith(f"harness-sample/{STEM}/double: 1 of {len(groups['double'].vectors)} vectors failed\n\n"
+                              f"harness-sample/{STEM}/double:two: the stem no longer does what the vector records\n"
+                              "  expect.value: expected 5, observed 4\n")
+    assert not re.search(r"restate|retire|ledger|recapture|capture", message)
+    for function, group in groups.items():
+        if function != "double":
+            test(group)  # a function whose vectors are as they were stays green
+
+
+def test_every_failing_vector_of_a_function_is_named_and_none_stops_the_rest(monkeypatch):
+    file = with_capture()
+    group = max(sample_groups(file).values(), key=lambda item: len(item.vectors))
+    ids = [item["id"] for item in group.vectors]
+    assert len(ids) > 2
+    name = f"harness-sample/{STEM}/{group.function}"
+    ran = []
+    run_vector = conformance.run_vector
+    monkeypatch.setattr(conformance, "run_vector",
+                        lambda module, item, trace=None: ran.append(item["id"]) or run_vector(module, item, trace))
+    first, last = group.vectors[0], group.vectors[-1]
+    first["expect"] = {"value": "changed"}
+    last["args"] = [{"$object": ["Missing", []]}]  # cannot even be run: no outcome to compare
+    with pytest.raises(AssertionError) as failure:
+        group.check()
+    message = str(failure.value)
+    assert ran == ids  # the first failure did not end the run
+    assert message.startswith(f"{name}: 2 of {len(ids)} vectors failed\n\n")
+    assert f"harness-sample/{STEM}/{first['id']}: the stem no longer does what the vector records" in message
+    assert (f"harness-sample/{STEM}/{last['id']}: the vector could not be run: VectorFormatError: $object: the stem "
+            "exposes no dataclass named 'Missing'") in message
+    assert message.index(first["id"]) < message.index(last["id"])
+    assert not any(f"/{STEM}/{other}:" in message for other in ids[1:-1])
+
+
+def test_each_vector_of_a_group_runs_on_a_thread_of_its_own_under_the_pinned_settings(monkeypatch):
+    group = max(sample_groups().values(), key=lambda item: len(item.vectors))
+    seen = []
+    run = conformance._run_vector
+
+    def watched(module, item, trace):
+        # Called by the thread's body and nothing else: the stack is as empty as for a vector run alone.
+        on_its_own = threading.get_ident() != main and sys._getframe().f_back.f_back is None
+        with conformance.pinned_environment():
+            pinned = (sys.getrecursionlimit(), sys.get_int_max_str_digits(), decimal.getcontext().flags.copy())
+        decimal.getcontext().prec = 3  # what one vector leaves behind on its thread is gone for the next
+        seen.append((item["id"], on_its_own, pinned, module))
+        return run(module, item, trace)
+
+    main = threading.get_ident()
+    monkeypatch.setattr(conformance, "_run_vector", watched)
+    before = decimal.getcontext().prec
+    assert group.check() is None and decimal.getcontext().prec == before
+    assert len(group.vectors) > 2 and [item[0] for item in seen] == [item["id"] for item in group.vectors]
+    fresh = conformance.fresh_context()
+    assert all(on_its_own and pinned[:2] == (conformance.PINNED["recursion_limit"],
+                                             conformance.PINNED["int_max_str_digits"])
+               and pinned[2] == fresh.flags for _, on_its_own, pinned, _ in seen)
+    assert {id(item[3]) for item in seen} == {id(conformance.target_module(SAMPLE, STEM))}  # one load for them all
+
+
+def test_one_vector_can_be_run_alone_and_such_a_run_never_passes(monkeypatch):
+    file = with_capture()
+    groups = sample_groups(file)
+    ran = []
+    run_vector = conformance.run_vector
+    monkeypatch.setattr(conformance, "run_vector",
+                        lambda module, item, trace=None: ran.append(item["id"]) or run_vector(module, item, trace))
+    monkeypatch.setenv(conformance.ONLY_VECTOR, "double:two")
+    reason = groups["double"].check()
+    assert ran == ["double:two"]
+    assert reason == (f"harness-sample/{STEM}/double: CONFORMANCE_VECTOR=double:two is set, so only that vector was "
+                      f"run (it does what it records) and {len(groups['double'].vectors) - 1} were not")
+    other = next(group for function, group in groups.items() if function != "double")
+    assert other.check() == (f"{other}: CONFORMANCE_VECTOR=double:two is set, so none of its {len(other.vectors)} "
+                             "vectors was run")
+    assert ran == ["double:two"]
+    vector(file.document, "double:two")["expect"] = {"value": 5}
+    with pytest.raises(AssertionError, match=r"double: 1 of 1 vectors failed\n\nharness-sample/_sample_stem/double:two"):
+        groups["double"].check()
+    monkeypatch.setenv(conformance.ONLY_VECTOR, "")
+    with pytest.raises(AssertionError, match=rf"double: 1 of {len(groups['double'].vectors)} vectors failed"):
+        groups["double"].check()
+
+
+def test_a_family_module_reads_no_vector_file_but_its_own(tmp_path):
+    raw = sample_bytes()
+    (tmp_path / NAME).write_bytes(raw)
+    (tmp_path / "_other_family.json").write_bytes(b"not a vector file")
+    assert [(item.stem, item.error) for item in conformance.read_vector_files(tmp_path, conformance.module_for(STEM))] \
+        == [(STEM, None)]
+    both = conformance.read_vector_files(tmp_path)
+    assert [item.stem for item in both] == ["_other_family", STEM] and both[0].error and both[1].error is None
 
 
 TRUNCATED = '''"""A family module that keeps the suite and drops the tests."""
@@ -4310,7 +4432,7 @@ def test_this_module_owns_vector_files():
     TRUNCATED,
     '"""Docstring."""\nfrom tests import _conformance as conformance\n',
     '"""Docstring."""\nfrom tests import _conformance as conformance\n'
-    'conformance.define_tests(__file__, globals())\ndel test_vector\n',
+    'conformance.define_tests(__file__, globals())\ndel test_vectors\n',
     '"""Docstring."""\nfrom tests import _conformance as conformance\n'
     'conformance.define_tests(__file__, {})\n',
     '"""Docstring."""\nfrom tests import _conformance as conformance\nif False:\n'

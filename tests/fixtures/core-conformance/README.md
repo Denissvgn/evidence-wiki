@@ -568,12 +568,23 @@ the name as `unencodable: ...`.
 | Test | Fails when |
 | --- | --- |
 | `test_this_module_owns_vector_files` | no vector file belongs to the family module |
-| `test_vector_file_is_well_formed` | the file is not exactly what the capture tool writes; the Python major.minor differs from the capture, or a distribution it names is not installed; or a distribution's version or recorded build differs (PyYAML with or without its C parser) **and** some vector's outcome differs under it. In that last case this one test runs every vector of the file and names the difference and the first vector; the file's `test_vector` cases are skipped, so a different build shows as one failure and not as hundreds |
+| `test_vector_file_is_well_formed` | the file is not exactly what the capture tool writes; the Python major.minor differs from the capture, or a distribution it names is not installed; or a distribution's version or recorded build differs (PyYAML with or without its C parser) **and** some vector's outcome differs under it. In that last case this one test runs every vector of the file and names the difference and the first vector; the file's `test_vectors` cases are skipped, so a different build shows as one failure and not as one for each function |
 | `test_vector_file_matches_its_cases` | ids, order, inputs, guards, setup lines, surface, unreached lines or ledger differ from the cases file, or a stored outcome contradicts the declared kind, class or message |
 | `test_vectors_on_the_default_branch_are_unchanged` | a vector line at the tip of `origin/main` changed or vanished here without a ledger entry that names it. Skipped, with the reason, when git or `origin/main` is not available. |
 | `test_function_list_matches_stem` | see the function-list rules |
 | `test_guards_and_executed_lines_match_the_basis` | while a target's stem is byte-for-byte the basis: a guard does not name one whole expression or statement, or the vectors do not execute the lines the header says. Skipped once the stem differs from the basis. |
-| `test_vector` | the observed outcome differs, or can no longer be recorded; the message lists differing paths |
+| `test_vectors` | one test for each tree, stem and function (`test_vectors[workspace-template/_computation_expression/decimal_text]`). It runs every vector the file has for that function, each exactly as it would run alone, and does not stop at the first that fails: the message names every vector whose observed outcome differs, can no longer be recorded or could not be run, as `tree/stem/vector id`, with the differing paths |
+
+**Running one function or one vector.** Select a function's test with `-k`, and narrow
+it to one vector by its id with `CONFORMANCE_VECTOR`:
+
+    .venv/bin/python -m pytest tests/test_core_conformance_computation.py -k "workspace-template and decimal_text"
+    CONFORMANCE_VECTOR=decimal_text:negative-zero .venv/bin/python -m pytest tests/test_core_conformance_computation.py -k decimal_text
+
+With `CONFORMANCE_VECTOR` set no `test_vectors` case passes: the one that holds the
+vector fails if the vector does and is otherwise skipped, saying how many vectors it
+left out, and every other is skipped. A run with the variable set is for looking at one
+vector, never evidence that the vectors hold.
 
 `tests/test_conformance_harness.py` also fails when this branch deleted a vector file
 that is on `origin/main`, when a cases file has no vector file, and when a family module
@@ -593,7 +604,7 @@ checked-out commit itself, so the comparison is with the same file. The local pr
 gate tests a copy without history. So in every automated gate today:
 
 - a refusal's class and message are still held, by the cases cross-check;
-- what the stem does today is still held, by `test_vector`;
+- what the stem does today is still held, by `test_vectors`;
 - **nothing holds a value expectation** against a change made consistently to the stem
   in both trees and to the vector file. Such a change is green.
 
@@ -795,6 +806,10 @@ function would be per thread and is switched off for good by the first
 compiled into the instrumented copy and cannot be switched off. `BUILD_FACTS` maps a
 distribution to a function that reads what else about its build decides outcomes.
 
-**Size.** Hosted CI runs a module in its own process group with 1,800 seconds and never
-splits one. `_computation_expression` has 305 vectors: 610 vector tests over two trees
-plus 8 others, under a second; capture and verify take about a second each.
+**Size.** Hosted CI collects the whole of `tests/` within 180 seconds before it runs
+anything, runs a module in its own process group with 1,800 seconds and never splits
+one. What a vector file costs at collection is being read once, by its own family
+module, and one test for each tree and function; the number of vectors adds no tests.
+`_computation_expression` has 305 vectors for 24 functions: 48 `test_vectors` cases
+over two trees plus 8 others, under a second; capture and verify take about a second
+each.
