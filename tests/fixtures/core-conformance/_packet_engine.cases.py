@@ -18,7 +18,7 @@ for name in ("ENGINE_DISTRIBUTION", "ENGINE_PACKAGE", "ENGINE_MODULE", "ENGINE_V
              "INSTALL_REMEDIATION", "NOT_RECORDED", "NOT_FILES", "UNRECORDED", "RESTART", "UNBOUND", "RESTART_REMEDY",
              "IMPORT_REMEDY", "READ_REMEDY", "BINDING_ATTRIBUTE", "RECORD_HASHES", "ABSENT_RECORD_ERRORS", "LOCATING_ERRORS"):
     CASES.constant(name)
-CASES.exclude("IMPORTABLE_SUFFIXES", "effectful: the extension-module suffixes of the running interpreter's build, which differ by platform; nothing is read, and no category names a platform-dependent constant")
+CASES.exclude("IMPORTABLE_SUFFIXES", "platform-dependent: the extension-module suffixes of the running interpreter's build")
 
 # ----------------------------------------------------------------------------- PacketValidatorUnavailable
 # The reason is the message; the other three are attributes that default to None.
@@ -47,7 +47,7 @@ CASES.exclude("engine_identity", EFFECT)
 CASES.exclude("validate_context_packet", EFFECT)
 for name in ("_package_root", "_record_text", "_recorded_rows", "_verified_files", "_verified_engine"):
     CASES.unreached(f"def {name}(", "effectful: reads the installed distribution's metadata, RECORD and package files")
-CASES.unreached("def _check_loaded(", "effectful: resolves the location of every engine module the process has imported")
+CASES.unreached("def _check_loaded(", "stateful: reads which engine modules the process has imported, and resolves their locations on the file system")
 CASES.unreached("def _check_bound(", "stateful: reads which engine modules the process has imported and the bindings kept on them")
 
 # ----------------------------------------------------------------------------- pure helpers
