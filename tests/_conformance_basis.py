@@ -634,7 +634,7 @@ def executed(module: ModuleType, vectors: list[dict]) -> tuple[set[int], set[tup
         for vector in vectors:
             try:
                 conformance.run_vector(module, vector)
-            except conformance.Unencodable:
+            except (conformance.Unencodable, conformance.StubRefused):
                 pass  # the lines still ran; what cannot be recorded is reported where outcomes are compared
             if monitoring.get_tool(tool) != "conformance-executed-lines" or monitoring.get_events(tool) != wanted:
                 raise RuntimeError(f"{vector['id']}: the recording of executed lines was switched off while it ran")
@@ -822,13 +822,26 @@ def loaded_distributions(modules: set[str], pyproject: Path) -> tuple[list[list[
 
 
 def own_source_problems(document: dict, source: str) -> list[str]:
-    """Listed names the basis stem does not define itself."""
+    """Listed names the basis stem does not define itself.
+
+    A private name counts as defined like a public one: a helper written with ``def``
+    in the stem can be a target. One the stem imports cannot, whatever its name.
+
+    Also: private names that are excluded. An exclusion answers for a public name
+    that has no vectors, and some leave a whole body out of the lines the vectors must
+    execute. A private name owes no vectors, and its lines are not given up on its
+    name alone: each one no vector runs is declared unreached.
+    """
     surface, stem = document["surface"], document["stem"]
-    defined = conformance.public_surface(source)
+    defined = conformance.defined_names(source)
     # A name excluded as defined in a sibling is by its own account not defined here; that claim is checked
     # against the loaded stem, where the function list is.
     elsewhere = {name for name, reason in surface["excluded"].items() if reason.startswith("defined-in: ")}
     problems = [f"{name} is not defined in {stem}.py at the basis (it is imported or re-exported there)"
                 for name in sorted((set(surface["covered"]) | set(surface["excluded"])) - elsewhere)
                 if name not in defined]
-    return [*problems, OWN_SOURCE_RULE] if problems else []
+    private = [f"{name} is private and cannot be excluded: only a public name is, and a private one needs no "
+               "exclusion to go without vectors. Declare each of its lines that no vector runs with "
+               "CASES.unreached, or cover it as a target"
+               for name in sorted(surface["excluded"]) if any(part.startswith("_") for part in name.split("."))]
+    return ([*problems, OWN_SOURCE_RULE] if problems else []) + private
