@@ -708,6 +708,12 @@ CASES.value("filing_observations", "units-at-the-limit-of-32",
             args=filed(pages=[filing_page(units={f"u{index}": [] for index in range(32)})]))
 CASES.value("filing_observations", "facts-at-the-limit-of-4096-all-left-out",
             args=filed(pages=[filing_page(units={"EUR": [{"end": "2023-12-31"}] * 4096})], gaps={"requested_filing_observation_missing"}))
+# The most a page can yield is one observation per fact examined, so the examined bound is the one that can refuse; the
+# result bound is met exactly when every one of 4,096 facts is kept. Short names keep the vector small.
+_lean_fact = {"end": "2023-12-31", "val": 1, "accn": "a", "fy": 2023, "fp": "F", "form": "K", "filed": "2024-02-01"}
+CASES.value("filing_observations", "facts-at-the-limit-of-4096-all-kept",
+            args=filed(request=filing_request(issuer_id="i", taxonomy="t", tag="g", units=["U"]),
+                       pages=[filing_page(taxonomy="t", tag="g", entityName="e", units={"U": [_lean_fact] * 4096})], identities=[]))
 refuse("filing_observations", "request-not-an-object", BAD_FIELDS, FILING_FIELDS, *filed(request="x"))
 refuse("filing_observations", "issuer-not-an-identity", BAD_IDENTITY, 'name(request["issuer_id"])', *filed(request=filing_request(issuer_id="a b")))
 for _slug, _cik in (("nine-digits", "000000042"), ("eleven-digits", "00000000042"), ("letters", "00000000ab"), ("empty", ""),
@@ -739,6 +745,10 @@ for _slug, _changes in (("cik-differs", {"cik": 43}), ("cik-missing", {"cik": No
                         ("cik-negative", {"cik": -42}), ("taxonomy-differs", {"taxonomy": "dei"}), ("taxonomy-missing", {"taxonomy": None}),
                         ("tag-differs", {"tag": "Liabilities"}), ("tag-missing", {"tag": None})):
     refuse("filing_observations", f"provider-{_slug}", "filing_provider_identity_mismatch", PAGE_IDENTITY, *filed(pages=[filing_page(**_changes)]))
+# A bool formats as the integer it stands for, so only the type check refuses it when the request names that integer.
+refuse("filing_observations", "provider-cik-bool-formats-as-the-requested-cik", "filing_provider_identity_mismatch", PAGE_IDENTITY,
+       *filed(request=filing_request(cik="0000000001"), pages=[filing_page(cik=True)]))
+CASES.value("filing_observations", "provider-cik-one-as-an-int", args=filed(request=filing_request(cik="0000000001"), pages=[filing_page(cik=1)]))
 refuse("filing_observations", "page-without-an-entity-name", BAD_TEXT, 'text(page.get("entityName"))', *filed(pages=[without(filing_page(), "entityName")]))
 refuse("filing_observations", "entity-name-over-the-limit", BAD_TEXT, 'text(page.get("entityName"))', *filed(pages=[filing_page(entityName="n" * 257)]))
 CASES.value("filing_observations", "entity-name-at-the-limit", args=filed(pages=[filing_page(entityName="n" * 256)]))
@@ -892,6 +902,7 @@ refuse("price_observations", "adjustment-before-the-asof", "invalid_price_adjust
 refuse("price_observations", "asof-before-the-zone", "invalid_market_date", ASOF_DAY, *priced(asof="x", timezone="Not/AZone"))
 refuse("price_observations", "zone-before-the-expected-bars", "invalid_market_timezone", ZONE, *priced(timezone="Not/AZone", expected_bars=[]))
 # --- asof
+refuse("price_observations", "asof-empty", "invalid_market_date", ASOF_DAY, *priced(asof=""))
 # --- time zones: names that every zone database resolves the same way
 for _slug, _zone, _reason in (("unknown-name", "Not/AZone", "ZoneInfoNotFoundError"), ("unknown-region", "Atlantis/Poseidonis", ""),
                               ("single-unknown-word", "Nowhere", ""), ("with-a-space", "America/New York", ""),
@@ -1031,6 +1042,7 @@ refuse("price_observations", "bar-low-above-open", "invalid_ohlc_bounds", BAR_OH
 refuse("price_observations", "bar-low-above-close", "invalid_ohlc_bounds", BAR_OHLC, *priced(pages=[price_page([bar(o="2", h="3", l="1.5", c="1")])]))
 refuse("price_observations", "bar-high-below-open", "invalid_ohlc_bounds", BAR_OHLC, *priced(pages=[price_page([bar(o="3", h="2", l="1", c="1.5")])]))
 refuse("price_observations", "bar-high-below-close", "invalid_ohlc_bounds", BAR_OHLC, *priced(pages=[price_page([bar(o="1.5", h="2", l="1", c="3")])]))
+CASES.value("price_observations", "bar-low-exactly-zero", args=priced(pages=[price_page([bar(o="0", h="1", l="0", c="0")])]))
 refuse("price_observations", "bar-low-negative", "invalid_ohlc_bounds", BAR_OHLC, *priced(pages=[price_page([bar(o="1", h="2", l="-1", c="1.5")])]))
 refuse("price_observations", "bar-low-slightly-negative", "invalid_ohlc_bounds", BAR_OHLC, *priced(pages=[price_page([bar(o="0", h="1", l="-0.0001", c="0")])]))
 # --- identity of the listing at the bar's time
@@ -1248,6 +1260,7 @@ bad("scope-policy-unbound", BINDING, 'reference(policy["artifact"], members, use
 bad("scope-is-checked-before-the-pages", BAD_IDENTITY, SCOPE_CALL, prov={"provider": "a b"}, pages=[])
 # --- the pages
 bad("no-pages", BAD_BOUND, PAGES_BOUND, pages=[], tokens=[])
+bad("pages-over-the-limit-of-sixteen", BAD_BOUND, PAGES_BOUND, route=ALPACA, pages=chain(17)[0], tokens=chain(17)[1])
 bad("page-not-an-object", BAD_FIELDS, PAGE_FIELDS, record={"pages": ["x"]})
 bad("token-empty", BAD_TEXT, "text(token, 4096)", route=ALPACA, tokens=[""])
 bad("token-over-the-text-limit", BAD_TEXT, "text(token, 4096)", route=ALPACA, tokens=["k" * 4097])
@@ -1621,6 +1634,9 @@ CASES.value("inspect_market", "retrieval-use-denied-by-the-record", args=[ROOT, 
 CASES.value("inspect_market", "retrieval-use-claim-not-boolean", args=[ROOT, HOST, {**SELECTED, "retrieval_eligible": "yes"}])
 CASES.value("inspect_market", "selected-by-metadata-profile-and-denied",
             args=[ROOT, HOST, {"id": "s", "metadata": {"market_profile": PROFILE}, "retrieval_eligible": False}])
+# A configuration that holds the usage-state key but is not a mapping fails on attribute access before anything is read;
+# that failure is reported as invalid evidence, whereas a record that is not a mapping fails the same way outside the try.
+CASES.value("inspect_market", "configuration-naming-the-usage-state-is-a-list", args=[ROOT, ["evidence_usage"], dict(SELECTED)])
 CASES.refusal("inspect_market", "record-is-a-list", args=[ROOT, HOST, []], raises="builtins.AttributeError",
               message="'list' object has no attribute 'get'", guard='record.get("id")',
               beyond="effectful: once a record is selected the function goes on to read the workspace or the host state directory")
