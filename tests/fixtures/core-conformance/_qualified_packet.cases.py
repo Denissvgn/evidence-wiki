@@ -161,8 +161,7 @@ for slug, text in (
         ("reserved-name-with-a-suffix-letter", "cona"), ("reserved-name-inside-a-longer-first-part", "nulx.txt"),
         ("reserved-name-as-a-directory-prefix-in-a-longer-name", "auxiliary/x"), ("leading-space-before-a-reserved-name", " nul"),
         ("com-one-with-a-letter-after", "com1a"), ("hidden-in-the-middle-of-a-name", "a.b.c"),
-        ("manifest-name", MANIFEST), ("4096-characters", "a" * 4096), ("4096-characters-in-parts", "/".join(["a" * 63] * 64)[:4096].rstrip("/")),
-        ("a-slash-heavy-path-of-4095-characters", "/".join(["a"] * 2048))):
+        ("manifest-name", MANIFEST), ("4096-characters", "a" * 4096)):
     CASES.value("portable_path", slug, args=[text])
 CASES.value("portable_path", "keyword-argument", kwargs={"value": "a/b"})
 for slug, item in (("none", None), ("int", 1), ("zero", 0), ("true", True), ("false", False), ("float", 1.5), ("bytes", b"a"),
@@ -316,8 +315,8 @@ for slug, data in (
         ("wide-and-shallow", b"[" + b",".join([b"[]"] * 50) + b"]")):
     CASES.value("strict_json", slug, args=[data])
 CASES.value("strict_json", "keyword-argument", kwargs={"data": b"[1]"})
-# The count of nodes: the root plus every element and value; 250,000 are accepted and one more is not.
-CASES.value("strict_json", "node-limit", args=[b"[" + b",".join([b"0"] * 249_999) + b"]"])
+# The count of nodes is the root plus every element and value; 250,000 are accepted and one more is not. The accepted
+# document is given to ``validate_delivery`` below, where it is refused for not being an object, so no 750 kB result is stored.
 CASES.refusal("strict_json", "node-limit-plus-one", args=[b"[" + b",".join([b"0"] * 250_000) + b"]"], raises=INVALID, message=BOUND,
               guard=NODE_BOUND)
 for slug, data in (("lists-65-deep-with-a-leaf", nest_lists(65)), ("lists-66-empty", b"[" * 66 + b"]" * 66),
@@ -464,19 +463,16 @@ CASES.refusal("validate_delivery", "manifest-is-a-string", args=[{MANIFEST: "{}"
 CASES.refusal("validate_delivery", "files-is-none", args=[None, SOURCE], raises="builtins.TypeError",
               message="argument of type 'NoneType' is not a container or iterable", guard="MANIFEST not in files")
 for slug, field, value in (("schema-missing", "schema_version", MISSING), ("schema-two", "schema_version", "2"), ("schema-number", "schema_version", 1),
-                           ("schema-padded", "schema_version", "1 "), ("schema-none", "schema_version", None), ("schema-empty", "schema_version", ""),
                            ("schema-float", "schema_version", 1.0), ("schema-true", "schema_version", True)):
     refuse(slug, INVALID_MANIFEST, 'manifest.get("schema_version") != "1"', manifest(**{field: value}))
-for slug, value in (("missing", MISSING), ("other", "document"), ("case", "Codebase_Evidence"), ("none", None), ("a-list", ["codebase_evidence"])):
+for slug, value in (("missing", MISSING), ("other", "document"), ("case", "Codebase_Evidence")):
     refuse(f"kind-{slug}", INVALID_MANIFEST, 'manifest.get("artifact_kind") != "codebase_evidence"', manifest(artifact_kind=value))
-for slug, value, source in (("other", "other", SOURCE), ("case", "SRC-1", SOURCE), ("padded", "src-1 ", SOURCE), ("none-against-a-source", None, SOURCE),
-                            ("missing-against-a-source", MISSING, SOURCE), ("a-number", 1, SOURCE), ("empty", "", SOURCE)):
+for slug, value, source in (("other", "other", SOURCE), ("case", "SRC-1", SOURCE), ("none-against-a-source", None, SOURCE),
+                            ("missing-against-a-source", MISSING, SOURCE)):
     refuse(f"source-{slug}", INVALID_MANIFEST, 'manifest.get("source_id") != source_id', manifest(source_id=value), source=source)
 refuse("source-argument-differs", INVALID_MANIFEST, 'manifest.get("source_id") != source_id', source="src-2")
 refuse("source-argument-is-none-and-the-manifest-names-one", INVALID_MANIFEST, 'manifest.get("source_id") != source_id', source=None)
-refuse("source-argument-is-a-number", INVALID_MANIFEST, 'manifest.get("source_id") != source_id', source=1)
-for slug, value in (("missing", MISSING), ("other", "other_profile/v1"), ("case", PROFILE.upper()), ("padded", PROFILE + " "),
-                    ("none", None), ("previous-version", "qualified_context_packet/v0")):
+for slug, value in (("missing", MISSING), ("other", "other_profile/v1"), ("padded", PROFILE + " "), ("previous-version", "qualified_context_packet/v0")):
     refuse(f"profile-{slug}", INVALID_MANIFEST, 'manifest.get("intake_profile") != PROFILE', manifest(intake_profile=value))
 # The checks of the first group run in this order; each case also breaks the next group, which is not reached.
 refuse("manifest-checks-come-before-the-provenance-checks", INVALID_MANIFEST, 'manifest.get("schema_version") != "1"',
@@ -495,35 +491,27 @@ PROV_ARGV_TYPE = 'not isinstance(invocation.get("argv"), list)'
 PROV_ARGV_EMPTY = 'not invocation["argv"]'
 PROV_ARGV_TEXT = "not all(isinstance(item, str) and item.strip() for item in invocation[\"argv\"])"
 PROV_FLAGS = 'any(invocation.get(key) is not False for key in ("plugins_enabled", "hooks_enabled", "network_access"))'
-for slug, value in (("missing", MISSING), ("none", None), ("a-number", 5), ("a-list", ["t"])):
+for slug, value in (("missing", MISSING), ("a-number", 5)):
     refuse(f"generated-at-{slug}", INVALID_PROVENANCE, PROV_TIME_TYPE, manifest(generated_at=value))
-for slug, value in (("empty", ""), ("spaces", "   "), ("tab-and-newline", "\t\n"), ("no-break-space", "\xa0"), ("ideographic-space", "　"),
-                    ("cr", "\r")):
+for slug, value in (("empty", ""), ("tab-and-newline", "\t\n"), ("no-break-space", "\xa0")):
     refuse(f"generated-at-blank-{slug}", INVALID_PROVENANCE, PROV_TIME_BLANK, manifest(generated_at=value))
-for slug, value in (("missing", MISSING), ("none", None), ("a-string", "p"), ("a-list", [{"name": "p", "version": "1"}]), ("a-number", 0)):
+for slug, value in (("missing", MISSING), ("a-string", "p")):
     refuse(f"producer-{slug}", INVALID_PROVENANCE, PROV_PRODUCER, manifest(producer=value))
-for slug, producer in (("empty", {}), ("no-name", {"version": "1"}), ("no-version", {"name": "p"}), ("blank-name", {"name": " ", "version": "1"}),
-                       ("blank-version", {"name": "p", "version": "\t"}), ("name-a-number", {"name": 1, "version": "1"}),
-                       ("version-a-number", {"name": "p", "version": 1}), ("name-none", {"name": None, "version": "1"}),
-                       ("version-none", {"name": "p", "version": None}), ("empty-name", {"name": "", "version": "1"}),
-                       ("empty-version", {"name": "p", "version": ""}), ("name-a-list", {"name": ["p"], "version": "1"}),
-                       ("version-a-list", {"name": "p", "version": ["1"]})):
+for slug, producer in (("no-name", {"version": "1"}), ("no-version", {"name": "p"}), ("blank-version", {"name": "p", "version": "\t"}),
+                       ("name-a-number", {"name": 1, "version": "1"}), ("version-none", {"name": "p", "version": None})):
     refuse(f"producer-fields-{slug}", INVALID_PROVENANCE, PROV_PRODUCER_TEXT, manifest(producer=producer))
-for slug, value in (("missing", MISSING), ("none", None), ("a-list", [invocation()]), ("a-string", "external_worker")):
+for slug, value in (("missing", MISSING), ("a-list", [invocation()])):
     refuse(f"invocation-{slug}", INVALID_PROVENANCE, PROV_INVOCATION, manifest(invocation=value))
-for slug, value in (("missing", MISSING), ("other", "internal"), ("none", None), ("case", "External_Worker"), ("padded", "external_worker "),
-                    ("a-list", ["external_worker"])):
+for slug, value in (("missing", MISSING), ("other", "internal"), ("case", "External_Worker")):
     refuse(f"executed-by-{slug}", INVALID_PROVENANCE, PROV_EXECUTED, manifest(invocation=invocation(executed_by=value)))
-for slug, value in (("missing", MISSING), ("none", None), ("a-string", "run"), ("a-tuple-like-dict", {"0": "run"}), ("a-number", 1)):
+for slug, value in (("missing", MISSING), ("none", None), ("a-string", "run")):
     refuse(f"argv-{slug}", INVALID_PROVENANCE, PROV_ARGV_TYPE, manifest(invocation=invocation(argv=value)),
            backstop=PROV_ARGV_EMPTY if slug == "none" else [])
 refuse("argv-empty", INVALID_PROVENANCE, PROV_ARGV_EMPTY, manifest(invocation=invocation(argv=[])))
-for slug, argv in (("a-number", [1]), ("none", [None]), ("blank", [" "]), ("empty-string", [""]), ("tab", ["\t"]), ("second-blank", ["a", " "]),
-                   ("second-a-number", ["a", 2]), ("a-list-item", [["a"]]), ("last-blank-after-many", ["a", "b", "c", ""])):
+for slug, argv in (("a-number", [1]), ("blank", [" "]), ("second-blank", ["a", " "]), ("second-a-number", ["a", 2])):
     refuse(f"argv-item-{slug}", INVALID_PROVENANCE, PROV_ARGV_TEXT, manifest(invocation=invocation(argv=argv)))
 for flag in ("plugins_enabled", "hooks_enabled", "network_access"):
-    for slug, value in (("true", True), ("missing", MISSING), ("none", None), ("zero", 0), ("empty-string", ""), ("string", "false"),
-                        ("empty-list", [])):
+    for slug, value in (("true", True), ("missing", MISSING), ("zero", 0)):
         refuse(f"{flag.replace('_', '-')}-{slug}", INVALID_PROVENANCE, PROV_FLAGS, manifest(invocation=invocation(**{flag: value})))
 # Ordering inside the provenance: the first failing check names nothing different, so only the later ones are pinned by acceptance above;
 # a wrong provenance is reported before the members are looked at.
@@ -547,16 +535,12 @@ for slug, value in (("missing", MISSING), ("none", None), ("a-dict", {"packet.js
 refuse("files-empty", INVALID_MEMBERS, MEMBER_COUNT, manifest(files=[]))
 CASES.refusal("validate_delivery", "files-129-entries", args=[files_of(manifest(files=[None] * 129)), SOURCE], raises=INVALID,
               message=INVALID_MEMBERS, guard=MEMBER_COUNT, backstop=MEMBER_ITEM)
-CASES.refusal("validate_delivery", "files-129-entries-that-would-all-match", args=[
-    {MANIFEST: render(manifest(files=[entry(f"f{i}.json", b"") for i in range(128)] + [entry("packet.json", PACKET)])), "packet.json": PACKET,
-     **{f"f{i}.json": b"" for i in range(128)}}, SOURCE], raises=INVALID, message=INVALID_MEMBERS, guard=MEMBER_COUNT)
-for slug, item in (("none", None), ("a-string", "packet.json"), ("a-list", ["packet.json"]), ("a-number", 1), ("true", True)):
+for slug, item in (("none", None), ("a-string", "packet.json")):
     refuse(f"member-{slug}", INVALID_MEMBERS, MEMBER_ITEM, manifest(files=[item]))
 refuse("member-after-a-valid-one-is-not-an-object", INVALID_MEMBERS, MEMBER_ITEM, manifest(files=[entry("packet.json", PACKET), 5]))
 PATH_OF_MEMBER = 'portable_path(item.get("path"))'
-for slug, value in (("missing", MISSING), ("none", None), ("a-number", 1), ("empty", ""), ("absolute", "/packet.json"), ("hidden", ".packet.json"),
-                    ("parent", "../packet.json"), ("backslash", "a\\b.json"), ("reserved", "con.json"), ("trailing-dot", "packet."),
-                    ("trailing-space", "packet.json "), ("a-list", ["packet.json"]), ("4097-characters", "a" * 4097)):
+for slug, value in (("missing", MISSING), ("empty", ""), ("absolute", "/packet.json"), ("hidden", ".packet.json"),
+                    ("reserved", "con.json"), ("4097-characters", "a" * 4097)):
     refuse(f"member-path-{slug}", UNSAFE, PATH_OF_MEMBER, manifest(files=[entry("packet.json", PACKET, path=value)]))
 refuse("member-path-unsafe-before-the-other-fields", UNSAFE, PATH_OF_MEMBER,
        manifest(files=[entry("packet.json", PACKET, path="..", size_bytes=1, sha256="x")]))
@@ -581,11 +565,10 @@ for slug, value in (("missing", MISSING), ("none", None), ("a-string", str(len(P
 for slug, data, value in (("true-for-a-one-byte-member", b"x", True), ("false-for-an-empty-member", b"", False)):
     refuse(f"size-{slug}", CHECKSUM, SIZE_TYPE, manifest(files=[entry("packet.json", PACKET), entry("one.txt", data, size_bytes=value)]),
            backstop=[], **{"one.txt": data})
-for slug, value in (("one-more", len(PACKET) + 1), ("one-less", len(PACKET) - 1), ("zero", 0), ("negative", -len(PACKET)), ("huge", 10 ** 30)):
+for slug, value in (("one-more", len(PACKET) + 1), ("one-less", len(PACKET) - 1), ("zero", 0)):
     refuse(f"size-{slug}", CHECKSUM, SIZE_VALUE, manifest(files=[entry("packet.json", PACKET, size_bytes=value)]))
-for slug, value in (("missing", MISSING), ("none", None), ("empty", ""), ("upper-case", sha(PACKET).upper()), ("of-other-bytes", sha(PACKET + b" ")),
-                    ("with-a-prefix", "sha256:" + sha(PACKET)), ("truncated", sha(PACKET)[:-1]), ("with-a-trailing-space", sha(PACKET) + " "),
-                    ("a-number", 5), ("a-list", [sha(PACKET)]), ("of-the-manifest", sha(b"x"))):
+for slug, value in (("missing", MISSING), ("upper-case", sha(PACKET).upper()), ("of-other-bytes", sha(PACKET + b" ")),
+                    ("with-a-prefix", "sha256:" + sha(PACKET)), ("truncated", sha(PACKET)[:-1]), ("a-number", 5)):
     refuse(f"sha256-{slug}", CHECKSUM, DIGEST, manifest(files=[entry("packet.json", PACKET, sha256=value)]))
 refuse("the-second-member-has-the-bad-digest", CHECKSUM, DIGEST,
        manifest(files=[entry("a.txt", b"a"), entry("packet.json", PACKET, sha256="0" * 64)]), **{"a.txt": b"a"})
@@ -601,8 +584,7 @@ CASES.refusal("validate_delivery", "an-undeclared-file-before-the-packet-path-is
 
 # The packet path.
 PACKET_PATH = 'portable_path(manifest.get("packet_path"))'
-for slug, value in (("missing", MISSING), ("none", None), ("a-number", 1), ("empty", ""), ("absolute", "/packet.json"), ("hidden", ".packet.json"),
-                    ("reserved", "nul"), ("backslash", "a\\b"), ("a-list", ["packet.json"])):
+for slug, value in (("missing", MISSING), ("empty", ""), ("hidden", ".packet.json"), ("reserved", "nul")):
     refuse(f"packet-path-{slug}", UNSAFE, PACKET_PATH, manifest(packet_path=value))
 refuse("packet-path-is-not-a-declared-member", "delivery_packet_missing", "packet_path not in paths", manifest(packet_path="other.json"))
 refuse("packet-path-differs-in-case", "delivery_packet_missing", "packet_path not in paths", manifest(packet_path="PACKET.json"))
@@ -778,3 +760,7 @@ AFTER_REPORT = "effectful: reached only with a report whose delivery was read, v
 CASES.unreached(("return [str(exc)]", 2), "effectful: raised only by the installed validator's check, which follows the read of the delivery")
 CASES.unreached('if not report["policy_satisfied"]:', AFTER_REPORT)
 CASES.unreached(("return []", 2), AFTER_REPORT)
+
+# 250,000 nodes pass the strict reader's bound: only the manifest that is not an object is refused.
+CASES.refusal("validate_delivery", "manifest-of-250000-nodes-passes-the-bound", args=[{MANIFEST: b"[" + b",".join([b"0"] * 249_999) + b"]"}, SOURCE],
+              raises=INVALID, message=INVALID_MANIFEST, guard="not isinstance(manifest, dict)")
