@@ -3664,6 +3664,229 @@ def test_a_node_that_is_not_what_the_file_format_describes_is_refused():
         conformance.encode(subclass, PLAIN)
 
 
+# ------------------------------------------------------------------------- callables as inputs
+
+CALLING_SIBLING = '''import os
+
+
+class Unfit(ValueError):
+    pass
+
+
+def qualify(source):
+    if not source.strip():
+        raise Unfit("blank")
+    return source.upper()
+
+
+def peek(path):
+    return os.path.exists(path)
+'''
+CALLING_STEM = '''%s
+
+
+class Rejected(ValueError):
+    pass
+
+
+def reverse(source):
+    return source[::-1]
+
+
+def check(source, qualify_source=None):
+    if qualify_source is None:
+        raise Rejected("no qualifier")
+    if not source:
+        raise Rejected("empty")
+    try:
+        return ["qualified", qualify_source(source)]
+    except ValueError as error:
+        return ["unfit", type(error).__name__, str(error)]
+
+
+def both(source, first, second):
+    return [first(source, strict=True), second(source)]
+'''
+QUALIFY, PEEK = (cases_api.function(name, script="_calling_sibling") for name in ("qualify", "peek"))
+
+
+def calling_tree(directory, imports: str = "import _calling_sibling  # noqa: F401", stem=None) -> conformance.ScriptTree:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "_calling_stem.py").write_text(stem or CALLING_STEM % imports, encoding="utf-8")
+    (directory / "_calling_sibling.py").write_text(CALLING_SIBLING, encoding="utf-8")
+    # The loader the shipped trees have: with it a script's plain import of its sibling resolves beside it.
+    shutil.copy(conformance.TARGETS[0].directory / "_workspace_module_loader.py", directory)
+    return conformance.ScriptTree(f"calling-{directory.name}", directory)
+
+
+def calling_cases() -> cases_api.Cases:
+    cases = cases_api.Cases("_calling_stem")
+    cases.exclude("Rejected", "exception-class: the refusal of every check")
+    cases.refusal("check", "no-qualifier", args=["text"], raises="stem.Rejected", message="no qualifier",
+                  guard="qualify_source is None")
+    cases.refusal("check", "empty", args=["", cases_api.stub(cases_api.returns("never asked"))],
+                  raises="stem.Rejected", message="empty", guard="not source")
+    cases.value("check", "own-function", args=["text", cases_api.function("reverse")])
+    cases.value("check", "sibling-function", args=["text"], kwargs={"qualify_source": QUALIFY})
+    cases.value("check", "sibling-function-refuses", args=[" ", QUALIFY])
+    cases.value("check", "stub-returns", args=["text", cases_api.stub(cases_api.returns({"fit": True}))])
+    cases.value("check", "stub-raises", args=["text", cases_api.stub(cases_api.raises("builtins.ValueError", "no", 2))])
+    cases.value("check", "stub-raises-a-class-of-the-stem",
+                args=["text", cases_api.stub(cases_api.raises("stem.Rejected", "by the stub"), calls=False)])
+    cases.value("reverse", "text", args=["abc"])
+    cases.value("both", "answers-from-a-table", args=["text"], kwargs={
+        "first": cases_api.stub(cases_api.answers(
+            (cases_api.call("text", strict=True), cases_api.returns(1)),
+            (cases_api.call("other", strict=True), cases_api.raises("builtins.KeyError", "other")))),
+        "second": cases_api.stub(cases_api.returns(None), calls=False)})
+    return cases
+
+
+def test_a_function_of_the_stem_or_a_sibling_is_an_argument_by_reference_resolved_in_each_tree(tmp_path):
+    first, second = calling_tree(tmp_path / "one"), calling_tree(tmp_path / "two")
+    module, other = first.load("_calling_stem"), second.load("_calling_stem")
+    document = document_for(calling_cases(), module, first.source("_calling_stem"))
+    read = conformance.parse_document(conformance.render_file(document), name="_calling_stem.json")
+    assert read["vectors"] == document["vectors"]
+    own, sibling = vector(read, "check:own-function"), vector(read, "check:sibling-function")
+    assert own["args"][1] == {"$function": ["_calling_stem", "reverse"]}
+    assert sibling["kwargs"] == [["qualify_source", {"$function": ["_calling_sibling", "qualify"]}]]
+    assert own["expect"] == {"value": ["qualified", "txet"]} and sibling["expect"] == {"value": ["qualified", "TEXT"]}
+    # The exception the sibling's function raises is the one the stem's own import of that sibling knows.
+    assert vector(read, "check:sibling-function-refuses")["expect"] == {"value": ["unfit", "Unfit", "blank"]}
+    # Each tree gets its own function: the one its stem holds, or the one of the sibling its stem imported.
+    for tree_module in (module, other):
+        assert conformance.decode(own["args"][1], tree_module) is tree_module.reverse
+        assert conformance.decode(sibling["kwargs"][0][1], tree_module) is tree_module._calling_sibling.qualify
+        assert [conformance.observed_differences(tree_module, item) for item in read["vectors"]] == [[]] * 10
+    assert module.reverse is not other.reverse
+    # A stem that does not import the sibling gets one load of it for all its references.
+    alone = calling_tree(tmp_path / "three", imports="").load("_calling_stem")
+    found = conformance.decode(sibling["kwargs"][0][1], alone)
+    assert found is conformance.decode(sibling["kwargs"][0][1], alone) and found is not module._calling_sibling.qualify
+    assert found.__code__.co_filename == str((tmp_path / "three" / "_calling_sibling.py").resolve())
+    assert conformance.observed_differences(alone, sibling) == []
+    # What is no module-level function of the scripts directory has no reference.
+    def nested(source):
+        return source
+
+    for value, pattern in ((lambda source: source, "a lambda, a closure or defined inside another definition"),
+                           (nested, "a lambda, a closure or defined inside another definition"),
+                           (first.fresh("_calling_stem").reverse, "of another load of that script"),
+                           (other.reverse, "defined outside the scripts directory"),
+                           (calling_cases, "defined outside the scripts directory"),
+                           (len, "no lossless encoding for builtins.builtin_function_or_method"),
+                           ("text".upper, "no lossless encoding for builtins.builtin_function_or_method"),
+                           (cases_api.Cases("x").exclude, "no lossless encoding for builtins.method")):
+        with pytest.raises(conformance.Unencodable, match=pattern):
+            conformance.encode(value, module)
+    for tree, pattern in (({"$function": ["_calling_stem", "Rejected"]}, "defines no module-level function Rejected"),
+                          ({"$function": ["_calling_stem", "os"]}, "defines no module-level function os"),
+                          ({"$function": ["_missing_sibling", "qualify"]}, "there is no _missing_sibling.py beside"),
+                          ({"$function": ["../elsewhere", "qualify"]}, r"expected \[script, function name\]"),
+                          ({"$function": "_calling_stem.reverse"}, r"expected \[script, function name\]")):
+        with pytest.raises(conformance.VectorFormatError, match=pattern):
+            conformance.decode(tree, module)
+
+
+def test_a_stub_is_data_in_the_vector_file_and_the_calls_it_receives_are_part_of_the_outcome(tmp_path):
+    tree = calling_tree(tmp_path / "scripts")
+    module = tree.load("_calling_stem")
+    document = document_for(calling_cases(), module, tree.source("_calling_stem"))
+    read = conformance.parse_document(conformance.render_file(document), name="_calling_stem.json")
+    returned, raised = vector(read, "check:stub-returns"), vector(read, "check:stub-raises")
+    # The whole behaviour is written out, and what the stub was called with is recorded after the call.
+    assert returned["args"][1] == {"$stub": [["returns", {"$dict": [["fit", True]]}], []]}
+    assert returned["expect"] == {"value": ["qualified", {"$dict": [["fit", True]]}], "args_after": [
+        "text", {"$stub": [["returns", {"$dict": [["fit", True]]}], [[["text"], []]]]}]}
+    assert raised["args"][1] == {"$stub": [["raises", "builtins.ValueError", ["no", 2]], []]}
+    assert raised["expect"]["value"] == ["unfit", "ValueError", "('no', 2)"]
+    assert raised["expect"]["args_after"][1]["$stub"][1] == [[["text"], []]]
+    # A stub that is never called stays as it was passed; one told not to keep its calls records none.
+    assert "args_after" not in vector(read, "check:empty")["expect"]
+    quiet = vector(read, "check:stub-raises-a-class-of-the-stem")
+    assert quiet["args"][1] == {"$stub": [["raises", "stem.Rejected", ["by the stub"]], None]}
+    assert quiet["expect"] == {"value": ["unfit", "Rejected", "by the stub"]}
+    table = vector(read, "both:answers-from-a-table")
+    assert table["kwargs"][0][1] == {"$stub": [["answers", [
+        [["text"], [["strict", True]], ["returns", 1]],
+        [["other"], [["strict", True]], ["raises", "builtins.KeyError", ["other"]]]]], []]}
+    assert table["expect"]["value"] == [1, None]
+    assert table["expect"]["kwargs_after"][0][1]["$stub"][1] == [[["text"], [["strict", True]]]]
+    assert table["expect"]["kwargs_after"][1] == table["kwargs"][1]
+    assert [conformance.observed_differences(module, item) for item in read["vectors"]] == [[]] * 10
+
+    def mutant(name: str, old: str, new: str) -> ModuleType:
+        assert CALLING_STEM.count(old) == 1
+        return calling_tree(tmp_path / name, stem=(CALLING_STEM % "import _calling_sibling").replace(old, new)
+                            ).load("_calling_stem")
+
+    # A stem that no longer calls the qualifier, calls it twice or with something else turns the vector red,
+    # although the value it returns is the same.
+    stopped = mutant("stopped", "qualify_source(source)]", '{"fit": True}]')
+    assert conformance.observed_differences(stopped, returned) == [
+        'expect.args_after: expected ["text", {"$stub": [["returns", {"$dict": [["fit", true]]}], [[["text"], []]]]}], '
+        "observed nothing"]
+    twice = mutant("twice", "qualify_source(source)]", "(qualify_source(source), qualify_source(source))[1]]")
+    assert "args_after" in conformance.observed_differences(twice, returned)[0]
+    padded = mutant("padded", "qualify_source(source)]", 'qualify_source(source + " ")]')
+    assert "args_after" in conformance.observed_differences(padded, returned)[0]
+    assert conformance.observed_differences(padded, quiet) == []  # this stub keeps no calls
+    # A call the table of answers does not hold leaves the vector without an outcome: a difference in a test
+    # run and, at capture, a problem under the case -- also where the stem would handle any exception.
+    loose = mutant("loose", "first(source, strict=True)", "first(source)")
+    assert conformance.observed_differences(loose, table) == [
+        "expect: the stem now calls a stub in a way the vector does not provide for (both:answers-from-a-table: "
+        'a stub was called with [["text"], []], which its table of answers does not hold)']
+    cases = cases_api.Cases("_calling_stem")
+    cases.value("check", "unknown-call", args=["text", cases_api.stub(cases_api.answers(
+        (cases_api.call("other"), cases_api.returns(1))))])
+    assert cases_api.build_vector(cases.cases[0], module) == (None, [
+        'check:unknown-call: a stub was called with [["text"], []], which its table of answers does not hold'])
+    # What is not such data is no stub.
+    for broken, pattern in (
+            ([["returns"], []], r"expected \[behaviour, calls or null\]"),
+            ([["calls", 1], []], r'expected \["returns", value\] or \["raises"'),
+            ([["raises", "_calling_sibling.Unfit", []], []], "expected an exception class of builtins or the stem"),
+            ([["returns", {"$type": "builtins.int"}], []], r"\$type describes a result"),
+            ([["answers", []], []], "with at least one entry"),
+            ([["answers", [[[1], [], ["returns", 1]], [[1], [], ["returns", 2]]]], []], "one answer for each call"),
+            ([["returns", 1], [[1]]], r"expected \[positional arguments, \[\[name, value\], \.\.\.\]\]")):
+        with pytest.raises(conformance.VectorFormatError, match=pattern):
+            conformance.check_value({"$stub": broken}, "value", output=True)
+    with pytest.raises(conformance.VectorFormatError, match="stem.Missing is not an exception class"):
+        conformance.decode({"$stub": [["raises", "stem.Missing", []], None]}, module)
+    with pytest.raises(ValueError, match="takes pairs of call"):
+        cases_api.answers((cases_api.call(1), 2))
+
+
+def test_callable_arguments_work_in_the_replay_and_guard_removal_processes_and_under_the_tripwire(
+        tmp_path, monkeypatch):
+    scripts = tmp_path / "scripts"
+    tree = calling_tree(scripts)
+    module = tree.load("_calling_stem")
+    cases = calling_cases()
+    missing = "/no-such-directory-for-conformance/file.txt"
+    cases.value("check", "sibling-function-reads-outside", args=[missing, PEEK])
+    document = document_for(cases, module, tree.source("_calling_stem"))
+    document["capture"]["source"] = "scripts/_calling_stem.py"
+    raw = conformance.render_file(document)
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    monkeypatch.chdir(tmp_path)
+    # In a new process every reference and stub is built from the file alone. A sibling's function that
+    # reads outside the scripts directory is refused like any code of the scripts directory.
+    problems, modules = capture.replay_report(scripts, "_calling_stem", raw)
+    assert modules == set() and len(problems) == 1
+    assert problems[0].startswith("check:sibling-function-reads-outside: its call reaches outside its arguments "
+                                  f"(os.stat {missing!r})")
+    # With its guard removed, check:empty goes on to call its stub and returns: the vector goes red, as it must.
+    assert capture.contained_guard_removal(scripts, "_calling_stem", raw) == []
+    document["vectors"] = [item for item in document["vectors"] if item["id"] != "check:no-qualifier"]
+    vector(document, "check:empty")["guards"] = [["qualify_source is None", 1]]
+    assert capture.contained_guard_removal(scripts, "_calling_stem", conformance.render_file(document))[0].startswith(
+        "check:empty: ")
+
+
 # ------------------------------------------------------------------------- trees
 
 def test_each_tree_loads_its_own_module_without_leaking_a_bare_stem():

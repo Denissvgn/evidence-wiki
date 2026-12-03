@@ -634,7 +634,7 @@ def executed(module: ModuleType, vectors: list[dict]) -> tuple[set[int], set[tup
         for vector in vectors:
             try:
                 conformance.run_vector(module, vector)
-            except conformance.Unencodable:
+            except (conformance.Unencodable, conformance.StubRefused):
                 pass  # the lines still ran; what cannot be recorded is reported where outcomes are compared
             if monitoring.get_tool(tool) != "conformance-executed-lines" or monitoring.get_events(tool) != wanted:
                 raise RuntimeError(f"{vector['id']}: the recording of executed lines was switched off while it ran")

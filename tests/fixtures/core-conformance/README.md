@@ -51,6 +51,11 @@ conformance.define_tests(__file__, globals())
    - `obj("Class", **fields)` for a stem dataclass argument; `new(*args, **kwargs)` for a
      method's receiver, or `ON_CLASS` to call on the class. Paths, dates and built-in
      exception instances are written as themselves (`Path("a/b")`, `ValueError("x")`).
+   - `function("name")` for a module-level function of the stem passed as an argument,
+     `function("name", script="_sibling")` for one of a script beside it, and
+     `stub(returns(value))`, `stub(raises("builtins.ValueError", "text"))` or
+     `stub(answers((call(...), returns(...)), ...))` for a callable that is nothing but
+     that data (see *Callable arguments*).
    - `kwargs={...}` reaches the function in the order you write it, and that order is
      recorded: for a function that takes `**details`, the order is part of the vector.
      Any Python identifier is a valid name, non-ASCII ones included.
@@ -424,6 +429,37 @@ Recorded exactly, as arguments and as results:
   class (`ValueError("x")`), without cause or context; there is no way yet to write an
   instance of one of the stem's own exception classes as an argument.
 
+**Callable arguments.** A function takes a callable (`qualify_source=...`) in one of
+two forms, both written out in the vector file, so the file alone says what the
+callable did:
+
+- *A reference*, `function("qualify", script="_snapshot_qualifications")`: a
+  module-level function defined in the stem (no `script=`) or in a script of the same
+  directory. Only its script and name are recorded. Each tree the vectors run against
+  looks the function up for itself: in the stem, or in the copy of the sibling the stem
+  imported (as a module or through `from _sibling import name`), or, where the stem
+  imports neither, in a copy of the sibling loaded once for that stem. The function is
+  real code of the scripts directory: its lines run, and the replay's tripwire refuses
+  a vector in which it reads outside like any other. A lambda, a closure, a function
+  defined inside another, a method, a built-in and a function from anywhere outside
+  the scripts directory have no reference.
+- *A stub*, `stub(...)`: a callable built from data. `returns(value)` hands that value
+  back for any call, as a fresh copy each time; `raises("builtins.KeyError", "k")`
+  raises a new instance of that class of builtins or of the stem (`"stem.X"`) with
+  those arguments; `answers((call("a", strict=True), returns(1)), (call("b"),
+  raises(...)))` answers the listed calls, matched on their recorded positional and
+  keyword arguments, and nothing else. A call the table does not hold leaves the
+  vector without an outcome: capture refuses the case, and a test run reports it as a
+  difference, also where the stem would catch the exception.
+
+A stub records the calls it receives, each with its arguments, and they are part of
+the vector's outcome: after the call the stub is no longer what it was passed as, so
+it shows under `args_after` or `kwargs_after` with its calls, in order. A stem that
+stops calling the callable, calls it twice or passes it something else therefore turns
+the vector red even when its result is unchanged. `stub(..., calls=False)` records
+none; use it where the calls are beside the point or an argument the stem passes has
+no encoding (with recording on, such a call leaves the vector without an outcome).
+
 As results only: a class, by its class reference (`decimal.InvalidOperation` carries
 a list of signal classes in its arguments); `re.Pattern`; `ast.AST`; typing aliases such as `Literal["a", "b"]`,
 `dict[str, int]` or `int | None`, recorded by what they are built from and of what (so
@@ -597,6 +633,14 @@ and the arguments, all by value. It does not see:
 - flags a call leaves on the ambient decimal context (each vector runs in a fresh one);
 - subclass inputs (they have no encoding);
 - that two places in a composed YAML node graph hold the same node object;
+- the calls of a stub the call under test does not hold as an argument afterwards: one
+  handed to a receiver's constructor and not kept in a dataclass field, or one placed
+  inside an object without an encoding. Nor when a stub was called relative to other
+  effects, or what the stem did with what it returned beyond the recorded outcome;
+- for a referenced function of a sibling that the stem does not import itself: that
+  sibling is loaded on its own, with its own copies of the scripts it imports, so an
+  exception class it takes from a third script is not the class object the stem
+  holds, and an `except` in the stem that names that class does not catch it;
 - the receiver's non-field attributes (such as `Evaluator.context`);
 - the exception a refusal was raised from or replaced: `cause` and `context` are
   recorded by class only, so its message, arguments and attributes, and anything
@@ -689,7 +733,11 @@ other string is plain JSON; a refusal's `message` and a path's text use the same
 `{"$tuple": [...]}`, `{"$dict": [[key, value], ...]}`, `{"$set": [...]}` and
 `{"$frozenset": [...]}` (sorted by canonical text), `{"$object": ["Class", [[field,
 value], ...]]}`, `{"$path": [class, text]}`, `{"$date": iso}`, `{"$datetime": iso}`,
-`{"$exception": {refusal record}}`, and for results `{"$pattern": [pattern, flags]}`,
+`{"$exception": {refusal record}}`, `{"$function": [script, name]}`, `{"$stub":
+[behaviour, calls]}` with behaviour `["returns", value]`, `["raises", class reference,
+[argument, ...]]` or `["answers", [[args, kwargs, returns-or-raises], ...]]` and calls
+`null` (not recorded) or `[[args, kwargs], ...]` (empty in an argument, filled where
+the outcome repeats the argument), and for results `{"$pattern": [pattern, flags]}`,
 `{"$ast": ast.dump(node, include_attributes=True)}`, `{"$typing": [origin, [argument,
 ...]]}` with an origin that is a class of the stem as its class reference, `{"$type":
 class reference}` for a class, among those arguments or anywhere else, `{"$mark":
