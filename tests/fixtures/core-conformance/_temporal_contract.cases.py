@@ -674,6 +674,11 @@ bad_vouch("issued-one-microsecond-before-availability", "availability_receipt_pr
 bad_vouch("issued-before-availability-when-availability-is-in-another-zone", "availability_receipt_precedes_publication", AUTH_ORDER,
           envelope=signed(receipt_payload(available_at="2026-01-02T02:00:00+02:00"), issued_at="2026-01-01T23:59:59Z"),
           body=receipt_body(receipt_payload(available_at="2026-01-02T02:00:00+02:00")))
+# A body that is not a whole receipt body is refused by the receipt check before its receipt is looked at.
+for _slug, _body in (("none", None), ("empty", {}), ("without-a-receipt", {"source_id": "src-1", "source_revision": D1}),
+                     ("a-list", [])):
+    CASES.refusal("authenticate_availability", f"body-{_slug}-is-refused-before-verification", args=[_body, record(files=PROOF_FILES), trust(), NOW],
+                  raises=INVALID, message=BAD_OBJECT, guard=AUTH_PAYLOAD)
 # What the receipt check refuses is refused before anything is verified.
 bad_vouch("receipt-of-another-source", "availability_source_binding_mismatch", AUTH_PAYLOAD, body=receipt_body(source_id="src-2"))
 bad_vouch("receipt-names-another-publisher", "availability_asserting_principal_mismatch", AUTH_PAYLOAD,
