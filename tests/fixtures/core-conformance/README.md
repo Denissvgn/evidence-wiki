@@ -731,6 +731,10 @@ library facade, an installed package) is an object with `name`, `load(stem)` and
 the layout `render_file` writes: header keys one per line, the ledger one entry per
 line, one vector per line. `parse_document` refuses any other byte, duplicate keys, JSON
 floats, unknown or missing fields, unknown tags and any other layout; it never repairs.
+It counts the JSON brackets open at once from the bytes and refuses a file with more
+than 1,600 (`MAX_JSON_NESTING`, eight for each of the 200 containers a value may nest)
+before parsing it: how deep a document the JSON parser reads before it gives up differs
+from one interpreter build to the next, and what a file is refused for does not.
 `.gitattributes` (`* text=auto eol=lf`) keeps the bytes through a CRLF checkout. The
 header has `format`, `format_version`, `stem`, `module`, `capture` (`commit`, `tree`,
 `python`, `implementation`, `pinned`, `dependencies` (`[distribution, version]`, or

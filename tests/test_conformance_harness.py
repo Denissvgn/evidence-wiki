@@ -252,19 +252,35 @@ def test_sample_document_parses():
     (b'"expect": {"value": 3}', b'"expect": {"value": NaN}', "JSON constant NaN"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"9" * 5000 + b"}", "not a readable vector file"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 100_000 + b"]" * 100_000 + b"}",
-     "not a readable vector file"),
+     "not a readable vector file: more than 1600 JSON brackets are open at once"),
+    (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 1_600 + b"]" * 1_600 + b"}",
+     "not a readable vector file: more than 1600 JSON brackets are open at once"),
+    (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 1_500 + b"]" * 1_500 + b"}",
+     r"vectors\[0\]\.expect\.value\[0\]\S{0,40}\.\.\.: nested more than 200 containers deep"),
     (b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 201 + b"]" * 201 + b"}",
      r"vectors\[0\]\.expect\.value\[0\]\S{0,40}\.\.\.: nested more than 200 containers deep"),
     (b'"format_version": 6,', b'"format_version":  6,', "layout the capture tool writes"),
     (b'"ledger": [\n],', b'"ledger": [],', "layout the capture tool writes"),
     (b'"format_version": 6,', b'"format_version":\t6,', "byte 0x09"),
     (b'"stem": "_sample_stem"', '"stem": "_sample_stém"'.encode(), "byte 0xc3"),
-], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "unreadably-deep", "deeper-than-the-limit",
+], ids=["duplicate-key", "unknown-tag", "float", "nan", "long-int", "unreadably-deep", "one-bracket-too-deep",
+        "as-deep-as-a-file-is-read", "deeper-than-the-limit",
         "layout", "ledger-on-one-line", "tab", "non-ascii"])
 def test_file_level_corruption_is_refused(old, new, pattern):
     raw = sample_bytes()
     assert old in raw
     refused(raw.replace(old, new, 1), pattern)
+
+
+def test_brackets_are_counted_outside_strings_and_whatever_the_parser_would_say():
+    assert conformance.json_nesting(b'{"a": [1, {"b": []}], "c": "[[[[\\"[[[{{{"}') == 4
+    assert conformance.json_nesting(b"") == 0 and conformance.json_nesting(b"]]][[") == 0
+    assert conformance.json_nesting(b"[" * 5_000_000) == 5_000_000  # counted, never recursed into
+    # A file this deep is refused before the parser sees it, so a parser that would read it changes nothing.
+    raw = sample_bytes().replace(b'"expect": {"value": 3}', b'"expect": {"value": ' + b"[" * 1_600 + b"]" * 1_600 + b"}")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(conformance.json, "loads", lambda *args, **kwargs: pytest.fail("the parser was asked"))
+        refused(raw, "not a readable vector file: more than 1600 JSON brackets")
 
 
 def test_crlf_rewrite_is_refused_and_lf_restores_the_exact_bytes():

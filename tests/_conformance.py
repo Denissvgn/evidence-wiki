@@ -35,6 +35,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import inspect
+import itertools
 import json
 import pathlib
 import re
@@ -893,6 +894,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 MIN_REASON = 12
 #: Bytes a vector file may contain: printable ASCII and LF. Everything else is escaped.
 ALLOWED_BYTES = frozenset(range(0x20, 0x7F)) | {0x0A}
+_ALLOWED = bytes(sorted(ALLOWED_BYTES))
 
 
 def _list_lines(key: str, items: list, end: str) -> list[str]:
@@ -930,13 +932,33 @@ def _no_json_constant(text: str) -> float:
     raise VectorFormatError(f"JSON constant {text} is not allowed; floats are spelled {{\"$float\": ...}}")
 
 
+#: How many JSON brackets may be open at once in a vector file. A container of a recorded value is written
+#: with at most six (a stub's table of answers) and the file wraps a value in fewer than thirty, so no file
+#: the capture tool writes comes near it, and every build's JSON parser reads this many.
+MAX_JSON_NESTING = 8 * MAX_DEPTH
+_JSON_STRING = re.compile(rb'"(?:[^"\\]|\\.)*"')
+_BRACKETS = bytes(byte for byte in range(256) if byte not in b"[]{}")
+_BRACKET_STEP = [1 if byte in b"[{" else -1 for byte in range(256)]
+
+
+def json_nesting(raw: bytes) -> int:
+    """The most JSON brackets ``raw`` has open at once, counted from its bytes without parsing them."""
+    brackets = _JSON_STRING.sub(b"", raw).translate(None, _BRACKETS)
+    return max(itertools.accumulate(map(_BRACKET_STEP.__getitem__, brackets), initial=0))
+
+
 def parse_document(raw: bytes, *, name: str) -> dict:
     """Parse and validate a vector file's bytes. Every rule here is a refusal, never a repair."""
-    for offset, byte in enumerate(raw):
-        if byte not in ALLOWED_BYTES:
-            hint = " (a CRLF rewrite of the file)" if byte == 0x0D else ""
-            raise VectorFormatError(f"{name}: byte 0x{byte:02x} at offset {offset} is not printable ASCII "
-                                    f"or LF{hint}; every other character is stored escaped")
+    if raw.translate(None, _ALLOWED) != b"":
+        offset, byte = next((offset, byte) for offset, byte in enumerate(raw) if byte not in ALLOWED_BYTES)
+        hint = " (a CRLF rewrite of the file)" if byte == 0x0D else ""
+        raise VectorFormatError(f"{name}: byte 0x{byte:02x} at offset {offset} is not printable ASCII "
+                                f"or LF{hint}; every other character is stored escaped")
+    # Counted here and not left to the parser: how deep a document a JSON parser reads before it gives up
+    # differs from one interpreter build to the next, and what a file is refused for must not.
+    if json_nesting(raw) > MAX_JSON_NESTING:
+        raise VectorFormatError(f"{name}: not a readable vector file: more than {MAX_JSON_NESTING} JSON brackets "
+                                "are open at once, which no recorded value needs")
     try:
         document = json.loads(raw.decode("ascii"), object_pairs_hook=_no_duplicate_keys,
                               parse_float=_no_json_float, parse_constant=_no_json_constant)
