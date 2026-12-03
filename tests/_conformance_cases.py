@@ -49,6 +49,76 @@ def new(*args: Any, **kwargs: Any) -> Receiver:
 ON_CLASS = Receiver((), {})
 
 
+@dataclasses.dataclass(frozen=True)
+class FunctionRef:
+    """A stand-in for a module-level function of the stem or of a script beside it, found in each target."""
+
+    name: str
+    script: str | None
+
+
+def function(name: str, *, script: str | None = None) -> FunctionRef:
+    """``function("qualify", script="_snapshot_qualifications")`` -- that function, passed as an argument.
+
+    Without ``script`` the function is the stem's own. It is recorded by reference
+    and looked up in every tree the vectors run against.
+    """
+    return FunctionRef(name, script)
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class Answer:
+    kind: str
+    parts: tuple
+
+
+def returns(value: Any) -> Answer:
+    """What a stub hands back: ``stub(returns({"ok": True}))``."""
+    return Answer("returns", (value,))
+
+
+def raises(class_ref: str, *args: Any) -> Answer:
+    """What a stub raises: ``stub(raises("builtins.ValueError", "bad"))``; a class of builtins or ``stem.X``."""
+    return Answer("raises", (class_ref, args))
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class Call:
+    args: tuple
+    kwargs: dict
+
+
+def call(*args: Any, **kwargs: Any) -> Call:
+    """One call a stub knows, for ``answers``: ``(call("a", strict=True), returns(1))``."""
+    return Call(args, kwargs)
+
+
+def answers(*table: tuple[Call, Answer]) -> Answer:
+    """A stub that answers these calls and no other: any other call leaves the vector without an outcome."""
+    if not table or not all(type(entry) is tuple and len(entry) == 2 and isinstance(entry[0], Call)
+                            and isinstance(entry[1], Answer) and entry[1].kind != "answers" for entry in table):
+        raise ValueError("answers(...) takes pairs of call(...) and returns(...) or raises(...)")
+    return Answer("answers", table)
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class StubSpec:
+    answer: Answer
+    calls: bool
+
+
+def stub(answer: Answer, *, calls: bool = True) -> StubSpec:
+    """A callable argument whose behaviour is this data: ``returns``, ``raises`` or ``answers``.
+
+    With ``calls`` (the default) the calls the stub receives, with their arguments,
+    become part of the vector's outcome. Pass ``calls=False`` where they are beside
+    the point or cannot be recorded.
+    """
+    if not isinstance(answer, Answer) or type(calls) is not bool:
+        raise ValueError("stub(...) takes returns(...), raises(...) or answers(...), and calls=True or False")
+    return StubSpec(answer, calls)
+
+
 @dataclasses.dataclass
 class Case:
     kind: str
@@ -200,6 +270,12 @@ def materialize(value: Any, module: ModuleType) -> Any:
     """Replace ``StemObject`` stand-ins with real instances of ``module``'s classes."""
     if isinstance(value, StemObject):
         return getattr(module, value.name)(**{key: materialize(item, module) for key, item in value.fields})
+    if isinstance(value, FunctionRef):
+        return conformance.stem_function(module, value.script or Path(module.__file__).stem, value.name)
+    if isinstance(value, StubSpec):
+        definition = [_answer_tree(value.answer, module), [] if value.calls else None]
+        conformance.check_value({"$stub": definition}, "stub", output=False)
+        return conformance.Stub(definition, module)
     if type(value) is list:
         return [materialize(item, module) for item in value]
     if type(value) is tuple:
@@ -209,6 +285,20 @@ def materialize(value: Any, module: ModuleType) -> Any:
     if type(value) in (set, frozenset):
         return type(value)(materialize(item, module) for item in value)
     return value
+
+
+def _answer_tree(answer: Answer, module: ModuleType) -> list:
+    """The stored form of a stub's behaviour."""
+    def stored(item: Any) -> Any:
+        return conformance.encode(materialize(item, module), module)
+
+    if answer.kind == "returns":
+        return ["returns", stored(answer.parts[0])]
+    if answer.kind == "raises":
+        return ["raises", answer.parts[0], [stored(item) for item in answer.parts[1]]]
+    return ["answers", [[[stored(item) for item in known.args],
+                         [[key, stored(item)] for key, item in known.kwargs.items()],
+                         _answer_tree(reply, module)] for known, reply in answer.parts]]
 
 
 def _encoded(args: tuple, kwargs: dict, module: ModuleType) -> tuple[list, list]:

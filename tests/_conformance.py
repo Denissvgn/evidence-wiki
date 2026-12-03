@@ -33,6 +33,7 @@ import decimal
 import gc
 import hashlib
 import importlib.metadata
+import importlib.util
 import inspect
 import json
 import pathlib
@@ -42,9 +43,11 @@ import sys
 import threading
 import typing
 import warnings
+import weakref
+import zoneinfo
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import ModuleType
+from types import FunctionType, ModuleType
 from typing import Any
 
 from tests._script_loader import load_isolated_module_uncached
@@ -208,6 +211,10 @@ class VectorFormatError(ValueError):
     """A vector file, an encoded value or a vector's setup does not follow the format."""
 
 
+class ZoneDataMissing(VectorFormatError):
+    """A vector looked up a time zone where the ``tzdata`` distribution is not installed."""
+
+
 class Unencodable(TypeError):
     """A value has no lossless encoding; extend the codec rather than approximating it."""
 
@@ -216,13 +223,19 @@ class Unencodable(TypeError):
 
 #: Tags a vector may use for inputs and expectations alike.
 VALUE_TAGS = frozenset({"$int", "$float", "$decimal", "$bytes", "$bytearray", "$tuple", "$dict", "$set",
-                        "$frozenset", "$object", "$exception", "$path", "$date", "$datetime", "$str"})
+                        "$frozenset", "$object", "$exception", "$path", "$date", "$datetime", "$str", "$function",
+                        "$stub"})
 #: Tags that only describe an observed result; an argument carrying one is refused.
-OUTPUT_ONLY_TAGS = frozenset({"$pattern", "$ast", "$mark", "$typing", "$type"})
+OUTPUT_ONLY_TAGS = frozenset({"$pattern", "$ast", "$mark", "$typing", "$type", "$node"})
 #: Path classes recorded by name and text. They are values: recording one touches no file system.
 PATH_TYPES = {cls.__name__: cls for cls in (pathlib.PurePosixPath, pathlib.PosixPath, pathlib.PureWindowsPath)}
 #: Trees with these tags are left out of the hashing that checks set members and dict keys for collisions.
-UNHASHED_TAGS = ("$object", "$ast", "$pattern", "$exception", "$mark", "$typing", "$type")
+UNHASHED_TAGS = ("$object", "$ast", "$pattern", "$exception", "$mark", "$typing", "$type", "$node", "$function", "$stub")
+#: The mark LibYAML's parser makes, named as the fifth member of its ``$mark``; PyYAML's own mark has four.
+C_MARK = "yaml._yaml.Mark"
+#: The node classes of ``yaml.nodes``, with what a ``$node`` calls each and the name of its style field.
+NODE_KINDS = {"ScalarNode": ("scalar", "style"), "SequenceNode": ("sequence", "flow_style"),
+              "MappingNode": ("mapping", "flow_style")}
 #: Integers wider than this many bits are spelled ``{"$int": "<hex>"}``: Python's JSON
 #: reader refuses integers longer than 4,300 decimal digits. Narrower ones are plain JSON.
 JSON_INT_BITS = 4096
@@ -322,13 +335,67 @@ def encode(value: Any, module: ModuleType, depth: int = 0) -> Any:
     if (kind.__module__, kind.__qualname__) == ("yaml.error", "Mark"):
         # A position in parsed text. The buffer it points into repeats the input and is left out.
         return {"$mark": [encode(value.name, module), value.index, value.line, value.column]}
+    if f"{kind.__module__}.{kind.__qualname__}" == C_MARK:
+        # The same position as LibYAML's parser reports it. It is another class and counts lines and columns
+        # in its own way, so it is recorded as what it is; it keeps no buffer, and one that did is not this.
+        if value.buffer is not None or value.pointer is not None:
+            raise Unencodable(f"a {C_MARK} that holds a buffer or a pointer")
+        return {"$mark": [encode(value.name, module), value.index, value.line, value.column, C_MARK]}
+    if kind.__module__ == "yaml.nodes" and kind.__qualname__ in NODE_KINDS:
+        return _encode_node(value, module, depth, frozenset())
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         if getattr(module, kind.__name__, None) is not kind:
             raise Unencodable(f"dataclass {kind.__module__}.{kind.__qualname__} is not exposed by the stem")
         inner = _deeper(depth)
         return {"$object": [kind.__name__, [[item.name, encode(getattr(value, item.name), module, inner)]
                                             for item in dataclasses.fields(value)]]}
+    if kind is Stub:
+        return {"$stub": [value.behaviour, None if value.calls is None else list(value.calls)]}
+    if kind is FunctionType:
+        return _encode_function(value, module)
+    if isinstance(value, type):
+        # A class as a value, such as the signal classes ``decimal.InvalidOperation`` carries in its arguments.
+        return {"$type": class_ref(value, module)}
     raise Unencodable(f"no lossless encoding for {kind.__module__}.{kind.__qualname__}")
+
+
+def _encode_node(node: Any, module: ModuleType, depth: int, above: frozenset) -> dict:
+    """A node PyYAML composed: its kind, tag, value, marks and style, the nodes below it likewise.
+
+    ``above`` holds the ids of the nodes this one lies in. An alias inside the node
+    its anchor names makes the graph cyclic, and that has no finite record. A node
+    reached twice without a cycle is written out at both places: that the two are
+    one object is not recorded.
+    """
+    kind = type(node)
+    if kind.__module__ != "yaml.nodes" or kind.__qualname__ not in NODE_KINDS:
+        raise Unencodable(f"a YAML node that holds a {kind.__module__}.{kind.__qualname__} where a node belongs")
+    shape, style = NODE_KINDS[kind.__qualname__]
+    if id(node) in above:
+        raise Unencodable("a YAML node that contains itself (an alias inside the node its anchor names); a cyclic "
+                          "node graph cannot be written out")
+    if set(vars(node)) != {"tag", "value", "start_mark", "end_mark", style}:
+        raise Unencodable(f"a YAML {shape} node with attributes {sorted(vars(node))}; only tag, value, start_mark, "
+                          f"end_mark and {style} are recorded")
+    inner, below = _deeper(depth), above | {id(node)}
+    held, kept = node.value, getattr(node, style)
+    if type(node.tag) is not str or not (type(held) is str if shape == "scalar" else type(held) is list):
+        raise Unencodable(f"a YAML {shape} node whose tag is no string or whose value is not what such a node holds")
+    if not (kept is None or type(kept) is (str if shape == "scalar" else bool)):
+        raise Unencodable(f"a YAML {shape} node whose {style} is a {type(kept).__name__}")
+    if shape == "scalar":
+        value = encode_text(held)
+    elif shape == "sequence":
+        value = [_encode_node(item, module, inner, below) for item in held]
+    else:
+        if not all(type(pair) is tuple and len(pair) == 2 for pair in held):
+            raise Unencodable("a YAML mapping node whose value is not a list of (key node, value node) pairs")
+        value = [[_encode_node(key, module, inner, below), _encode_node(item, module, inner, below)]
+                 for key, item in held]
+    marks = [None if mark is None else encode(mark, module, inner) for mark in (node.start_mark, node.end_mark)]
+    if not all(mark is None or (type(mark) is dict and "$mark" in mark) for mark in marks):
+        raise Unencodable(f"a YAML {shape} node whose mark is no mark")
+    return {"$node": [shape, encode_text(node.tag), value, *marks, None if kept is None else encode(kept, module)]}
 
 
 def _typing_name(form: Any, module: ModuleType) -> str:
@@ -470,10 +537,39 @@ def check_value(tree: Any, where: str, *, output: bool, depth: int = 0) -> None:
             check_value(item, f"{inner}[{index}]", output=output, depth=deeper)
     elif tag == "$type":
         _require(type(payload) is str and CLASS_REF.fullmatch(payload) is not None, inner, "a class reference")
+    elif tag == "$function":
+        _require(type(payload) is list and len(payload) == 2 and all(type(item) is str for item in payload)
+                 and STEM.fullmatch(payload[0]) is not None and IDENTIFIER.fullmatch(payload[1]) is not None,
+                 inner, "[script, function name]")
+    elif tag == "$stub":
+        _check_stub(payload, inner, output=output, depth=_inside(depth, where))
     elif tag == "$mark":
-        _require(type(payload) is list and len(payload) == 4 and all(type(item) is int for item in payload[1:]),
-                 inner, "[name, index, line, column]")
+        _require(type(payload) is list and len(payload) in (4, 5)
+                 and all(type(item) is int for item in payload[1:4]) and payload[4:] in ([], [C_MARK]),
+                 inner, f"[name, index, line, column] or [name, index, line, column, {C_MARK!r}]")
         check_value(payload[0], inner, output=output)
+    elif tag == "$node":
+        _require(type(payload) is list and len(payload) == 6
+                 and payload[0] in [shape for shape, _ in NODE_KINDS.values()], inner,
+                 "[scalar, sequence or mapping, tag, value, start mark, end mark, style]")
+        shape, label, held, start, end, kept = payload
+        _check_text(label, f"{inner}[1]")
+        for index, mark in ((3, start), (4, end)):
+            _require(mark is None or (type(mark) is dict and list(mark) == ["$mark"]), f"{inner}[{index}]",
+                     "a mark or null")
+            check_value(mark, f"{inner}[{index}]", output=output)
+        if shape == "scalar":
+            _check_text(held, f"{inner}[2]")
+            _require(kept is None or type(kept) is str, f"{inner}[5]", "a scalar style or null")
+            return
+        _require(kept is None or type(kept) is bool, f"{inner}[5]", "a flow style or null")
+        _require(type(held) is list and (shape == "sequence" or all(type(pair) is list and len(pair) == 2
+                                                                    for pair in held)),
+                 f"{inner}[2]", "a list of nodes" if shape == "sequence" else "a list of [key node, value node]")
+        deeper = _inside(depth, where)
+        for index, below in enumerate(held if shape == "sequence" else [node for pair in held for node in pair]):
+            _require(type(below) is dict and list(below) == ["$node"], f"{inner}[2][{index}]", "a node")
+            check_value(below, f"{inner}[2][{index}]", output=output, depth=deeper)
     elif tag == "$ast":
         _require(type(payload) is str, inner, "a string")
 
@@ -538,6 +634,10 @@ def _decode(tree: Any, module: ModuleType) -> Any:
         return datetime.datetime.fromisoformat(payload)
     if tag == "$exception":
         return _decode_exception(payload, module)
+    if tag == "$function":
+        return stem_function(module, *payload)
+    if tag == "$stub":
+        return Stub(payload, module)
     if tag != "$object":
         raise VectorFormatError(f"{tag} cannot be decoded")
     name, fields = payload
@@ -566,6 +666,176 @@ def _decode_exception(record: dict, module: ModuleType) -> BaseException:
     if record["notes"] is not None:
         error.__notes__ = _decode(record["notes"], module)
     return error
+
+
+# --------------------------------------------------------------------------- callables as inputs
+
+class StubRefused(VectorFormatError):
+    """A stub was called in a way its definition has no answer for, so the vector has no outcome."""
+
+
+class _StubMiss(BaseException):
+    """Raised out of a stub that cannot answer: not an ``Exception``, so that the stem does not handle it."""
+
+
+_RUN = threading.local()
+
+
+def _class_for_stub(ref: str, module: ModuleType) -> type:
+    space, _, name = ref.partition(".")
+    cls = getattr(builtins if space == "builtins" else module, name, None) if space in ("builtins", "stem") else None
+    if not (isinstance(cls, type) and issubclass(cls, BaseException)):
+        raise VectorFormatError(f"$stub: {ref} is not an exception class of builtins or the stem")
+    return cls
+
+
+class Stub:
+    """A callable whose whole behaviour is the data in its ``$stub``: built for one run of one vector.
+
+    ``behaviour`` is ``["returns", value]``, ``["raises", class reference, [argument,
+    ...]]`` or ``["answers", [[args, kwargs, returns-or-raises], ...]]``. ``calls`` is
+    ``None``, or the calls received so far as ``[args, kwargs]`` in stored form. They
+    are part of what the stub encodes to, so a stub that was called no longer equals
+    the argument it was passed as, and the vector's outcome shows the calls.
+    """
+
+    def __init__(self, definition: list, module: ModuleType) -> None:
+        self.behaviour, calls = definition
+        self.calls = None if calls is None else list(calls)
+        self.module, self.failures = module, []
+        answers = [entry[2] for entry in self.behaviour[1]] if self.behaviour[0] == "answers" else [self.behaviour]
+        for answer in answers:
+            if answer[0] == "raises":
+                _class_for_stub(answer[1], module)
+        made = getattr(_RUN, "stubs", None)
+        if made is not None:
+            made.append(self)
+
+    def _miss(self, what: str) -> _StubMiss:
+        self.failures.append(what)
+        return _StubMiss(what)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        answer = self.behaviour
+        if self.calls is not None or answer[0] == "answers":
+            try:
+                received = [[encode(item, self.module) for item in args],
+                            [[key, encode(item, self.module)] for key, item in kwargs.items()]]
+            except Unencodable as error:
+                raise self._miss(f"was called with an argument that cannot be recorded ({error})") from None
+            if self.calls is not None:
+                self.calls.append(received)
+            if answer[0] == "answers":
+                wanted = _call_key(received)
+                answer = next((entry[2] for entry in answer[1] if _call_key(entry) == wanted), None)
+                if answer is None:
+                    raise self._miss(f"was called with {_show(received)}, which its table of answers does not hold")
+        if answer[0] == "returns":
+            return _decode(answer[1], self.module)
+        raise _class_for_stub(answer[1], self.module)(*[_decode(item, self.module) for item in answer[2]])
+
+
+def _call_key(entry: list) -> str:
+    """What identifies a call in a table of answers: its positional arguments, and its keyword arguments by name."""
+    return canonical([entry[0], sorted(entry[1], key=lambda pair: pair[0])])
+
+
+#: Stem module -> the namespaces of the sibling scripts its function references resolve in, by script path.
+_SIBLINGS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def stem_function(module: ModuleType, script: str, name: str) -> Any:
+    """The module-level function ``name`` of ``<script>.py`` beside the stem ``module``, as that stem meets it.
+
+    For the stem's own file that is the stem's function. For a sibling it is the
+    function of the copy the stem itself imported, where it holds that module or a
+    function of it; otherwise of a copy loaded for this stem alone, once.
+    """
+    if STEM.fullmatch(script) is None or IDENTIFIER.fullmatch(name) is None or not getattr(module, "__file__", None):
+        raise VectorFormatError(f"$function: {script!r}, {name!r} names no function of a script beside the stem")
+    own = Path(module.__file__).resolve()
+    path = own.with_name(f"{script}.py")
+    if path == own:
+        space = vars(module)
+    else:
+        kept = _SIBLINGS.setdefault(module, {})
+        if path not in kept:
+            if not path.is_file():
+                raise VectorFormatError(f"$function: there is no {script}.py beside the stem")
+            held = [vars(item) if isinstance(item, ModuleType) else item.__globals__
+                    for item in list(vars(module).values())
+                    if (isinstance(item, ModuleType) and getattr(item, "__file__", None)
+                        and Path(item.__file__).resolve() == path)
+                    or (type(item) is FunctionType and Path(item.__code__.co_filename).resolve() == path)]
+            kept[path] = held[0] if held else vars(load_isolated_module_uncached(f"conformance_sibling_{script}", path))
+        space = kept[path]
+    found = space.get(name)
+    if not (type(found) is FunctionType and found.__closure__ is None and found.__qualname__ == name
+            and Path(found.__code__.co_filename).resolve() == path):
+        raise VectorFormatError(f"$function: {script}.py defines no module-level function {name} of its own (a "
+                                "lambda, a closure, a method, a class and an imported function are none)")
+    return found
+
+
+def _encode_function(value: Any, module: ModuleType) -> dict:
+    """A reference to a module-level function of the stem or of a script beside it; nothing else has one."""
+    name, path = value.__name__, Path(value.__code__.co_filename).resolve()
+    if value.__closure__ is not None or value.__qualname__ != name or IDENTIFIER.fullmatch(name) is None:
+        raise Unencodable(f"a function that is a lambda, a closure or defined inside another definition "
+                          f"({value.__qualname__}); only a module-level function of the stem or of a script "
+                          "beside it can be passed, by reference")
+    if not getattr(module, "__file__", None) or path.parent != Path(module.__file__).resolve().parent:
+        raise Unencodable(f"a function defined outside the scripts directory ({value.__module__}.{name}); pass a "
+                          "function of the stem or of a script beside it, or a stub")
+    try:
+        same = stem_function(module, path.stem, name) is value
+    except VectorFormatError as error:
+        raise Unencodable(str(error)) from None
+    if not same:
+        raise Unencodable(f"a function {path.stem}.{name} of another load of that script than the one the stem's "
+                          "references resolve in")
+    return {"$function": [path.stem, name]}
+
+
+def _check_answer(answer: Any, where: str, depth: int) -> None:
+    _require(type(answer) is list and answer[:1] in (["returns"], ["raises"])
+             and len(answer) == (2 if answer[0] == "returns" else 3), where,
+             '["returns", value] or ["raises", class reference, [argument, ...]]')
+    if answer[0] == "returns":
+        check_value(answer[1], f"{where}[1]", output=False, depth=depth)
+        return
+    _require(type(answer[1]) is str and CLASS_REF.fullmatch(answer[1]) is not None
+             and answer[1].partition(".")[0] in ("builtins", "stem") and type(answer[2]) is list, where,
+             "an exception class of builtins or the stem, and a list of arguments")
+    check_value(answer[2], f"{where}[2]", output=False, depth=depth)
+
+
+def _check_call(call: Any, where: str, *, output: bool, depth: int) -> None:
+    _require(type(call) is list and len(call) >= 2 and type(call[0]) is list and type(call[1]) is list
+             and all(type(pair) is list and len(pair) == 2 and type(pair[0]) is str for pair in call[1])
+             and len({pair[0] for pair in call[1]}) == len(call[1]), where,
+             "[positional arguments, [[name, value], ...]]")
+    check_value([call[0], [pair[1] for pair in call[1]]], where, output=output, depth=depth)
+
+
+def _check_stub(payload: Any, where: str, *, output: bool, depth: int) -> None:
+    _require(type(payload) is list and len(payload) == 2 and type(payload[0]) is list and len(payload[0]) >= 2
+             and (payload[1] is None or type(payload[1]) is list), where, "[behaviour, calls or null]")
+    behaviour, calls = payload
+    if behaviour[0] == "answers":
+        _require(len(behaviour) == 2 and type(behaviour[1]) is list and bool(behaviour[1]), where,
+                 '["answers", [[args, kwargs, answer], ...]] with at least one entry')
+        for index, entry in enumerate(behaviour[1]):
+            _require(type(entry) is list and len(entry) == 3, f"{where}.answers[{index}]", "[args, kwargs, answer]")
+            _check_call(entry, f"{where}.answers[{index}]", output=False, depth=depth)
+            _check_answer(entry[2], f"{where}.answers[{index}]", depth)
+        _require(len({_call_key(entry) for entry in behaviour[1]}) == len(behaviour[1]), where,
+                 "one answer for each call in the table")
+    else:
+        _check_answer(behaviour, where, depth)
+    for index, call in enumerate(calls or []):
+        _require(len(call) == 2, f"{where}.calls[{index}]", "[positional arguments, [[name, value], ...]]")
+        _check_call(call, f"{where}.calls[{index}]", output=output, depth=depth)
 
 
 # --------------------------------------------------------------------------- file format
@@ -1058,27 +1328,39 @@ def _assigned_names(target: ast.expr) -> Iterator[str]:
             yield from _assigned_names(item)
 
 
+def defined_names(source: str) -> dict[str, str]:
+    """Every name a stem *defines* itself, private ones included, mapped to function, class, method or constant.
+
+    Defined means: by a ``def``, a ``class`` or an assignment at module level, or a
+    ``def`` in the body of such a class. A name the stem only imports is not defined.
+    """
+    surface: dict[str, str] = {}
+    for node in _public_statements(ast.parse(source).body):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            surface[node.name] = "function"
+        elif isinstance(node, ast.ClassDef):
+            surface[node.name] = "class"
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    surface[f"{node.name}.{item.name}"] = "method"
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                surface.update((name, "constant") for name in _assigned_names(target))
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            surface.update((name, "constant") for name in _assigned_names(node.target))
+    return surface
+
+
 def public_surface(source: str) -> dict[str, str]:
     """Every public name a stem *defines*, mapped to function, class, method or constant.
 
     Public means: defined by the stem itself at module level (not imported), and not
     starting with an underscore. Methods are the public functions in a public class body.
+    These are the names that must be covered or excluded; a private name the stem
+    defines may be a vector's target all the same, and is under no such obligation.
     """
-    surface: dict[str, str] = {}
-    for node in _public_statements(ast.parse(source).body):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
-            surface[node.name] = "function"
-        elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-            surface[node.name] = "class"
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("_"):
-                    surface[f"{node.name}.{item.name}"] = "method"
-        elif isinstance(node, ast.Assign):
-            for target in node.targets:
-                surface.update((name, "constant") for name in _assigned_names(target) if not name.startswith("_"))
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            surface.update((name, "constant") for name in _assigned_names(node.target) if not name.startswith("_"))
-    return surface
+    return {name: kind for name, kind in defined_names(source).items()
+            if not any(part.startswith("_") for part in name.split("."))}
 
 
 def runtime_kind(module: ModuleType, name: str) -> str | None:
@@ -1314,21 +1596,82 @@ WARNING_FILTERS = (("default", DeprecationWarning, "__main__"), ("ignore", Depre
                    ("ignore", ResourceWarning, ""))
 
 
+#: The distribution every time zone a vector looks up is read from.
+ZONE_DATA = "tzdata"
+
+
+class _ZoneDataAsked:
+    """On ``sys.meta_path`` where ``ZONE_DATA`` is not installed: notes that a vector went looking for it."""
+
+    def __init__(self) -> None:
+        self.asked = False
+
+    def find_spec(self, name: str, path: Any = None, target: Any = None) -> None:
+        self.asked = self.asked or name.partition(".")[0] == ZONE_DATA
+        return None
+
+
+def zone_data_installed() -> bool:
+    try:
+        return importlib.util.find_spec(ZONE_DATA) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+@contextlib.contextmanager
+def pinned_zones() -> Iterator[None]:
+    """Let ``zoneinfo`` read time zones from the installed ``tzdata`` distribution and from nowhere else.
+
+    With an empty search path ``zoneinfo`` never opens the system's zone database,
+    whose content and location differ from machine to machine, and falls back on
+    ``tzdata``. Its cache of zones is emptied first, so that a zone an earlier
+    lookup in this process made -- from whatever source -- is not handed out and
+    every vector reads what it looks up; and emptied again afterwards, so that the
+    process does not go on with zones made under the empty path. The search path the
+    process had is put back, also when the stem changed it.
+
+    Without ``tzdata`` every lookup would fail as if the zone did not exist. A vector
+    that goes looking for it then is refused with ``ZoneDataMissing`` instead.
+
+    Zones are the same object only between two clearings: one the stem made when it
+    was loaded is not the object a lookup of the same key gives inside a vector.
+    """
+    watch = None if zone_data_installed() else _ZoneDataAsked()
+    path = zoneinfo.TZPATH
+    zoneinfo.reset_tzpath(to=())
+    zoneinfo.ZoneInfo.clear_cache()
+    if watch is not None:
+        sys.meta_path.insert(0, watch)
+    try:
+        yield
+    finally:
+        if watch is not None:
+            sys.meta_path.remove(watch)
+        zoneinfo.reset_tzpath(to=path)
+        zoneinfo.ZoneInfo.clear_cache()
+    if watch is not None and watch.asked:
+        raise ZoneDataMissing(f"the vector looks up a time zone, and the {ZONE_DATA} distribution is not installed "
+                              f"here. Vectors read time zones from {ZONE_DATA} alone and never from the system's "
+                              f"zone database, so without it there is no outcome to record or compare; install "
+                              f"{ZONE_DATA}")
+
+
 @contextlib.contextmanager
 def pinned_environment() -> Iterator[None]:
-    """Run a vector under ``PINNED``, a fresh decimal context and ``WARNING_FILTERS``, then put back what was.
+    """Run a vector under ``PINNED``, a fresh decimal context, ``WARNING_FILTERS`` and ``pinned_zones``.
 
     The integer-to-text digit limit can come from ``PYTHONINTMAXSTRDIGITS``, the
     recursion limit from whoever started the process, and the warnings filters from
     ``-W``, ``PYTHONWARNINGS`` or a test runner, which can turn a warning the stem
-    gives into an exception; none of them may decide an outcome. How deep the stack
-    already is when the stem is called is settled by ``run_vector``.
+    gives into an exception; none of them may decide an outcome. Nor may the zone
+    database of the machine. How deep the stack already is when the stem is called
+    is settled by ``run_vector``. What the process had is put back afterwards.
     """
     digits, depth = sys.get_int_max_str_digits(), sys.getrecursionlimit()
     sys.set_int_max_str_digits(PINNED["int_max_str_digits"])
     sys.setrecursionlimit(PINNED["recursion_limit"])
     try:
-        with decimal.localcontext(fresh_context()), warnings.catch_warnings():
+        with decimal.localcontext(fresh_context()), warnings.catch_warnings(), pinned_zones():
             warnings.resetwarnings()
             for action, category, where in WARNING_FILTERS:
                 warnings.filterwarnings(action, category=category, module=where, append=True)
@@ -1412,6 +1755,7 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
     with pinned_environment():
         if vector["kind"] == "constant":
             return {"value": encode(getattr(module, vector["target"]), module)}
+        _RUN.stubs = made = []
         args, kwargs = _arguments(vector, module)
         receiver = None
         call: Callable[[], Any]
@@ -1436,8 +1780,11 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
                 bound = getattr(owner, member)
                 call = lambda: bound(*args, **kwargs)  # noqa: E731
         before = None if receiver is None else encode(receiver, module)["$object"][1]
+        outcome: dict = {}
         try:
             result = call()
+        except _StubMiss:
+            pass
         except (Exception, SystemExit) as error:
             outcome = {"refusal": describe_refusal(error, module)}
             if trace is not None:
@@ -1446,6 +1793,10 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
                 trace["error"] = error
         else:
             outcome = {"value": encode(result, module)}
+        # Whatever the stem made of it: a stub that could not answer leaves the vector without an outcome.
+        unanswered = [what for stub in made for what in stub.failures]
+        if unanswered:
+            raise StubRefused(f"{vector['id']}: a stub {unanswered[0]}")
         if receiver is not None:
             # Only the dataclass fields the call changed, in declaration order.
             changed = [[name, item] for (name, item), (_, old) in zip(encode(receiver, module)["$object"][1], before,
@@ -1525,6 +1876,8 @@ def observed_differences(module: ModuleType, vector: dict) -> list[str]:
         return differences(vector["expect"], run_vector(module, vector))
     except Unencodable as error:
         return [f"expect: the stem now produces an outcome that cannot be recorded ({error})"]
+    except StubRefused as error:
+        return [f"expect: the stem now calls a stub in a way the vector does not provide for ({error})"]
 
 
 # --------------------------------------------------------------------------- pytest suite

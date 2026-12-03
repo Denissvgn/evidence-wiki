@@ -634,7 +634,7 @@ def executed(module: ModuleType, vectors: list[dict]) -> tuple[set[int], set[tup
         for vector in vectors:
             try:
                 conformance.run_vector(module, vector)
-            except conformance.Unencodable:
+            except (conformance.Unencodable, conformance.StubRefused):
                 pass  # the lines still ran; what cannot be recorded is reported where outcomes are compared
             if monitoring.get_tool(tool) != "conformance-executed-lines" or monitoring.get_events(tool) != wanted:
                 raise RuntimeError(f"{vector['id']}: the recording of executed lines was switched off while it ran")
@@ -822,9 +822,13 @@ def loaded_distributions(modules: set[str], pyproject: Path) -> tuple[list[list[
 
 
 def own_source_problems(document: dict, source: str) -> list[str]:
-    """Listed names the basis stem does not define itself."""
+    """Listed names the basis stem does not define itself.
+
+    A private name counts as defined like a public one: a helper written with ``def``
+    in the stem can be a target. One the stem imports cannot, whatever its name.
+    """
     surface, stem = document["surface"], document["stem"]
-    defined = conformance.public_surface(source)
+    defined = conformance.defined_names(source)
     # A name excluded as defined in a sibling is by its own account not defined here; that claim is checked
     # against the loaded stem, where the function list is.
     elsewhere = {name for name, reason in surface["excluded"].items() if reason.startswith("defined-in: ")}

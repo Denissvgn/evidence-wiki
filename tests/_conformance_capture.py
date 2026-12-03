@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -153,7 +154,10 @@ class Tripwire:
     ``os.environ``, which are replaced for the purpose. A path inside the scripts
     directory is let through: loading a sibling script is no outside read. So is a
     ``stat`` of a directory above it, which is how a loader finds the real path of
-    the scripts directory itself.
+    the scripts directory itself. So is a path inside the installed ``tzdata``
+    package, the one place a vector's time zones come from
+    (``conformance.pinned_zones``); the system's zone directories are outside like
+    any other path.
 
     An import is under way while the import system finds and loads a module or
     executes its code (``IMPORTING``). Its other functions are calls like any other:
@@ -180,6 +184,11 @@ class Tripwire:
 
     def __init__(self, scripts: Path) -> None:
         self.roots = tuple(sorted({os.path.join(str(root), "") for root in (scripts, os.path.realpath(scripts))}))
+        # Every vector reads its time zones from this installed dependency; the replay records its version.
+        found = importlib.util.find_spec(conformance.ZONE_DATA) if conformance.zone_data_installed() else None
+        zones = found.submodule_search_locations if found is not None else None
+        self.allowed = self.roots + tuple(sorted({os.path.join(root, "") for place in zones or ()
+                                                  for root in (place, os.path.realpath(place))}))
         self.vector: str | None = None
         self.reached: dict[str, list[str]] = {}
         self.busy = False
@@ -227,7 +236,7 @@ class Tripwire:
                 return
             if isinstance(subject, (str, bytes, os.PathLike)) and what != "os.environ":
                 path = os.path.join(os.path.abspath(os.fsdecode(subject)), "")
-                if path.startswith(self.roots) or os.path.join(os.path.realpath(path), "").startswith(self.roots):
+                if path.startswith(self.allowed) or os.path.join(os.path.realpath(path), "").startswith(self.allowed):
                     return
                 if what in self.LOOKS and any(root.startswith(path) for root in self.roots):
                     return
