@@ -1142,27 +1142,39 @@ def _assigned_names(target: ast.expr) -> Iterator[str]:
             yield from _assigned_names(item)
 
 
+def defined_names(source: str) -> dict[str, str]:
+    """Every name a stem *defines* itself, private ones included, mapped to function, class, method or constant.
+
+    Defined means: by a ``def``, a ``class`` or an assignment at module level, or a
+    ``def`` in the body of such a class. A name the stem only imports is not defined.
+    """
+    surface: dict[str, str] = {}
+    for node in _public_statements(ast.parse(source).body):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            surface[node.name] = "function"
+        elif isinstance(node, ast.ClassDef):
+            surface[node.name] = "class"
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    surface[f"{node.name}.{item.name}"] = "method"
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                surface.update((name, "constant") for name in _assigned_names(target))
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            surface.update((name, "constant") for name in _assigned_names(node.target))
+    return surface
+
+
 def public_surface(source: str) -> dict[str, str]:
     """Every public name a stem *defines*, mapped to function, class, method or constant.
 
     Public means: defined by the stem itself at module level (not imported), and not
     starting with an underscore. Methods are the public functions in a public class body.
+    These are the names that must be covered or excluded; a private name the stem
+    defines may be a vector's target all the same, and is under no such obligation.
     """
-    surface: dict[str, str] = {}
-    for node in _public_statements(ast.parse(source).body):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
-            surface[node.name] = "function"
-        elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-            surface[node.name] = "class"
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("_"):
-                    surface[f"{node.name}.{item.name}"] = "method"
-        elif isinstance(node, ast.Assign):
-            for target in node.targets:
-                surface.update((name, "constant") for name in _assigned_names(target) if not name.startswith("_"))
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            surface.update((name, "constant") for name in _assigned_names(node.target) if not name.startswith("_"))
-    return surface
+    return {name: kind for name, kind in defined_names(source).items()
+            if not any(part.startswith("_") for part in name.split("."))}
 
 
 def runtime_kind(module: ModuleType, name: str) -> str | None:
