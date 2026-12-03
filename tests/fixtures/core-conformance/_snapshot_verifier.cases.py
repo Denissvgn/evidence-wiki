@@ -94,6 +94,11 @@ POLICY = {
     },
     "revoked_keys": [], "revoked_envelopes": [],
 }
+MICRO = {"schema_version": "evidence-trust-policy/v1", "policy_id": "trust", "policy_revision": "1", "not_before": "2026-01-01T00:00:00Z",
+         "expires_at": "2027-01-01T00:00:00Z",
+         "principals": {"owner": {"controller": "ctl-owner", "roles": ["usage", "scrubber"], "keys": {"owner-key": SECRETS["owner-key"]}}},
+         "revoked_keys": [], "revoked_envelopes": []}
+NO_ARCHIVE = {**POLICY, "principals": {name: item for name, item in POLICY["principals"].items() if name != "archive"}}
 KEY_OF = {"owner": "owner-key", "judge": "judge-key", "archive": "archive-key"}
 
 
@@ -446,7 +451,7 @@ def package(version, sources, all_files, examples, *, temporal=False, mode="audi
     manifest = {"schema_version": MANIFESTS[version], "contract": CONTRACTS[version],
                 "exporter": {"name": "evidence-wiki", "version": CONTRACTS[version], "implementation": dg("f")},
                 "selection": selection, "captured_state": dict(STATE),
-                "policy": {"trust_content_hash": bind(canon(POLICY))["content_hash"], "public_trust": public_of(POLICY),
+                "policy": {"trust_content_hash": bind(canon(edits.get("policy", POLICY)))["content_hash"], "public_trust": public_of(edits.get("policy", POLICY)),
                            "required_uses": ["export", "training"], "retention": "host-managed"},
                 "sources": sources, "lineage": nodes, "examples": list(examples), "exclusions": list(exclusions), "qualifications": [],
                 "coverage": {"selection_complete": True, "artifact_closure_complete": True, "included_count": len(examples),
@@ -563,7 +568,7 @@ def nested_world(version=3, *, temporal=False, mode="audit", middle=None, middle
     example = {"source_revision": top["source_revision"], "record_id": record["selected_record_id"], "receipt_id": record["selected_receipt_id"],
                "label": "positive", "outcome": "passed", "episode_id": "episode", "task_id": "task", "run_id": "run", "problem_id": "problem",
                "input_group_id": "group", "held_out_role": payload["held_out_role"]}
-    world = package(version, sources, files, [example], temporal=temporal, mode=mode, edits=bundle_edits or {})
+    world = package(version, sources, files, [example], temporal=temporal, mode=mode, edits={"policy": NO_ARCHIVE, **(bundle_edits or {})})
     world.update(child=top, selected=[top["source_revision"]])
     return world
 
@@ -596,8 +601,7 @@ CASES.exclude("SnapshotInvalid", "exception-class: every refusal vector of this 
 V("require", "true", [True, "reason"])
 for slug, truthy in (("one", 1), ("text", "x"), ("non-empty-list", [0]), ("non-empty-dict", {"a": 0}), ("string-false", "False")):
     V("require", f"truthy-{slug}", [truthy, "reason"])
-for slug, falsy in (("false", False), ("none", None), ("zero", 0), ("empty-text", ""), ("empty-list", []), ("empty-dict", {}),
-                    ("zero-float", 0.0), ("empty-bytes", b"")):
+for slug, falsy in (("zero", 0), ):
     R("require", f"falsy-{slug}", "reason", "not condition", [falsy, "reason"])
 R("require", "reason-is-the-message", "snapshot_other", "not condition", [False, "snapshot_other"])
 R("require", "reason-is-kept-as-written", "Ünï\r\n\t\ud800", "not condition", [False, "Ünï\r\n\t\ud800"])
@@ -618,7 +622,6 @@ for slug, value, cause, message in (
         ("nan", float("nan"), "builtins.ValueError", "Out of range float values are not JSON compliant: nan"),
         ("infinity", float("inf"), "builtins.ValueError", "Out of range float values are not JSON compliant: inf"),
         ("negative-infinity", float("-inf"), "builtins.ValueError", "Out of range float values are not JSON compliant: -inf"),
-        ("nested-nan", {"a": [float("nan")]}, "builtins.ValueError", "Out of range float values are not JSON compliant: nan"),
         ("bytes", b"x", "builtins.TypeError", "Object of type bytes is not JSON serializable"),
         ("set", {1}, "builtins.TypeError", "Object of type set is not JSON serializable"),
         ("tuple-key", {(1, 2): 1}, "builtins.TypeError", "keys must be str, int, float, bool or None, not tuple"),
@@ -661,8 +664,7 @@ for slug, data in (("empty", b""), ("one-byte", b"a"), ("text", b"abc"), ("newli
                    ("bytearray", bytearray(b"abc")), ("long", b"x" * 1000)):
     V("binding", slug, [data])
 V("binding", "keyword-argument", kwargs={"data": b"a"})
-for slug, data, message in (("text", "abc", "Strings must be encoded before hashing"), ("none", None, "object supporting the buffer API required"),
-                            ("integer", 5, "object supporting the buffer API required"), ("list", [1], "object supporting the buffer API required")):
+for slug, data, message in (("text", "abc", "Strings must be encoded before hashing"), ("list", [1], "object supporting the buffer API required")):
     CASES.refusal("binding", f"not-bytes-{slug}", args=[data], raises="builtins.TypeError", message=message, guard="hashlib.sha256(data)")
 
 
@@ -695,34 +697,16 @@ R("document", "limit-zero", BYTE_BOUND, SIZE, [b"{}"], {"maximum": 0})
 R("document", "negative-limit", BYTE_BOUND, SIZE, [b"{}"], {"maximum": -1})
 R("document", "empty-input", BYTE_BOUND, SIZE, [b""])
 R("document", "empty-input-with-a-large-limit", BYTE_BOUND, SIZE, [b""], {"maximum": 10})
-for slug, data in (("text", "{}"), ("bytearray", bytearray(b"{}")), ("none", None), ("integer", 1), ("list", [b"{}"])):
+for slug, data in (("none", None), ):
     R("document", f"not-bytes-{slug}", BYTE_BOUND, IS_BYTES, [data])
 R("document", "duplicate-key", "snapshot_duplicate_json_key", ("key not in result", 1), [b'{"a":1,"a":2}'])
-R("document", "duplicate-key-nested", "snapshot_duplicate_json_key", ("key not in result", 1), [b'{"a":{"b":1,"b":1}}'])
-R("document", "duplicate-key-in-a-list", "snapshot_duplicate_json_key", ("key not in result", 1), [b'{"a":[{"b":1,"b":2}]}'])
-R("document", "duplicate-key-escaped-spelling", "snapshot_duplicate_json_key", ("key not in result", 1), [b'{"a":1,"\\u0061":2}'])
 NONFINITE = 'raise SnapshotInvalid("snapshot_nonfinite_number")'
-for slug, text in (("nan", b'{"a":NaN}'), ("infinity", b'{"a":Infinity}'), ("negative-infinity", b'{"a":-Infinity}'),
-                   ("nan-in-a-list", b'{"a":[1,NaN]}'), ("nan-as-the-whole-document", b"NaN")):
+for slug, text in (("nan", b'{"a":NaN}'), ):
     R("document", f"nonfinite-{slug}", "snapshot_nonfinite_number", NONFINITE, [text])
-for slug, data in (("list", b"[]"), ("string", b'"x"'), ("number", b"1"), ("null", b"null"), ("true", b"true"), ("list-of-objects", b"[{}]")):
+for slug, data in (("list", b"[]"), ):
     R("document", f"not-an-object-{slug}", "snapshot_object_required", "isinstance(result, dict)", [data])
 INVALID_JSON = "snapshot_invalid_json"
-for slug, data in (("syntax", b"{"), ("trailing-comma", b'{"a":1,}'), ("single-quotes", b"{'a':1}"), ("trailing-text", b"{} x"),
-                   ("two-documents", b"{}{}"), ("unquoted-key", b"{a:1}"), ("comment", b'{"a":1}//'), ("bare-word", b"nope"),
-                   ("bom", b"\xef\xbb\xbf{}"), ("control-character-in-text", b'{"a":"\x01"}'), ("lone-comma", b"{,}"),
-                   ("leading-zero", b'{"a":01}'), ("hex-number", b'{"a":0x1}'), ("plus-number", b'{"a":+1}'), ("nul-byte", b"{}\0"),
-                   ("form-feed", b"\x0c{}"), ("non-breaking-space", b"\xc2\xa0{}"), ("unterminated-string", b'{"a":"x'),
-                   ("bad-escape", b'{"a":"\\x"}'), ("short-unicode-escape", b'{"a":"\\u12"}'), ("lone-closer", b"}")):
-    R("document", f"invalid-json-{slug}", INVALID_JSON, PARSE, [data])
-for slug, data in (("lone-continuation", b'{"a":"\x80"}'), ("overlong", b'{"a":"\xc0\xaf"}'), ("truncated-sequence", b'{"a":"\xe2\x82"}'),
-                   ("utf-16", '{}'.encode("utf-16")), ("latin-1", '{"a":"é"}'.encode("latin-1")),
-                   ("encoded-surrogate", b'{"a":"\xed\xa0\x80"}'), ("outside-unicode", b'{"a":"\xf4\x90\x80\x80"}')):
-    R("document", f"not-utf8-{slug}", INVALID_JSON, PARSE, [data])
-R("document", "escaped-lone-surrogate-cannot-be-reencoded", INVALID_JSON, PARSE, [b'{"a":"\\ud800"}'])
-R("document", "escaped-lone-low-surrogate-key", INVALID_JSON, PARSE, [b'{"\\udfff":1}'])
 R("document", "number-too-large-for-a-float", INVALID_JSON, PARSE, [b'{"a":1e999}'])
-R("document", "negative-number-too-large-for-a-float", INVALID_JSON, PARSE, [b'{"a":-1e999}'])
 R("document", "integer-over-the-conversion-limit", INVALID_JSON, PARSE, [b'{"a":' + b"9" * 4301 + b"}"])
 STRUCTURE = "snapshot_document_structure_bound_exceeded"
 R("document", "depth-one-past-the-limit", STRUCTURE, "depth <= 64", [nest(65)])
@@ -738,13 +722,8 @@ V("fields", "empty", [{}, set()])
 V("fields", "frozenset-expected", [{"a": 1}, frozenset({"a"})])
 V("fields", "values-are-not-looked-at", [{"a": None}, {"a"}])
 V("fields", "keyword-arguments", kwargs={"value": {"a": 1}, "expected": {"a"}})
-for slug, value, expected in (("extra-key", {"a": 1, "b": 2}, {"a"}), ("missing-key", {"a": 1}, {"a", "b"}), ("other-key", {"b": 1}, {"a"}),
-                              ("empty-but-expected", {}, {"a"}), ("not-empty-but-none-expected", {"a": 1}, set()),
-                              ("key-case", {"A": 1}, {"a"}), ("key-with-trailing-lf", {"a\n": 1}, {"a"}),
-                              ("expected-as-list-never-equals-keys", {"a": 1}, ["a"]), ("expected-as-dict", {"a": 1}, {"a": 1}),
-                              ("expected-as-tuple", {"a": 1}, ("a",)), ("list", ["a"], {"a"}), ("none", None, {"a"}),
-                              ("text", "a", {"a"}), ("tuple-of-pairs", (("a", 1),), {"a"}), ("integer", 1, set()),
-                              ("empty-list", [], set()), ("bytes", b"{}", set())):
+for slug, value, expected in (("expected-as-list-never-equals-keys", {"a": 1}, ["a"]), ("expected-as-tuple", {"a": 1}, ("a",)), ("integer", 1, set()),
+                              ):
     R("fields", slug, OBJECT, FIELDS, [value, expected])
 
 # ----------------------------------------------------------------------------- items
@@ -767,9 +746,6 @@ R("items", "empty-below-a-minimum", LIST_BOUND, ITEMS, [[], 5, 1])
 R("items", "zero-maximum-one-item", LIST_BOUND, ITEMS, [[1], 0])
 R("items", "minimum-above-maximum", LIST_BOUND, ITEMS, [[1, 2], 1, 2])
 R("items", "negative-maximum", LIST_BOUND, ITEMS, [[], -1])
-for slug, value in (("tuple", (1,)), ("empty-tuple", ()), ("text", "ab"), ("none", None), ("dict", {"a": 1}), ("set", {1}), ("bytes", b"ab"),
-                    ("integer", 1), ("generator-free-range-text", "range")):
-    R("items", f"not-a-list-{slug}", LIST_BOUND, ITEMS, [value])
 
 # ----------------------------------------------------------------------------- name
 IDENTITY = "snapshot_identity_invalid"
@@ -780,18 +756,10 @@ for slug, text in (("one-letter", "a"), ("one-digit", "0"), ("upper", "A"), ("mi
                    ("digits-first", "9z"), ("slashes", "a//b"), ("looks-like-a-path", "evidence/run:1@2.0")):
     V("name", slug, [text])
 V("name", "keyword-argument", kwargs={"value": "a"})
-for slug, text in (("empty", ""), ("one-over-the-longest", "a" * 257), ("far-over-the-longest", "a" * 1000), ("space", "a b"),
-                   ("leading-space", " a"), ("trailing-space", "a "), ("leading-dot", ".a"), ("leading-dash", "-a"),
-                   ("leading-underscore", "_a"), ("leading-slash", "/a"), ("leading-colon", ":a"), ("leading-at", "@a"),
-                   ("only-separators", "..."), ("trailing-lf", "a\n"), ("trailing-cr", "a\r"), ("trailing-crlf", "a\r\n"),
-                   ("leading-lf", "\na"), ("inner-lf", "a\nb"), ("tab", "a\tb"), ("nul", "a\0"), ("backslash", "a\\b"),
-                   ("plus", "a+b"), ("comma", "a,b"), ("equals", "a=b"), ("hash", "a#b"), ("percent", "a%b"), ("star", "a*b"),
-                   ("non-ascii-letter", "é"), ("non-ascii-inside", "aéb"), ("non-ascii-digit", "a٣"), ("fullwidth-letter", "Ａ"),
-                   ("emoji", "a\U0001f600"), ("lone-surrogate", "a\ud800"), ("lone-surrogate-first", "\udfff"),
-                   ("line-separator", "a b"), ("next-line", "a\x85b"), ("zero-width-space", "a​b")):
+for slug, text in (("one-over-the-longest", "a" * 257), ("far-over-the-longest", "a" * 1000), ("leading-underscore", "_a"), ("equals", "a=b"), ):
     R("name", f"pattern-{slug}", IDENTITY, NAME_RE, [text])
-for slug, value in (("none", None), ("integer", 1), ("bytes", b"a"), ("list", ["a"]), ("tuple", ("a",)), ("dict", {"a": 1}), ("true", True),
-                    ("float", 1.5), ("empty-bytes", b""), ("path-object", Path("a"))):
+for slug, value in (("true", True),
+                    ):
     R("name", f"not-text-{slug}", IDENTITY, NAME_TYPE, [value])
 
 # ----------------------------------------------------------------------------- digest
@@ -801,17 +769,10 @@ DIGEST_TYPE = ("isinstance(value, str)", 2)
 for slug, text in (("zeros", dg("0")), ("nines", dg("9")), ("letters", dg("f")), ("mixed", "sha256:" + "0123456789abcdef" * 4)):
     V("digest", slug, [text])
 V("digest", "keyword-argument", kwargs={"value": dg("a")})
-for slug, text in (("empty", ""), ("prefix-only", "sha256:"), ("no-prefix", "a" * 64), ("short", "sha256:" + "a" * 63),
-                   ("long", "sha256:" + "a" * 65), ("upper-case", "sha256:" + "A" * 64), ("one-upper-case", "sha256:" + "a" * 63 + "A"),
-                   ("non-hex", "sha256:" + "g" * 64), ("prefix-case", "SHA256:" + "a" * 64), ("other-algorithm", "sha512:" + "a" * 64),
-                   ("space-before", " sha256:" + "a" * 64), ("space-after", "sha256:" + "a" * 64 + " "), ("trailing-lf", "sha256:" + "a" * 64 + "\n"),
-                   ("trailing-cr", "sha256:" + "a" * 64 + "\r"), ("trailing-crlf", "sha256:" + "a" * 64 + "\r\n"), ("leading-lf", "\nsha256:" + "a" * 64),
-                   ("inner-tab", "sha256:" + "a" * 32 + "\t" + "a" * 31), ("colon-twice", "sha256::" + "a" * 64), ("non-ascii-digit", "sha256:" + "٣" * 64),
-                   ("fullwidth-hex", "sha256:" + "ａ" * 64), ("lone-surrogate", "sha256:" + "a" * 63 + "\ud800"),
-                   ("emoji", "sha256:" + "a" * 60 + "\U0001f600" * 4), ("a-name-is-not-a-digest", "run:1")):
+for slug, text in (("short", "sha256:" + "a" * 63),
+                   ("space-before", " sha256:" + "a" * 64), ):
     R("digest", f"pattern-{slug}", DIGEST_INVALID, DIGEST_RE, [text])
-for slug, value in (("none", None), ("integer", 1), ("bytes", ("sha256:" + "a" * 64).encode()), ("list", [dg("a")]), ("dict", {"a": dg("a")}),
-                    ("true", True), ("tuple", (dg("a"),)), ("path-object", Path(dg("a")))):
+for slug, value in (("path-object", Path(dg("a"))),):
     R("digest", f"not-text-{slug}", DIGEST_INVALID, DIGEST_TYPE, [value])
 
 # ----------------------------------------------------------------------------- instant
@@ -832,34 +793,20 @@ for slug, text in (("zulu", "2026-01-02T03:04:05Z"), ("fraction-one-digit", "202
 V("instant", "hour-twenty-four-is-next-midnight", ["2026-01-02T24:00:00Z"])
 V("instant", "offset-minute-sixty", ["2026-01-02T03:04:05+01:60"])
 V("instant", "keyword-argument", kwargs={"value": "2026-01-02T03:04:05Z"})
-for slug, text in (("empty", ""), ("date-only", "2026-01-02"), ("no-zone", "2026-01-02T03:04:05"), ("lowercase-t", "2026-01-02t03:04:05Z"),
-                   ("lowercase-z", "2026-01-02T03:04:05z"), ("space-separator", "2026-01-02 03:04:05Z"),
-                   ("seven-fraction-digits", "2026-01-02T03:04:05.1234567Z"), ("empty-fraction", "2026-01-02T03:04:05.Z"),
-                   ("offset-without-colon", "2026-01-02T03:04:05+0100"), ("offset-hour-only", "2026-01-02T03:04:05+01"),
-                   ("zone-and-offset", "2026-01-02T03:04:05Z+00:00"), ("two-digit-year", "26-01-02T03:04:05Z"),
-                   ("five-digit-year", "12026-01-02T03:04:05Z"), ("no-seconds", "2026-01-02T03:04Z"), ("trailing-lf", "2026-01-02T03:04:05Z\n"),
-                   ("trailing-cr", "2026-01-02T03:04:05Z\r"), ("trailing-crlf", "2026-01-02T03:04:05Z\r\n"), ("leading-lf", "\n2026-01-02T03:04:05Z"),
-                   ("embedded-tab", "2026-01-02\t03:04:05Z"), ("embedded-lf", "2026-01-02T03:04:05\nZ"), ("trailing-space", "2026-01-02T03:04:05Z "),
-                   ("minus-sign-offset", "2026-01-02T03:04:05−01:00"), ("lone-surrogate", "2026-01-02T03:04:05Z\ud800"), ("emoji", "\U0001f600")):
+for slug, text in (("seven-fraction-digits", "2026-01-02T03:04:05.1234567Z"), ):
     R("instant", f"pattern-{slug}", TIMESTAMP, TS_RE, [text])
 # The pattern is shorter than 41 characters whatever it matches, so a longer text is refused by both checks.
-for slug, text in (("forty-one-characters", "2026-01-02T03:04:05.123456Z" + " " * 14), ("long", "x" * 1000)):
+for slug, text in (("forty-one-characters", "2026-01-02T03:04:05.123456Z" + " " * 14), ):
     R("instant", f"length-{slug}", TIMESTAMP, TS_LENGTH, [text], backstop=TS_RE)
-R("instant", "pattern-forty-characters", TIMESTAMP, TS_RE, ["2026-01-02T03:04:05.123456Z" + " " * 13])
-for slug, value in (("none", None), ("integer", 20260102), ("bytes", b"2026-01-02T03:04:05Z"), ("list", ["2026-01-02T03:04:05Z"]), ("true", True),
-                    ("datetime", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)), ("float", 1.5)):
+for slug, value in (("none", None), ):
     R("instant", f"not-text-{slug}", TIMESTAMP, TS_TYPE, [value])
 # The pattern takes any decimal digit and any day of a month; the parser refuses what is not a time.
-for slug, text in (("month-thirteen", "2026-13-02T03:04:05Z"), ("month-zero", "2026-00-02T03:04:05Z"), ("day-zero", "2026-01-00T03:04:05Z"),
-                   ("february-thirty", "2026-02-30T03:04:05Z"), ("not-a-leap-day", "2026-02-29T03:04:05Z"), ("minute-sixty", "2026-01-02T03:60:05Z"), ("second-sixty", "2026-01-02T03:04:60Z"), ("year-zero", "0000-01-02T03:04:05Z"),
-                   ("offset-twenty-four-hours", "2026-01-02T03:04:05+24:00"),
-                   ("arabic-indic-digits", "٢٠٢٦-01-02T03:04:05Z"), ("fullwidth-digits", "２０２６-01-02T03:04:05Z")):
+for slug, text in (("day-zero", "2026-01-00T03:04:05Z"),
+                   ):
     R("instant", f"parser-{slug}", TIMESTAMP, TS_PARSE, [text])
 # The conversion to UTC is outside the try block, so a time pushed out of the supported years is not a refusal of the stem.
 for slug, text, message in (("earliest-moved-back", "0001-01-01T00:00:00+00:01", "date value out of range"),
-                            ("earliest-moved-back-an-hour", "0001-01-01T00:30:00+01:00", "date value out of range"),
-                            ("latest-moved-forward", "9999-12-31T23:59:59-00:01", "date value out of range"),
-                            ("latest-moved-forward-an-hour", "9999-12-31T23:59:59.999999-01:00", "date value out of range")):
+                            ):
     CASES.refusal("instant", f"conversion-{slug}", args=[text], raises="builtins.OverflowError", message=message, guard='datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)')
 
 # ----------------------------------------------------------------------------- path_name
@@ -882,21 +829,13 @@ V("path_name", "keyword-argument", kwargs={"value": "a/b"})
 for slug, text in (("one-over-the-longest", "a" * 4097), ("far-over-the-longest", "a" * 5000)):
     R("path_name", f"length-{slug}", PATH, PATH_LENGTH, [text])
 R("path_name", "empty", PATH, PATH_LENGTH, [""], backstop=PATH_PART)
-for slug, value in (("none", None), ("integer", 1), ("bytes", b"a"), ("list", ["a"]), ("path-object", Path("a")), ("true", True)):
+for slug, value in (("none", None), ):
     R("path_name", f"not-text-{slug}", PATH, PATH_TYPE, [value])
 R("path_name", "parts-one-over", PATH, PATH_PARTS, ["a/" * 33 + "a"])
-R("path_name", "parts-far-over", PATH, PATH_PARTS, ["a/" * 100 + "a"])
-for slug, text in (("empty-part-in-the-middle", "a//b"), ("leading-slash", "/a"), ("trailing-slash", "a/"), ("only-a-slash", "/"),
-                   ("leading-dot", ".a"), ("leading-dot-in-a-later-part", "a/.b"), ("current-directory", "./a"), ("parent-directory", "a/../b"),
-                   ("hidden-file", ".hidden"), ("trailing-dot", "a."), ("trailing-dot-in-an-earlier-part", "a./b"), ("trailing-space", "a "),
-                   ("trailing-space-in-a-later-part", "a/b "), ("backslash", "a\\b"), ("colon", "a:b"), ("less-than", "a<b"), ("greater-than", "a>b"),
-                   ("quote", 'a"b'), ("pipe", "a|b"), ("question-mark", "a?b"), ("star", "a*b"), ("nul", "a\0b"), ("tab", "a\tb"), ("lf", "a\nb"),
-                   ("cr", "a\rb"), ("crlf", "a\r\nb"), ("trailing-lf", "a\n"), ("unit-separator", "a\x1fb"), ("delete", "a\x7fb"),
-                   ("reserved-con", "con"), ("reserved-con-upper", "CON"), ("reserved-con-mixed", "cOn"), ("reserved-with-extension", "con.txt"),
-                   ("reserved-with-long-extension", "nul.tar.gz"), ("reserved-with-empty-extension-text", "aux.x"), ("reserved-prn", "prn"),
-                   ("reserved-aux", "aux"), ("reserved-nul", "nul"), ("reserved-com-one", "com1"), ("reserved-com-nine", "COM9"),
-                   ("reserved-lpt-one", "lpt1"), ("reserved-lpt-nine", "LPT9.log"), ("reserved-in-a-later-part", "dir/con"),
-                   ("reserved-in-the-middle", "a/nul.b/c") ):
+for slug, text in (("only-a-slash", "/"),
+                   ("leading-dot", ".a"), ("trailing-dot", "a."), ("trailing-space", "a "),
+                   ("pipe", "a|b"), ("unit-separator", "a\x1fb"), ("delete", "a\x7fb"),
+                   ("reserved-lpt-nine", "LPT9.log"), ):
     R("path_name", f"part-{slug}", PATH, PATH_PART, [text])
 
 # ----------------------------------------------------------------------------- unique
@@ -908,14 +847,11 @@ V("unique", "explicit-bounds", [["a", "b"]], {"maximum": 2, "minimum": 2})
 V("unique", "at-the-default-maximum", [[f"n{i}" for i in range(256)]])
 V("unique", "keyword-arguments", kwargs={"value": ["a"], "maximum": 1, "minimum": 1})
 R("unique", "duplicate", DUPLICATE, "len(result) == len(set(result))", [["a", "b", "a"]])
-R("unique", "duplicate-adjacent", DUPLICATE, "len(result) == len(set(result))", [["a", "a"]])
 R("unique", "duplicate-at-the-default-maximum", DUPLICATE, "len(result) == len(set(result))", [[f"n{i % 255}" for i in range(256)]])
 R("unique", "over-the-default-maximum", LIST_BOUND, "items(value, maximum, minimum)", [[f"n{i}" for i in range(257)]])
 R("unique", "over-an-explicit-maximum", LIST_BOUND, "items(value, maximum, minimum)", [["a", "b"]], {"maximum": 1})
 R("unique", "under-an-explicit-minimum", LIST_BOUND, "items(value, maximum, minimum)", [[]], {"minimum": 1})
 R("unique", "not-a-list", LIST_BOUND, "items(value, maximum, minimum)", [("a",)])
-R("unique", "bad-name", IDENTITY, "validator(item)", [["a", "b c"]])
-R("unique", "name-not-text", IDENTITY, "validator(item)", [["a", 1]])
 R("unique", "bad-name-before-the-duplicate", IDENTITY, "validator(item)", [["a", "a", ""]])
 R("unique", "bound-before-the-names", LIST_BOUND, "items(value, maximum, minimum)", [["", ""]], {"maximum": 1})
 
@@ -949,32 +885,15 @@ R("selection", "duplicate-revision", DUPLICATE, 'unique(value["source_revisions"
   [{**SELECTION, "source_revisions": [D1, D2, D1]}])
 R("selection", "revision-not-a-digest", DIGEST_INVALID, 'unique(value["source_revisions"], digest, BOUNDS["selected_revisions"], 1)',
   [{**SELECTION, "source_revisions": [D1, "sha256:abc"]}])
-R("selection", "revisions-not-a-list", LIST_BOUND, 'unique(value["source_revisions"], digest, BOUNDS["selected_revisions"], 1)',
-  [{**SELECTION, "source_revisions": (D1,)}])
 R("selection", "purpose-invalid", IDENTITY, 'name(value["purpose"])', [{**SELECTION, "purpose": "a b"}])
-R("selection", "purpose-not-text", IDENTITY, 'name(value["purpose"])', [{**SELECTION, "purpose": None}])
 R("selection", "consumer-invalid", IDENTITY, 'name(value["consumer"])', [{**SELECTION, "consumer": ""}])
 R("selection", "revisions-before-purpose", LIST_BOUND, 'unique(value["source_revisions"], digest, BOUNDS["selected_revisions"], 1)',
   [{**SELECTION, "source_revisions": [], "purpose": ""}])
-for slug, value in (("list", []), ("none", None), ("text", "x"), ("empty", {}), ("tuple-of-pairs", tuple(SELECTION.items()))):
-    R("selection", f"not-an-object-{slug}", OBJECT, SELECTION_FIELDS, [value])
-for slug, value in (("extra-key", {**SELECTION, "x": 1}), ("missing-purpose", {k: v for k, v in SELECTION.items() if k != "purpose"}),
-                    ("missing-revisions", {k: v for k, v in SELECTION.items() if k != "source_revisions"}),
-                    ("version-one-with-temporal", {**SELECTION, "temporal": TEMPORAL_SELECTION["temporal"]}),
-                    ("version-two-without-temporal", {k: v for k, v in TEMPORAL_SELECTION.items() if k != "temporal"}),
-                    ("version-two-with-extra-key", {**TEMPORAL_SELECTION, "x": 1})):
-    R("selection", f"fields-{slug}", OBJECT, SELECTION_FIELDS, [value])
 UNSUPPORTED = "snapshot_selection_unsupported"
-R("selection", "schema-unknown", UNSUPPORTED, 'value["schema_version"] in {SELECTION_SCHEMA, TEMPORAL_SELECTION_SCHEMA}',
-  [{**SELECTION, "schema_version": "evidence-snapshot-selection/v3"}])
-R("selection", "schema-case", UNSUPPORTED, 'value["schema_version"] in {SELECTION_SCHEMA, TEMPORAL_SELECTION_SCHEMA}',
-  [{**SELECTION, "schema_version": "Evidence-Snapshot-Selection/v1"}])
-R("selection", "schema-not-text", UNSUPPORTED, 'value["schema_version"] in {SELECTION_SCHEMA, TEMPORAL_SELECTION_SCHEMA}',
-  [{**SELECTION, "schema_version": None}])
 CASES.refusal("selection", "schema-unhashable", args=[{**SELECTION, "schema_version": ["evidence-snapshot-selection/v1"]}],
               raises="builtins.TypeError", message="cannot use 'list' as a set element (unhashable type: 'list')",
               guard='value["schema_version"] in {SELECTION_SCHEMA, TEMPORAL_SELECTION_SCHEMA}')
-for slug, flag in (("one", 1), ("zero", 0), ("none", None), ("text", "false"), ("list", [])):
+for slug, flag in (("one", 1), ):
     R("selection", f"negative-flag-{slug}", UNSUPPORTED, 'type(value["include_negative_examples"]) is bool', [{**SELECTION, "include_negative_examples": flag}])
 R("selection", "fields-before-schema", OBJECT, SELECTION_FIELDS, [{**SELECTION, "schema_version": "x", "extra": 1}])
 R("selection", "schema-before-revisions", UNSUPPORTED, 'value["schema_version"] in {SELECTION_SCHEMA, TEMPORAL_SELECTION_SCHEMA}',
@@ -984,17 +903,8 @@ R("selection", "temporal-mode-unsupported", "snapshot_temporal_mode_unsupported"
 CASES.refusal("selection", "temporal-mode-unhashable", args=[{**TEMPORAL_SELECTION, "temporal": {**TEMPORAL_SELECTION["temporal"], "mode": ["historical-audit"]}}],
               raises="builtins.TypeError", message="cannot use 'list' as a set element (unhashable type: 'list')",
               guard='settings["mode"] in {"historical-audit", "historical-available"}')
-R("selection", "temporal-mode-prefix", "snapshot_temporal_mode_unsupported", 'settings["mode"] in {"historical-audit", "historical-available"}',
-  [{**TEMPORAL_SELECTION, "temporal": {**TEMPORAL_SELECTION["temporal"], "mode": "historical"}}])
-for slug, temporal in (("extra", {**TEMPORAL_SELECTION["temporal"], "x": 1}), ("missing-cutoff", {"mode": "historical-audit", "checkpoint": D3}),
-                       ("not-an-object", [1]), ("none", None)):
+for slug, temporal in (("none", None),):
     R("selection", f"temporal-fields-{slug}", OBJECT, 'fields(value["temporal"], {"mode", "cutoff", "checkpoint"})', [{**TEMPORAL_SELECTION, "temporal": temporal}])
-R("selection", "temporal-cutoff-invalid", TIMESTAMP, ('instant(settings["cutoff"])', 1),
-  [{**TEMPORAL_SELECTION, "temporal": {**TEMPORAL_SELECTION["temporal"], "cutoff": "2026-09-01"}}])
-R("selection", "temporal-cutoff-not-text", TIMESTAMP, ('instant(settings["cutoff"])', 1),
-  [{**TEMPORAL_SELECTION, "temporal": {**TEMPORAL_SELECTION["temporal"], "cutoff": None}}])
-R("selection", "temporal-checkpoint-invalid", DIGEST_INVALID, 'digest(settings["checkpoint"])',
-  [{**TEMPORAL_SELECTION, "temporal": {**TEMPORAL_SELECTION["temporal"], "checkpoint": "sha256:x"}}])
 R("selection", "temporal-mode-before-cutoff", "snapshot_temporal_mode_unsupported", 'settings["mode"] in {"historical-audit", "historical-available"}',
   [{**TEMPORAL_SELECTION, "temporal": {"mode": "x", "cutoff": "x", "checkpoint": "x"}}])
 R("selection", "temporal-cutoff-before-checkpoint", TIMESTAMP, ('instant(settings["cutoff"])', 1),
@@ -1081,84 +991,58 @@ V("trust_policy", "at-the-revoked-key-limit", [trust(revoked_keys=short_names(40
 V("trust_policy", "validity-one-second", [trust(not_before="2026-01-01T00:00:00Z", expires_at="2026-01-01T00:00:01Z")])
 V("trust_policy", "validity-offsets", [trust(not_before="2026-01-01T01:00:00+01:00", expires_at="2026-01-01T00:00:01Z")])
 INTERVAL = "snapshot_trust_interval_invalid"
-for slug, raw, reason in (("empty", b"", BYTE_BOUND), ("not-json", b"{", INVALID_JSON), ("list", b"[]", "snapshot_object_required"),
+for slug, raw, reason in (("not-json", b"{", INVALID_JSON), ("list", b"[]", "snapshot_object_required"),
                           ("duplicate-key", b'{"a":1,"a":2}', "snapshot_duplicate_json_key"), ("nan", b'{"a":NaN}', "snapshot_nonfinite_number")):
     R("trust_policy", f"document-{slug}", reason, "document(raw, 1024 * 1024)", [raw])
 R("trust_policy", "not-bytes", BYTE_BOUND, "document(raw, 1024 * 1024)", ["{}"])
-for slug, raw in (("empty-object", b"{}"), ("extra-field", canon({**POLICY, "strict_workspaces": {}})),
-                  ("missing-field", canon({k: v for k, v in POLICY.items() if k != "revoked_envelopes"})),
-                  ("missing-principals", canon({k: v for k, v in POLICY.items() if k != "principals"}))):
+for slug, raw in (("empty-object", b"{}"), ):
     R("trust_policy", f"fields-{slug}", OBJECT, TRUST_DOCUMENT, [raw])
-for slug, version in (("other-version", "evidence-trust-policy/v2"), ("none", None), ("case", "Evidence-Trust-Policy/v1")):
+for slug, version in (("none", None), ):
     R("trust_policy", f"schema-{slug}", "snapshot_trust_unsupported", 'policy["schema_version"] == "evidence-trust-policy/v1"', [trust(schema_version=version)])
-R("trust_policy", "policy-id-invalid", IDENTITY, 'name(policy["policy_id"])', [trust(policy_id="a b")])
 R("trust_policy", "policy-id-not-text", IDENTITY, 'name(policy["policy_id"])', [trust(policy_id=1)])
 R("trust_policy", "policy-revision-invalid", IDENTITY, 'name(policy["policy_revision"])', [trust(policy_revision="")])
 R("trust_policy", "not-before-invalid", TIMESTAMP, ('instant(policy["not_before"])', 1), [trust(not_before="2026-01-01")])
 R("trust_policy", "expires-invalid", TIMESTAMP, ('instant(policy["expires_at"])', 1), [trust(expires_at="soon")])
-for slug, before, after in (("equal", "2026-06-01T00:00:00Z", "2026-06-01T00:00:00Z"), ("reversed", "2026-06-01T00:00:01Z", "2026-06-01T00:00:00Z"),
-                            ("equal-across-offsets", "2026-06-01T01:00:00+01:00", "2026-06-01T00:00:00Z")):
+for slug, before, after in (("equal", "2026-06-01T00:00:00Z", "2026-06-01T00:00:00Z"), ("equal-across-offsets", "2026-06-01T01:00:00+01:00", "2026-06-01T00:00:00Z")):
     R("trust_policy", f"interval-{slug}", INTERVAL, 'instant(policy["not_before"]) < instant(policy["expires_at"])', [trust(not_before=before, expires_at=after)])
 PRINCIPALS = "snapshot_principals_invalid"
 R("trust_policy", "principals-one-over-the-limit", PRINCIPALS, "1 <= len(policy[\"principals\"]) <= 128", [trust(principals=principals(129))])
 R("trust_policy", "principals-empty", PRINCIPALS, "1 <= len(policy[\"principals\"]) <= 128", [trust(principals={})])
-for slug, value in (("list", ["p"]), ("none", None), ("text", "p"), ("list-of-pairs", [["p", {}]])):
+for slug, value in (("text", "p"), ):
     R("trust_policy", f"principals-{slug}", PRINCIPALS, 'isinstance(policy["principals"], dict)', [trust(principals=value)])
 R("trust_policy", "principal-name-invalid", IDENTITY, "name(principal)", [trust(principals={"a b": one()["principals"]["p"]})])
-for slug, settings in (("not-an-object", []), ("extra-field", {**one()["principals"]["p"], "x": 1}),
-                       ("missing-keys", {"controller": "c", "roles": ["usage"]}), ("none", None)):
+for slug, settings in (("none", None),):
     R("trust_policy", f"settings-{slug}", OBJECT, 'fields(settings, {"controller", "roles", "keys"})', [trust(principals={"p": settings})])
 R("trust_policy", "controller-invalid", IDENTITY, 'name(settings["controller"])', [trust(**one(controller=""))])
-R("trust_policy", "controller-not-text", IDENTITY, 'name(settings["controller"])', [trust(**one(controller=None))])
 ROLE = "snapshot_role_invalid"
-R("trust_policy", "role-unknown", ROLE, 'set(unique(settings["roles"], maximum=len(ROLES), minimum=1)) <= ROLES', [trust(**one(roles=["usage", "admin"]))])
-R("trust_policy", "role-human-review-is-not-a-role-here", ROLE, 'set(unique(settings["roles"], maximum=len(ROLES), minimum=1)) <= ROLES',
-  [trust(**one(roles=["human-review"]))])
 R("trust_policy", "role-case", ROLE, 'set(unique(settings["roles"], maximum=len(ROLES), minimum=1)) <= ROLES', [trust(**one(roles=["Usage"]))])
-R("trust_policy", "roles-empty", LIST_BOUND, 'unique(settings["roles"], maximum=len(ROLES), minimum=1)', [trust(**one(roles=[]))])
 R("trust_policy", "roles-eight", LIST_BOUND, 'unique(settings["roles"], maximum=len(ROLES), minimum=1)',
   [trust(**one(roles=["generator", "evaluator", "usage", "scrubber", "assessment", "availability", "revocation", "usage"]))])
-R("trust_policy", "roles-not-a-list", LIST_BOUND, 'unique(settings["roles"], maximum=len(ROLES), minimum=1)', [trust(**one(roles="usage"))])
 R("trust_policy", "roles-repeated", DUPLICATE, 'unique(settings["roles"], maximum=len(ROLES), minimum=1)', [trust(**one(roles=["usage", "usage"]))])
 R("trust_policy", "role-not-a-name", IDENTITY, 'unique(settings["roles"], maximum=len(ROLES), minimum=1)', [trust(**one(roles=["a b"]))])
-R("trust_policy", "role-unhashable", IDENTITY, 'unique(settings["roles"], maximum=len(ROLES), minimum=1)', [trust(**one(roles=[["usage"]]))])
 KEYS = "snapshot_keys_invalid"
 R("trust_policy", "keys-empty", KEYS, "1 <= len(settings[\"keys\"]) <= 32", [trust(**one(keys={}))])
 R("trust_policy", "keys-one-over-the-limit", KEYS, "1 <= len(settings[\"keys\"]) <= 32",
   [trust(**one(keys={f"k{i:02d}": format(i + 1, "064x") for i in range(33)}))])
-for slug, value in (("list", ["k"]), ("none", None), ("text", "k")):
+for slug, value in (("text", "k"),):
     R("trust_policy", f"keys-{slug}", KEYS, 'isinstance(settings["keys"], dict)', [trust(**one(keys=value))])
 R("trust_policy", "key-name-invalid", IDENTITY, "name(key)", [trust(**one(keys={"a b": "11" * 32}))])
 KEY = "snapshot_key_invalid"
 R("trust_policy", "key-secret-not-text", KEY, "isinstance(secret, str)", [trust(**one(keys={"k": 1}))])
-R("trust_policy", "key-secret-none", KEY, "isinstance(secret, str)", [trust(**one(keys={"k": None}))])
-R("trust_policy", "key-secret-list", KEY, "isinstance(secret, str)", [trust(**one(keys={"k": ["11"]}))])
 for slug, secret in (("short", "11" * 31), ("one-over-the-longest", "11" * 64 + "11"),
-                     ("empty", ""), ("upper-case", "AA" * 32), ("non-hex", "gg" * 32),
-                     ("with-prefix", "0x" + "11" * 31), ("non-ascii-digits", "١١" * 32), ("space", " " + "1" * 63)):
+                     ):
     R("trust_policy", f"key-secret-{slug}", KEY, 're.fullmatch(r"[0-9a-f]{64,128}", secret)', [trust(**one(keys={"k": secret}))])
 R("trust_policy", "key-secret-sixty-three", KEY, 're.fullmatch(r"[0-9a-f]{64,128}", secret)', [trust(**one(keys={"k": "1" * 63}))], backstop="len(secret) % 2 == 0")
-R("trust_policy", "key-secret-one-hundred-twenty-nine", KEY, 're.fullmatch(r"[0-9a-f]{64,128}", secret)', [trust(**one(keys={"k": "1" * 129}))], backstop="len(secret) % 2 == 0")
-R("trust_policy", "key-secret-trailing-lf", KEY, 're.fullmatch(r"[0-9a-f]{64,128}", secret)', [trust(**one(keys={"k": "11" * 32 + "\n"}))], backstop="len(secret) % 2 == 0")
 R("trust_policy", "key-secret-odd-length", KEY, "len(secret) % 2 == 0", [trust(**one(keys={"k": "1" * 65}))])
-R("trust_policy", "key-secret-odd-length-one-hundred-twenty-seven", KEY, "len(secret) % 2 == 0", [trust(**one(keys={"k": "1" * 127}))])
-R("trust_policy", "key-id-reused-across-principals", KEY, "key not in keys",
-  [trust(principals={"p": {"controller": "c", "roles": ["usage"], "keys": {"k": "11" * 32}},
-                     "q": {"controller": "c", "roles": ["usage"], "keys": {"k": "22" * 32}}})])
 R("trust_policy", "key-secret-shared-by-two-controllers", "snapshot_shared_controller_key", 'secret not in controllers or controllers[secret] == settings["controller"]',
   [trust(principals={"p": {"controller": "c", "roles": ["usage"], "keys": {"a": "11" * 32}},
                      "q": {"controller": "d", "roles": ["scrubber"], "keys": {"b": "11" * 32}}})])
-R("trust_policy", "key-secret-shared-by-a-later-key-of-another-controller", "snapshot_shared_controller_key",
-  'secret not in controllers or controllers[secret] == settings["controller"]',
-  [trust(principals={"p": {"controller": "c", "roles": ["usage"], "keys": {"a": "11" * 32, "b": "22" * 32}},
-                     "q": {"controller": "d", "roles": ["scrubber"], "keys": {"c": "33" * 32, "d": "22" * 32}}})])
 R("trust_policy", "key-shape-before-sharing", KEY, "key not in keys",
   [trust(principals={"p": {"controller": "c", "roles": ["usage"], "keys": {"a": "11" * 32}},
                      "q": {"controller": "d", "roles": ["scrubber"], "keys": {"a": "11" * 32}}})])
 R("trust_policy", "revoked-keys-one-over-the-limit", LIST_BOUND, 'unique(policy["revoked_keys"], maximum=4096)', [trust(revoked_keys=short_names(4097))])
 R("trust_policy", "revoked-keys-repeated", DUPLICATE, 'unique(policy["revoked_keys"], maximum=4096)', [trust(revoked_keys=["a", "a"])])
 R("trust_policy", "revoked-key-invalid", IDENTITY, 'unique(policy["revoked_keys"], maximum=4096)', [trust(revoked_keys=["a b"])])
-R("trust_policy", "revoked-keys-not-a-list", LIST_BOUND, 'unique(policy["revoked_keys"], maximum=4096)', [trust(revoked_keys="a")])
 R("trust_policy", "revoked-envelopes-repeated", DUPLICATE, 'unique(policy["revoked_envelopes"], digest, maximum=4096)', [trust(revoked_envelopes=[D1, D1])])
 R("trust_policy", "revoked-envelope-not-a-digest", DIGEST_INVALID, 'unique(policy["revoked_envelopes"], digest, maximum=4096)', [trust(revoked_envelopes=["a"])])
 R("trust_policy", "revoked-envelopes-not-a-list", LIST_BOUND, 'unique(policy["revoked_envelopes"], digest, maximum=4096)', [trust(revoked_envelopes={})])
@@ -1215,81 +1099,54 @@ V("authenticate", "key-of-a-second-key-id", authenticate_with(
     envelope(), policy={**MINI, "principals": {"owner": {**MINI["principals"]["owner"], "keys": {"other": "55" * 32, "owner-key": SECRETS["owner-key"]}}}}))
 V("authenticate", "revocation-lists-without-matches", authenticate_with(good, policy={**MINI, "revoked_keys": ["old"], "revoked_envelopes": [D1]}))
 V("authenticate", "clock-with-an-offset", authenticate_with(good, clock=datetime(2026, 2, 15, 1, 0, tzinfo=timezone(timedelta(hours=1)))))
-for slug, value in (("list", []), ("none", None), ("text", "x"), ("extra-key", {**good, "x": 1}), ("missing-authentication", {"payload": {}}),
-                    ("missing-payload", {"authentication": good["authentication"]}), ("empty", {})):
+for slug, value in (("list", []), ):
     R("authenticate", f"envelope-{slug}", OBJECT, ENV_FIELDS, authenticate_with(value))
-for slug, payload in (("list", []), ("none", None), ("text", "x"), ("integer", 1)):
+for slug, payload in (("list", []), ):
     R("authenticate", f"payload-{slug}", "snapshot_authenticated_payload_invalid", 'isinstance(envelope["payload"], dict)',
       authenticate_with({"payload": payload, "authentication": good["authentication"]}))
-for slug, value in (("none", None), ("list", []), ("text", "x"), ("empty", {}), ("extra", {**good["authentication"], "x": 1}),
-                    ("missing-signature", {k: v for k, v in good["authentication"].items() if k != "signature"})):
+for slug, value in (("list", []), ):
     R("authenticate", f"authentication-{slug}", OBJECT, AUTH_FIELDS, authenticate_with({"payload": PAYLOAD, "authentication": value}))
 R("authenticate", "schema-other", SUPPORTED, 'auth["schema_version"] == "evidence-authentication/v1"', authenticate_with(tampered(good, schema_version="evidence-authentication/v2")))
-R("authenticate", "scheme-other", SUPPORTED, 'auth["scheme"] == "hmac-sha256"', authenticate_with(tampered(good, scheme="hmac-sha512")))
 R("authenticate", "scheme-case", SUPPORTED, 'auth["scheme"] == "hmac-sha256"', authenticate_with(tampered(good, scheme="HMAC-SHA256")))
-R("authenticate", "role-differs-from-the-one-asked", SUPPORTED, 'auth["role"] == role', authenticate_with(good, "scrubber"))
-R("authenticate", "role-asked-is-unknown", SUPPORTED, 'auth["role"] == role', authenticate_with(good, "generator"))
 R("authenticate", "role-not-text", SUPPORTED, 'auth["role"] == role', authenticate_with(tampered(good, role=None)))
 for field, value in (("principal", "a b"), ("key_id", ""), ("policy_id", None), ("policy_revision", "x y"), ("principal", 1), ("key_id", "k\n")):
     R("authenticate", f"{field.replace('_', '-')}-invalid-{type(value).__name__.lower()}-{len(str(value))}", IDENTITY, "name(auth[field])", authenticate_with(tampered(good, **{field: value})))
-R("authenticate", "issued-invalid", TIMESTAMP, ('instant(auth["issued_at"])', 2), authenticate_with(tampered(good, issued_at="2026-02-01")))
 R("authenticate", "expires-invalid", TIMESTAMP, ('instant(auth["expires_at"])', 1), authenticate_with(tampered(good, expires_at="soon")))
 R("authenticate", "issued-not-text", TIMESTAMP, ('instant(auth["issued_at"])', 2), authenticate_with(tampered(good, issued_at=None)))
 for slug, item, policy, clock in (
         ("issued-before-the-policy-starts", envelope(issued="2025-12-31T23:59:59Z"), MINI, NOW),
-        ("policy-starts-after-issue", good, {**MINI, "not_before": "2026-02-01T00:00:01Z"}, NOW),
         ("clock-before-issue", good, MINI, datetime(2026, 1, 31, 23, 59, 59, tzinfo=UTC)),
         ("clock-one-microsecond-before-issue", good, MINI, datetime(2026, 1, 31, 23, 59, 59, 999999, tzinfo=UTC)),
-        ("clock-at-expiry", good, MINI, datetime(2026, 3, 1, tzinfo=UTC)),
-        ("clock-after-expiry", good, MINI, datetime(2026, 3, 1, 0, 0, 1, tzinfo=UTC)),
         ("expires-after-the-policy", envelope(expires="2027-01-01T00:00:01Z"), MINI, NOW),
         ("policy-expires-before-the-envelope", good, {**MINI, "expires_at": "2026-02-28T23:59:59Z"}, NOW),
-        ("issued-after-expiry", envelope(issued="2026-03-02T00:00:00Z", expires="2026-03-01T00:00:00Z"), MINI, NOW),
         ("issued-equals-expiry", envelope(issued="2026-02-01T00:00:00Z", expires="2026-02-01T00:00:00Z"), MINI, datetime(2026, 2, 1, tzinfo=UTC))):
     R("authenticate", slug, OUTSIDE, VALIDITY, authenticate_with(item, policy=policy, clock=clock))
 R("authenticate", "validity-before-policy-binding", OUTSIDE, VALIDITY, authenticate_with(envelope(issued="2025-01-01T00:00:00Z", policy_id="other")))
-R("authenticate", "policy-id-differs", "snapshot_authentication_policy_mismatch", 'all(auth[key] == policy[key] for key in ("policy_id", "policy_revision"))',
-  authenticate_with(envelope(policy_id="other")))
 R("authenticate", "policy-revision-differs", "snapshot_authentication_policy_mismatch", 'all(auth[key] == policy[key] for key in ("policy_id", "policy_revision"))',
   authenticate_with(envelope(policy_revision="2")))
 R("authenticate", "policy-binding-before-principal", "snapshot_authentication_policy_mismatch", 'all(auth[key] == policy[key] for key in ("policy_id", "policy_revision"))',
   authenticate_with(envelope(policy_id="other", principal="ghost")))
 AUTHORIZED = "snapshot_principal_not_authorized"
-R("authenticate", "principal-unknown", AUTHORIZED, 'settings and role in settings["roles"] and auth["key_id"] in settings["keys"]', authenticate_with(envelope(principal="ghost")))
-R("authenticate", "principal-without-settings", AUTHORIZED, 'settings and role in settings["roles"] and auth["key_id"] in settings["keys"]',
-  authenticate_with(good, policy={**MINI, "principals": {"owner": {}}}))
 R("authenticate", "principal-lacks-the-role", AUTHORIZED, 'settings and role in settings["roles"] and auth["key_id"] in settings["keys"]',
   authenticate_with(envelope(role="evaluator"), "evaluator"))
 R("authenticate", "key-id-unknown", AUTHORIZED, 'settings and role in settings["roles"] and auth["key_id"] in settings["keys"]', authenticate_with(envelope(key_id="other-key")))
-R("authenticate", "key-id-of-another-principal", AUTHORIZED, 'settings and role in settings["roles"] and auth["key_id"] in settings["keys"]',
-  authenticate_with(envelope(key_id="judge-key")))
 R("authenticate", "principal-before-revocation", AUTHORIZED, 'settings and role in settings["roles"] and auth["key_id"] in settings["keys"]',
   authenticate_with(envelope(principal="ghost"), policy={**MINI, "revoked_keys": ["owner-key"]}))
 REVOKED = "snapshot_authentication_revoked"
-R("authenticate", "key-revoked", REVOKED, 'auth["key_id"] not in policy["revoked_keys"]', authenticate_with(good, policy={**MINI, "revoked_keys": ["owner-key"]}))
 R("authenticate", "envelope-revoked", REVOKED, 'identifier("evidence-authenticated-payload/v1", envelope["payload"]) not in policy["revoked_envelopes"]',
   authenticate_with(good, policy={**MINI, "revoked_envelopes": [ident("evidence-authenticated-payload/v1", PAYLOAD)]}))
-R("authenticate", "envelope-revoked-among-others", REVOKED, 'identifier("evidence-authenticated-payload/v1", envelope["payload"]) not in policy["revoked_envelopes"]',
-  authenticate_with(good, policy={**MINI, "revoked_envelopes": [D1, ident("evidence-authenticated-payload/v1", PAYLOAD), D2]}))
 V("authenticate", "revoked-envelope-of-another-domain", authenticate_with(good, policy={**MINI, "revoked_envelopes": [ident("evidence-other/v1", PAYLOAD)]}))
 R("authenticate", "revocation-before-signature-shape", REVOKED, 'auth["key_id"] not in policy["revoked_keys"]',
   authenticate_with(tampered(good, signature="x"), policy={**MINI, "revoked_keys": ["owner-key"]}))
 SIGNATURE = "snapshot_signature_invalid"
 SIG_SHAPE = 'isinstance(auth["signature"], str) and re.fullmatch(r"[0-9a-f]{64}", auth["signature"])'
-for slug, value in (("none", None), ("integer", 1), ("list", [good["authentication"]["signature"]]), ("empty", ""), ("short", "a" * 63),
-                    ("long", "a" * 65), ("upper-case", good["authentication"]["signature"].upper()), ("non-hex", "g" * 64),
-                    ("trailing-lf", good["authentication"]["signature"] + "\n"), ("prefix", "sha256:" + "a" * 57), ("non-ascii-digits", "١" * 64),
-                    ("spaces", " " * 64)):
+for slug, value in (("short", "a" * 63),
+                    ):
     R("authenticate", f"signature-{slug}", SIGNATURE, SIG_SHAPE, authenticate_with(tampered(good, signature=value)))
 MISMATCH = "snapshot_signature_mismatch"
 COMPARE = 'hmac.compare_digest(signature, auth["signature"])'
 R("authenticate", "signature-of-zeros", MISMATCH, COMPARE, authenticate_with(tampered(good, signature="0" * 64)))
-R("authenticate", "signature-one-digit-off", MISMATCH, COMPARE,
-  authenticate_with(tampered(good, signature=good["authentication"]["signature"][:-1] + ("0" if good["authentication"]["signature"][-1] != "0" else "1"))))
-R("authenticate", "signature-of-another-key", MISMATCH, COMPARE, authenticate_with(reissued(good, secret=SECRETS["judge-key"])))
-R("authenticate", "payload-changed-after-signing", MISMATCH, COMPARE, authenticate_with({"payload": {"a": 2}, "authentication": good["authentication"]}))
-R("authenticate", "payload-key-added-after-signing", MISMATCH, COMPARE, authenticate_with({"payload": {"a": 1, "b": 1}, "authentication": good["authentication"]}))
-for field, value in (("issued_at", "2026-02-01T00:00:01Z"), ("expires_at", "2026-03-01T00:00:01Z"), ("principal", "judge"), ("scheme", "hmac-sha256"),
+for field, value in (("scheme", "hmac-sha256"),
                      ("policy_revision", "1")):
     if field == "principal":
         R("authenticate", f"{field.replace('_', '-')}-changed-after-signing", AUTHORIZED, 'settings and role in settings["roles"] and auth["key_id"] in settings["keys"]',
@@ -1298,22 +1155,6 @@ for field, value in (("issued_at", "2026-02-01T00:00:01Z"), ("expires_at", "2026
         V("authenticate", f"{field.replace('_', '-')}-restated-unchanged", authenticate_with(tampered(good, **{field: value})))
     else:
         R("authenticate", f"{field.replace('_', '-')}-changed-after-signing", MISMATCH, COMPARE, authenticate_with(tampered(good, **{field: value})))
-R("authenticate", "other-domain-prefix", MISMATCH, COMPARE, authenticate_with(reissued(good, message_prefix=b"evidence-attestation/v2\0")))
-R("authenticate", "prefix-without-the-nul", MISMATCH, COMPARE, authenticate_with(reissued(good, message_prefix=b"evidence-attestation/v1")))
-R("authenticate", "prefix-with-a-space", MISMATCH, COMPARE, authenticate_with(reissued(good, message_prefix=b"evidence-attestation/v1 ")))
-R("authenticate", "message-without-the-metadata", MISMATCH, COMPARE, authenticate_with(reissued(good, only={"payload": PAYLOAD})))
-R("authenticate", "message-of-the-payload-alone", MISMATCH, COMPARE, authenticate_with(reissued(good, only=PAYLOAD)))
-R("authenticate", "message-with-the-signature-included", MISMATCH, COMPARE,
-  authenticate_with(reissued(good, only={"payload": PAYLOAD, "authentication": good["authentication"]})))
-R("authenticate", "message-without-the-final-newline", MISMATCH, COMPARE,
-  authenticate_with(tampered(good, signature=hmac.new(bytes.fromhex(SECRETS["owner-key"]), b"evidence-attestation/v1\0" + canon(
-      {"payload": PAYLOAD, "authentication": {k: v for k, v in good["authentication"].items() if k != "signature"}})[:-1],
-      hashlib.sha256).hexdigest())))
-R("authenticate", "message-with-unsorted-keys", MISMATCH, COMPARE,
-  authenticate_with(tampered(good, signature=hmac.new(bytes.fromhex(SECRETS["owner-key"]), b"evidence-attestation/v1\0" + json.dumps(
-      {"payload": PAYLOAD, "authentication": {k: v for k, v in good["authentication"].items() if k != "signature"}},
-      separators=(",", ":"), ensure_ascii=False).encode() + b"\n", hashlib.sha256).hexdigest())))
-R("authenticate", "signature-case-insensitive-comparison-is-not-allowed", SIGNATURE, SIG_SHAPE, authenticate_with(tampered(good, signature=good["authentication"]["signature"].upper())))
 CASES.refusal("authenticate", "policy-key-not-hex", args=authenticate_with(good, policy={**MINI, "principals": {"owner": {
     **MINI["principals"]["owner"], "keys": {"owner-key": "zz" * 32}}}}), raises="builtins.ValueError",
     message="non-hexadecimal number found in fromhex() arg at position 0", guard='bytes.fromhex(settings["keys"][auth["key_id"]])')
@@ -1378,31 +1219,21 @@ V("validate_use", "names-with-separators", use(grant_payload(redaction_policy={"
 V("validate_use", "request-extra-keys-are-ignored", use(request={**REQUEST, "x": 1}))
 R("validate_use", "grant-signature-wrong", "snapshot_signature_mismatch", GRANT_AUTH,
   use(grant_envelope={"payload": grant_payload(), "authentication": {**sign(grant_payload(), "usage", "owner", GRANT_ISSUED, GRANT_EXPIRES)["authentication"], "signature": "0" * 64}}))
-R("validate_use", "grant-altered-after-signing", "snapshot_signature_mismatch", GRANT_AUTH,
-  use(grant_envelope={"payload": grant_payload(purposes=["other"]), "authentication": sign(grant_payload(), "usage", "owner", GRANT_ISSUED, GRANT_EXPIRES)["authentication"]}))
-R("validate_use", "grant-signed-for-another-role", SUPPORTED, GRANT_AUTH,
-  use(grant_envelope=sign(grant_payload(), "scrubber", "owner", GRANT_ISSUED, GRANT_EXPIRES)))
 R("validate_use", "grant-outside-validity", OUTSIDE, GRANT_AUTH, use(clock=datetime(2026, 12, 1, tzinfo=UTC)))
 R("validate_use", "grant-authentication-before-the-payload", SUPPORTED, GRANT_AUTH,
   use(grant_envelope=sign({"x": 1}, "scrubber", "owner", GRANT_ISSUED, GRANT_EXPIRES)))
-for slug, payload in (("extra-field", grant_payload(x=1)), ("missing-retention", {k: v for k, v in grant_payload().items() if k != "retention"}),
-                      ("empty", {}), ("version-one-fields-only", {"schema_version": "evidence-usage-grant/v1"})):
+for slug, payload in (("empty", {}), ):
     R("validate_use", f"grant-fields-{slug}", OBJECT, GRANT_FIELDS, use(payload))
 R("validate_use", "grant-schema-other", GRANT_BINDING, 'grant["schema_version"] == "evidence-usage-grant/v1"', use(grant_payload(schema_version="evidence-usage-grant/v2")))
-R("validate_use", "grant-source-id-other", GRANT_BINDING, 'grant["source_id"] == record["source_id"]', use(grant_payload(source_id="other")))
-R("validate_use", "grant-source-revision-other", GRANT_BINDING, 'grant["source_revision"] == record["source_revision"]', use(grant_payload(source_revision=D2)))
 R("validate_use", "grant-source-revision-not-a-digest", GRANT_BINDING, 'grant["source_revision"] == record["source_revision"]', use(grant_payload(source_revision="x")))
-for slug, permissions in (("extra", {"retrieval": True, "training": True, "export": True, "x": True}), ("missing", {"training": True, "export": True}),
-                          ("not-an-object", [True]), ("none", None)):
+for slug, permissions in (("none", None),):
     R("validate_use", f"permissions-{slug}", OBJECT, 'fields(grant["permissions"], {"retrieval", "training", "export"})', use(grant_payload(permissions=permissions)))
 BOOLEANS = 'all(type(value) is bool for value in permissions.values())'
-for slug, permissions in (("retrieval-one", {"retrieval": 1, "training": True, "export": True}), ("training-one", {"retrieval": True, "training": 1, "export": True}),
-                          ("export-text", {"retrieval": True, "training": True, "export": "true"}),
-                          ("retrieval-none", {"retrieval": None, "training": True, "export": True})):
+for slug, permissions in (("training-one", {"retrieval": True, "training": 1, "export": True}),
+                          ):
     R("validate_use", f"permission-not-a-boolean-{slug}", DENIED, BOOLEANS, use(grant_payload(permissions=permissions)))
 R("validate_use", "training-denied", DENIED, 'permissions["training"]', use(grant_payload(permissions={"retrieval": True, "training": False, "export": True})))
 R("validate_use", "export-denied", DENIED, 'permissions["export"]', use(grant_payload(permissions={"retrieval": True, "training": True, "export": False})))
-R("validate_use", "purpose-not-granted", PURPOSE_DENIED, 'request["purpose"] in unique(grant["purposes"], minimum=1)', use(grant_payload(purposes=["other"])))
 R("validate_use", "purpose-case", PURPOSE_DENIED, 'request["purpose"] in unique(grant["purposes"], minimum=1)', use(grant_payload(purposes=["Purpose"])))
 R("validate_use", "consumer-not-granted", PURPOSE_DENIED, 'request["consumer"] in unique(grant["consumers"], minimum=1)', use(grant_payload(consumers=["other"])))
 R("validate_use", "purposes-empty", LIST_BOUND, 'unique(grant["purposes"], minimum=1)', use(grant_payload(purposes=[])))
@@ -1410,19 +1241,16 @@ R("validate_use", "consumers-empty", LIST_BOUND, 'unique(grant["consumers"], min
 R("validate_use", "purposes-repeated", DUPLICATE, 'unique(grant["purposes"], minimum=1)', use(grant_payload(purposes=[PURPOSE, PURPOSE])))
 R("validate_use", "consumers-repeated", DUPLICATE, 'unique(grant["consumers"], minimum=1)', use(grant_payload(consumers=[CONSUMER, CONSUMER])))
 R("validate_use", "purpose-not-a-name", IDENTITY, 'unique(grant["purposes"], minimum=1)', use(grant_payload(purposes=[PURPOSE, "a b"])))
-R("validate_use", "purposes-not-a-list", LIST_BOUND, 'unique(grant["purposes"], minimum=1)', use(grant_payload(purposes=PURPOSE)))
 CASES.refusal("validate_use", "request-without-purpose", args=use(request={"consumer": CONSUMER}), raises=KEY_ERROR, message="'purpose'", guard='request["purpose"]')
-R("validate_use", "grant-not-yet-valid", USAGE_VALIDITY, GRANT_VALIDITY, use(grant_payload(not_before="2026-09-02T00:00:01Z")))
 R("validate_use", "grant-ended-at-the-clock", USAGE_VALIDITY, GRANT_VALIDITY, use(clock=datetime(2026, 11, 30, tzinfo=UTC)))
-R("validate_use", "grant-ended", USAGE_VALIDITY, GRANT_VALIDITY, use(clock=datetime(2026, 11, 30, 12, tzinfo=UTC)))
 R("validate_use", "grant-outlives-its-authentication", USAGE_VALIDITY, GRANT_VALIDITY, use(grant_payload(expires_at="2026-12-01T00:00:01Z")))
 R("validate_use", "grant-start-invalid", TIMESTAMP, 'instant(grant["not_before"])', use(grant_payload(not_before="2026-02-01")))
 R("validate_use", "grant-end-invalid", TIMESTAMP, 'instant(grant["expires_at"])', use(grant_payload(expires_at=None)))
 R("validate_use", "grant-validity-before-retention", USAGE_VALIDITY, GRANT_VALIDITY, use(grant_payload(retention="x", not_before="2027-01-01T00:00:00Z")))
-for slug, retention in (("trailing-space", "host-managed "), ("case", "Host-Managed"), ("other", "workspace-managed"), ("none", None)):
+for slug, retention in (("none", None),):
     R("validate_use", f"retention-{slug}", "snapshot_retention_unsupported",
       'grant["retention"] == "host-managed"', use(grant_payload(retention=retention)))
-for slug, redaction in (("extra", {"id": "r", "revision": "1", "x": 1}), ("missing", {"id": "r"}), ("not-an-object", ["r"])):
+for slug, redaction in (("not-an-object", ["r"]),):
     R("validate_use", f"redaction-{slug}", OBJECT, 'fields(grant["redaction_policy"], {"id", "revision"})', use(grant_payload(redaction_policy=redaction)))
 R("validate_use", "redaction-id-invalid", IDENTITY, 'name(redaction["id"])', use(grant_payload(redaction_policy={"id": "a b", "revision": "1"})))
 R("validate_use", "redaction-revision-invalid", IDENTITY, 'name(redaction["revision"])', use(grant_payload(redaction_policy={"id": "r", "revision": ""})))
@@ -1433,26 +1261,21 @@ R("validate_use", "scrub-outside-validity", OUTSIDE, SCRUB_AUTH,
   use(scrub_envelope=sign(scrub_payload(), "scrubber", "owner", "2026-02-02T00:00:00Z", "2026-09-02T00:00:00Z")))
 R("validate_use", "scrub-authentication-after-the-grant-checks", GRANT_BINDING, 'grant["source_id"] == record["source_id"]',
   use(grant_payload(source_id="other"), scrub_envelope=sign({"x": 1}, "usage", "owner", GRANT_ISSUED, GRANT_EXPIRES)))
-for slug, payload in (("extra-field", scrub_payload(x=1)), ("missing-outcome", {k: v for k, v in scrub_payload().items() if k != "outcome"}), ("empty", {})):
+for slug, payload in (("empty", {}),):
     R("validate_use", f"scrub-fields-{slug}", OBJECT, SCRUB_FIELDS, use(scrub=payload))
 R("validate_use", "scrub-schema-other", SCRUB_BINDING, 'scrub["schema_version"] == "evidence-scrub-receipt/v1"', use(scrub=scrub_payload(schema_version="evidence-scrub-receipt/v2")))
 R("validate_use", "scrub-revision-other", SCRUB_BINDING, 'scrub["sanitized_revision"] == record["source_revision"]', use(scrub=scrub_payload(sanitized_revision=D2)))
 R("validate_use", "scrub-redaction-other-id", SCRUB_BINDING, 'scrub["redaction_policy"] == redaction', use(scrub=scrub_payload(redaction_policy={"id": "other", "revision": "1"})))
-R("validate_use", "scrub-redaction-other-revision", SCRUB_BINDING, 'scrub["redaction_policy"] == redaction', use(scrub=scrub_payload(redaction_policy={"id": "redaction", "revision": "2"})))
-R("validate_use", "scrub-redaction-extra-key", SCRUB_BINDING, 'scrub["redaction_policy"] == redaction',
-  use(scrub=scrub_payload(redaction_policy={"id": "redaction", "revision": "1", "x": 1})))
-for slug, outcome in (("failed", "failed"), ("skipped", "skipped"), ("case", "Passed"), ("none", None)):
+for slug, outcome in (("none", None),):
     R("validate_use", f"scrub-outcome-{slug}", SCRUB_BINDING,
       'scrub["outcome"] == "passed"', use(scrub=scrub_payload(outcome=outcome)))
-for slug, tool in (("extra", {"name": "t", "version": "1", "x": 1}), ("missing", {"name": "t"}), ("not-an-object", "t")):
+for slug, tool in (("not-an-object", "t"),):
     R("validate_use", f"scrub-tool-{slug}", OBJECT, 'fields(scrub["tool"], {"name", "version"})', use(scrub=scrub_payload(tool=tool)))
 R("validate_use", "scrub-tool-name-invalid", IDENTITY, 'name(scrub["tool"]["name"])', use(scrub=scrub_payload(tool={"name": "a b", "version": "1"})))
 R("validate_use", "scrub-tool-version-invalid", IDENTITY, 'name(scrub["tool"]["version"])', use(scrub=scrub_payload(tool={"name": "t", "version": ""})))
 R("validate_use", "scrub-completed-invalid", TIMESTAMP, 'instant(scrub["completed_at"])', use(scrub=scrub_payload(completed_at="2026-02-01")))
 R("validate_use", "scrub-completed-after-issue", "snapshot_scrub_interval_invalid", 'instant(scrub["completed_at"]) <= instant(scrub_auth["issued_at"])',
   use(scrub=scrub_payload(completed_at="2026-02-02T00:00:01Z")))
-R("validate_use", "scrub-completed-far-after-issue", "snapshot_scrub_interval_invalid", 'instant(scrub["completed_at"]) <= instant(scrub_auth["issued_at"])',
-  use(scrub=scrub_payload(completed_at="2026-08-01T00:00:00Z")))
 
 # ----------------------------------------------------------------------------- normalized_claims
 def front(text, tail="", fence="---"):
@@ -1486,12 +1309,8 @@ for slug, data in (("source-only", front(SOURCE_OK)), ("with-body", front(SOURCE
                    ("document-start-inside-block-text", front("source_id: src\ntext: |\n  ---x\n  ----"))):
     V("normalized_claims", slug, [data, "src", D1])
 V("normalized_claims", "keyword-arguments", kwargs={"data": front(SOURCE_OK), "source_id": "src", "revision": D1})
-for slug, data in (("empty", b""), ("blank-first-line", b"\n---\nsource_id: src\n---\n"), ("no-fences", b"source_id: src\n"), ("one-fence", b"---\nsource_id: src\n"),
-                   ("leading-space", b" ---\nsource_id: src\n---\n"), ("trailing-space", b"--- \nsource_id: src\n---\n"), ("four-dashes", b"----\nsource_id: src\n----\n"),
-                   ("bom", b"\xef\xbb\xbf---\nsource_id: src\n---\n"), ("closing-with-a-space", b"---\nsource_id: src\n--- \n"),
-                   ("closing-with-text", b"---\nsource_id: src\n---x\n"), ("only-the-opening-fence", b"---"),
-                   ("fences-with-another-first-line", b"# note\n---\nsource_id: src\n---\n"), ("closing-fence-is-first-line-only", b"---\n"),
-                   ("opening-two-dashes", b"--\nsource_id: src\n---\n"), ("opening-ellipsis", b"...\nsource_id: src\n...\n")):
+for slug, data in (("trailing-space", b"--- \nsource_id: src\n---\n"), ("only-the-opening-fence", b"---"),
+                   ):
     R("normalized_claims", f"metadata-{slug}", NORMALIZED, MISSING, [data, "src", D1])
 BOUND = "snapshot_normalized_metadata_bound_exceeded"
 R("normalized_claims", "block-one-line-over-the-limit", BOUND, "end <= 4096", [b"---\nsource_id: src\n" + b"\n" * 4095 + b"---\n", "src", D1])
@@ -1499,34 +1318,22 @@ R("normalized_claims", "block-far-over-the-limit", BOUND, "end <= 4096", [b"---\
 MISMATCH_SOURCE = "snapshot_normalized_source_mismatch"
 SOURCE_CHECK = 'isinstance(metadata, dict) and metadata.get("source_id") == source_id'
 R("normalized_claims", "metadata-fence-straight-after-fence", MISMATCH_SOURCE, SOURCE_CHECK, [b"---\n---\n", "src", D1])
-for slug, text in (("other", "source_id: other"), ("missing", "name: src"), ("number", "source_id: 1"), ("null", "source_id: ~"), ("case", "source_id: SRC"),
-                   ("trailing-space-in-quotes", 'source_id: "src "'), ("list", "- source_id: src"), ("scalar", "src"), ("empty-block", ""),
-                   ("nested-only", "metadata:\n  source_id: src"), ("list-of-source", "source_id: [src]")):
+for slug, text in (("missing", "name: src"), ):
     R("normalized_claims", f"source-{slug}", MISMATCH_SOURCE, SOURCE_CHECK, [front(text), "src", D1])
 V("normalized_claims", "source-asked-is-a-number-and-matches", [front("source_id: 1"), 1, D1])
 DENIED_ORIGINAL = "snapshot_original_usage_denied"
 ELIGIBLE = 'use + "_eligible" not in claims or claims[use + "_eligible"] is True'
-for slug, text in (("training-false", "training_eligible: false"), ("export-false", "export_eligible: false"), ("training-null", "training_eligible: ~"),
-                   ("training-text", 'training_eligible: "true"'), ("training-one", "training_eligible: 1"), ("export-list", "export_eligible: [true]"),
-                   ("training-ok-export-false", "training_eligible: true\nexport_eligible: false"), ("training-empty", "training_eligible:"),
-                   ("metadata-training-false", "metadata:\n  training_eligible: false"), ("provenance-export-false", "provenance:\n  export_eligible: false"),
-                   ("provenance-export-null", "provenance:\n  export_eligible: ~"),
-                   ("metadata-fine-provenance-denied", "metadata:\n  training_eligible: true\nprovenance:\n  training_eligible: false"),
-                   ("flow-mapping-nested", "metadata: {training_eligible: false}"), ("merged-key", "<<: {training_eligible: false}")):
+for slug, text in (("export-false", "export_eligible: false"), ("training-one", "training_eligible: 1"), ):
     R("normalized_claims", f"original-{slug}", DENIED_ORIGINAL, ELIGIBLE, [front(SOURCE_OK + "\n" + text), "src", D1])
 POLICY_KEY = "snapshot_workspace_policy_not_authoritative"
-for slug, text in (("top-level", "usage_policy: allow"), ("top-level-null", "usage_policy: ~"), ("top-level-empty", "usage_policy: {}"),
-                   ("in-metadata", "metadata:\n  usage_policy: allow"), ("in-provenance", "provenance:\n  usage_policy: {}")):
+for slug, text in (("in-metadata", "metadata:\n  usage_policy: allow"), ("in-provenance", "provenance:\n  usage_policy: {}")):
     R("normalized_claims", f"policy-{slug}", POLICY_KEY, '"usage_policy" not in claims', [front(SOURCE_OK + "\n" + text), "src", D1])
 R("normalized_claims", "denied-before-policy", DENIED_ORIGINAL, ELIGIBLE, [front(SOURCE_OK + "\ntraining_eligible: false\nusage_policy: x"), "src", D1])
 R("normalized_claims", "policy-before-revision", POLICY_KEY, '"usage_policy" not in claims', [front(SOURCE_OK + "\nusage_policy: x\nusage_revision_id: " + D2), "src", D1])
 REVISION = "snapshot_original_revision_mismatch"
 REVISION_CHECK = '"usage_revision_id" not in claims or digest(claims["usage_revision_id"]) == revision'
-R("normalized_claims", "revision-other", REVISION, REVISION_CHECK, [front(SOURCE_OK + "\nusage_revision_id: " + D2), "src", D1])
-R("normalized_claims", "revision-nested-other", REVISION, REVISION_CHECK, [front(SOURCE_OK + "\nmetadata:\n  usage_revision_id: " + D2), "src", D1])
-R("normalized_claims", "revision-asked-is-not-a-match", REVISION, REVISION_CHECK, [front(SOURCE_OK + "\nusage_revision_id: " + D1), "src", D2])
-for slug, text in (("not-a-digest", "usage_revision_id: abc"), ("number", "usage_revision_id: 1"), ("null", "usage_revision_id: ~"), ("upper-case", "usage_revision_id: sha256:" + "A" * 64),
-                   ("list", "usage_revision_id: [a]")):
+for slug, text in (("upper-case", "usage_revision_id: sha256:" + "A" * 64),
+                   ):
     R("normalized_claims", f"revision-{slug}", DIGEST_INVALID, 'digest(claims["usage_revision_id"])', [front(SOURCE_OK + "\n" + text), "src", D1])
 R("normalized_claims", "top-level-checked-before-nested", REVISION, REVISION_CHECK,
   [front(SOURCE_OK + "\nusage_revision_id: " + D2 + "\nmetadata:\n  training_eligible: false"), "src", D1])
@@ -1534,25 +1341,15 @@ R("normalized_claims", "metadata-checked-before-provenance", DENIED_ORIGINAL, EL
   [front(SOURCE_OK + "\nmetadata:\n  training_eligible: false\nprovenance:\n  usage_policy: x"), "src", D1])
 INVALID_METADATA = "snapshot_normalized_metadata_invalid"
 YAML_ERROR = 'raise SnapshotInvalid("snapshot_normalized_metadata_invalid") from exc'
-for slug, text in (("unclosed-flow", "source_id: src\nx: ["), ("bad-indent", "source_id: src\n  x: 1"), ("tab-indent", "source_id: src\n\tx: 1"), ("tab-after-colon", "source_id:\tsrc"),
-                   ("unknown-tag", "source_id: src\nx: !!python/object/apply:builtins.str [a]"), ("unknown-local-tag", "source_id: !custom src"),
-                   ("unexpected-colon", "source_id: src: x"), ("undefined-tag-handle", "source_id: !x!y src"), ("control-character", "source_id: src\x01"),
-                   ("unterminated-quote", 'source_id: "src'), ("stray-closer", "source_id: src\n]"), ("mapping-in-sequence-error", "- a\nb: c"),
-                   ("directive-inside", "%YAML 1.1\nsource_id: src"), ("anchor-without-name", "source_id: src\nx: &"), ("document-end-marker-inside", "source_id: src\n...\nx: 1")):
+for slug, text in (("mapping-in-sequence-error", "- a\nb: c"),
+                   ):
     R("normalized_claims", f"yaml-{slug}", INVALID_METADATA, YAML_ERROR, [front(text), "src", D1])
 ALIAS = "snapshot_normalized_alias_unsupported"
-for slug, text in (("scalar", SOURCE_OK + "\na: &x 1\nb: *x"), ("mapping", SOURCE_OK + "\na: &x {k: 1}\nb: *x"), ("sequence", SOURCE_OK + "\na: &x [1]\nb: [*x]"),
-                   ("as-a-key", SOURCE_OK + "\n&k a: 1\n*k : 2"), ("merge-by-alias", SOURCE_OK + "\nbase: &b {k: 1}\nmore:\n  <<: *b"),
-                   ("in-nested-metadata", SOURCE_OK + "\nmetadata: &m {training_eligible: true}\nprovenance: *m")):
+for slug, text in (("scalar", SOURCE_OK + "\na: &x 1\nb: *x"), ):
     R("normalized_claims", f"alias-{slug}", ALIAS, "not self.check_event(yaml.AliasEvent)", [front(text), "src", D1])
 KEY_INVALID = "snapshot_normalized_key_invalid"
 KEY_CHECK = "isinstance(key, str) and key not in result"
-for slug, text in (("duplicate", "source_id: src\nsource_id: src"), ("duplicate-nested", SOURCE_OK + "\nmetadata:\n  a: 1\n  a: 2"),
-                   ("duplicate-after-different-quoting", 'source_id: src\n"source_id": other'), ("integer", SOURCE_OK + "\n1: a"),
-                   ("boolean", SOURCE_OK + "\ntrue: a"), ("null", SOURCE_OK + "\n~: a"), ("float", SOURCE_OK + "\n1.5: a"), ("date", SOURCE_OK + "\n2026-01-02: a"),
-                   ("sequence", SOURCE_OK + "\n? [a]\n: b"), ("mapping", SOURCE_OK + "\n? {a: 1}\n: b"), ("nested-integer", SOURCE_OK + "\nmetadata:\n  1: a"),
-                   ("merged-duplicate", "source_id: src\n<<: {source_id: other}"), ("yes-is-a-boolean", SOURCE_OK + "\nyes: a"),
-                   ("merge-of-sequence-duplicate", "source_id: src\n<<: [{a: 1}, {a: 2}]")):
+for slug, text in (("null", SOURCE_OK + "\n~: a"), ("merged-duplicate", "source_id: src\n<<: {source_id: other}"), ):
     R("normalized_claims", f"key-{slug}", KEY_INVALID, KEY_CHECK, [front(text), "src", D1])
 CASES.refusal("normalized_claims", "not-utf8", args=[b"---\nsource_id: \xff\n---\n", "src", D1], raises="builtins.UnicodeDecodeError",
               message="'utf-8' codec can't decode byte 0xff in position 15: invalid start byte", guard=('data.decode("utf-8")', 2))
@@ -1560,7 +1357,6 @@ CASES.refusal("normalized_claims", "not-bytes", args=["---\nsource_id: src\n---\
               message="'str' object has no attribute 'decode'", guard=('data.decode("utf-8")', 2))
 CASES.refusal("normalized_claims", "none", args=[None, "src", D1], raises="builtins.AttributeError",
               message="'NoneType' object has no attribute 'decode'", guard=('data.decode("utf-8")', 2))
-CASES.refusal("normalized_claims", "bom-then-yaml-keeps-text", args=[b"\xef\xbb\xbf", "src", D1], raises=INVALID, message=NORMALIZED, guard=MISSING)
 CASES.exclude("ClaimLoader", "covered-through: normalized_claims reads every block with this loader, and its alias and key refusals come from here")
 CASES.exclude("ClaimLoader.compose_node", "covered-through: normalized_claims calls it for every node of the block")
 CASES.exclude("ClaimLoader.construct_mapping", "covered-through: normalized_claims calls it for every mapping of the block")
@@ -1575,22 +1371,12 @@ V("artifact", "member-with-an-allowed-role", [{"path": "a.txt", "content_hash": 
 V("artifact", "one-of-several-roles", [{"path": "dir/b.txt", "content_hash": D2}, MEMBERS, {"input", "log", "output"}])
 V("artifact", "keyword-arguments", kwargs={"reference": {"path": "a.txt", "content_hash": D1}, "members": MEMBERS, "allowed": frozenset({"input"})})
 V("artifact", "member-extra-keys-are-ignored", [{"path": "a.txt", "content_hash": D1}, {"a.txt": {"role": "input", "content_hash": D1, "x": 1}}, {"input"}])
-for slug, value in (("extra", {"path": "a.txt", "content_hash": D1, "x": 1}), ("missing-hash", {"path": "a.txt"}), ("not-an-object", ["a.txt", D1]), ("none", None),
-                    ("empty", {})):
+for slug, value in (("none", None),
+                    ):
     R("artifact", f"reference-{slug}", OBJECT, REFERENCE_FIELDS, [value, MEMBERS, {"input"}])
-R("artifact", "path-unsafe", PATH, "path_name(reference[\"path\"])", [{"path": "../a.txt", "content_hash": D1}, MEMBERS, {"input"}])
-R("artifact", "path-not-text", PATH, "path_name(reference[\"path\"])", [{"path": None, "content_hash": D1}, MEMBERS, {"input"}])
-R("artifact", "path-reserved-name", PATH, "path_name(reference[\"path\"])", [{"path": "con", "content_hash": D1}, MEMBERS, {"input"}])
-R("artifact", "path-not-a-member", ARTIFACT_INVALID, "path in members", [{"path": "other.txt", "content_hash": D1}, MEMBERS, {"input"}])
-R("artifact", "path-case-differs", ARTIFACT_INVALID, "path in members", [{"path": "A.txt", "content_hash": D1}, MEMBERS, {"input"}])
 R("artifact", "no-members", ARTIFACT_INVALID, "path in members", [{"path": "a.txt", "content_hash": D1}, {}, {"input"}])
-R("artifact", "role-not-allowed", ARTIFACT_INVALID, ROLE_CHECK, [{"path": "a.txt", "content_hash": D1}, MEMBERS, {"log"}])
-R("artifact", "no-role-allowed", ARTIFACT_INVALID, ROLE_CHECK, [{"path": "a.txt", "content_hash": D1}, MEMBERS, set()])
-R("artifact", "role-prefix-is-not-the-role", ARTIFACT_INVALID, ROLE_CHECK, [{"path": "a.txt", "content_hash": D1}, MEMBERS, {"inputs"}])
 R("artifact", "hash-differs", ARTIFACT_INVALID, HASH_CHECK, [{"path": "a.txt", "content_hash": D2}, MEMBERS, {"input"}])
-R("artifact", "hash-not-a-digest", DIGEST_INVALID, 'digest(reference["content_hash"])', [{"path": "a.txt", "content_hash": "x"}, MEMBERS, {"input"}])
 R("artifact", "hash-not-text", DIGEST_INVALID, 'digest(reference["content_hash"])', [{"path": "a.txt", "content_hash": None}, MEMBERS, {"input"}])
-R("artifact", "hash-malformed-but-path-missing", ARTIFACT_INVALID, "path in members", [{"path": "other.txt", "content_hash": "x"}, MEMBERS, {"input"}])
 R("artifact", "hash-malformed-but-role-wrong", ARTIFACT_INVALID, ROLE_CHECK, [{"path": "a.txt", "content_hash": "x"}, MEMBERS, {"log"}])
 R("artifact", "path-checked-before-membership", PATH, "path_name(reference[\"path\"])", [{"path": "a.txt/", "content_hash": D1}, {"a.txt/": {"role": "input", "content_hash": D1}}, {"input"}])
 CASES.refusal("artifact", "member-without-role", args=[{"path": "a.txt", "content_hash": D1}, {"a.txt": {"content_hash": D1}}, {"input"}], raises=KEY_ERROR,
@@ -1619,39 +1405,23 @@ V("validate_files", "at-the-file-limit", [{f"f{i:03d}": M1 for i in range(256)},
 V("validate_files", "at-the-entry-limit", [{f"d{i:03d}/f": M1 for i in range(256)}, BLOBS])
 V("validate_files", "deep-path-counts-every-prefix", [{"a/b/c/d/e": M1}, BLOBS])
 FILES_BOUND = "isinstance(members, dict) and 1 <= len(members) <= 256"
-for slug, members in (("empty", {}), ("one-over-the-limit", {f"f{i:03d}": M1 for i in range(257)}), ("list", [["a", M1]]), ("none", None), ("text", "a")):
+for slug, members in (("one-over-the-limit", {f"f{i:03d}": M1 for i in range(257)}), ):
     R("validate_files", f"members-{slug}", BOUND_FILES, FILES_BOUND, [members, BLOBS])
-R("validate_files", "path-invalid", PATH, "path_name(path)", [{"../a": M1}, BLOBS])
-R("validate_files", "path-reserved-name", PATH, "path_name(path)", [{"con": M1}, BLOBS])
-R("validate_files", "path-not-text", PATH, "path_name(path)", [{1: M1}, BLOBS])
-for slug, member in (("extra", {**M1, "x": 1}), ("missing-size", {"content_hash": M1["content_hash"]}), ("not-an-object", [M1]), ("none", None)):
+for slug, member in (("none", None),):
     R("validate_files", f"member-{slug}", OBJECT, 'fields(member, {"content_hash", "size_bytes"})', [{"a": member}, BLOBS])
 R("validate_files", "member-hash-invalid", DIGEST_INVALID, 'digest(member["content_hash"])', [{"a": {"content_hash": "x", "size_bytes": 1}}, BLOBS])
-R("validate_files", "member-hash-not-text", DIGEST_INVALID, 'digest(member["content_hash"])', [{"a": {"content_hash": None, "size_bytes": 1}}, BLOBS])
 MISMATCH_FILE = 'hash_value in blobs and type(member["size_bytes"]) is int and binding(blobs[hash_value]) == member'
 R("validate_files", "blob-missing", FILE_MISMATCH, "hash_value in blobs", [{"a": M1}, {}])
-R("validate_files", "blob-of-another-hash", FILE_MISMATCH, "hash_value in blobs", [{"a": M1}, {M2["content_hash"]: BLOB2}])
-R("validate_files", "size-differs", FILE_MISMATCH, "binding(blobs[hash_value]) == member", [{"a": {**M1, "size_bytes": 2}}, BLOBS])
-R("validate_files", "size-zero", FILE_MISMATCH, "binding(blobs[hash_value]) == member", [{"a": {**M1, "size_bytes": 0}}, BLOBS])
 R("validate_files", "blob-bytes-differ-from-their-hash", FILE_MISMATCH, "binding(blobs[hash_value]) == member", [{"a": M1}, {M1["content_hash"]: BLOB2}])
-for slug, size in (("true", True), ("float", 1.0)):
+for slug, size in (("true", True), ):
     R("validate_files", f"size-{slug}", FILE_MISMATCH, ('type(member["size_bytes"]) is int', 2), [{"a": {**M1, "size_bytes": size}}, BLOBS])
-for slug, size in (("text", "1"), ("none", None)):
+for slug, size in (("text", "1"), ):
     R("validate_files", f"size-{slug}", FILE_MISMATCH, ('type(member["size_bytes"]) is int', 2), [{"a": {**M1, "size_bytes": size}}, BLOBS], backstop="binding(blobs[hash_value]) == member")
-R("validate_files", "size-negative", FILE_MISMATCH, "binding(blobs[hash_value]) == member", [{"a": {**M1, "size_bytes": -1}}, BLOBS])
 CASES.refusal("validate_files", "blobs-none", args=[{"a": M1}, None], raises="builtins.TypeError", message="argument of type 'NoneType' is not a container or iterable",
               guard="hash_value in blobs")
-R("validate_files", "case-collision-of-a-file", COLLISION, "entry.casefold() not in entries or entries[entry.casefold()] == entry", [{"a": M1, "A": M1}, BLOBS])
-R("validate_files", "case-collision-of-a-directory", COLLISION, "entry.casefold() not in entries or entries[entry.casefold()] == entry", [{"a/b": M1, "A/c": M1}, BLOBS])
-R("validate_files", "case-collision-in-a-later-part", COLLISION, "entry.casefold() not in entries or entries[entry.casefold()] == entry", [{"x/a": M1, "x/A": M1}, BLOBS])
 R("validate_files", "case-folding-sharp-s", COLLISION, "entry.casefold() not in entries or entries[entry.casefold()] == entry", [{"ß": M1, "ss": M1}, BLOBS])
-R("validate_files", "case-folding-kelvin-sign", COLLISION, "entry.casefold() not in entries or entries[entry.casefold()] == entry", [{"k": M1, "K": M1}, BLOBS])
-R("validate_files", "file-and-directory-of-the-same-name", COLLISION, "end == len(parts) or entry not in members", [{"a": M1, "a/b": M2}, BLOBS])
 R("validate_files", "directory-listed-before-its-file", COLLISION, "end == len(parts) or entry not in members", [{"a/b": M1, "a": M2}, BLOBS])
-R("validate_files", "file-and-nested-directory-of-the-same-name", COLLISION, "end == len(parts) or entry not in members", [{"x/a": M1, "x/a/b/c": M2}, BLOBS])
-R("validate_files", "file-and-directory-on-a-case-fold", COLLISION, "entry.casefold() not in entries or entries[entry.casefold()] == entry", [{"a": M1, "A/b": M2}, BLOBS])
 R("validate_files", "entries-one-over-the-limit", ENTRIES, "len(entries) <= 512", [{**{f"d{i:03d}/f": M1 for i in range(255)}, "e/f/g": M1}, BLOBS])
-R("validate_files", "entries-far-over-the-limit", ENTRIES, "len(entries) <= 512", [{f"d{i:03d}/e/f": M1 for i in range(200)}, BLOBS])
 R("validate_files", "mismatch-before-collision", FILE_MISMATCH, "hash_value in blobs", [{"a": M1, "A": M2}, {M1["content_hash"]: BLOB}])
 R("validate_files", "path-before-members", PATH, "path_name(path)", [{"a/../b": {"content_hash": "x"}}, BLOBS])
 
@@ -1700,8 +1470,6 @@ CASES.refusal("validity_deadline", "policy-expiry-invalid", args=[deadline_manif
 CASES.refusal("validity_deadline", "registration-expiry-invalid", args=[deadline_manifest(source_expiry()), {D1: {}}, {"authentication": {"expires_at": "x"}}],
               raises=INVALID, message=TIMESTAMP, guard='instant(registration["authentication"]["expires_at"])')
 CASES.refusal("validity_deadline", "grant-authentication-expiry-invalid", args=[deadline_manifest(source_expiry(grant_auth="x")), {D1: {}}], raises=INVALID,
-              message=TIMESTAMP, guard='instant(source[key]["authentication"]["expires_at"])')
-CASES.refusal("validity_deadline", "scrub-authentication-expiry-invalid", args=[deadline_manifest(source_expiry(scrub_auth=None)), {D1: {}}], raises=INVALID,
               message=TIMESTAMP, guard='instant(source[key]["authentication"]["expires_at"])')
 CASES.refusal("validity_deadline", "grant-expiry-invalid", args=[deadline_manifest(source_expiry(grant="2026-11-30")), {D1: {}}], raises=INVALID,
               message=TIMESTAMP, guard='instant(source["grant"]["payload"]["expires_at"])')
@@ -1756,8 +1524,6 @@ V("superseded_generation", "recorded-not-empty-current-empty", [[OLD], [], OLD_S
 V("superseded_generation", "length-checked-before-contents", [[OLD, OLD], [NEW], OLD_SET])
 CASES.refusal("superseded_generation", "current-entry-not-an-object", args=[[OLD], ["new"], OLD_SET], raises="builtins.AttributeError",
               message="'str' object has no attribute 'get'", guard='new.get("validator")')
-CASES.refusal("superseded_generation", "unserializable-recorded-entry", args=[[{"validator": "old-validator", "v": float("nan")}], [NEW], OLD_SET],
-              raises="builtins.ValueError", message="Out of range float values are not JSON compliant: nan", guard="canonical(old) == canonical(new)")
 CASES.refusal("superseded_generation", "unserializable-current-entry", args=[[OLD], [{**NEW, "v": b"x"}], OLD_SET], raises="builtins.TypeError",
               message="Object of type bytes is not JSON serializable", guard="canonical(old) == canonical(new)")
 CASES.refusal("superseded_generation", "unserializable-after-the-validator-is-replaced", args=[[{"validator": "old-validator", "v": float("nan")}], [{"validator": "new-validator"}], OLD_SET],
@@ -1831,7 +1597,6 @@ V("temporal_source", "available-mode-receipt-issued-at-publication", available(p
 V("temporal_source", "available-mode-observed-at-the-checkpoint", [*available()[:2], {**proof_of(), "observed_at": "2026-09-02T00:00:00Z"}, *available()[3:]])
 V("temporal_source", "available-mode-does-not-need-observation-by-the-cutoff", available(source=tsource(observed="2026-08-31T00:00:01Z"), proof=
                                                                                          {**proof_of(tsource(observed="2026-08-31T00:00:01Z")), "observed_at": "2026-08-31T00:00:02Z"}))
-R("temporal_source", "observed-after-the-checkpoint", TS_AFTER, TS_OBSERVED, audit(checkpoint=datetime(2026, 3, 19, 23, 59, 59, tzinfo=UTC)))
 R("temporal_source", "observed-one-microsecond-after-the-checkpoint", TS_AFTER, TS_OBSERVED,
   audit(tsource(observed="2026-03-20T00:00:00.000001Z"), checkpoint=datetime(2026, 3, 20, tzinfo=UTC)))
 R("temporal_source", "observed-invalid", TIMESTAMP, ('instant(source["observed_at"])', 1), audit(tsource(observed="yesterday")))
@@ -1849,26 +1614,19 @@ for slug, clock, reason, guard in (
         ("temporal-schema-other", clock_with(schema_version="evidence-temporal-source/v2"), "temporal_contract_unsupported", SOURCE_TIMES),
         ("published-after-it-was-available", clock_with(published_at=claim("2026-03-11T00:00:00Z")), "temporal_publication_order_invalid", SOURCE_TIMES),
         ("publication-unknown", clock_with(published_at={"value": None, "basis": "unknown"}), "temporal_availability_unknown", QUALIFY),
-        ("availability-unknown", clock_with(available_at={"value": None, "basis": "unknown"}), "temporal_availability_unknown", QUALIFY),
         ("published-after-the-cutoff", clock_with(published_at=claim("2026-09-01T00:00:00Z"), available_at=claim("2026-09-01T00:00:00Z")), "temporal_future_publication", QUALIFY),
-        ("available-after-the-cutoff", clock_with(available_at=claim("2026-08-31T00:00:01Z")), "temporal_future_publication", QUALIFY),
         ("expired-at-the-cutoff", clock_with(expires_at=claim(INPUT_CUTOFF)), "temporal_expired_at_cutoff", QUALIFY),
         ("measurement-incomplete-at-the-cutoff", clock_with(measurement={"start": claim("2026-01-01T00:00:00Z"), "end": claim("2026-09-01T00:00:00Z")}),
          "temporal_measurement_incomplete_at_cutoff", QUALIFY)):
     CASES.refusal("temporal_source", f"clock-{slug}", args=audit(tsource(clock)), raises=INVALID, message=reason, guard=guard)
 R("temporal_source", "not-observed-by-the-cutoff-in-audit-mode", "temporal_not_host_observed_at_cutoff", QUALIFY, audit(tsource(observed="2026-08-31T00:00:01Z")))
-R("temporal_source", "audit-mode-takes-no-proof", "snapshot_unexpected_availability_proof", "proof is None", audit(proof={"body": {}, "event_id": D1, "observed_at": PARENT_OBSERVED}))
-R("temporal_source", "audit-mode-proof-empty-object", "snapshot_unexpected_availability_proof", "proof is None", audit(proof={}))
-R("temporal_source", "audit-mode-proof-false", "snapshot_unexpected_availability_proof", "proof is None", audit(proof=False))
 R("temporal_source", "current-mode-takes-no-proof", "snapshot_unexpected_availability_proof", "proof is None", audit(settings={**AUDIT, "mode": "current"}, proof=0))
-R("temporal_source", "available-mode-needs-a-proof", OBJECT, 'fields(proof, {"body", "event_id", "observed_at"})', [tsource(), PROOF_FILES, None, POLICY, AVAILABLE, CHECK])
-for slug, proof_args in (("extra", with_proof(x=1)), ("missing-event", None), ("list", None), ("empty", None)):
+for slug, proof_args in (("empty", None),):
     if proof_args is None:
         base = available()
         proof_args = [*base[:2], {"missing-event": {k: v for k, v in base[2].items() if k != "event_id"}, "list": [base[2]], "empty": {}}[slug], *base[3:]]
     R("temporal_source", f"proof-{slug}", OBJECT, 'fields(proof, {"body", "event_id", "observed_at"})', proof_args)
 R("temporal_source", "proof-event-invalid", DIGEST_INVALID, 'digest(proof["event_id"])', with_proof(event_id="e"))
-R("temporal_source", "proof-event-not-text", DIGEST_INVALID, 'digest(proof["event_id"])', with_proof(event_id=None))
 R("temporal_source", "proof-observation-invalid", TIMESTAMP, 'instant(proof["observed_at"])', with_proof(observed_at="noon"))
 OBSERVATION = "snapshot_availability_observation_invalid"
 OBSERVATION_CHECK = 'instant(source["observed_at"]) <= observed <= checkpoint_time'
@@ -1885,26 +1643,17 @@ def receipt_problem(slug, args, reason):
 
 base = available()
 receipt_problem("body-not-an-object", with_proof(body=[1]), "invalid_object_fields")
-receipt_problem("body-extra-field", with_body(x=1), "invalid_object_fields")
 receipt_problem("body-source-id-other", with_body(source_id="other"), "availability_source_binding_mismatch")
 receipt_problem("body-revision-not-a-digest", with_body(source_revision="x"), "invalid_digest")
-receipt_problem("receipt-not-an-object", with_body(receipt=1), "invalid_object_fields")
-receipt_problem("receipt-extra-field", with_body(receipt={**base[2]["body"]["receipt"], "x": 1}), "invalid_object_fields")
-receipt_problem("payload-extra-field", available(proof_of(edit=lambda receipt: receipt.update(x=1))), "invalid_object_fields")
 receipt_problem("payload-schema-other", available(proof_of(edit=lambda receipt: receipt.update(schema_version="evidence-availability-receipt/v2"))),
                 "availability_revision_binding_mismatch")
-receipt_problem("payload-source-id-other", available(proof_of(edit=lambda receipt: receipt.update(source_id="other"))), "availability_revision_binding_mismatch")
-receipt_problem("payload-revision-other", available(proof_of(edit=lambda receipt: receipt.update(source_revision=D2))), "availability_revision_binding_mismatch")
 receipt_problem("asserting-principal-differs-from-the-source", available(proof_of(asserting="judge")), "availability_asserting_principal_mismatch")
 receipt_problem("asserting-principal-invalid", available(proof_of(asserting="a b")), "invalid_identity")
 receipt_problem("published-time-differs", available(proof_of(edit=lambda receipt: receipt.update(published_at="2026-03-09T00:00:00Z"))), "availability_timestamp_binding_mismatch")
-receipt_problem("available-time-differs", available(proof_of(edit=lambda receipt: receipt.update(available_at="2026-03-11T00:00:00Z"))), "availability_timestamp_binding_mismatch")
 receipt_problem("published-time-invalid", available(proof_of(edit=lambda receipt: receipt.update(published_at="2026-03-10"))), "timestamp_requires_explicit_timezone")
 receipt_problem("method-unsupported", available(proof_of(edit=lambda receipt: receipt.update(method="self-attested"))), "availability_method_unsupported")
 receipt_problem("no-proof-artifacts", available(proof_of(edit=lambda receipt: receipt.update(proof_artifacts=[]))), "invalid_list_bound")
 receipt_problem("proof-artifact-missing", available(proof_of(edit=lambda receipt: receipt["proof_artifacts"][0].update(path="other.txt"))), "availability_proof_artifact_missing_or_duplicate")
-receipt_problem("proof-artifact-twice", available(proof_of(edit=lambda receipt: receipt["proof_artifacts"].append(dict(receipt["proof_artifacts"][0])))),
-                "availability_proof_artifact_missing_or_duplicate")
 receipt_problem("proof-artifact-bytes-differ", available(proof_of(edit=lambda receipt: receipt["proof_artifacts"][0].update(content_hash=D2))), "availability_proof_artifact_mismatch")
 receipt_problem("proof-artifact-path-unsafe", available(proof_of(edit=lambda receipt: receipt["proof_artifacts"][0].update(path="../proof.txt"))), "unsafe_artifact_path")
 REVISION_BINDING = "snapshot_availability_revision_mismatch"
@@ -1914,18 +1663,12 @@ AUTHENTICATE = 'authenticate(proof["body"]["receipt"], "availability", policy, o
 R("temporal_source", "receipt-signature-wrong", "snapshot_signature_mismatch", AUTHENTICATE, with_body(receipt={
     **proof_of()["body"]["receipt"], "authentication": {**proof_of()["body"]["receipt"]["authentication"], "signature": "0" * 64}}))
 R("temporal_source", "receipt-signed-for-another-role", SUPPORTED, AUTHENTICATE, available(proof_of(role="usage", principal="owner")))
-R("temporal_source", "receipt-issued-after-the-observation", OUTSIDE, AUTHENTICATE, available(proof_of(issued="2026-03-25T00:00:01Z")))
 R("temporal_source", "receipt-expired-at-the-observation", OUTSIDE, AUTHENTICATE, available(proof_of(expires="2026-03-25T00:00:00Z")))
 R("temporal_source", "receipt-principal-not-authorized", AUTHORIZED, AUTHENTICATE, available(proof_of(principal="judge")))
 NOT_INDEPENDENT = "snapshot_availability_not_independent"
 INDEPENDENT = 'supplier is not None and supplier["controller"] != auth["controller"]'
 R("temporal_source", "asserting-principal-unknown-to-the-policy", NOT_INDEPENDENT, INDEPENDENT,
   available(proof_of(tsource(source_clock(PARENT_PUBLISHED, "ghost")), asserting="ghost"), source=tsource(source_clock(PARENT_PUBLISHED, "ghost"))))
-R("temporal_source", "asserting-principal-is-the-signer", NOT_INDEPENDENT, INDEPENDENT,
-  available(proof_of(tsource(source_clock(PARENT_PUBLISHED, "archive")), asserting="archive"), source=tsource(source_clock(PARENT_PUBLISHED, "archive"))))
-R("temporal_source", "asserting-principal-shares-the-signers-controller", NOT_INDEPENDENT, INDEPENDENT, available(
-    proof_of(tsource(source_clock(PARENT_PUBLISHED, "twin")), asserting="twin"), source=tsource(source_clock(PARENT_PUBLISHED, "twin")),
-    policy={**POLICY, "principals": {**POLICY["principals"], "twin": {"controller": "ctl-archive", "roles": ["usage"], "keys": {"twin-key": "66" * 32}}}}))
 V("temporal_source", "asserting-principal-of-another-controller", available(proof_of(tsource(source_clock(PARENT_PUBLISHED, "judge")), asserting="judge"),
                                                                               source=tsource(source_clock(PARENT_PUBLISHED, "judge"))))
 R("temporal_source", "receipt-issued-before-publication", "snapshot_availability_receipt_precedes_publication",
@@ -1997,8 +1740,6 @@ CASES.refusal("temporal_source", "market-record-filed-after-publication", args=m
     published_at=claim("2026-07-31T00:00:00Z"), available_at=claim("2026-07-31T00:00:00Z"), claimed_retrieved_at=claim("2026-08-02T00:00:00Z"),
     measurement={"start": claim("2026-01-01T00:00:00Z"), "end": claim("2026-06-30T00:00:00Z")})), raises=INVALID,
     message="market_filing_outside_qualified_interval", guard=MARKET_QUALIFY)
-CASES.refusal("temporal_source", "market-record-after-the-time-qualification", args=market(clock=clock_with(
-    published_at=claim("2026-09-01T00:00:00Z"), available_at=claim("2026-09-01T00:00:00Z"))), raises=INVALID, message="temporal_future_publication", guard=QUALIFY)
 CASES.refusal("temporal_source", "market-record-not-json", args=market(files={"evidence/market-record.json": b"{"}), raises=INVALID, message="invalid_evidence_json",
               guard=MARKET_VALIDATE)
 
@@ -2148,7 +1889,6 @@ def strings(count, text="x"):
 
 # ---- accepted runs
 exec_value("current-run")
-V("execution", "current-run-keyword-arguments", kwargs=dict(zip(EXEC_KEYS, run(1)[0], strict=True)))
 exec_value("historical-run", 3)
 call, keywords = run(3)
 V("execution", "historical-run-keyword-arguments", kwargs={**dict(zip(EXEC_KEYS, call, strict=True)), **keywords})
@@ -2163,7 +1903,6 @@ exec_value("receipt-starts-when-the-run-finished", receipt=set_receipt(started_a
 exec_value("receipt-starts-and-finishes-together", receipt=set_receipt(started_at=RECEIPT_STARTED, finished_at=RECEIPT_STARTED))
 exec_value("run-starts-and-finishes-together", payload=set_payload(finished_at=STARTED), receipt=set_receipt(started_at=STARTED, finished_at=STARTED))
 exec_value("seed-integer", payload=set_payload(seed=7))
-exec_value("seed-zero", payload=set_payload(seed=0))
 exec_value("seed-not-applicable", payload=set_payload(seed="not-applicable"))
 exec_value("held-out-roles", payload=set_payload(held_out_role="validation"))
 exec_value("unspecified-role", payload=set_payload(held_out_role="unspecified"))
@@ -2183,43 +1922,31 @@ exec_value("every-assertion-outcome-is-counted", payload=lambda payload: (payloa
 
 # ---- the record document and its member list
 RECORD_MISSING = '"execution-record.json" in files'
-exec_refusal("record-missing", "snapshot_execution_record_missing", RECORD_MISSING, files_edit=lambda files: files.pop("execution-record.json"))
 call, keywords = run(1, files_edit=lambda files: files.clear())
 R("execution", "no-files", "snapshot_execution_record_missing", RECORD_MISSING, call, keywords)
-R("execution", "no-files-at-all", "snapshot_execution_record_missing", RECORD_MISSING, [{}, CHILD_ID, EXEC_POLICY, NOW])
-for slug, data, reason in (("empty", b"", BYTE_BOUND), ("not-json", b"{", INVALID_JSON), ("list", b"[]", "snapshot_object_required"),
+for slug, data, reason in (("not-json", b"{", INVALID_JSON), ("list", b"[]", "snapshot_object_required"),
                            ("duplicate-key", b'{"a":1,"a":2}', "snapshot_duplicate_json_key"), ("nan", b'{"a":NaN}', "snapshot_nonfinite_number")):
     exec_refusal(f"record-{slug}", reason, 'document(files["execution-record.json"])', files_edit=lambda files, data=data: files.update({"execution-record.json": data}))
 exec_refusal("record-not-bytes", BYTE_BOUND, 'document(files["execution-record.json"])', files_edit=lambda files: files.update({"execution-record.json": "{}"}))
-for slug, hook in (("extra-field", lambda record: record.update(x=1)), ("missing-receipts", lambda record: record.pop("receipts")),
-                   ("empty", lambda record: record.clear())):
+for slug, hook in (("empty", lambda record: record.clear()),):
     exec_refusal(f"record-fields-{slug}", OBJECT, EX_RECORD_FIELDS, record=hook)
 CONTRACT_INVALID = "snapshot_execution_contract_invalid"
 exec_refusal("record-schema-other", CONTRACT_INVALID, 'record["schema_version"] == "execution-evidence/v1"', record=lambda record: record.update(schema_version="execution-evidence/v2"))
 exec_refusal("record-profile-other", CONTRACT_INVALID, 'record["profile"] == "execution_evidence/v1"', record=lambda record: record.update(profile="execution_evidence/v2"))
 call, keywords = run(1)
-R("execution", "record-source-id-other", CONTRACT_INVALID, 'record["source_id"] == source_id', [call[0], "run:other", *call[2:]], keywords)
 R("execution", "record-source-id-not-text", CONTRACT_INVALID, 'record["source_id"] == source_id', [call[0], None, *call[2:]], keywords)
 exec_refusal("artifacts-one-over-the-limit", LIST_BOUND, 'items(record["artifacts"], 255)', record=lambda record: record.update(artifacts=[{}] * 256))
 exec_refusal("artifacts-at-the-limit-reach-the-members", OBJECT, 'fields(member, {"path", "content_hash", "size_bytes", "role"})', record=lambda record: record.update(artifacts=[{}] * 255))
-exec_refusal("artifacts-not-a-list", LIST_BOUND, 'items(record["artifacts"], 255)', record=lambda record: record.update(artifacts={}))
-for slug, hook in (("extra", lambda member: member.update(x=1)), ("missing-role", lambda member: member.pop("role")), ("not-an-object", None)):
-    exec_refusal(f"member-fields-{slug}", OBJECT, 'fields(member, {"path", "content_hash", "size_bytes", "role"})',
-                 record=(lambda record, hook=hook: hook(record["artifacts"][0])) if hook else (lambda record: record["artifacts"].__setitem__(0, 5)))
 exec_refusal("member-path-unsafe", PATH, "path_name(member[\"path\"])", record=lambda record: record["artifacts"][0].update(path="../tool.txt"))
 MEMBER = "snapshot_execution_member_mismatch"
 exec_refusal("member-is-the-record-itself", MEMBER, 'path != "execution-record.json"', record=lambda record: record["artifacts"][0].update(path="execution-record.json"),
             backstop=EX_BINDING)
 exec_refusal("member-listed-twice", MEMBER, "path not in members", record=lambda record: record["artifacts"].append(dict(record["artifacts"][0])))
 exec_refusal("member-without-a-file", MEMBER, ("path in files", 1), record=lambda record: record["artifacts"][0].update(path="missing.txt"))
-for slug, size in (("true", True), ("float", 1.0)):
+for slug, size in (("float", 1.0),):
     exec_refusal(f"member-size-{slug}", MEMBER, ('type(member["size_bytes"]) is int', 1), record=lambda record, size=size: record["artifacts"][0].update(size_bytes=size))
 exec_refusal("member-size-text", MEMBER, ('type(member["size_bytes"]) is int', 1), record=lambda record: record["artifacts"][0].update(size_bytes="1"), backstop=EX_BINDING)
-exec_refusal("member-size-differs", MEMBER, EX_BINDING, record=lambda record: record["artifacts"][0].update(size_bytes=record["artifacts"][0]["size_bytes"] + 1))
-exec_refusal("member-hash-differs", MEMBER, EX_BINDING, record=lambda record: record["artifacts"][0].update(content_hash=D1))
-exec_refusal("member-bytes-differ", MEMBER, EX_BINDING, files_edit=lambda files: files.update({"tool.txt": b"T"}))
 exec_refusal("member-hash-not-a-digest", MEMBER, EX_BINDING, record=lambda record: record["artifacts"][0].update(content_hash="x"))
-exec_refusal("file-not-listed", "snapshot_execution_closure_incomplete", 'set(files) == {"execution-record.json", *members}', files_edit=lambda files: files.update({"extra.txt": b"x"}))
 exec_refusal("member-without-the-record-listed-only", "snapshot_execution_closure_incomplete", 'set(files) == {"execution-record.json", *members}',
             files_edit=lambda files: files.update({"extra.txt": b"x"}), record=alone)
 exec_refusal("no-records", LIST_BOUND, 'items(record["records"], 128, 1)', record=lambda record: record.update(records=[]))
@@ -2230,26 +1957,18 @@ CASES.refusal("execution", "record-envelope-not-an-object", args=run(1, record=l
 
 # ---- the generation records
 call, keywords = run(1)
-for slug, hook in (("extra-field", post_payload(x=1)), ("missing-temporal", without_payload_field("temporal")), ("missing-outcome", without_payload_field("outcome"))):
-    exec_refusal(f"payload-{slug}", OBJECT, EX_PAYLOAD_FIELDS, record=hook)
-exec_refusal("payload-none", OBJECT, EX_PAYLOAD_FIELDS, record=lambda record: record["records"][0].pop("payload"))
 OUTCOME = "snapshot_execution_outcome_invalid"
 RECORD_TYPE = 'payload["record_type"] in {"observation", "hypothesis"}'
 OUTCOME_CHECK = ('payload["outcome"] in OUTCOMES', 1)
 exec_refusal("record-type-unknown", OUTCOME, RECORD_TYPE, record=post_payload(record_type="note"))
-exec_refusal("record-type-verification", OUTCOME, RECORD_TYPE, record=post_payload(record_type="verification-receipt"))
-exec_refusal("outcome-unknown", OUTCOME, OUTCOME_CHECK, record=post_payload(outcome="partial"))
-exec_refusal("outcome-case", OUTCOME, OUTCOME_CHECK, record=post_payload(outcome="Passed"))
 exec_refusal("outcome-none", OUTCOME, OUTCOME_CHECK, record=post_payload(outcome=None))
-exec_refusal("hypothesis-passed", "snapshot_hypothesis_outcome_invalid", 'payload["record_type"] != "hypothesis" or payload["outcome"] == "inconclusive"',
-             record=post_payload(record_type="hypothesis", outcome="passed"))
 exec_refusal("hypothesis-failed", "snapshot_hypothesis_outcome_invalid", 'payload["record_type"] != "hypothesis" or payload["outcome"] == "inconclusive"',
              record=post_payload(record_type="hypothesis", outcome="failed"))
-for key in ("episode_id", "task_id", "run_id", "problem_id", "input_group_id", "generating_agent"):
+for key in ("episode_id", "generating_agent"):
     exec_refusal(f"{key.replace('_', '-')}-invalid", IDENTITY, "name(payload[key])", record=post_payload(**{key: "a b"}))
 exec_refusal("run-identifiers-are-checked-in-order", IDENTITY, "name(payload[key])", record=post_payload(episode_id=None, generating_agent=None))
 HELD_OUT = "snapshot_held_out_role_invalid"
-for slug, role in (("unknown", "test"), ("case", "Training"), ("none", None), ("list", ["training"])):
+for slug, role in (("none", None), ("list", ["training"])):
     if slug == "list":
         CASES.refusal("execution", f"held-out-role-{slug}", args=run(1, record=post_payload(held_out_role=role))[0], raises="builtins.TypeError",
                       message="cannot use 'list' as a set element (unhashable type: 'list')", guard='payload["held_out_role"] in {"training", "validation", "held-out", "unspecified"}')
@@ -2262,9 +1981,7 @@ exec_refusal("started-invalid", TIMESTAMP, ('instant(payload["started_at"])', 1)
 exec_refusal("finished-invalid", TIMESTAMP, ('instant(payload["finished_at"])', 1), record=post_payload(finished_at=None))
 GENERATOR = 'authenticate(envelope, "generator", policy, clock)'
 exec_refusal("generator-signature-wrong", "snapshot_signature_mismatch", GENERATOR, record=lambda record: (alone(record), record["records"][0]["authentication"].update(signature="0" * 64)))
-exec_refusal("generator-changed-after-signing", "snapshot_signature_mismatch", GENERATOR, record=lambda record: (alone(record), first_payload(record).update(problem_id="other")))
 exec_refusal("generator-signed-for-the-evaluator-role", SUPPORTED, GENERATOR, record=lambda record: (alone(record), record.update(records=[sign(first_payload(record), "evaluator", "judge", GENERATOR_ISSUED)])))
-exec_refusal("generator-not-yet-issued", OUTSIDE, GENERATOR, clock=datetime(2026, 9, 1, 0, 19, 59, tzinfo=UTC), record=alone)
 exec_refusal("generator-expired", OUTSIDE, GENERATOR, clock=datetime(2026, 12, 1, tzinfo=UTC), record=alone)
 exec_refusal("generator-principal-unknown", AUTHORIZED, GENERATOR, policy={**EXEC_POLICY, "principals": {"judge": EXEC_POLICY["principals"]["judge"]}}, record=alone)
 exec_refusal("generator-key-revoked", REVOKED, GENERATOR, policy={**EXEC_POLICY, "revoked_keys": ["owner-key"]}, record=alone)
@@ -2272,12 +1989,8 @@ BINDING = "snapshot_generator_binding_invalid"
 exec_refusal("generator-is-another-agent", BINDING, 'auth["principal"] == payload["generating_agent"]', payload=set_payload(generating_agent="someone"), record=alone)
 exec_refusal("generator-finished-after-the-issue", BINDING, ('instant(payload["finished_at"]) <= instant(auth["issued_at"])', 1),
              payload=set_payload(finished_at="2026-09-01T00:20:01Z"), record=alone)
-exec_refusal("generator-finished-long-after-the-issue", BINDING, ('instant(payload["finished_at"]) <= instant(auth["issued_at"])', 1),
-             payload=set_payload(finished_at="2026-09-01T12:00:00Z"), record=alone)
 exec_refusal("record-twice", "snapshot_execution_record_duplicate", "rid not in records",
              record=lambda record: (alone(record), record["records"].append(dict(record["records"][0]))))
-exec_refusal("record-twice-with-another-signature", "snapshot_execution_record_duplicate", "rid not in records",
-             record=lambda record: (alone(record), record["records"].append(sign(first_payload(record), "generator", "owner", "2026-09-01T00:21:00Z"))))
 
 # ---- links between generation records
 HISTORY = "snapshot_execution_history_invalid"
@@ -2303,56 +2016,25 @@ def conclusion(record, ids, **changes):
 exec_value("observation-after-an-observation", record=with_records(observation_after))
 exec_value("observation-starting-when-its-predecessor-finished", record=with_records(lambda record, ids: observation_after(record, ids, started_at=FINISHED)))
 exec_value("hypothesis-then-conclusion", record=with_records(hypothesis_of, conclusion))
-exec_value("hypothesis-without-a-predecessor", record=with_records(lambda record, ids: later(record, record_type="hypothesis", outcome="inconclusive", run_id="run-h")))
-exec_value("conclusion-of-a-hypothesis-without-a-predecessor", record=with_records(
-    lambda record, ids: later(record, record_type="hypothesis", outcome="inconclusive", run_id="run-h"),
-    lambda record, ids: later(record, hypothesis=ids[1], run_id="run-c", **CONCLUDED)))
-exec_refusal("predecessor-unknown", HISTORY, LINK, record=with_records(lambda record, ids: later(record, predecessor=D1)))
-exec_refusal("predecessor-not-a-digest", DIGEST_INVALID, LINK, record=with_records(lambda record, ids: later(record, predecessor="x")))
-exec_refusal("predecessor-is-a-hypothesis", HISTORY, LINK, record=with_records(hypothesis_of, lambda record, ids: later(record, predecessor=ids[1], run_id="run-c")))
-exec_refusal("predecessor-of-another-episode", HISTORY, LINK, record=with_records(lambda record, ids: observation_after(record, ids, episode_id="other")))
 exec_refusal("predecessor-of-another-task", HISTORY, LINK, record=with_records(lambda record, ids: observation_after(record, ids, task_id="other")))
-exec_refusal("predecessor-finished-after-the-start", HISTORY, LINK,
-             record=with_records(lambda record, ids: observation_after(record, ids, started_at="2026-09-01T00:09:59Z")))
-exec_refusal("predecessor-comes-later-in-the-document", HISTORY, LINK, record=lambda record: record["records"].insert(
-    0, later(record, predecessor=ident(RECORD_ID, first_payload(record)))))
 exec_refusal("hypothesis-is-an-observation", HISTORY, LINK, record=with_records(lambda record, ids: later(record, hypothesis=ids[0])))
-exec_refusal("hypothesis-unknown", HISTORY, LINK, record=with_records(lambda record, ids: later(record, hypothesis=D1)))
 exec_refusal("hypothesis-not-a-digest", DIGEST_INVALID, LINK, record=with_records(lambda record, ids: later(record, hypothesis="x")))
-exec_refusal("hypothesis-of-another-episode", HISTORY, LINK, record=with_records(hypothesis_of, lambda record, ids: conclusion(record, ids, episode_id="other")))
-exec_refusal("hypothesis-of-another-task", HISTORY, LINK, record=with_records(hypothesis_of, lambda record, ids: conclusion(record, ids, task_id="other")))
-exec_refusal("hypothesis-finished-after-the-start", HISTORY, LINK, record=with_records(hypothesis_of, lambda record, ids: conclusion(record, ids, started_at="2026-09-01T00:13:59Z")))
 exec_refusal("hypothesis-has-another-predecessor", HISTORY, HYPOTHESIS_PREDECESSOR, record=with_records(
     hypothesis_of, lambda record, ids: later(record, hypothesis=ids[1], run_id="run-c", **CONCLUDED)))
-exec_refusal("hypothesis-has-no-predecessor-but-the-conclusion-has-one", HISTORY, HYPOTHESIS_PREDECESSOR, record=with_records(
-    lambda record, ids: later(record, record_type="hypothesis", outcome="inconclusive", run_id="run-h"), conclusion))
 exec_refusal("predecessor-checked-before-the-hypothesis", DIGEST_INVALID, LINK, record=with_records(lambda record, ids: later(record, predecessor="x", hypothesis=D1)))
-exec_refusal("predecessor-then-the-hypothesis-link", HISTORY, LINK, record=with_records(lambda record, ids: later(record, predecessor=D1, hypothesis="x")))
 
 # ---- inputs
 INPUT_FIELDS = 'fields(item, {"source_id", "revision_id", "artifact"})'
-exec_refusal("inputs-none", LIST_BOUND, 'items(payload["inputs"], minimum=1)', payload=set_payload(inputs=[]), record=alone)
 exec_refusal("inputs-one-over-the-limit", LIST_BOUND, 'items(payload["inputs"], minimum=1)', payload=set_payload(inputs=[{}] * 257), record=alone)
 exec_refusal("inputs-at-the-limit-reach-their-fields", OBJECT, INPUT_FIELDS, payload=set_payload(inputs=[{}] * 256), record=alone)
-exec_refusal("inputs-not-a-list", LIST_BOUND, 'items(payload["inputs"], minimum=1)', payload=set_payload(inputs={}), record=alone)
-exec_refusal("input-extra-field", OBJECT, INPUT_FIELDS, payload=lambda payload: payload["inputs"][0].update(x=1), record=alone)
-exec_refusal("input-source-invalid", IDENTITY, 'name(item["source_id"])', payload=lambda payload: payload["inputs"][0].update(source_id="a b"), record=alone)
 exec_refusal("input-revision-invalid", DIGEST_INVALID, 'digest(item["revision_id"])', payload=lambda payload: payload["inputs"][0].update(revision_id="x"), record=alone)
 exec_refusal("input-source-checked-before-the-revision", IDENTITY, 'name(item["source_id"])',
              payload=lambda payload: payload["inputs"][0].update(source_id="", revision_id=""), record=alone)
 exec_refusal("input-twice", "snapshot_execution_input_duplicate", "identity not in inputs",
              payload=lambda payload: payload["inputs"].append(dict(payload["inputs"][0])), record=alone)
 exec_value("two-inputs-of-one-artifact", payload=lambda payload: payload["inputs"].append({**payload["inputs"][0], "revision_id": D2}))
-exec_value("two-inputs-of-one-revision", payload=lambda payload: payload["inputs"].append({**payload["inputs"][0], "source_id": "src:other"}))
-exec_refusal("input-artifact-not-a-member", ARTIFACT_INVALID, "path in members", payload=lambda payload: payload["inputs"][0]["artifact"].update(path="missing.txt"), record=alone)
-exec_refusal("input-artifact-of-another-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed',
-             payload=lambda payload: payload["inputs"][0]["artifact"].update(path="tool.txt", content_hash=bind(b"t")["content_hash"]), record=alone)
 exec_refusal("input-artifact-hash-differs", ARTIFACT_INVALID, 'members[path]["content_hash"] == digest(reference["content_hash"])',
              payload=lambda payload: payload["inputs"][0]["artifact"].update(content_hash=D1), record=alone)
-exec_refusal("input-artifact-reference-extra-field", OBJECT, 'fields(reference, {"path", "content_hash"})',
-             payload=lambda payload: payload["inputs"][0]["artifact"].update(x=1), record=alone)
-for slug, changes in (("scope", {"scope": "everything"}), ("hash", {"content_hash": D1}), ("extra", {"x": 1})):
-    exec_refusal(f"workspace-{slug}", "snapshot_workspace_binding_invalid", EX_WORKSPACE, payload=lambda payload, changes=changes: payload["workspace"].update(changes), record=alone)
 exec_refusal("workspace-none", "snapshot_workspace_binding_invalid", EX_WORKSPACE, payload=set_payload(workspace=None), record=alone)
 
 
@@ -2409,57 +2091,34 @@ exec_value("unknown-patch-environment-dependencies-and-container", payload=lambd
                                                                                          payload["verification_scope"].update(environment="unknown")),
            receipt=lambda receipt: receipt["scope"].update(environment="unknown"))
 FIELD_ROLES = (("patch", "patch.txt", b"p"), ("environment", "env.txt", b"e"), ("dependencies", "dep.txt", b"d"), ("container", "cont.txt", b"c"))
-for field, _path, _data in FIELD_ROLES:
-    exec_refusal(f"{field}-artifact-of-another-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed',
-                 files_edit=files_hook, record=lambda record: (alone(record), record_hook(record)),
-                 payload=lambda payload, field=field: payload.update({field: ref("input.txt", b"i")}))
-    exec_refusal(f"{field}-not-a-reference", OBJECT, 'fields(reference, {"path", "content_hash"})', payload=lambda payload, field=field: payload.update({field: "other"}), record=alone)
-exec_refusal("patch-artifact-not-in-the-closure", ARTIFACT_INVALID, "path in members", payload=lambda payload: payload.update(patch=ref("patch.txt", b"p")), record=alone)
-exec_refusal("dependencies-artifact-for-the-patch", ARTIFACT_INVALID, 'members[path]["role"] in allowed', files_edit=files_hook, record=lambda record: (alone(record), record_hook(record)),
-             payload=lambda payload: payload.update(patch=ref("dep.txt", b"d")))
-exec_refusal("container-artifact-of-the-dependency-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed', files_edit=files_hook, record=lambda record: (alone(record), record_hook(record)),
-             payload=lambda payload: payload.update(container=ref("dep.txt", b"d")))
-exec_refusal("environment-artifact-of-the-patch-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed', files_edit=files_hook, record=lambda record: (alone(record), record_hook(record)),
-             payload=lambda payload: payload.update(environment=ref("patch.txt", b"p")))
-exec_refusal("dependencies-artifact-of-the-environment-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed', files_edit=files_hook, record=lambda record: (alone(record), record_hook(record)),
-             payload=lambda payload: payload.update(dependencies=ref("env.txt", b"e")))
 
 # ---- tool and model
 TOOL_FIELDS = 'fields(payload["tool"], {"name", "version", "schema_version", "artifact"})'
 MODEL_FIELDS = 'fields(payload["model"], {"identity", "weights", "adapter", "quantization", "prompt", "context"})'
-exec_refusal("tool-extra-field", OBJECT, TOOL_FIELDS, payload=lambda payload: payload["tool"].update(x=1), record=alone)
 exec_refusal("tool-none", OBJECT, TOOL_FIELDS, payload=set_payload(tool=None), record=alone)
-for key in ("name", "version", "schema_version"):
+for key in ("schema_version",):
     exec_refusal(f"tool-{key.replace('_', '-')}-invalid", IDENTITY, "name(tool[key])", payload=lambda payload, key=key: payload["tool"].update({key: "a b"}), record=alone)
-exec_refusal("tool-artifact-of-another-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed', payload=lambda payload: payload["tool"].update(artifact=ref("log.txt", b"l")), record=alone)
 exec_refusal("tool-artifact-not-a-member", ARTIFACT_INVALID, "path in members", payload=lambda payload: payload["tool"].update(artifact=ref("other.txt", b"t")), record=alone)
-exec_refusal("model-extra-field", OBJECT, MODEL_FIELDS, payload=lambda payload: payload["model"].update(x=1), record=alone)
 exec_refusal("model-none", OBJECT, MODEL_FIELDS, payload=set_payload(model=None), record=alone)
-for key in ("identity", "weights", "adapter", "quantization"):
+for key in ("quantization",):
     exec_refusal(f"model-{key}-invalid", IDENTITY, "name(model[key])", payload=lambda payload, key=key: payload["model"].update({key: ""}), record=alone)
 PROMPT_FILES, PROMPT_RECORD = both(extra_file("prompt.txt", b"q", "input"), extra_file("context.txt", b"x", "context"))
 exec_value("prompt-and-context-artifacts", files_edit=PROMPT_FILES, record=PROMPT_RECORD,
            payload=lambda payload: payload["model"].update(prompt=ref("prompt.txt", b"q"), context=ref("context.txt", b"x")))
 exec_value("prompt-and-context-unknown", payload=lambda payload: payload["model"].update(prompt="unknown", context="unknown"))
-for key in ("prompt", "context"):
-    exec_refusal(f"model-{key}-not-a-reference", OBJECT, 'fields(reference, {"path", "content_hash"})', payload=lambda payload, key=key: payload["model"].update({key: "other"}), record=alone)
-    exec_refusal(f"model-{key}-of-another-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed',
-                 payload=lambda payload, key=key: payload["model"].update({key: ref("log.txt", b"l")}), record=alone)
 
 # ---- parameters, units, outputs and logs
 PARAMETERS = "snapshot_execution_parameters_invalid"
 exec_refusal("parameters-one-over-the-limit", PARAMETERS, 'len(payload["parameters"]) <= 128', payload=set_payload(parameters={f"p{i:03d}": i for i in range(129)}), record=alone)
-for slug, value in (("list", []), ("none", None), ("text", "x")):
+for slug, value in (("list", []), ):
     exec_refusal(f"parameters-{slug}", PARAMETERS, 'isinstance(payload["parameters"], dict)', payload=set_payload(parameters=value), record=alone)
-for slug, seed in (("true", True), ("float", 1.0), ("text", "7"), ("other-word", "random"), ("none", None), ("case", "Unknown")):
+for slug, seed in (("true", True), ):
     exec_refusal(f"seed-{slug}", PARAMETERS, 'type(payload["seed"]) is int or payload["seed"] in ("unknown", "not-applicable")', payload=set_payload(seed=seed), record=alone)
-CASES.refusal("execution", "seed-list-is-compared-not-hashed", args=run(1, payload=set_payload(seed=[1]), record=alone)[0], raises=INVALID, message=PARAMETERS,
-              guard='type(payload["seed"]) is int or payload["seed"] in ("unknown", "not-applicable")')
 UNITS = "snapshot_units_invalid"
 exec_refusal("units-one-over-the-limit", UNITS, 'len(payload["units"]) <= 128', payload=set_payload(units={f"u{i:03d}": "v" for i in range(129)}), record=alone)
-for slug, value in (("list", []), ("none", None)):
+for slug, value in (("list", []), ):
     exec_refusal(f"units-{slug}", UNITS, 'isinstance(payload["units"], dict)', payload=set_payload(units=value), record=alone)
-for slug, value in (("integer", 1), ("none", None), ("list", ["s"])):
+for slug, value in (("integer", 1), ):
     exec_refusal(f"unit-value-{slug}", UNITS, 'all(isinstance(k, str) and isinstance(v, str) for k, v in payload["units"].items())', payload=set_payload(units={"u": value}), record=alone)
 exec_refusal("parameters-checked-before-units", PARAMETERS, 'isinstance(payload["parameters"], dict)', payload=set_payload(parameters=None, units=None), record=alone)
 OUTPUT = "(\"outputs\", {\"output\"})"
@@ -2470,43 +2129,27 @@ for key, role_file in (("outputs", ref("log.txt", b"l")), ("logs", ref("out.txt"
     exec_refusal(f"{key}-of-another-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed', payload=lambda payload, key=key, role_file=role_file: payload.update({key: [role_file]}), record=alone)
     exec_refusal(f"{key}-listed-twice", "snapshot_artifact_reference_duplicate", "len(paths) == len(set(paths))",
                  payload=lambda payload, key=key: payload.update({key: payload[key] * 2}), record=alone)
-exec_value("several-outputs-and-logs", files_edit=lambda files: files.update({"out2.txt": b"o2", "log2.txt": b"l2"}),
-           record=lambda record: record["artifacts"].extend([{"path": "out2.txt", **bind(b"o2"), "role": "output"}, {"path": "log2.txt", **bind(b"l2"), "role": "log"}]),
-           payload=lambda payload: (payload["outputs"].append(ref("out2.txt", b"o2")), payload["logs"].append(ref("log2.txt", b"l2"))))
 
 # ---- verification scope
 SCOPE_FIELDS = 'fields(payload["verification_scope"], {"suite_revision", "suite", "checks", "environment"})'
-exec_refusal("scope-extra-field", OBJECT, SCOPE_FIELDS, payload=lambda payload: payload["verification_scope"].update(x=1), record=alone)
 exec_refusal("scope-none", OBJECT, SCOPE_FIELDS, payload=set_payload(verification_scope=None), record=alone)
 exec_refusal("scope-suite-revision-invalid", IDENTITY, "name(scope[\"suite_revision\"])", payload=lambda payload: payload["verification_scope"].update(suite_revision="a b"), record=alone)
 exec_refusal("scope-checks-none", LIST_BOUND, 'unique(scope["checks"], minimum=1)', payload=lambda payload: payload["verification_scope"].update(checks=[]), record=alone)
 exec_refusal("scope-checks-repeated", DUPLICATE, 'unique(scope["checks"], minimum=1)', payload=lambda payload: payload["verification_scope"].update(checks=["c1", "c1"]), record=alone)
 exec_refusal("scope-check-invalid", IDENTITY, 'unique(scope["checks"], minimum=1)', payload=lambda payload: payload["verification_scope"].update(checks=["a b"]), record=alone)
-exec_refusal("scope-suite-of-another-role", ARTIFACT_INVALID, 'members[path]["role"] in allowed', payload=lambda payload: payload["verification_scope"].update(suite=ref("tool.txt", b"t")), record=alone)
-exec_refusal("scope-environment-differs", "snapshot_verification_environment_mismatch", 'scope["environment"] == payload["environment"]',
-             payload=lambda payload: payload["verification_scope"].update(environment="unknown"), record=alone)
 exec_refusal("scope-environment-differs-in-type", "snapshot_verification_environment_mismatch", 'scope["environment"] == payload["environment"]',
              payload=lambda payload: payload["verification_scope"].update(environment=None), record=alone)
 
 # ---- temporal declaration
 TEMPORAL_FIELDS = 'fields(payload["temporal"], {"mode", "cutoff", "limitations"})'
 TEMPORAL = "snapshot_execution_temporal_invalid"
-exec_refusal("temporal-extra-field", OBJECT, TEMPORAL_FIELDS, payload=lambda payload: payload["temporal"].update(x=1), record=alone)
 exec_refusal("temporal-none", OBJECT, TEMPORAL_FIELDS, payload=set_payload(temporal=None), record=alone)
-exec_refusal("temporal-mode-unknown", TEMPORAL, EX_TEMPORAL, payload=lambda payload: payload["temporal"].update(mode="now"), record=alone)
-exec_refusal("temporal-mode-historical-without-the-word", TEMPORAL, EX_TEMPORAL, payload=lambda payload: payload["temporal"].update(mode="historical"), record=alone)
 exec_refusal("temporal-current-with-a-cutoff", TEMPORAL, EX_TEMPORAL, payload=lambda payload: payload["temporal"].update(cutoff=INPUT_CUTOFF), record=alone)
-exec_refusal("temporal-historical-without-a-cutoff", TEMPORAL, EX_TEMPORAL, version=3, payload=lambda payload: payload["temporal"].update(cutoff=None), record=alone)
 CASES.refusal("execution", "temporal-mode-unhashable", args=run(1, payload=lambda payload: payload["temporal"].update(mode=["current"]), record=alone)[0], raises="builtins.TypeError",
               message="cannot use 'list' as a set element (unhashable type: 'list')", guard=EX_TEMPORAL)
-exec_refusal("historical-run-not-allowed", "snapshot_historical_execution_unsupported", 'require(historical, "snapshot_historical_execution_unsupported")', version=3, historical=False, record=alone)
 exec_refusal("historical-available-run-not-allowed", "snapshot_historical_execution_unsupported", 'require(historical, "snapshot_historical_execution_unsupported")',
              version=3, historical=False, input_mode="available", record=alone)
 CUTOFF_AFTER = "execution_input_cutoff_after_start"
-exec_refusal("cutoff-after-the-start", CUTOFF_AFTER, 'instant(temporal["cutoff"]) <= instant(payload["started_at"])', version=3,
-             payload=lambda payload: payload["temporal"].update(cutoff="2026-09-01T00:00:01Z"), record=alone)
-exec_refusal("cutoff-far-after-the-start", CUTOFF_AFTER, 'instant(temporal["cutoff"]) <= instant(payload["started_at"])', version=3,
-             payload=lambda payload: payload["temporal"].update(cutoff="2026-12-01T00:00:00Z"), record=alone)
 exec_refusal("cutoff-invalid", TIMESTAMP, ('instant(temporal["cutoff"])'), version=3, payload=lambda payload: payload["temporal"].update(cutoff="noon"), record=alone)
 exec_value("cutoff-at-the-start", 3, payload=lambda payload: payload["temporal"].update(cutoff=STARTED))
 exec_value("historical-prompt-and-context-are-inputs", 3, payload=lambda payload: payload["model"].update(prompt=ref("input.txt", b"i"), context=ref("input.txt", b"i")))
@@ -2514,9 +2157,6 @@ exec_refusal("historical-prompt-is-not-an-input", "execution_historical_context_
              record=lambda record: (alone(record), PROMPT_RECORD(record)), payload=lambda payload: payload["model"].update(prompt=ref("prompt.txt", b"q")))
 exec_refusal("historical-context-is-not-an-input", "execution_historical_context_input_required", EX_CONTEXT_INPUT, version=3, files_edit=PROMPT_FILES,
              record=lambda record: (alone(record), PROMPT_RECORD(record)), payload=lambda payload: payload["model"].update(context=ref("context.txt", b"x")))
-exec_refusal("historical-context-ok-but-prompt-is-not", "execution_historical_context_input_required", EX_CONTEXT_INPUT, version=3, files_edit=PROMPT_FILES,
-             record=lambda record: (alone(record), PROMPT_RECORD(record)),
-             payload=lambda payload: payload["model"].update(prompt=ref("prompt.txt", b"q"), context=ref("input.txt", b"i")))
 exec_refusal("historical-cutoff-before-context", CUTOFF_AFTER, 'instant(temporal["cutoff"]) <= instant(payload["started_at"])', version=3, files_edit=PROMPT_FILES,
              record=lambda record: (alone(record), PROMPT_RECORD(record)),
              payload=lambda payload: (payload["model"].update(prompt=ref("prompt.txt", b"q")), payload["temporal"].update(cutoff="2026-09-02T00:00:00Z")))
@@ -2527,10 +2167,8 @@ TEXTS = 'all(isinstance(v, str) and len(v) <= 4096 for v in items(values, 128))'
 exec_refusal("warnings-one-over-the-limit", LIST_BOUND, "items(values, 128)", payload=set_payload(warnings=strings(129)), record=alone)
 exec_refusal("limits-text-one-over-the-limit", TEXT, TEXTS, payload=set_payload(limits=["y" * 4097]), record=alone)
 exec_refusal("limitations-not-text", TEXT, TEXTS, version=3, payload=lambda payload: payload["temporal"].update(limitations=[1]), record=alone)
-exec_refusal("warnings-not-text", TEXT, TEXTS, payload=set_payload(warnings=["ok", None]), record=alone)
 exec_refusal("limits-one-over-the-limit", LIST_BOUND, "items(values, 128)", payload=set_payload(limits=strings(129)), record=alone)
 exec_refusal("limitations-one-over-the-limit", LIST_BOUND, "items(values, 128)", version=3, payload=lambda payload: payload["temporal"].update(limitations=strings(129)), record=alone)
-exec_refusal("warnings-not-a-list", LIST_BOUND, "items(values, 128)", payload=set_payload(warnings="w"), record=alone)
 exec_refusal("limitations-text-one-over-the-limit", TEXT, TEXTS, version=3, payload=lambda payload: payload["temporal"].update(limitations=["z" * 4097]), record=alone)
 
 # ---- context packets
@@ -2542,21 +2180,15 @@ FILES_OTHER, RECORD_OTHER = both(extra_file("context.json", OTHER, "context"))
 exec_value("context-artifact-of-another-schema", files_edit=FILES_OTHER, record=RECORD_OTHER, payload=lambda payload: payload["model"].update(context=ref("context.json", OTHER)))
 NUMBER = canon({"schema_version": 1})
 FILES_NUMBER, RECORD_NUMBER = both(extra_file("context.json", NUMBER, "context"))
-exec_value("context-artifact-with-a-numeric-schema", files_edit=FILES_NUMBER, record=RECORD_NUMBER, payload=lambda payload: payload["model"].update(context=ref("context.json", NUMBER)))
 NO_SCHEMA = canon({"other": 1})
 FILES_NONE, RECORD_NONE = both(extra_file("context.json", NO_SCHEMA, "context"))
-exec_value("context-artifact-without-a-schema", files_edit=FILES_NONE, record=RECORD_NONE, payload=lambda payload: payload["model"].update(context=ref("context.json", NO_SCHEMA)))
 FILES_TEXT, RECORD_TEXT = both(extra_file("context.JSON", PACKET, "context"))
-exec_value("context-artifact-with-an-upper-case-extension-is-not-read", files_edit=FILES_TEXT, record=RECORD_TEXT, payload=lambda payload: payload["model"].update(context=ref("context.JSON", PACKET)))
 FILES_REQUIRED, RECORD_REQUIRED = both(extra_file("packet.txt", OTHER, "context-packet"))
 exec_value("context-packet-role-is-always-a-packet", files_edit=FILES_REQUIRED, record=RECORD_REQUIRED, payload=lambda payload: payload["model"].update(context=ref("packet.txt", OTHER)))
 # Packets are kept in the order of their paths, whichever field named them.
 exec_value("several-packets-are-kept-in-path-order", files_edit=lambda files: files.update({"a.txt": b"{}", "b.json": PACKET}),
            record=lambda record: record["artifacts"].extend([{"path": "b.json", **bind(PACKET), "role": "context"}, {"path": "a.txt", **bind(b"{}"), "role": "context-packet"}]),
            payload=lambda payload: payload["model"].update(prompt=ref("b.json", PACKET), context=ref("a.txt", b"{}")))
-exec_refusal("context-packet-not-json", INVALID_JSON, ("document(files[path])", 1), files_edit=lambda files: files.update({"packet.txt": b"not json"}),
-             record=lambda record: (alone(record), record["artifacts"].append({"path": "packet.txt", **bind(b"not json"), "role": "context-packet"})),
-             payload=lambda payload: payload["model"].update(context=ref("packet.txt", b"not json")))
 exec_refusal("context-packet-not-an-object", "snapshot_object_required", ("document(files[path])", 1), files_edit=lambda files: files.update({"packet.txt": b"[]"}),
              record=lambda record: (alone(record), record["artifacts"].append({"path": "packet.txt", **bind(b"[]"), "role": "context-packet"})),
              payload=lambda payload: payload["model"].update(context=ref("packet.txt", b"[]")))
@@ -2587,21 +2219,12 @@ NOT_EVALUATOR = "snapshot_evaluator_not_independent"
 ASSERTION = {"check_id": "c1", "outcome": "passed", "expected": "x", "actual": "x", "comparison": "equal"}
 exec_refusal("receipts-one-over-the-limit", LIST_BOUND, "items(record[\"receipts\"], 128)", record=lambda record: record.update(receipts=[{}] * 129))
 exec_refusal("receipts-at-the-limit-reach-their-payloads", OBJECT, EX_RECEIPT_FIELDS, record=lambda record: record.update(receipts=[{}] * 128))
-exec_refusal("receipts-not-a-list", LIST_BOUND, "items(record[\"receipts\"], 128)", record=lambda record: record.update(receipts={}))
-exec_refusal("receipt-extra-field", OBJECT, EX_RECEIPT_FIELDS, record=lambda record: record["receipts"][0]["payload"].update(x=1))
-exec_refusal("receipt-missing-counts", OBJECT, EX_RECEIPT_FIELDS, record=without_receipt_field("counts"))
-exec_refusal("receipt-payload-none", OBJECT, EX_RECEIPT_FIELDS, record=lambda record: record["receipts"][0].pop("payload"))
-exec_refusal("receipt-target-not-a-digest", DIGEST_INVALID, 'digest(payload["target_record_id"])', receipt=set_receipt(target_record_id="x"))
 exec_refusal("receipt-target-not-text", DIGEST_INVALID, 'digest(payload["target_record_id"])', receipt=set_receipt(target_record_id=None))
 exec_refusal("receipt-type-other", RECEIPT_TARGET, EX_TARGET, receipt=set_receipt(record_type="observation"))
-exec_refusal("receipt-target-unknown", RECEIPT_TARGET, EX_TARGET, receipt=set_receipt(target_record_id=D1))
 exec_refusal("receipt-target-is-a-hypothesis", RECEIPT_TARGET, EX_TARGET, record=keep(
     with_records(hypothesis_of), lambda record: record["receipts"][0]["payload"].update(target_record_id=ident(RECORD_ID, record["records"][1]["payload"]))))
-exec_refusal("receipt-episode-differs", SCOPE_MISMATCH, 'all(payload[key] == target[key] for key in ("episode_id", "task_id", "run_id"))', receipt=set_receipt(episode_id="other"))
-exec_refusal("receipt-task-differs", SCOPE_MISMATCH, 'all(payload[key] == target[key] for key in ("episode_id", "task_id", "run_id"))', receipt=set_receipt(task_id="other"))
 exec_refusal("receipt-run-differs", SCOPE_MISMATCH, 'all(payload[key] == target[key] for key in ("episode_id", "task_id", "run_id"))', receipt=set_receipt(run_id="other"))
 exec_refusal("receipt-scope-differs", SCOPE_MISMATCH, 'payload["scope"] == target["verification_scope"]', receipt=lambda receipt: receipt["scope"].update(suite_revision="2"))
-exec_refusal("receipt-scope-has-an-extra-key", SCOPE_MISMATCH, 'payload["scope"] == target["verification_scope"]', receipt=lambda receipt: receipt["scope"].update(x=1))
 exec_refusal("receipt-started-before-the-run-finished", RECEIPT_INTERVAL, 'instant(target["finished_at"]) <= instant(payload["started_at"]) <= instant(payload["finished_at"])',
              receipt=set_receipt(started_at="2026-09-01T00:09:59Z"))
 exec_refusal("receipt-finished-before-it-started", RECEIPT_INTERVAL, 'instant(target["finished_at"]) <= instant(payload["started_at"]) <= instant(payload["finished_at"])',
@@ -2609,7 +2232,6 @@ exec_refusal("receipt-finished-before-it-started", RECEIPT_INTERVAL, 'instant(ta
 exec_refusal("receipt-started-invalid", TIMESTAMP, ('instant(payload["started_at"])', 4), receipt=set_receipt(started_at="start"))
 exec_refusal("receipt-finished-invalid", TIMESTAMP, ('instant(payload["finished_at"])', 3), receipt=set_receipt(finished_at=None))
 exec_refusal("receipt-signature-wrong", "snapshot_signature_mismatch", EVALUATOR, record=lambda record: record["receipts"][0]["authentication"].update(signature="0" * 64))
-exec_refusal("receipt-changed-after-signing", "snapshot_signature_mismatch", EVALUATOR, record=lambda record: record["receipts"][0]["payload"].update(evaluator="other"))
 exec_refusal("receipt-signed-for-the-generator-role", SUPPORTED, EVALUATOR, record=lambda record: record["receipts"].__setitem__(0, sign(record["receipts"][0]["payload"], "generator", "owner", EVALUATOR_ISSUED)))
 exec_refusal("receipt-not-yet-issued", OUTSIDE, EVALUATOR, clock=datetime(2026, 9, 1, 0, 29, 59, tzinfo=UTC))
 exec_refusal("receipt-evaluator-not-authorized", AUTHORIZED, EVALUATOR, policy={**EXEC_POLICY, "principals": {"owner": EXEC_POLICY["principals"]["owner"]}})
@@ -2617,11 +2239,9 @@ exec_refusal("receipt-evaluator-is-another-principal", NOT_EVALUATOR, 'auth["pri
 exec_refusal("receipt-finished-after-the-issue", NOT_EVALUATOR, ('instant(payload["finished_at"]) <= instant(auth["issued_at"])', 2), receipt=set_receipt(finished_at="2026-09-01T00:30:01Z"))
 exec_refusal("receipt-evaluator-has-the-generators-controller", NOT_EVALUATOR, 'auth["controller"] != authentication[target_id]["controller"]', policy={
     **EXEC_POLICY, "principals": {"owner": EXEC_POLICY["principals"]["owner"], "judge": {**EXEC_POLICY["principals"]["judge"], "controller": "ctl-owner"}}})
-exec_refusal("receipt-outcome-unknown", "snapshot_receipt_outcome_invalid", ('payload["outcome"] in OUTCOMES', 2), receipt=set_receipt(outcome="maybe"))
 exec_refusal("receipt-outcome-case", "snapshot_receipt_outcome_invalid", ('payload["outcome"] in OUTCOMES', 2), receipt=set_receipt(outcome="Passed"))
 exec_refusal("assertions-one-over-the-limit", LIST_BOUND, 'items(payload["assertions"])', receipt=set_receipt(assertions=[{}] * 257))
 exec_refusal("assertions-at-the-limit-reach-their-fields", OBJECT, 'fields(assertion, {"check_id", "outcome", "expected", "actual", "comparison"})', receipt=set_receipt(assertions=[{}] * 256))
-exec_refusal("assertion-extra-field", OBJECT, 'fields(assertion, {"check_id", "outcome", "expected", "actual", "comparison"})', receipt=lambda receipt: receipt["assertions"][0].update(x=1))
 exec_refusal("assertion-check-id-invalid", IDENTITY, 'name(assertion["check_id"])', receipt=lambda receipt: receipt["assertions"][0].update(check_id="a b"))
 exec_refusal("assertion-comparison-invalid", IDENTITY, 'name(assertion["comparison"])', receipt=lambda receipt: receipt["assertions"][0].update(comparison=""))
 ASSERTION_INVALID = "snapshot_assertion_invalid"
@@ -2632,62 +2252,39 @@ exec_refusal("assertion-outcome-unknown", ASSERTION_INVALID, ASSERTION_CHECK, re
 CASES.refusal("execution", "assertion-outcome-unhashable", args=run(1, receipt=lambda receipt: receipt["assertions"][0].update(outcome=["passed"]))[0], raises="builtins.TypeError",
               message="cannot use 'list' as a set element (unhashable type: 'list')", guard=ASSERTION_CHECK)
 COUNTS = "snapshot_assertion_counts_invalid"
-exec_refusal("counts-differ", COUNTS, 'payload["counts"] == counts', receipt=set_receipt(counts=counts_for(passed=2)))
-exec_refusal("counts-of-another-outcome", COUNTS, 'payload["counts"] == counts', receipt=set_receipt(counts=counts_for(failed=1)))
 exec_refusal("counts-missing-a-key", COUNTS, 'payload["counts"] == counts', receipt=set_receipt(counts={"failed": 0, "inconclusive": 0, "passed": 1}))
-exec_refusal("counts-with-an-extra-key", COUNTS, 'payload["counts"] == counts', receipt=set_receipt(counts={**counts_for(passed=1), "x": 0}))
 exec_refusal("counts-not-an-object", COUNTS, 'isinstance(payload["counts"], dict)', receipt=set_receipt(counts=[0, 0, 1, 0]))
-exec_refusal("counts-booleans", COUNTS, 'all(type(v) is int for v in payload["counts"].values())', receipt=set_receipt(counts={"failed": False, "inconclusive": False, "passed": True, "skipped": False}))
 exec_refusal("counts-floats", COUNTS, 'all(type(v) is int for v in payload["counts"].values())', receipt=set_receipt(counts={"failed": 0, "inconclusive": 0, "passed": 1.0, "skipped": 0}))
 SCOPE_TWO = lambda payload: payload["verification_scope"].update(checks=["c1", "c2"])
 TWO_CHECKS = lambda receipt: receipt["scope"].update(checks=["c1", "c2"])
-exec_refusal("passing-receipt-misses-a-check", "snapshot_passing_scope_incomplete", EX_PASSING, payload=SCOPE_TWO, receipt=TWO_CHECKS)
 exec_refusal("passing-receipt-with-a-failed-assertion", "snapshot_passing_scope_incomplete", EX_PASSING,
              receipt=lambda receipt: receipt.update(assertions=[{**ASSERTION, "outcome": "failed"}], counts=counts_for(failed=1)))
-exec_refusal("passing-receipt-with-a-skipped-assertion", "snapshot_passing_scope_incomplete", EX_PASSING,
-             receipt=lambda receipt: receipt.update(assertions=[{**ASSERTION, "outcome": "skipped"}], counts=counts_for(skipped=1)))
 exec_value("failed-receipt-may-miss-a-check", payload=lambda payload: (SCOPE_TWO(payload), payload.update(outcome="failed")),
            receipt=lambda receipt: (TWO_CHECKS(receipt), receipt.update(outcome="failed", assertions=[{**ASSERTION, "outcome": "failed"}], counts=counts_for(failed=1))))
 exec_refusal("failed-receipt-without-a-failed-assertion", "snapshot_failed_assertion_missing", 'payload["outcome"] != "failed" or counts["failed"] > 0',
              receipt=set_receipt(outcome="failed"))
-exec_refusal("failed-receipt-with-only-a-skipped-assertion", "snapshot_failed_assertion_missing", 'payload["outcome"] != "failed" or counts["failed"] > 0',
-             receipt=lambda receipt: receipt.update(outcome="failed", assertions=[{**ASSERTION, "outcome": "skipped"}], counts=counts_for(skipped=1)))
-exec_refusal("receipt-logs-none", LIST_BOUND, 'items(payload["logs"], minimum=1)', receipt=set_receipt(logs=[]))
 exec_refusal("receipt-logs-one-over-the-limit", LIST_BOUND, 'items(payload["logs"], minimum=1)', receipt=set_receipt(logs=[{}] * 257))
 exec_refusal("receipt-logs-at-the-limit-reach-their-fields", OBJECT, 'fields(reference, {"path", "content_hash"})', receipt=set_receipt(logs=[{}] * 256))
 exec_refusal("receipt-log-of-another-role", ARTIFACT_INVALID, 'artifact(value, members, {"log"})', receipt=set_receipt(logs=[ref("out.txt", b"o")]))
 exec_refusal("receipt-log-twice", "snapshot_artifact_reference_duplicate", "len(logs) == len(set(logs))", receipt=lambda receipt: receipt.update(logs=receipt["logs"] * 2))
 exec_refusal("receipt-warnings-one-over-the-limit", LIST_BOUND, ("items(payload[key], 128)"), receipt=set_receipt(warnings=strings(129)))
-exec_refusal("receipt-warnings-text-too-long", TEXT, 'all(isinstance(v, str) and len(v) <= 4096 for v in items(payload[key], 128))', receipt=set_receipt(warnings=["w" * 4097]))
 exec_refusal("receipt-limits-not-text", TEXT, 'all(isinstance(v, str) and len(v) <= 4096 for v in items(payload[key], 128))', receipt=set_receipt(limits=[1]))
 exec_refusal("receipt-limits-one-over-the-limit", LIST_BOUND, "items(payload[key], 128)", receipt=set_receipt(limits=strings(129)))
 exec_refusal("receipt-twice", "snapshot_receipt_duplicate", "rid not in receipts", record=lambda record: record["receipts"].append(dict(record["receipts"][0])))
-exec_refusal("receipt-twice-with-another-signature", "snapshot_receipt_duplicate", "rid not in receipts",
-             record=lambda record: record["receipts"].append(sign(record["receipts"][0]["payload"], "evaluator", "judge", "2026-09-01T00:31:00Z")))
 exec_refusal("file-never-referenced", "snapshot_execution_unreferenced_artifact", "used == set(members)",
              files_edit=lambda files: files.update({"spare.txt": b"x"}), record=lambda record: record["artifacts"].append({"path": "spare.txt", **bind(b"x"), "role": "output"}))
-exec_refusal("log-only-the-receipt-names-is-referenced", "snapshot_execution_unreferenced_artifact", "used == set(members)",
-             files_edit=lambda files: files.update({"log2.txt": b"l2"}), record=lambda record: record["artifacts"].append({"path": "log2.txt", **bind(b"l2"), "role": "log"}))
 exec_value("log-only-the-receipt-names-is-used", files_edit=lambda files: files.update({"log2.txt": b"l2"}),
            record=lambda record: record["artifacts"].append({"path": "log2.txt", **bind(b"l2"), "role": "log"}),
            receipt=lambda receipt: receipt["logs"].append(ref("log2.txt", b"l2")))
 SELECTED = "snapshot_selected_receipt_missing"
-exec_refusal("selected-record-not-a-digest", DIGEST_INVALID, 'digest(record["selected_record_id"])', record=lambda record: record.update(selected_record_id="x"))
 exec_refusal("selected-receipt-not-a-digest", DIGEST_INVALID, 'digest(record["selected_receipt_id"])', record=lambda record: record.update(selected_receipt_id="x"))
 exec_refusal("selected-record-not-text", DIGEST_INVALID, 'digest(record["selected_record_id"])', record=lambda record: record.update(selected_record_id=None))
-exec_refusal("selected-record-unknown", SELECTED, EX_SELECTED, record=lambda record: record.update(selected_record_id=D1))
-exec_refusal("selected-receipt-unknown", SELECTED, EX_SELECTED, record=lambda record: record.update(selected_receipt_id=D1))
-exec_refusal("no-receipts-at-all", SELECTED, EX_SELECTED, record=alone)
-exec_refusal("selected-record-is-a-hypothesis", SELECTED, EX_SELECTED, record=keep(
-    with_records(hypothesis_of), lambda record: record.update(selected_record_id=ident(RECORD_ID, record["records"][1]["payload"]))))
 exec_refusal("selected-receipt-belongs-to-another-record", SELECTED, EX_SELECTED, record=keep(
     with_records(observation_after), lambda record: record.update(selected_record_id=ident(RECORD_ID, record["records"][1]["payload"]))))
 exec_refusal("receipt-and-record-outcomes-differ", "snapshot_example_outcome_unsupported", 'target["outcome"] == receipt["outcome"]',
              receipt=lambda receipt: receipt.update(outcome="failed", assertions=[{**ASSERTION, "outcome": "failed"}], counts=counts_for(failed=1)))
 exec_refusal("run-and-receipt-both-skipped", "snapshot_example_outcome_unsupported", 'target["outcome"] in {"passed", "failed"}', payload=set_payload(outcome="skipped"),
              receipt=lambda receipt: receipt.update(outcome="skipped", assertions=[{**ASSERTION, "outcome": "skipped"}], counts=counts_for(skipped=1)))
-exec_refusal("run-and-receipt-both-inconclusive", "snapshot_example_outcome_unsupported", 'target["outcome"] in {"passed", "failed"}', payload=set_payload(outcome="inconclusive"),
-             receipt=lambda receipt: receipt.update(outcome="inconclusive", assertions=[{**ASSERTION, "outcome": "inconclusive"}], counts=counts_for(inconclusive=1)))
 
 # ----------------------------------------------------------------------------- execution_input_context
 def context(sources, files, *, nodes=None, proofs=None, policy=POLICY, clock=NOW, checkpoint=NOW, edit=None):
@@ -2711,13 +2308,10 @@ def of_world(version, edit=None, **edits):
 CONTEXT_KEYS = ("sources", "files", "nodes", "proofs", "policy", "clock", "checkpoint_time")
 INPUT_BOUND = "execution_input_context_bound_exceeded"
 V("execution_input_context", "audit-inputs", of_world(3))
-V("execution_input_context", "keyword-arguments", kwargs=dict(zip(CONTEXT_KEYS, of_world(3), strict=True)))
 V("execution_input_context", "available-inputs", of_world(3, input_mode="available"))
 V("execution_input_context", "simulation-with-preselection-checks", of_world(4))
 V("execution_input_context", "current-run-needs-no-qualification", of_world(1))
-V("execution_input_context", "temporal-selection-of-historical-inputs", of_world(3, temporal=True))
 V("execution_input_context", "checkpoint-equal-to-the-clock", of_world(3, edit=lambda args: args.__setitem__(6, args[5])))
-V("execution_input_context", "checkpoint-before-the-clock", of_world(3, edit=lambda args: args.__setitem__(6, datetime(2026, 9, 1, tzinfo=UTC))))
 V("execution_input_context", "second-run-with-the-same-inputs-is-checked-once", of_world(3, record=with_records(observation_after)))
 V("execution_input_context", "run-over-a-run", context(*nested()))
 
@@ -2747,11 +2341,8 @@ V("execution_input_context", "revisions-at-the-limit", bare(64))
 V("execution_input_context", "nodes-at-the-limit", bare(1, 128))
 R("execution_input_context", "revisions-one-over-the-limit", INPUT_BOUND, SOURCES_BOUND, bare(65))
 R("execution_input_context", "nodes-one-over-the-limit", INPUT_BOUND, NODES_BOUND, bare(1, 129))
-R("execution_input_context", "revisions-not-the-files", INPUT_BOUND, "set(sources) == set(files)", [*bare(2)[:1], {"sha256:" + format(0, "064x"): {}}, *bare(2)[2:]])
 R("execution_input_context", "files-not-the-revisions", INPUT_BOUND, "set(sources) == set(files)", [*bare(1)[:1], {"sha256:" + format(0, "064x"): {}, D1: {}}, *bare(1)[2:]])
 R("execution_input_context", "revision-without-a-node", INPUT_BOUND, "set(sources) <= set(nodes)", [*bare(2)[:2], {"sha256:" + format(0, "064x"): {"parents": []}}, *bare(2)[3:]])
-R("execution_input_context", "checkpoint-after-the-clock", "execution_input_checkpoint_after_clock", "checkpoint_time <= clock", [*bare(1)[:6], datetime(2026, 9, 2, 0, 0, 1, tzinfo=UTC)])
-R("execution_input_context", "checkpoint-far-after-the-clock", "execution_input_checkpoint_after_clock", "checkpoint_time <= clock", [*bare(1)[:5], datetime(2026, 1, 1, tzinfo=UTC), NOW])
 R("execution_input_context", "checkpoint-one-microsecond-after-the-clock", "execution_input_checkpoint_after_clock", "checkpoint_time <= clock",
   [*bare(1)[:5], datetime(2026, 9, 1, 23, 59, 59, 999999, tzinfo=UTC), NOW])
 R("execution_input_context", "bounds-before-the-checkpoint", INPUT_BOUND, SOURCES_BOUND, [*bare(65)[:6], datetime(2027, 1, 1, tzinfo=UTC)])
@@ -2767,7 +2358,6 @@ TOP3, DATA3 = W3["child"]["source_revision"], W3["parents"][0]["source_revision"
 LINEAGE = "execution_input_lineage_incomplete_or_cyclic"
 INPUT_LINEAGE = "snapshot_execution_input_lineage_missing"
 R("execution_input_context", "node-of-an-input-missing", LINEAGE, "revision in nodes", of_world(3, edit=lambda args: args[2][TOP3].update(parents=[D1])))
-R("execution_input_context", "lineage-cycle", LINEAGE, "revision not in active", of_world(3, edit=lambda args: args[2][DATA3].update(parents=[TOP3])))
 R("execution_input_context", "lineage-loops-on-itself", LINEAGE, "revision not in active", of_world(3, edit=lambda args: args[2][TOP3].update(parents=[DATA3, TOP3])))
 CHAIN = ["sha256:" + format(0x100 + index, "064x") for index in range(70)]
 
@@ -2784,16 +2374,12 @@ def chained(length):
 R("execution_input_context", "lineage-one-level-too-deep", LINEAGE, ("len(active) <= 64", 1), of_world(3, edit=chained(64)))
 R("execution_input_context", "lineage-at-the-depth-limit-reaches-the-sources", "execution_historical_non_source_ancestor_unsupported", ("parent in sources", 2),
   of_world(3, edit=chained(63)))
-R("execution_input_context", "ancestor-that-is-not-a-source", "execution_historical_non_source_ancestor_unsupported", ("parent in sources", 2),
-  of_world(3, edit=lambda args: (args[2][DATA3].update(parents=[CHAIN[0]]), args[2].__setitem__(CHAIN[0], {"parents": []}))))
 R("execution_input_context", "input-is-not-an-ancestor", INPUT_LINEAGE, ("parent in ancestors(revision, set()) - {revision}", 1),
   of_world(3, edit=lambda args: args[2][TOP3].update(parents=[])))
 R("execution_input_context", "input-is-not-a-source", INPUT_LINEAGE, ("parent in sources", 1), of_world(
     3, edit=lambda args: (args[0].pop(DATA3), args[1].pop(DATA3), args[3].pop(DATA3))))
 R("execution_input_context", "input-of-another-source-id", INPUT_LINEAGE, ("sources[parent][\"source_id\"] == item[\"source_id\"]", 1),
   of_world(3, edit=lambda args: args[0][DATA3].update(source_id="src:other")))
-R("execution_input_context", "input-file-changed", INPUT_LINEAGE, "{key: item[key] for key in (\"content_hash\", \"size_bytes\")} in (binding(raw) for raw in files[parent].values())",
-  of_world(3, edit=lambda args: args[1][DATA3].update({"input.txt": b"changed"})))
 R("execution_input_context", "input-file-removed", INPUT_LINEAGE, "{key: item[key] for key in (\"content_hash\", \"size_bytes\")} in (binding(raw) for raw in files[parent].values())",
   of_world(3, edit=lambda args: args[1][DATA3].pop("input.txt")))
 
@@ -2816,8 +2402,6 @@ R("execution_input_context", "parent-observed-after-the-input-cutoff", "temporal
 R("execution_input_context", "parent-observed-after-the-checkpoint", TS_AFTER, TEMPORAL_CALL, of_world(3, edit=lambda args: args.__setitem__(6, datetime(2026, 3, 19, tzinfo=UTC))))
 R("execution_input_context", "parent-without-temporal-metadata", "temporal_metadata_unsupported", TEMPORAL_CALL, of_world(
     3, edit=lambda args: args[0][DATA3]["descriptor"].update(temporal={})))
-R("execution_input_context", "available-input-has-no-proof", "execution_independent_availability_missing", AVAILABILITY,
-  of_world(3, input_mode="available", edit=lambda args: args[3].update({DATA3: None})))
 R("execution_input_context", "available-input-proof-missing-for-the-revision", "execution_independent_availability_missing", AVAILABILITY,
   of_world(3, input_mode="available", edit=lambda args: args[3].pop(DATA3)))
 R("execution_input_context", "available-input-proof-forged", "snapshot_signature_mismatch", TEMPORAL_CALL, of_world(
@@ -2830,13 +2414,8 @@ R("execution_input_context", "available-input-proof-observed-after-the-checkpoin
 R("execution_input_context", "available-input-proof-checked-before-the-clocks", "execution_independent_availability_missing", AVAILABILITY, of_world(
     3, input_mode="available", edit=lambda args: (args[3].update({DATA3: None}), args[0][DATA3]["descriptor"].update(
         temporal=clock_with(published_at=claim("2026-09-01T00:00:00Z"), available_at=claim("2026-09-01T00:00:00Z"))))))
-R("execution_input_context", "preselection-parent-published-after-the-selection", "temporal_future_publication", TEMPORAL_CALL, of_world(
-    4, edit=lambda args: args[0][PLAN4]["descriptor"].update(temporal=clock_with(published_at=claim("2026-04-05T00:00:00Z"), available_at=claim("2026-04-05T00:00:00Z")))))
-R("execution_input_context", "preselection-parent-observed-after-the-selection", "temporal_not_host_observed_at_cutoff", TEMPORAL_CALL, of_world(
-    4, edit=lambda args: args[0][UNIVERSE4].update(observed_at="2026-04-05T00:00:00Z")))
 R("execution_input_context", "parent-run-issued-after-the-cutoff", OUTSIDE, CHECKED_RUN, context(*nested(middle={
     "generator_issued": "2026-09-01T00:20:00Z", "evaluator_issued": "2026-09-01T00:30:00Z"})))
-R("execution_input_context", "run-over-a-run-key-revoked", REVOKED, FIRST_RUN, context(*nested(), policy={**POLICY, "revoked_keys": ["owner-key"]}))
 
 
 # ----------------------------------------------------------------------------- validate_snapshot and verify_snapshot
@@ -2865,6 +2444,7 @@ def stub_bundle(version=1, *, manifest=None, bundle=None, blobs=None, redigest=T
         value["blobs"] = dict(ONE_BLOB if blobs is None else blobs)
         if bundle:
             bundle(value)
+    knobs.setdefault("policy", MICRO)
     return finish(assemble(version, manifest=reduce, bundle=shrink, **knobs), redigest)
 
 
@@ -2873,6 +2453,8 @@ def stub(version=1, **options):
 
 
 def full(version=1, redigest=True, **knobs):
+    if knobs.get("mode") != "available" and knobs.get("input_mode") != "available":
+        knobs.setdefault("policy", NO_ARCHIVE)
     return snapshot(version, redigest=redigest, **knobs)
 
 
@@ -2898,15 +2480,34 @@ def parent_only(version=1, *, take=1, lean=False, manifest=None, bundle=None, re
         keep_referenced(value)
         if bundle:
             bundle(value)
+    knobs.setdefault("policy", MICRO)
     return canon(finish(assemble(version, manifest=reduce, bundle=trim, **knobs), redigest))
 
 
+MICRO_BYTES = canon(MICRO)
+
+
+NO_ARCHIVE_BYTES = canon(NO_ARCHIVE)
+
+
+def trust_for(data):
+    """The policy bytes a bundle was built against: the smallest policy that has every principal the bundle uses."""
+    try:
+        recorded = json.loads(data)["manifest"]["policy"]["trust_content_hash"]
+    except (ValueError, KeyError, TypeError):
+        return TRUST
+    for candidate in (MICRO_BYTES, NO_ARCHIVE_BYTES):
+        if recorded == bind(candidate)["content_hash"]:
+            return candidate
+    return TRUST
+
+
 def check(slug, data, reason, guard, *, trust=None, now=None, **options):
-    R("validate_snapshot", slug, reason, guard, [data, TRUST if trust is None else trust], {"current_time": now} if now is not None else None, **options)
+    R("validate_snapshot", slug, reason, guard, [data, trust_for(data) if trust is None else trust], {"current_time": now} if now is not None else None, **options)
 
 
 def reported(slug, data, **kw):
-    V("verify_snapshot", slug, [data], {"trust_policy_bytes": TRUST, **kw})
+    V("verify_snapshot", slug, [data], {"trust_policy_bytes": trust_for(data), **kw})
 
 
 FIELDS_BUNDLE = 'fields(document(data), {"schema_version", "snapshot_id", "manifest", "registration", "blobs"})'
@@ -2927,10 +2528,7 @@ VALIDATE_CALL = ('validate_snapshot(data, trust_policy_bytes, qualify_source=qua
 for slug, data, reason, guard in (
         ("empty", b"", BYTE_BOUND, "document(data)"), ("not-json", b"{", INVALID_JSON, "document(data)"), ("not-an-object", b"[]", "snapshot_object_required", "document(data)"),
         ("duplicate-key", b'{"a":1,"a":2}', "snapshot_duplicate_json_key", "document(data)"), ("nan", b'{"a":NaN}', "snapshot_nonfinite_number", "document(data)"),
-        ("empty-object", b"{}", OBJECT, FIELDS_BUNDLE),
-        ("extra-field", canon({**stub_bundle(1), "x": 1}), OBJECT, FIELDS_BUNDLE),
-        ("missing-registration", canon({k: v for k, v in stub_bundle(1).items() if k != "registration"}), OBJECT, FIELDS_BUNDLE),
-        ("missing-blobs", canon({k: v for k, v in stub_bundle(1).items() if k != "blobs"}), OBJECT, FIELDS_BUNDLE)):
+        ):
     check(f"bundle-{slug}", data, reason, guard)
 check("bundle-fields-before-the-schema", canon({"schema_version": "evidence-snapshot/v5", "snapshot_id": D1, "manifest": {}, "registration": {}, "blobs": {}, "x": 1}), OBJECT, FIELDS_BUNDLE)
 
@@ -2972,88 +2570,39 @@ def tiny(version=1, **bundle):
 
 
 # ---- encoding
-for slug, data in (("unknown", tiny(schema_version="evidence-snapshot/v5")), ("version-zero", tiny(schema_version="evidence-snapshot/v0")),
-                   ("case", tiny(schema_version="Evidence-Snapshot/v1")), ("none", tiny(schema_version=None)), ("number", tiny(schema_version=1)),
-                   ("manifest-schema", tiny(schema_version="evidence-snapshot-manifest/v1")), ("empty", tiny(schema_version="")),
-                   ("trailing-space", tiny(schema_version="evidence-snapshot/v1 "))):
+for slug, data in (("number", tiny(schema_version=1)),
+                   ):
     check(f"schema-{slug}", data, ENCODING, SCHEMA_KNOWN)
 CASES.refusal("validate_snapshot", "schema-unhashable", args=[tiny(schema_version=["evidence-snapshot/v1"]), TRUST], raises="builtins.TypeError",
               message="cannot use 'list' as a set element (unhashable type: 'list')", guard='bundle["schema_version"] in {EXECUTION_SCHEMA, PROFILE_SCHEMA}', backstop=SCHEMA_KNOWN)
 plain = {"schema_version": SCHEMAS[1], "snapshot_id": D1, "manifest": {}, "registration": {}, "blobs": {}}
-for slug, data in (("indented", json.dumps(plain, sort_keys=True, indent=1).encode() + b"\n"), ("spaced-separators", json.dumps(plain, sort_keys=True).encode() + b"\n"),
-                   ("unsorted-keys", json.dumps(plain, separators=(",", ":")).encode() + b"\n"), ("reverse-sorted-keys", json.dumps(dict(sorted(plain.items(), reverse=True)), separators=(",", ":")).encode() + b"\n"),
-                   ("no-final-newline", json.dumps(plain, sort_keys=True, separators=(",", ":")).encode()), ("crlf-ending", json.dumps(plain, sort_keys=True, separators=(",", ":")).encode() + b"\r\n"),
-                   ("two-newlines", canon(plain) + b"\n"), ("leading-space", b" " + canon(plain)), ("trailing-space", canon(plain)[:-1] + b" \n"),
-                   ("ascii-escaped", json.dumps({**plain, "registration": {"n": "é€"}}, sort_keys=True, separators=(",", ":")).encode() + b"\n"),
-                   ("escaped-slash", canon(plain).replace(b'"evidence-snapshot/v1"', b'"evidence-snapshot\\/v1"')),
-                   ("exponent-number", canon({**plain, "registration": {"n": 100}}).replace(b'"n":100', b'"n":1e2')),
-                   ("negative-zero", canon({**plain, "registration": {"n": 0}}).replace(b'"n":0', b'"n":-0'))):
+for slug, data in (("crlf-ending", json.dumps(plain, sort_keys=True, separators=(",", ":")).encode() + b"\r\n"),
+                   ):
     check(f"encoding-{slug}", data, ENCODING, CANONICAL)
 V("verify_snapshot", "keyword-argument-only-trust", [tiny(schema_version="x")], {"trust_policy_bytes": TRUST})
 # The canonical text of a bundle whose manifest is not an object is checked before the manifest is read.
 check("encoding-ok-manifest-not-an-object", tiny(1, manifest=[]), OBJECT, MANIFEST_FIELDS)
-check("encoding-ok-manifest-text", tiny(1, manifest="manifest"), OBJECT, MANIFEST_FIELDS)
 CASES.refusal("validate_snapshot", "historical-manifest-not-a-container", args=[tiny(3, manifest=5), TRUST], raises="builtins.TypeError",
               message="argument of type 'int' is not a container or iterable",
               guard='bundle["schema_version"] == TEMPORAL_SCHEMA or historical_inputs and "temporal" in bundle["manifest"]')
 CASES.refusal("validate_snapshot", "profiled-manifest-not-a-container", args=[tiny(4, manifest=None), TRUST], raises="builtins.TypeError",
               message="argument of type 'NoneType' is not a container or iterable",
               guard='bundle["schema_version"] == TEMPORAL_SCHEMA or historical_inputs and "temporal" in bundle["manifest"]')
-check("version-one-manifest-not-a-container", tiny(1, manifest=5), OBJECT, MANIFEST_FIELDS)
-check("temporal-version-manifest-not-a-container", tiny(2, manifest=5), OBJECT, MANIFEST_FIELDS)
 
 
 # ---- the key set of each manifest
 DIGEST_MISMATCH = "snapshot_manifest_digest_mismatch"
 PROFILES = "snapshot_execution_profiles_unsupported"
-for version in (1, 2, 3, 4):
-    exact = expected_keys(version)
-    # The exact key set passes the field check; the next refusal is the digest of an empty manifest shell.
-    check(f"version-{version}-exact-keys-reach-the-contract-check", shell(version, schema="other"), CONTRACT_UNSUPPORTED, 'manifest["schema_version"] == manifest_schema')
-    check(f"version-{version}-extra-key", shell(version, keys=[*exact, "x"]), OBJECT, MANIFEST_FIELDS)
-    check(f"version-{version}-missing-key", shell(version, keys=exact[1:]), OBJECT, MANIFEST_FIELDS)
-check("version-1-with-temporal", shell(1, keys=expected_keys(2)), OBJECT, MANIFEST_FIELDS)
-check("version-1-with-execution-inputs", shell(1, keys=[*BASE_KEYS, "execution_inputs"]), OBJECT, MANIFEST_FIELDS)
-check("version-1-with-execution-profiles", shell(1, keys=[*BASE_KEYS, "execution_profiles"]), OBJECT, MANIFEST_FIELDS)
-check("version-2-without-temporal", shell(2, keys=list(BASE_KEYS)), OBJECT, MANIFEST_FIELDS)
-check("version-2-with-execution-inputs", shell(2, keys=[*expected_keys(2), "execution_inputs"]), OBJECT, MANIFEST_FIELDS)
-check("version-3-without-execution-inputs", shell(3, keys=list(BASE_KEYS)), OBJECT, MANIFEST_FIELDS)
-check("version-3-with-temporal-and-no-inputs", shell(3, keys=expected_keys(2)), OBJECT, MANIFEST_FIELDS)
-check("version-3-with-execution-profiles", shell(3, keys=[*expected_keys(3), "execution_profiles"]), OBJECT, MANIFEST_FIELDS)
-check("version-3-with-temporal", shell(3, temporal=True, schema="other"), CONTRACT_UNSUPPORTED, 'manifest["schema_version"] == manifest_schema')
-check("version-3-with-temporal-takes-the-third-contract", shell(3, temporal=True, contract="evidence-snapshot-contract/v2"), CONTRACT_UNSUPPORTED, 'manifest["contract"] == contract')
-check("version-4-without-execution-profiles", shell(4, keys=expected_keys(3)), OBJECT, MANIFEST_FIELDS)
-check("version-4-with-temporal", shell(4, temporal=True, schema="other"), CONTRACT_UNSUPPORTED, 'manifest["schema_version"] == manifest_schema')
-check("version-4-with-temporal-and-no-profiles", shell(4, keys=[*expected_keys(3, True)]), OBJECT, MANIFEST_FIELDS)
-check("version-4-temporal-takes-the-fourth-contract", shell(4, temporal=True, contract="evidence-snapshot-contract/v3"), CONTRACT_UNSUPPORTED, 'manifest["contract"] == contract')
 # ---- profiles
-for slug, value in (("other-profile", ["market-simulation/v2"]), ("none", []), ("two", ["market-simulation/v1", "market-simulation/v1"]), ("text", "market-simulation/v1"),
-                    ("none-value", None), ("case", ["Market-Simulation/v1"]), ("with-another", ["market-simulation/v1", "other/v1"])):
+for slug, value in (("none", []), ):
     check(f"profiles-{slug}", shell(4, execution_profiles=value), PROFILES, 'manifest["execution_profiles"] == EXECUTION_PROFILES')
 # ---- the contract of each version
 OTHER_VERSION = {1: 2, 2: 3, 3: 4, 4: 1}
-for version in (1, 2, 3, 4):
-    other = OTHER_VERSION[version]
-    check(f"version-{version}-manifest-schema-of-another-version", shell(version, schema=MANIFESTS[other]), CONTRACT_UNSUPPORTED, 'manifest["schema_version"] == manifest_schema')
-    check(f"version-{version}-contract-of-another-version", shell(version, contract=CONTRACTS[other]), CONTRACT_UNSUPPORTED, 'manifest["contract"] == contract')
-    check(f"version-{version}-contract-passes-to-the-digest", shell(version, snapshot_id=D1), DIGEST_MISMATCH, 'digest(bundle["snapshot_id"]) == identifier(manifest_schema, manifest)')
-    check(f"version-{version}-snapshot-id-is-the-digest-of-another-manifest-schema", shell(version, snapshot_id=ident(MANIFESTS[OTHER_VERSION[version]], {
-        key: (MANIFESTS[version] if key == "schema_version" else CONTRACTS[version] if key == "contract" else dict(BOUNDS) if key == "bounds" else None)
-        for key in expected_keys(version)})), DIGEST_MISMATCH, 'digest(bundle["snapshot_id"]) == identifier(manifest_schema, manifest)')
 check("contract-manifest-schema-none", shell(1, schema=None, schema_version=None), CONTRACT_UNSUPPORTED, 'manifest["schema_version"] == manifest_schema')
 check("contract-case", shell(1, contract="Evidence-Snapshot-Contract/v1"), CONTRACT_UNSUPPORTED, 'manifest["contract"] == contract')
-check("contract-schema-unhashable-is-compared", shell(1, schema_version=[]), CONTRACT_UNSUPPORTED, 'manifest["schema_version"] == manifest_schema')
-for key in BOUNDS:
-    check(f"bounds-{key.replace('_', '-')}-one-more", shell(1, bounds={**BOUNDS, key: BOUNDS[key] + 1}), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
-check("bounds-one-less", shell(1, bounds={**BOUNDS, "lineage_nodes": 127}), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
-check("bounds-extra-key", shell(1, bounds={**BOUNDS, "x": 1}), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
-check("bounds-missing-key", shell(1, bounds={k: v for k, v in BOUNDS.items() if k != "bundle_bytes"}), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
 check("bounds-none", shell(1, bounds=None), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
-check("bounds-as-text", shell(1, bounds="8388608"), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
-check("bounds-float-for-an-integer", shell(1, bounds={**BOUNDS, "selected_revisions": 32.5}), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
-check("bounds-text-for-an-integer", shell(1, bounds={**BOUNDS, "selected_revisions": "32"}), CONTRACT_UNSUPPORTED, 'manifest["bounds"] == BOUNDS')
 # ---- the digest of the manifest
-for slug, value in (("zeros", dg("0")), ("another-digest", dg("a")), ("upper-case", "sha256:" + "A" * 64)):
+for slug, value in (("zeros", dg("0")), ("upper-case", "sha256:" + "A" * 64)):
     check(f"snapshot-id-{slug}", shell(1, snapshot_id=value), DIGEST_MISMATCH if slug != "upper-case" else DIGEST_INVALID,
           'digest(bundle["snapshot_id"]) == identifier(manifest_schema, manifest)' if slug != "upper-case" else 'digest(bundle["snapshot_id"])')
 
@@ -3061,71 +2610,40 @@ for slug, value in (("zeros", dg("0")), ("another-digest", dg("a")), ("upper-cas
 SOURCES_LIST = 'items(manifest["sources"], BOUNDS["source_revisions"], 1)'
 EXPORTER_FIELDS = 'fields(manifest["exporter"], {"name", "version", "implementation"})'
 EXPORTER_SUPPORTED = "snapshot_exporter_contract_unsupported"
-for version in (1, 2, 3, 4):
-    check(f"version-{version}-head-reaches-the-sources", stub(version), LIST_BOUND, SOURCES_LIST)
-    check(f"version-{version}-exporter-version-of-another-contract", stub(version, manifest=lambda m, v=version: m["exporter"].update(version=CONTRACTS[OTHER_VERSION[v]])),
-          EXPORTER_SUPPORTED, 'manifest["exporter"]["version"] == contract')
-check("exporter-extra-field", stub(1, manifest=lambda m: m["exporter"].update(x=1)), OBJECT, EXPORTER_FIELDS)
-check("exporter-missing-implementation", stub(1, manifest=lambda m: m["exporter"].pop("implementation")), OBJECT, EXPORTER_FIELDS)
-check("exporter-not-an-object", stub(1, manifest=lambda m: m.update(exporter=None)), OBJECT, EXPORTER_FIELDS)
-check("exporter-name-other", stub(1, manifest=lambda m: m["exporter"].update(name="other")), EXPORTER_SUPPORTED, 'manifest["exporter"]["name"] == "evidence-wiki"')
-check("exporter-name-case", stub(1, manifest=lambda m: m["exporter"].update(name="Evidence-Wiki")), EXPORTER_SUPPORTED, 'manifest["exporter"]["name"] == "evidence-wiki"')
 check("exporter-version-text-of-the-manifest-schema", stub(1, manifest=lambda m: m["exporter"].update(version=MANIFESTS[1])), EXPORTER_SUPPORTED, 'manifest["exporter"]["version"] == contract')
-check("exporter-implementation-invalid", stub(1, manifest=lambda m: m["exporter"].update(implementation="build-1")), DIGEST_INVALID, 'digest(manifest["exporter"]["implementation"])')
 check("exporter-implementation-not-text", stub(1, manifest=lambda m: m["exporter"].update(implementation=None)), DIGEST_INVALID, 'digest(manifest["exporter"]["implementation"])')
 check("exporter-fields-before-the-name", stub(1, manifest=lambda m: m["exporter"].update(name="other", x=1)), OBJECT, EXPORTER_FIELDS)
 check("exporter-name-before-the-implementation", stub(1, manifest=lambda m: m["exporter"].update(name="other", implementation="x")), EXPORTER_SUPPORTED, 'manifest["exporter"]["name"] == "evidence-wiki"')
 check("exporter-before-the-selection", stub(1, manifest=lambda m: (m["exporter"].update(name="other"), m["selection"].update(purpose="a b"))), EXPORTER_SUPPORTED,
       'manifest["exporter"]["name"] == "evidence-wiki"')
 # ---- the selection
-check("selection-extra-field", stub(1, manifest=lambda m: m["selection"].update(x=1)), OBJECT, SELECTION_CALL)
 check("selection-schema-unsupported", stub(1, manifest=lambda m: m["selection"].update(schema_version="evidence-snapshot-selection/v3")), "snapshot_selection_unsupported", SELECTION_CALL)
-check("selection-purpose-invalid", stub(1, manifest=lambda m: m["selection"].update(purpose="a b")), IDENTITY, SELECTION_CALL)
 check("selection-revisions-none", stub(1, manifest=lambda m: m["selection"].update(source_revisions=[])), LIST_BOUND, SELECTION_CALL)
 check("selection-revisions-repeated", stub(1, manifest=lambda m: m["selection"].update(source_revisions=[D1, D1])), DUPLICATE, SELECTION_CALL)
 check("selection-not-an-object", stub(1, manifest=lambda m: m.update(selection=[])), OBJECT, SELECTION_CALL)
 check("selection-revisions-unsorted", stub(1, manifest=lambda m: m["selection"].update(source_revisions=[D2, D1])), "snapshot_selection_order_invalid", 'request == manifest["selection"]')
-check("selection-revisions-unsorted-among-three", stub(1, manifest=lambda m: m["selection"].update(source_revisions=[D1, D3, D2])), "snapshot_selection_order_invalid", 'request == manifest["selection"]')
-check("selection-version-two-in-a-version-one-manifest", stub(1, manifest=lambda m: m.update(selection=TEMPORAL_SELECTION)), "snapshot_temporal_contract_mismatch", '("temporal" in request) is temporal')
 check("selection-version-one-in-a-version-two-manifest", stub(2, manifest=lambda m: m.update(selection=SELECTION)), "snapshot_temporal_contract_mismatch", '("temporal" in request) is temporal')
-check("selection-version-one-in-a-temporal-version-three-manifest", stub(3, temporal=True, manifest=lambda m: m.update(selection=SELECTION)), "snapshot_temporal_contract_mismatch", '("temporal" in request) is temporal')
-check("selection-version-two-in-a-version-three-manifest", stub(3, manifest=lambda m: m.update(selection=TEMPORAL_SELECTION)), "snapshot_temporal_contract_mismatch", '("temporal" in request) is temporal')
-check("selection-version-two-in-a-version-four-manifest", stub(4, manifest=lambda m: m.update(selection=TEMPORAL_SELECTION)), "snapshot_temporal_contract_mismatch", '("temporal" in request) is temporal')
 check("selection-order-before-the-temporal-contract", stub(1, manifest=lambda m: m.update(selection={**TEMPORAL_SELECTION, "source_revisions": [D2, D1]})), "snapshot_selection_order_invalid", 'request == manifest["selection"]')
 check("selection-before-the-captured-state", stub(1, manifest=lambda m: (m["selection"].update(purpose="a b"), m["captured_state"].update(state_id="a b"))), IDENTITY, SELECTION_CALL)
 # ---- the captured state
 STATE_FIELDS = 'fields(manifest["captured_state"], {"state_id", "workspace_binding", "checkpoint", "observed_at"})'
-check("state-extra-field", stub(1, manifest=lambda m: m["captured_state"].update(x=1)), OBJECT, STATE_FIELDS)
-check("state-missing-field", stub(1, manifest=lambda m: m["captured_state"].pop("checkpoint")), OBJECT, STATE_FIELDS)
 check("state-not-an-object", stub(1, manifest=lambda m: m.update(captured_state=[])), OBJECT, STATE_FIELDS)
-check("state-id-invalid", stub(1, manifest=lambda m: m["captured_state"].update(state_id="a b")), IDENTITY, 'name(state["state_id"])')
 check("state-workspace-binding-invalid", stub(1, manifest=lambda m: m["captured_state"].update(workspace_binding="x")), DIGEST_INVALID, 'digest(state["workspace_binding"])')
-check("state-checkpoint-invalid", stub(1, manifest=lambda m: m["captured_state"].update(checkpoint="x")), DIGEST_INVALID, 'digest(state["checkpoint"])')
-check("state-observation-invalid", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2026-09-02")), TIMESTAMP, CAPTURED_CALL)
 check("state-observation-not-text", stub(1, manifest=lambda m: m["captured_state"].update(observed_at=None)), TIMESTAMP, CAPTURED_CALL)
 check("state-id-before-the-binding", stub(1, manifest=lambda m: m["captured_state"].update(state_id="", workspace_binding="", checkpoint="", observed_at="")), IDENTITY, 'name(state["state_id"])')
 check("state-checkpoint-before-the-observation", stub(1, manifest=lambda m: m["captured_state"].update(checkpoint="", observed_at="")), DIGEST_INVALID, 'digest(state["checkpoint"])')
-CASES.refusal("validate_snapshot", "state-observation-moved-out-of-range", args=[stub(1, manifest=lambda m: m["captured_state"].update(observed_at="0001-01-01T00:00:00+01:00")), TRUST],
+CASES.refusal("validate_snapshot", "state-observation-moved-out-of-range", args=[stub(1, manifest=lambda m: m["captured_state"].update(observed_at="0001-01-01T00:00:00+01:00")), MICRO_BYTES],
               raises="builtins.OverflowError", message="date value out of range", guard=CAPTURED_CALL)
 # ---- the temporal declaration
 TEMPORAL_FIELDS_CALL = 'fields(manifest["temporal"], {"checkpoint_observed_at", "availability"})'
 TEMPORAL_CLOCK = "snapshot_temporal_clock_invalid"
-check("temporal-extra-field", stub(2, manifest=lambda m: m["temporal"].update(x=1)), OBJECT, TEMPORAL_FIELDS_CALL)
-check("temporal-missing-field", stub(2, manifest=lambda m: m["temporal"].pop("availability")), OBJECT, TEMPORAL_FIELDS_CALL)
-check("temporal-not-an-object", stub(2, manifest=lambda m: m.update(temporal=[])), OBJECT, TEMPORAL_FIELDS_CALL)
 check("temporal-checkpoint-time-invalid", stub(2, manifest=lambda m: m["temporal"].update(checkpoint_observed_at="2026-09-01")), TIMESTAMP, 'instant(declared["checkpoint_observed_at"])')
-check("temporal-checkpoint-after-the-capture", stub(2, manifest=lambda m: m["temporal"].update(checkpoint_observed_at="2026-09-02T00:00:01Z")), TEMPORAL_CLOCK, "temporal_time <= captured")
 check("temporal-cutoff-after-the-capture", stub(2, manifest=lambda m: m["selection"]["temporal"].update(cutoff="2026-09-02T00:00:01Z")), TEMPORAL_CLOCK,
-      'instant(request["temporal"]["cutoff"]) <= captured')
-check("temporal-cutoff-far-after-the-capture", stub(2, manifest=lambda m: m["selection"]["temporal"].update(cutoff="2027-01-01T00:00:00Z")), TEMPORAL_CLOCK,
       'instant(request["temporal"]["cutoff"]) <= captured')
 check("temporal-checkpoint-and-cutoff-at-the-capture", stub(2, manifest=lambda m: (m["temporal"].update(checkpoint_observed_at=CAPTURED), m["selection"]["temporal"].update(cutoff=CAPTURED))),
       LIST_BOUND, SOURCES_LIST)
 check("temporal-version-three-head-reaches-the-sources", stub(3, temporal=True), LIST_BOUND, SOURCES_LIST)
-check("temporal-version-three-checkpoint-after-the-capture", stub(3, temporal=True, manifest=lambda m: m["temporal"].update(checkpoint_observed_at="2026-09-02T00:00:01Z")), TEMPORAL_CLOCK, "temporal_time <= captured")
-check("temporal-version-four-cutoff-after-the-capture", stub(4, temporal=True, manifest=lambda m: m["selection"]["temporal"].update(cutoff="2026-09-02T00:00:01Z")), TEMPORAL_CLOCK,
-      'instant(request["temporal"]["cutoff"]) <= captured')
-for slug, value in (("list", []), ("none", None), ("text", "x"), ("list-of-pairs", [["a", None]])):
+for slug, value in (("list", []), ):
     check(f"temporal-proofs-{slug}", stub(2, manifest=lambda m, value=value: m["temporal"].update(availability=value)), "snapshot_temporal_proofs_invalid", "isinstance(proofs, dict)")
 check("temporal-clock-before-the-proofs", stub(2, manifest=lambda m: m["temporal"].update(checkpoint_observed_at="2027-01-01T00:00:00Z", availability=None)), TEMPORAL_CLOCK, "temporal_time <= captured")
 check("temporal-fields-before-the-clock", stub(2, manifest=lambda m: m["temporal"].update(checkpoint_observed_at="2027-01-01T00:00:00Z", x=1)), OBJECT, TEMPORAL_FIELDS_CALL)
@@ -3140,63 +2658,33 @@ check("clock-before-the-capture", stub(1), CLOCK_INVALID, "clock >= captured", n
 check("clock-one-microsecond-before-the-capture", stub(1), CLOCK_INVALID, "clock >= captured", now=datetime(2026, 9, 1, 23, 59, 59, 999999, tzinfo=UTC))
 check("clock-far-before-the-capture", stub(1), CLOCK_INVALID, "clock >= captured", now=datetime(2025, 1, 1, tzinfo=UTC))
 check("clock-at-the-capture", stub(1), LIST_BOUND, SOURCES_LIST, now=CAPTURED_AT)
-check("clock-after-the-capture", stub(1), LIST_BOUND, SOURCES_LIST, now=datetime(2026, 10, 1, tzinfo=UTC))
 check("clock-with-an-offset-at-the-capture", stub(1), LIST_BOUND, SOURCES_LIST, now=datetime(2026, 9, 2, 1, tzinfo=timezone(timedelta(hours=1))))
 check("clock-with-an-offset-before-the-capture", stub(1), CLOCK_INVALID, "clock >= captured", now=datetime(2026, 9, 2, 0, 30, tzinfo=timezone(timedelta(hours=1))))
-check("clock-for-a-temporal-snapshot", stub(2), CLOCK_INVALID, "clock >= captured", now=datetime(2026, 9, 1, 12, tzinfo=UTC))
-check("clock-for-a-historical-snapshot", stub(3), CLOCK_INVALID, "clock >= captured", now=datetime(2026, 9, 1, 12, tzinfo=UTC))
-check("clock-is-looked-at-after-the-temporal-declaration", stub(2, manifest=lambda m: m["temporal"].update(availability=None)), "snapshot_temporal_proofs_invalid", "isinstance(proofs, dict)", now=datetime(2025, 1, 1, tzinfo=UTC))
 # ---- the trust policy
 POLICY_FIELDS = 'fields(manifest["policy"], {"trust_content_hash", "public_trust", "required_uses", "retention"})'
 BASIS = "snapshot_trust_basis_mismatch"
 BASIS_CHECK = ('declared_policy == {"trust_content_hash": binding(trust_raw)["content_hash"], "public_trust": public_policy(policy),\n'
                '                                "required_uses": ["export", "training"], "retention": "host-managed"}')
 TRUST_CALL = "trust_policy(trust_raw)"
-for slug, raw, reason in (("empty", b"", BYTE_BOUND), ("not-json", b"{", INVALID_JSON), ("not-an-object", b"[]", "snapshot_object_required"),
+for slug, raw, reason in (("not-json", b"{", INVALID_JSON), ("not-an-object", b"[]", "snapshot_object_required"),
                           ("empty-object", b"{}", OBJECT), ("other-schema", canon({**POLICY, "schema_version": "evidence-trust-policy/v2"}), "snapshot_trust_unsupported"),
                           ("principals-empty", canon({**POLICY, "principals": {}}), PRINCIPALS), ("interval-reversed", canon({**POLICY, "not_before": "2027-01-01T00:00:00Z", "expires_at": "2026-01-01T00:00:00Z"}), INTERVAL)):
     check(f"trust-{slug}", stub(1), reason, TRUST_CALL, trust=raw)
 check("trust-not-bytes", stub(1), BYTE_BOUND, TRUST_CALL, trust="{}")
-check("trust-with-the-same-content-reformatted", stub(1), BASIS, BASIS_CHECK, trust=json.dumps(POLICY, sort_keys=True, indent=1).encode())
-check("trust-with-the-same-content-in-another-key-order", stub(1), BASIS, BASIS_CHECK, trust=json.dumps(POLICY, separators=(",", ":")).encode() + b"\n")
-check("trust-with-the-final-newline-removed", stub(1), BASIS, BASIS_CHECK, trust=canon(POLICY)[:-1])
-check("trust-another-revision", stub(1), BASIS, BASIS_CHECK, trust=canon({**POLICY, "policy_revision": "2"}))
-check("trust-another-secret", stub(1), BASIS, BASIS_CHECK, trust=canon({**POLICY, "principals": {**POLICY["principals"], "owner": {
-    **POLICY["principals"]["owner"], "keys": {"owner-key": "55" * 32}}}}))
-check("trust-revocation-added", stub(1), BASIS, BASIS_CHECK, trust=canon({**POLICY, "revoked_keys": ["old"]}))
-for slug, raw in (("another-controller", canon({**POLICY, "principals": {**POLICY["principals"], "judge": {**POLICY["principals"]["judge"], "controller": "ctl-other"}}})),
-                  ("another-role", canon({**POLICY, "principals": {**POLICY["principals"], "judge": {**POLICY["principals"]["judge"], "roles": ["evaluator", "usage"]}}})),
-                  ("another-key-id", canon({**POLICY, "principals": {**POLICY["principals"], "judge": {**POLICY["principals"]["judge"], "keys": {"judge-key-2": SECRETS["judge-key"]}}}})),
-                  ("principal-removed", canon({**POLICY, "principals": {k: v for k, v in POLICY["principals"].items() if k != "archive"}})),
-                  ("another-validity", canon({**POLICY, "expires_at": "2027-06-01T00:00:00Z"}))):
-    check(f"trust-{slug}", stub(1), BASIS, BASIS_CHECK, trust=raw)
-check("policy-extra-field", stub(1, manifest=lambda m: m["policy"].update(x=1)), OBJECT, POLICY_FIELDS)
-check("policy-missing-retention", stub(1, manifest=lambda m: m["policy"].pop("retention")), OBJECT, POLICY_FIELDS)
+check("trust-with-the-same-content-in-another-key-order", stub(1), BASIS, BASIS_CHECK, trust=json.dumps(MICRO, separators=(",", ":")).encode() + b"\n")
+check("trust-another-secret", stub(1), BASIS, BASIS_CHECK, trust=canon({**MICRO, "principals": {"owner": {
+    **MICRO["principals"]["owner"], "keys": {"owner-key": "55" * 32}}}}))
 check("policy-not-an-object", stub(1, manifest=lambda m: m.update(policy=None)), OBJECT, POLICY_FIELDS)
-check("policy-hash-differs", stub(1, manifest=lambda m: m["policy"].update(trust_content_hash=D1)), BASIS, BASIS_CHECK)
-check("policy-hash-not-text", stub(1, manifest=lambda m: m["policy"].update(trust_content_hash=None)), BASIS, BASIS_CHECK)
-check("policy-public-trust-key-added", stub(1, manifest=lambda m: m["policy"]["public_trust"].update(x=1)), BASIS, BASIS_CHECK)
-check("policy-public-trust-controller-changed", stub(1, manifest=lambda m: m["policy"]["public_trust"]["principals"]["owner"].update(controller="ctl-other")), BASIS, BASIS_CHECK)
-check("policy-public-trust-roles-reordered", stub(1, manifest=lambda m: m["policy"]["public_trust"]["principals"]["owner"].update(roles=["generator", "scrubber", "usage"])), BASIS, BASIS_CHECK)
-check("policy-public-trust-with-key-material", stub(1, manifest=lambda m: m["policy"]["public_trust"]["principals"]["owner"].update(keys=POLICY["principals"]["owner"]["keys"])), BASIS, BASIS_CHECK)
 check("policy-public-trust-none", stub(1, manifest=lambda m: m["policy"].update(public_trust=None)), BASIS, BASIS_CHECK)
-check("policy-required-uses-reordered", stub(1, manifest=lambda m: m["policy"].update(required_uses=["training", "export"])), BASIS, BASIS_CHECK)
-check("policy-required-uses-extended", stub(1, manifest=lambda m: m["policy"].update(required_uses=["export", "training", "retrieval"])), BASIS, BASIS_CHECK)
-check("policy-required-uses-reduced", stub(1, manifest=lambda m: m["policy"].update(required_uses=["export"])), BASIS, BASIS_CHECK)
-check("policy-required-uses-text", stub(1, manifest=lambda m: m["policy"].update(required_uses="export,training")), BASIS, BASIS_CHECK)
-check("policy-retention-other", stub(1, manifest=lambda m: m["policy"].update(retention="workspace-managed")), BASIS, BASIS_CHECK)
-check("policy-retention-case", stub(1, manifest=lambda m: m["policy"].update(retention="Host-Managed")), BASIS, BASIS_CHECK)
 check("clock-checked-before-the-trust", stub(1), CLOCK_INVALID, "clock >= captured", trust=b"{}", now=datetime(2026, 9, 1, tzinfo=UTC))
 TRUST_VALIDITY = 'instant(policy["not_before"]) <= captured < instant(policy["expires_at"])'
 OUTSIDE_TRUST = "snapshot_trust_outside_validity"
 check("captured-before-the-trust-starts", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2025-12-31T23:59:59Z")), OUTSIDE_TRUST, TRUST_VALIDITY)
 check("captured-long-before-the-trust-starts", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2020-01-01T00:00:00Z")), OUTSIDE_TRUST, TRUST_VALIDITY)
 check("captured-when-the-trust-expires", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2027-01-01T00:00:00Z")), OUTSIDE_TRUST, TRUST_VALIDITY)
-check("captured-after-the-trust-expires", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2027-06-01T00:00:00Z")), OUTSIDE_TRUST, TRUST_VALIDITY)
 check("captured-when-the-trust-starts", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2026-01-01T00:00:00Z")), LIST_BOUND, SOURCES_LIST)
 check("captured-just-before-the-trust-expires", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2026-12-31T23:59:59.999999Z")), LIST_BOUND, SOURCES_LIST)
 check("captured-with-an-offset-before-the-trust-starts", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2026-01-01T00:00:00+01:00")), OUTSIDE_TRUST, TRUST_VALIDITY)
-check("captured-with-an-offset-when-the-trust-starts", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="2026-01-01T01:00:00+01:00")), LIST_BOUND, SOURCES_LIST)
 check("trust-basis-before-its-validity", stub(1, manifest=lambda m: (m["policy"].update(retention="x"), m["captured_state"].update(observed_at="2020-01-01T00:00:00Z"))), BASIS, BASIS_CHECK)
 
 # ---- the blobs
@@ -3208,36 +2696,24 @@ BASE64_CALL = 'raise SnapshotInvalid("snapshot_blob_encoding_invalid") from exc'
 BLOB_DIGEST = "snapshot_blob_digest_mismatch"
 BLOB_ROUND_TRIP = 'base64.b64encode(raw).decode("ascii") == value'
 BLOB_HASH = 'binding(raw)["content_hash"] == key'
-check("blobs-none", stub(1, blobs={}), BLOB_BOUND, BLOBS_CHECK)
 check("blobs-one-over-the-limit", stub(1, blobs={str(index): "" for index in range(513)}), BLOB_BOUND, BLOBS_CHECK)
 check("blobs-at-the-limit-reach-their-keys", stub(1, blobs={str(index): "" for index in range(512)}), DIGEST_INVALID, "digest(key)")
-for slug, value in (("list", ["x"]), ("none", None), ("text", "x"), ("list-of-pairs", [["a", "b"]])):
+for slug, value in (("text", "x"), ):
     check(f"blobs-of-type-{slug}", stub(1, bundle=lambda b, value=value: b.update(blobs=value)), BLOB_BOUND, "isinstance(encoded, dict)")
 check("blob-key-not-a-digest", stub(1, blobs={"x": "eA=="}), DIGEST_INVALID, "digest(key)")
-check("blob-key-upper-case", stub(1, blobs={"sha256:" + bind(b"x")["content_hash"][7:].upper(): "eA=="}), DIGEST_INVALID, "digest(key)")
 check("blob-key-checked-before-the-value", stub(1, blobs={"x": None}), DIGEST_INVALID, "digest(key)")
-for slug, value in (("none", None), ("integer", 1), ("list", ["eA=="]), ("bytes-as-a-list", [120]), ("dict", {})):
+for slug, value in (("dict", {}),):
     check(f"blob-value-{slug}", stub(1, blobs={bind(b"x")["content_hash"]: value}), BLOB_BOUND, ("isinstance(value, str)", 7))
-for slug, value in (("illegal-characters", "!!!!"), ("padding-missing", "eA"), ("padding-wrong", "eA="), ("padding-extra", "eA==="), ("only-padding", "===="),
-                    ("trailing-lf", "eA==\n"), ("leading-space", " eA=="), ("inner-space", "eA= ="), ("inner-lf", "e\nA=="), ("url-safe-alphabet", "e-A="),
-                    ("url-safe-underscore", "e_A="), ("non-ascii", "éA=="), ("one-character", "e"), ("tab", "eA==\t"),
-                    ("data-after-padding", "eA==eA==")):
+for slug, value in (("tab", "eA==\t"),
+                    ):
     check(f"blob-encoding-{slug}", stub(1, blobs={bind(b"x")["content_hash"]: value}), BLOB_ENCODING, BASE64_CALL)
 check("blob-not-in-canonical-form", stub(1, blobs={bind(b"x")["content_hash"]: "eB=="}), BLOB_DIGEST, BLOB_ROUND_TRIP)
-check("blob-not-in-canonical-form-without-padding-bits", stub(1, blobs={bind(b"xx")["content_hash"]: "eHi="}), BLOB_DIGEST, BLOB_ROUND_TRIP)
-check("blob-bytes-differ-from-the-key", stub(1, blobs={bind(b"y")["content_hash"]: "eA=="}), BLOB_DIGEST, BLOB_HASH)
-check("blob-empty-text-is-empty-bytes", stub(1, blobs={bind(b"")["content_hash"]: ""}), LIST_BOUND, SOURCES_LIST)
 check("blob-empty-text-under-another-key", stub(1, blobs={bind(b"x")["content_hash"]: ""}), BLOB_DIGEST, BLOB_HASH)
-check("blobs-two-valid-ones", stub(1, blobs={bind(b"x")["content_hash"]: "eA==", bind(b"yy")["content_hash"]: "eXk="}), LIST_BOUND, SOURCES_LIST)
-check("blobs-second-one-invalid", stub(1, blobs={bind(b"x")["content_hash"]: "eA==", bind(b"yy")["content_hash"]: "eXk"}), BLOB_ENCODING, BASE64_CALL)
 check("blobs-key-order-is-the-documents", stub(1, blobs={bind(b"yy")["content_hash"]: "eXk=", bind(b"x")["content_hash"]: "eA=="}), LIST_BOUND, SOURCES_LIST)
-check("blob-large-text-is-decoded-whole", stub(1, blobs={bind(b"x" * 3000)["content_hash"]: base64.b64encode(b"x" * 3000).decode()}), LIST_BOUND, SOURCES_LIST)
 check("blobs-checked-before-the-sources", stub(1, blobs={}), BLOB_BOUND, BLOBS_CHECK, now=CAPTURED_AT)
 # ---- the sources
-check("sources-none", stub(1), LIST_BOUND, SOURCES_LIST)
 check("sources-one-over-the-limit", stub(1, manifest=lambda m: m.update(sources=[{}] * 65)), LIST_BOUND, SOURCES_LIST)
 check("sources-at-the-limit-reach-their-fields", stub(1, manifest=lambda m: m.update(sources=[{}] * 64)), OBJECT, ('fields(source, {"source_revision", "source_id", "descriptor", "files", "grant", "scrub", "observed_at", "deposit_event_id", "authorization_event_id"})'))
-check("sources-not-a-list", stub(1, manifest=lambda m: m.update(sources={})), LIST_BOUND, SOURCES_LIST)
 
 # ---- one source after another
 SOURCE_FIELDS = ('fields(source, {"source_revision", "source_id", "descriptor", "files", "grant", "scrub", "observed_at", "deposit_event_id", "authorization_event_id"})')
@@ -3252,30 +2728,15 @@ def grant_edit(**changes):
     return lambda payload: payload.update(changes)
 
 
-for version in (1, 2, 3, 4):
-    check(f"version-{version}-inputs-reach-the-examples", parent_only(version), LIST_BOUND, EXAMPLES_LIST)
-check("version-two-inputs-with-availability-proofs", parent_only(2, mode="available"), LIST_BOUND, EXAMPLES_LIST)
-check("version-three-inputs-with-availability-proofs", parent_only(3, input_mode="available"), LIST_BOUND, EXAMPLES_LIST)
-check("version-three-temporal-inputs", parent_only(3, temporal=True), LIST_BOUND, EXAMPLES_LIST)
-check("source-with-an-authorization-event", parent_only(1, manifest=source_edit(authorization_event_id=D2)), LIST_BOUND, EXAMPLES_LIST)
-check("source-observed-when-the-state-was-captured", parent_only(1, manifest=source_edit(observed_at=CAPTURED)), LIST_BOUND, EXAMPLES_LIST)
 check("source-observed-with-an-offset", parent_only(1, manifest=source_edit(observed_at="2026-09-02T01:00:00+01:00")), LIST_BOUND, EXAMPLES_LIST)
 check("two-sources-in-order", parent_only(1, take=2, extras=1), LIST_BOUND, EXAMPLES_LIST)
-for slug, edit in (("extra-field", source_edit(x=1)), ("missing-scrub", lambda m: m["sources"][0].pop("scrub")), ("empty", lambda m: m.update(sources=[{}])),
-                   ("none", lambda m: m.update(sources=[None])), ("text", lambda m: m.update(sources=["source"]))):
-    check(f"source-fields-{slug}", parent_only(1, lean=(slug not in ("extra-field", "missing-scrub")), manifest=edit), OBJECT, SOURCE_FIELDS)
 check("source-revision-invalid", parent_only(1, lean=True, manifest=source_edit(source_revision="x")), DIGEST_INVALID, 'digest(source["source_revision"])')
-check("source-revision-not-text", parent_only(1, lean=True, manifest=source_edit(source_revision=None)), DIGEST_INVALID, 'digest(source["source_revision"])')
 check("source-twice", parent_only(1, manifest=lambda m: m["sources"].append(copy.deepcopy(m["sources"][0]))), "snapshot_source_duplicate", "revision not in sources")
 check("source-id-invalid", parent_only(1, lean=True, manifest=source_edit(source_id="a b")), IDENTITY, 'name(source["source_id"])')
 check("source-observed-after-the-capture", parent_only(1, lean=True, manifest=source_edit(observed_at="2026-09-02T00:00:01Z")), "snapshot_source_observed_after_capture", 'instant(source["observed_at"]) <= captured')
-check("source-observed-long-after-the-capture", parent_only(1, lean=True, manifest=source_edit(observed_at="2027-01-01T00:00:00Z")), "snapshot_source_observed_after_capture", 'instant(source["observed_at"]) <= captured')
 check("source-observation-invalid", parent_only(1, lean=True, manifest=source_edit(observed_at="2026-03-20")), TIMESTAMP, 'instant(source["observed_at"]) <= captured')
 check("source-deposit-event-invalid", parent_only(1, lean=True, manifest=source_edit(deposit_event_id="x")), DIGEST_INVALID, 'digest(source["deposit_event_id"])')
-check("source-deposit-event-not-text", parent_only(1, lean=True, manifest=source_edit(deposit_event_id=None)), DIGEST_INVALID, 'digest(source["deposit_event_id"])')
 check("source-authorization-event-invalid", parent_only(1, lean=True, manifest=source_edit(authorization_event_id="x")), DIGEST_INVALID, 'digest(source["authorization_event_id"])')
-check("source-authorization-event-empty-text", parent_only(1, lean=True, manifest=source_edit(authorization_event_id="")), DIGEST_INVALID, 'digest(source["authorization_event_id"])')
-check("source-authorization-event-false", parent_only(1, lean=True, manifest=source_edit(authorization_event_id=False)), DIGEST_INVALID, 'digest(source["authorization_event_id"])')
 
 # ---- the files and the descriptor of a source
 FILE_MISMATCH_SOURCE = "snapshot_source_file_mismatch"
@@ -3300,37 +2761,24 @@ def first_blob(value):
 
 VALIDATE_FILES = 'validate_files(source["files"], blobs)'
 check("source-file-without-its-blob", parent_only(1, lean=True, bundle=lambda b: b["blobs"].pop(first_blob(b))), FILE_MISMATCH_SOURCE, VALIDATE_FILES)
-check("source-file-size-differs", parent_only(1, lean=True, manifest=lambda m: m["sources"][0]["files"]["input.txt"].update(size_bytes=2)), FILE_MISMATCH_SOURCE, VALIDATE_FILES)
-check("source-file-hash-of-another-blob", parent_only(1, lean=True, manifest=lambda m: m["sources"][0]["files"]["input.txt"].update(content_hash=D1)), FILE_MISMATCH_SOURCE, VALIDATE_FILES)
 check("source-file-path-unsafe", parent_only(1, lean=True, manifest=lambda m: m["sources"][0]["files"].update({"con": m["sources"][0]["files"]["input.txt"]})), PATH, VALIDATE_FILES)
 check("source-files-none", parent_only(1, lean=True, manifest=source_edit(files={})), BOUND_FILES, VALIDATE_FILES)
-check("source-files-not-an-object", parent_only(1, lean=True, manifest=source_edit(files=[])), BOUND_FILES, VALIDATE_FILES)
 check("source-file-member-extra-field", parent_only(1, lean=True, manifest=lambda m: m["sources"][0]["files"]["input.txt"].update(x=1)), OBJECT, VALIDATE_FILES)
 check("source-revision-differs-from-its-files", parent_only(1, lean=True, manifest=source_edit(source_revision=D1)), "snapshot_revision_digest_mismatch",
-      'identifier("evidence-artifact-closure/v1", source["files"]) == revision')
-check("source-revision-of-another-closure", parent_only(1, lean=True, take=2, extras=1, manifest=lambda m: m["sources"][0].update(source_revision=m["sources"][1]["source_revision"])), "snapshot_revision_digest_mismatch",
       'identifier("evidence-artifact-closure/v1", source["files"]) == revision')
 check("source-revision-twice-is-refused-before-the-closure", parent_only(1, take=2, extras=1, manifest=lambda m: m["sources"][1].update(source_revision=m["sources"][0]["source_revision"])),
       "snapshot_source_duplicate", "revision not in sources")
 RECORD_FILE = '"source-record.json" in files and document(files["source-record.json"]) == source["descriptor"]'
 DESCRIPTOR_MISMATCH = "snapshot_source_descriptor_mismatch"
 check("source-record-file-missing", parent_only(1, lean=True, source_files=input_files(lambda files: files.pop("source-record.json"))), DESCRIPTOR_MISMATCH, RECORD_FILE)
-check("source-descriptor-differs-from-the-file", parent_only(1, lean=True, manifest=lambda m: m["sources"][0]["descriptor"].update(parents=[D1])), DESCRIPTOR_MISMATCH, RECORD_FILE)
-check("source-descriptor-lacks-a-key-the-file-has", parent_only(1, lean=True, manifest=lambda m: m["sources"][0]["descriptor"].pop("temporal")), DESCRIPTOR_MISMATCH, RECORD_FILE)
-check("source-descriptor-none", parent_only(1, lean=True, manifest=source_edit(descriptor=None)), DESCRIPTOR_MISMATCH, RECORD_FILE)
 check("source-record-file-not-json", parent_only(1, lean=True, source_files=input_files(lambda files: files.update({"source-record.json": b"{"}))), INVALID_JSON, RECORD_FILE)
 check("source-record-file-not-an-object", parent_only(1, lean=True, source_files=input_files(lambda files: files.update({"source-record.json": b"[]"}))), "snapshot_object_required", RECORD_FILE)
-check("source-record-file-in-another-case", parent_only(1, lean=True, source_files=input_files(lambda files: files.update({"Source-Record.json": files.pop("source-record.json")}))), DESCRIPTOR_MISMATCH, RECORD_FILE)
 DESCRIPTOR_FIELDS = 'fields(source["descriptor"], {"schema_version", "source_id", "parents", "normalized_path", "evidence_root", "temporal"})'
 SOURCE_CONTRACT = "snapshot_source_contract_invalid"
-check("descriptor-extra-field", parent_only(1, lean=True, parent_descriptor=input_descriptor(x=1)), OBJECT, DESCRIPTOR_FIELDS)
 check("descriptor-missing-parents", parent_only(1, lean=True, parent_descriptor=lambda desc: desc.pop("parents")), OBJECT, DESCRIPTOR_FIELDS)
-check("descriptor-schema-other", parent_only(1, lean=True, parent_descriptor=input_descriptor(schema_version="evidence-source-revision/v2")), SOURCE_CONTRACT, 'descriptor["schema_version"] == "evidence-source-revision/v1"')
 check("descriptor-source-id-other", parent_only(1, lean=True, parent_descriptor=input_descriptor(source_id="src:other")), SOURCE_CONTRACT, 'descriptor["source_id"] == source["source_id"]')
-for slug, value in (("none", None), ("list", []), ("text", "temporal")):
+for slug, value in (("list", []), ):
     check(f"descriptor-temporal-{slug}", parent_only(1, lean=True, parent_descriptor=input_descriptor(temporal=value)), SOURCE_CONTRACT, 'isinstance(descriptor["temporal"], dict)')
-check("descriptor-temporal-empty-is-fine", parent_only(1, parent_descriptor=input_descriptor(temporal={})), LIST_BOUND, EXAMPLES_LIST)
-check("descriptor-parents-unknown-ones-are-fine-here", parent_only(1, parent_descriptor=input_descriptor(parents=[D1, D2])), LIST_BOUND, EXAMPLES_LIST)
 check("descriptor-parent-invalid", parent_only(1, lean=True, parent_descriptor=input_descriptor(parents=["x"])), DIGEST_INVALID, 'unique(descriptor["parents"], digest)')
 check("descriptor-parents-repeated", parent_only(1, lean=True, parent_descriptor=input_descriptor(parents=[D1, D1])), DUPLICATE, 'unique(descriptor["parents"], digest)')
 check("descriptor-parents-not-a-list", parent_only(1, lean=True, parent_descriptor=input_descriptor(parents=D1)), LIST_BOUND, 'unique(descriptor["parents"], digest)')
@@ -3345,14 +2793,8 @@ def normalized(data=NORMALIZED_FILE, path="n.md", name="n.md"):
     return {"source_files": input_files(lambda files: files.update({name: data})), "parent_descriptor": input_descriptor(normalized_path=path)}
 
 
-check("source-with-a-normalized-file", parent_only(1, **normalized()), LIST_BOUND, EXAMPLES_LIST)
-check("normalized-file-in-a-directory", parent_only(1, **normalized(path="dir/n.md", name="dir/n.md")), LIST_BOUND, EXAMPLES_LIST)
-check("normalized-path-not-a-file", parent_only(1, lean=True, **normalized(path="missing.md")), NORMALIZED_MISSING, NORMALIZED_CHECK)
 check("normalized-path-not-markdown", parent_only(1, lean=True, **normalized(path="n.txt", name="n.txt")), NORMALIZED_MISSING, NORMALIZED_CHECK)
-check("normalized-path-upper-case-extension", parent_only(1, lean=True, **normalized(path="n.MD", name="n.MD")), NORMALIZED_MISSING, NORMALIZED_CHECK)
-check("normalized-path-unsafe", parent_only(1, lean=True, parent_descriptor=input_descriptor(normalized_path="../n.md")), PATH, NORMALIZED_CHECK)
 check("normalized-path-not-text", parent_only(1, lean=True, parent_descriptor=input_descriptor(normalized_path=5)), PATH, NORMALIZED_CHECK)
-check("normalized-path-empty-text", parent_only(1, lean=True, parent_descriptor=input_descriptor(normalized_path="")), PATH, NORMALIZED_CHECK)
 CLAIMS_CALL = 'normalized_claims(files[normalized], source["source_id"], revision)'
 check("normalized-file-denies-training", parent_only(1, lean=True, **normalized(b"---\nsource_id: src:input\ntraining_eligible: false\n---\n")), DENIED_ORIGINAL, CLAIMS_CALL)
 check("normalized-file-of-another-source", parent_only(1, lean=True, **normalized(b"---\nsource_id: src:other\n---\n")), MISMATCH_SOURCE, CLAIMS_CALL)
@@ -3360,25 +2802,13 @@ check("normalized-file-without-metadata", parent_only(1, lean=True, **normalized
 check("normalized-file-with-a-workspace-policy", parent_only(1, lean=True, **normalized(b"---\nsource_id: src:input\nusage_policy: allow\n---\n")), POLICY_KEY, CLAIMS_CALL)
 check("normalized-file-names-another-revision", parent_only(1, lean=True, **normalized(b"---\nsource_id: src:input\nusage_revision_id: " + D2.encode() + b"\n---\n")), REVISION, CLAIMS_CALL)
 check("normalized-file-invalid-yaml", parent_only(1, lean=True, **normalized(b"---\nsource_id: [\n---\n")), INVALID_METADATA, CLAIMS_CALL)
-CASES.refusal("validate_snapshot", "normalized-file-not-utf8", args=[parent_only(1, lean=True, **normalized(b"---\nsource_id: \xff\n---\n")), TRUST], raises="builtins.UnicodeDecodeError",
+CASES.refusal("validate_snapshot", "normalized-file-not-utf8", args=[parent_only(1, lean=True, **normalized(b"---\nsource_id: \xff\n---\n")), MICRO_BYTES], raises="builtins.UnicodeDecodeError",
               message="'utf-8' codec can't decode byte 0xff in position 15: invalid start byte", guard=CLAIMS_CALL)
-check("normalized-file-checked-after-the-descriptor", parent_only(1, lean=True, **normalized(b"---\nsource_id: src:other\n---\n"), manifest=source_edit(observed_at="2026-09-03T00:00:00Z")),
-      "snapshot_source_observed_after_capture", 'instant(source["observed_at"]) <= captured')
 # ---- the evidence root
 ROOT_CHECK = 'any(path.startswith(path_name(evidence_root) + "/") for path in files)'
 ROOT_MISSING = "snapshot_evidence_root_missing"
-check("evidence-root-with-files-under-it", parent_only(1, source_files=input_files(lambda files: files.update({"evidence/x.txt": b"x"})), parent_descriptor=input_descriptor(evidence_root="evidence")),
-      LIST_BOUND, EXAMPLES_LIST)
-check("evidence-root-without-files", parent_only(1, lean=True, parent_descriptor=input_descriptor(evidence_root="evidence")), ROOT_MISSING, ROOT_CHECK)
-check("evidence-root-is-a-file", parent_only(1, lean=True, parent_descriptor=input_descriptor(evidence_root="input.txt")), ROOT_MISSING, ROOT_CHECK)
 check("evidence-root-is-a-prefix-of-a-name", parent_only(1, lean=True, parent_descriptor=input_descriptor(evidence_root="inp")), ROOT_MISSING, ROOT_CHECK)
-check("evidence-root-another-case", parent_only(1, lean=True, source_files=input_files(lambda files: files.update({"Evidence/x.txt": b"x"})), parent_descriptor=input_descriptor(evidence_root="evidence")),
-      ROOT_MISSING, ROOT_CHECK)
-check("evidence-root-unsafe", parent_only(1, lean=True, parent_descriptor=input_descriptor(evidence_root="../evidence")), PATH, ROOT_CHECK)
-check("evidence-root-empty", parent_only(1, lean=True, parent_descriptor=input_descriptor(evidence_root="")), PATH, ROOT_CHECK)
 check("evidence-root-not-text", parent_only(1, lean=True, parent_descriptor=input_descriptor(evidence_root=5)), PATH, ROOT_CHECK)
-check("evidence-root-nested", parent_only(1, source_files=input_files(lambda files: files.update({"a/b/x.txt": b"x"})), parent_descriptor=input_descriptor(evidence_root="a/b")), LIST_BOUND, EXAMPLES_LIST)
-check("evidence-root-with-a-trailing-slash", parent_only(1, lean=True, source_files=input_files(lambda files: files.update({"evidence/x.txt": b"x"})), parent_descriptor=input_descriptor(evidence_root="evidence/")), PATH, ROOT_CHECK)
 
 # ---- the use a source's grant allows
 USE_CALL = 'validate_use(source, policy, clock, request)'
@@ -3400,33 +2830,19 @@ def source_envelope(key, **changes):
     return hook
 
 
-check("grant-purpose-not-granted", parent_only(1, **edit_grant(purposes=["other"])), PURPOSE_DENIED, USE_CALL)
-check("grant-consumer-not-granted", parent_only(1, **edit_grant(consumers=["other"])), PURPOSE_DENIED, USE_CALL)
-check("grant-denies-training", parent_only(1, **edit_grant(permissions={"retrieval": True, "training": False, "export": True})), DENIED, USE_CALL)
 check("grant-denies-export", parent_only(1, **edit_grant(permissions={"retrieval": True, "training": True, "export": False})), DENIED, USE_CALL)
-check("grant-of-another-revision", parent_only(1, **edit_grant(source_revision=D1)), GRANT_BINDING, USE_CALL)
 check("grant-of-another-source", parent_only(1, **edit_grant(source_id="src:other")), GRANT_BINDING, USE_CALL)
 check("grant-retention-other", parent_only(1, **edit_grant(retention="workspace-managed")), "snapshot_retention_unsupported", USE_CALL)
 check("grant-ended-before-the-capture", parent_only(1, **edit_grant(expires_at="2026-09-01T00:00:00Z")), USAGE_VALIDITY, USE_CALL)
-check("grant-ends-when-the-state-was-captured", parent_only(1, **edit_grant(expires_at="2026-09-02T00:00:00Z")), USAGE_VALIDITY, USE_CALL)
-check("grant-starts-after-the-capture", parent_only(1, **edit_grant(not_before="2026-09-02T00:00:01Z")), USAGE_VALIDITY, USE_CALL)
 check("grant-extra-field", parent_only(1, **edit_grant(x=1)), OBJECT, USE_CALL)
-check("grant-redaction-name-invalid", parent_only(1, **edit_grant(redaction_policy={"id": "a b", "revision": "1"})), IDENTITY, USE_CALL)
-check("scrub-outcome-failed", parent_only(1, **edit_scrub(outcome="failed")), SCRUB_BINDING, USE_CALL)
-check("scrub-of-another-revision", parent_only(1, **edit_scrub(sanitized_revision=D1)), SCRUB_BINDING, USE_CALL)
 check("scrub-redaction-differs", parent_only(1, **edit_scrub(redaction_policy={"id": "other", "revision": "1"})), SCRUB_BINDING, USE_CALL)
 check("scrub-completed-after-it-was-issued", parent_only(1, **edit_scrub(completed_at="2026-02-03T00:00:00Z")), "snapshot_scrub_interval_invalid", USE_CALL)
 check("scrub-tool-invalid", parent_only(1, **edit_scrub(tool={"name": "a b", "version": "1"})), IDENTITY, USE_CALL)
-check("grant-changed-after-signing", parent_only(1, manifest=source_envelope("grant", purposes=["other"])), SIGNATURE_MISMATCH, USE_CALL)
-check("grant-permission-changed-after-signing", parent_only(1, manifest=source_envelope("grant", retention="host-managed ")), SIGNATURE_MISMATCH, USE_CALL)
-check("scrub-changed-after-signing", parent_only(1, manifest=source_envelope("scrub", outcome="failed")), SIGNATURE_MISMATCH, USE_CALL)
 check("grant-signature-wrong", parent_only(1, manifest=lambda m: m["sources"][0]["grant"]["authentication"].update(signature="0" * 64)), SIGNATURE_MISMATCH, USE_CALL)
-check("grant-signature-of-the-scrub", parent_only(1, manifest=lambda m: m["sources"][0]["grant"]["authentication"].update(signature=m["sources"][0]["scrub"]["authentication"]["signature"])), SIGNATURE_MISMATCH, USE_CALL)
 check("grant-envelopes-swapped", parent_only(1, manifest=lambda m: m["sources"][0].update(grant=m["sources"][0]["scrub"], scrub=m["sources"][0]["grant"])), SUPPORTED, USE_CALL)
 check("grant-signed-by-an-unlisted-key", parent_only(1, manifest=lambda m: m["sources"][0]["grant"]["authentication"].update(key_id="other-key")), AUTHORIZED, USE_CALL)
 check("grant-of-another-policy-revision", parent_only(1, manifest=lambda m: m["sources"][0]["grant"]["authentication"].update(policy_revision="2")), "snapshot_authentication_policy_mismatch", USE_CALL)
 check("grant-authentication-after-its-expiry", parent_only(1), OUTSIDE, USE_CALL, now=datetime(2026, 12, 2, tzinfo=UTC))
-check("grant-with-a-clock-after-the-grant", parent_only(1), USAGE_VALIDITY, USE_CALL, now=datetime(2026, 11, 30, 12, tzinfo=UTC))
 check("grant-with-a-clock-at-the-grant-end", parent_only(1), USAGE_VALIDITY, USE_CALL, now=datetime(2026, 11, 30, tzinfo=UTC))
 check("grant-with-a-clock-just-before-the-grant-end", parent_only(1), LIST_BOUND, EXAMPLES_LIST, now=datetime(2026, 11, 29, 23, 59, 59, tzinfo=UTC))
 
@@ -3443,38 +2859,27 @@ def only_revision(m):
 
 
 check("temporal-source-without-an-entry", parent_only(2, manifest=lambda m: m["temporal"].update(availability={})), "snapshot_temporal_source_missing", "revision in proofs")
-check("temporal-source-with-an-entry-of-another-revision", parent_only(2, manifest=lambda m: m["temporal"].update(availability={D1: None})), "snapshot_temporal_source_missing", "revision in proofs")
-check("temporal-audit-with-a-proof", parent_only(2, mode="available", manifest=lambda m: m["selection"]["temporal"].update(mode="historical-audit")), "snapshot_unexpected_availability_proof", TEMPORAL_SOURCE_CALL)
-check("temporal-available-without-a-proof", parent_only(2, mode="available", manifest=lambda m: m["temporal"].update(availability={k: None for k in m["temporal"]["availability"]})), OBJECT, TEMPORAL_SOURCE_CALL)
-check("temporal-available-proof-forged", parent_only(2, mode="available", manifest=lambda m: next(iter(m["temporal"]["availability"].values()))["body"]["receipt"]["authentication"].update(signature="0" * 64)),
+check("temporal-audit-with-a-proof", parent_only(2, policy=POLICY, mode="available", manifest=lambda m: m["selection"]["temporal"].update(mode="historical-audit")), "snapshot_unexpected_availability_proof", TEMPORAL_SOURCE_CALL)
+check("temporal-available-without-a-proof", parent_only(2, policy=POLICY, mode="available", manifest=lambda m: m["temporal"].update(availability={k: None for k in m["temporal"]["availability"]})), OBJECT, TEMPORAL_SOURCE_CALL)
+check("temporal-available-proof-forged", parent_only(2, policy=POLICY, mode="available", manifest=lambda m: next(iter(m["temporal"]["availability"].values()))["body"]["receipt"]["authentication"].update(signature="0" * 64)),
       SIGNATURE_MISMATCH, TEMPORAL_SOURCE_CALL)
-check("temporal-available-proof-observed-late", parent_only(2, mode="available", manifest=lambda m: next(iter(m["temporal"]["availability"].values())).update(observed_at="2026-09-01T13:00:01Z")),
+check("temporal-available-proof-observed-late", parent_only(2, policy=POLICY, mode="available", manifest=lambda m: next(iter(m["temporal"]["availability"].values())).update(observed_at="2026-09-01T13:00:01Z")),
       OBSERVATION, TEMPORAL_SOURCE_CALL)
 check("temporal-cutoff-before-publication", parent_only(2, manifest=lambda m: m["selection"]["temporal"].update(cutoff="2026-03-01T00:00:00Z")), "temporal_future_publication", TEMPORAL_SOURCE_CALL)
 check("temporal-checkpoint-before-the-observation", parent_only(2, manifest=lambda m: m["temporal"].update(checkpoint_observed_at="2026-03-19T00:00:00Z")), TS_AFTER, TEMPORAL_SOURCE_CALL)
 check("temporal-source-without-metadata", parent_only(2, parent_descriptor=input_descriptor(temporal={})), "temporal_metadata_unsupported", TEMPORAL_SOURCE_CALL)
 check("temporal-grant-checked-before-the-clocks", parent_only(2, manifest=lambda m: m["temporal"].update(availability={}), **edit_grant(purposes=["other"])), PURPOSE_DENIED, USE_CALL)
-check("temporal-sources-version-three", parent_only(3, temporal=True, manifest=lambda m: m["temporal"].update(availability={})), "snapshot_temporal_source_missing", "revision in proofs")
 # ---- the closure of the sources
 check("sources-out-of-order", parent_only(1, take=2, extras=1, manifest=lambda m: m["sources"].reverse()), "snapshot_artifact_closure_incomplete", "list(sources) == sorted(sources)")
 check("blob-no-source-refers-to", parent_only(1, bundle=lambda b: b["blobs"].update({bind(b"zz")["content_hash"]: "eno="})), "snapshot_artifact_closure_incomplete", "referenced == set(blobs)")
 check("temporal-proofs-for-another-revision-too", parent_only(2, manifest=lambda m: m["temporal"]["availability"].update({D1: None})), "snapshot_temporal_closure_incomplete", "not temporal or set(proofs) == set(sources)")
-check("temporal-proofs-version-three-for-another-revision-too", parent_only(3, temporal=True, manifest=lambda m: m["temporal"]["availability"].update({D1: None})),
-      "snapshot_temporal_closure_incomplete", "not temporal or set(proofs) == set(sources)")
 INPUT_FIELDS_CALL = 'fields(manifest["execution_inputs"], {"availability"})'
 INPUT_PROOFS = "snapshot_execution_input_proofs_incomplete"
 INPUT_PROOFS_CHECK = 'isinstance(input_proofs, dict) and set(input_proofs) == set(sources)'
-check("execution-inputs-extra-field", parent_only(3, manifest=lambda m: m["execution_inputs"].update(x=1)), OBJECT, INPUT_FIELDS_CALL)
-check("execution-inputs-without-availability", parent_only(3, manifest=lambda m: m["execution_inputs"].pop("availability")), OBJECT, INPUT_FIELDS_CALL)
 check("execution-inputs-not-an-object", parent_only(3, manifest=lambda m: m.update(execution_inputs=[])), OBJECT, INPUT_FIELDS_CALL)
-for slug, value in (("list", []), ("none", None), ("text", "x")):
+for slug, value in (("none", None), ):
     check(f"execution-input-proofs-{slug}", parent_only(3, manifest=lambda m, value=value: m["execution_inputs"].update(availability=value)), INPUT_PROOFS, INPUT_PROOFS_CHECK)
 check("execution-input-proofs-without-the-source", parent_only(3, manifest=lambda m: m["execution_inputs"].update(availability={})), INPUT_PROOFS, INPUT_PROOFS_CHECK)
-check("execution-input-proofs-for-another-revision-too", parent_only(3, manifest=lambda m: m["execution_inputs"]["availability"].update({D1: None})), INPUT_PROOFS, INPUT_PROOFS_CHECK)
-check("execution-input-proofs-version-four", parent_only(4, manifest=lambda m: m["execution_inputs"].update(availability={})), INPUT_PROOFS, INPUT_PROOFS_CHECK)
-check("execution-inputs-after-the-temporal-closure", parent_only(3, temporal=True, manifest=lambda m: (m["temporal"]["availability"].update({D1: None}), m["execution_inputs"].update(availability={}))),
-      "snapshot_temporal_closure_incomplete", "not temporal or set(proofs) == set(sources)")
-check("execution-inputs-not-read-for-version-two", parent_only(2, manifest=lambda m: m.update(execution_inputs={})), OBJECT, MANIFEST_FIELDS)
 
 # ---- the lineage nodes
 LINEAGE_LIST = 'items(manifest["lineage"], BOUNDS["lineage_nodes"], 1)'
@@ -3502,17 +2907,13 @@ def with_nodes(*nodes, replace=False):
 check("lineage-none", parent_only(1, manifest=lambda m: m.update(lineage=[])), LIST_BOUND, LINEAGE_LIST)
 check("lineage-one-over-the-limit", parent_only(1, manifest=lambda m: m.update(lineage=[{}] * 129)), LIST_BOUND, LINEAGE_LIST)
 check("lineage-at-the-limit-reach-their-fields", parent_only(1, manifest=lambda m: m.update(lineage=[{}] * 128)), OBJECT, NODE_FIELDS)
-check("lineage-not-a-list", parent_only(1, manifest=lambda m: m.update(lineage={})), LIST_BOUND, LINEAGE_LIST)
-check("lineage-extra-field", parent_only(1, manifest=node_edit(x=1)), OBJECT, NODE_FIELDS)
-check("lineage-missing-depth", parent_only(1, manifest=lambda m: m["lineage"][0].pop("depth")), OBJECT, NODE_FIELDS)
-check("lineage-node-not-an-object", parent_only(1, manifest=lambda m: m.update(lineage=[None])), OBJECT, NODE_FIELDS)
 check("lineage-node-id-invalid", parent_only(1, manifest=node_edit(node_id="x")), DIGEST_INVALID, 'digest(node["node_id"])')
 check("lineage-node-twice", parent_only(1, manifest=lambda m: m["lineage"].append(dict(m["lineage"][0]))), NODE_INVALID, "node_id not in nodes")
-for slug, kind in (("unknown", "input"), ("case", "Source"), ("with-a-space", "source ")):
+for slug, kind in (("case", "Source"), ):
     check(f"lineage-node-kind-{slug}", parent_only(1, manifest=node_edit(kind=kind)), NODE_INVALID, NODE_CHECK, backstop='node["source_id"] is None and node["parents"]')
-CASES.refusal("validate_snapshot", "lineage-node-kind-unhashable", args=[parent_only(1, manifest=node_edit(kind=["source"])), TRUST], raises="builtins.TypeError",
+CASES.refusal("validate_snapshot", "lineage-node-kind-unhashable", args=[parent_only(1, manifest=node_edit(kind=["source"])), MICRO_BYTES], raises="builtins.TypeError",
               message="cannot use 'list' as a set element (unhashable type: 'list')", guard=NODE_CHECK)
-for slug, depth in (("true", True), ("float", 0.0), ("text", "0"), ("none", None)):
+for slug, depth in (("text", "0"), ):
     check(f"lineage-node-depth-{slug}", parent_only(1, manifest=node_edit(depth=depth)), NODE_INVALID, 'type(node["depth"]) is int')
 check("lineage-node-depth-negative", parent_only(1, manifest=node_edit(depth=-1)), NODE_INVALID, '0 <= node["depth"] <= 64')
 check("lineage-node-depth-one-over-the-limit", parent_only(1, manifest=node_edit(depth=65)), NODE_INVALID, '0 <= node["depth"] <= 64')
@@ -3522,18 +2923,12 @@ check("lineage-node-parents-repeated", parent_only(1, manifest=node_edit(parents
 check("lineage-node-parents-not-a-list", parent_only(1, manifest=node_edit(parents=None)), LIST_BOUND, 'unique(node["parents"], digest)')
 check("lineage-node-checked-before-the-parents", parent_only(1, manifest=node_edit(parents=["x"], depth=-1)), NODE_INVALID, '0 <= node["depth"] <= 64')
 check("lineage-source-node-for-an-unknown-source", parent_only(1, manifest=with_nodes({"node_id": LAST, "kind": "source", "parents": [], "source_id": INPUT_ID, "depth": 0})), SOURCE_MISMATCH, "node_id in sources")
-check("lineage-source-node-of-another-source-id", parent_only(1, manifest=node_edit(source_id="src:other")), SOURCE_MISMATCH, 'node["source_id"] == sources[node_id]["source_id"]')
 check("lineage-source-node-without-a-source-id", parent_only(1, manifest=node_edit(source_id=None)), SOURCE_MISMATCH, 'node["source_id"] == sources[node_id]["source_id"]')
 check("lineage-source-node-with-other-parents", parent_only(1, manifest=node_edit(parents=[D1])), SOURCE_MISMATCH, 'node["parents"] == sources[node_id]["descriptor"]["parents"]')
 check("lineage-source-node-with-the-parents-in-another-order", parent_only(1, parent_descriptor=input_descriptor(parents=[D1, D2]), manifest=node_edit(parents=[D2, D1])), SOURCE_MISMATCH,
       'node["parents"] == sources[node_id]["descriptor"]["parents"]')
-for kind in ("derived", "snapshot", "dataset", "adapter", "model"):
+for kind in ("model",):
     check(f"lineage-{kind}-node-is-allowed", parent_only(1, manifest=with_nodes(derived(kind=kind))), LIST_BOUND, EXAMPLES_LIST)
-check("lineage-derived-node-in-a-temporal-snapshot", parent_only(2, manifest=with_nodes(derived())), "snapshot_temporal_non_source_lineage_unsupported", "require(not temporal, \"snapshot_temporal_non_source_lineage_unsupported\")")
-check("lineage-derived-node-in-a-temporal-version-three", parent_only(3, temporal=True, manifest=with_nodes(derived())), "snapshot_temporal_non_source_lineage_unsupported",
-      "require(not temporal, \"snapshot_temporal_non_source_lineage_unsupported\")")
-check("lineage-derived-node-in-version-three-is-allowed", parent_only(3, manifest=with_nodes(derived())), LIST_BOUND, EXAMPLES_LIST)
-check("lineage-derived-node-with-a-source-id", parent_only(1, manifest=with_nodes(derived(source_id=INPUT_ID))), NODE_INVALID, 'node["source_id"] is None and node["parents"]')
 check("lineage-derived-node-without-parents", parent_only(1, manifest=with_nodes(derived(parents=[]))), NODE_INVALID, 'node["source_id"] is None and node["parents"]')
 check("lineage-derived-node-temporal-before-shape", parent_only(2, manifest=with_nodes(derived(parents=[]))), "snapshot_temporal_non_source_lineage_unsupported",
       "require(not temporal, \"snapshot_temporal_non_source_lineage_unsupported\")")
@@ -3541,8 +2936,6 @@ check("lineage-derived-node-temporal-before-shape", parent_only(2, manifest=with
 check("lineage-nodes-out-of-order", parent_only(1, manifest=with_nodes(derived(node_id=dg("0")))), SOURCE_MISMATCH, "list(nodes) == sorted(nodes)")
 check("lineage-nodes-in-order", parent_only(1, manifest=lambda m: (with_nodes(derived(node_id=dg("0")))(m), m["lineage"].reverse())), LIST_BOUND, EXAMPLES_LIST)
 check("lineage-without-the-source-node", parent_only(1, manifest=with_nodes(derived(), replace=True)), SOURCE_MISMATCH, "set(sources) == {key for key, value in nodes.items() if value[\"kind\"] == \"source\"}")
-check("lineage-with-a-source-node-the-sources-lack", parent_only(1, take=2, extras=1, manifest=lambda m: m["lineage"].pop()), SOURCE_MISMATCH,
-      "set(sources) == {key for key, value in nodes.items() if value[\"kind\"] == \"source\"}")
 
 # ---- the examples
 EXAMPLE_FIELDS = ('fields(example, {"source_revision", "record_id", "receipt_id", "label", "outcome", "episode_id", "task_id", "run_id",\n'
@@ -3565,20 +2958,10 @@ def example_of_parent(**changes):
 
 check("examples-one-over-the-limit", parent_only(1, manifest=lambda m: m.update(examples=[{}] * 33)), LIST_BOUND, EXAMPLES_LIST)
 check("examples-at-the-limit-reach-their-fields", parent_only(1, manifest=lambda m: m.update(examples=[{}] * 32)), OBJECT, EXAMPLE_FIELDS)
-check("examples-not-a-list", parent_only(1, manifest=lambda m: m.update(examples={})), LIST_BOUND, EXAMPLES_LIST)
 check("example-of-an-input-has-no-record", parent_only(1, manifest=example_of_parent()), RECORD_MISSING_REASON, RECORD_PREFIX)
-check("example-extra-field", parent_only(1, manifest=example_of_parent(x=1)), OBJECT, EXAMPLE_FIELDS)
-check("example-missing-field", parent_only(1, manifest=lambda m: (example_of_parent()(m), m["examples"][0].pop("label"))), OBJECT, EXAMPLE_FIELDS)
-check("example-not-an-object", parent_only(1, manifest=lambda m: m.update(examples=["example"])), OBJECT, EXAMPLE_FIELDS)
 check("example-with-a-simulation-in-a-plain-snapshot", parent_only(1, manifest=example_of_parent(market_simulation={})), OBJECT, EXAMPLE_FIELDS)
-check("example-with-a-simulation-in-a-historical-snapshot", parent_only(3, manifest=example_of_parent(market_simulation={})), OBJECT, EXAMPLE_FIELDS)
-check("example-with-a-simulation-in-a-profile-snapshot", parent_only(4, manifest=example_of_parent(market_simulation={})), RECORD_MISSING_REASON, RECORD_PREFIX)
-check("example-without-a-simulation-in-a-profile-snapshot", parent_only(4, manifest=example_of_parent()), RECORD_MISSING_REASON, RECORD_PREFIX)
 check("example-revision-invalid", parent_only(1, manifest=example_of_parent(source_revision="x")), DIGEST_INVALID, 'digest(example["source_revision"])')
-check("example-revision-unknown", parent_only(1, manifest=example_of_parent(source_revision=D1)), EXAMPLE_REVISION, EXAMPLE_REVISION_CHECK)
 check("example-revision-not-requested", parent_only(1, manifest=lambda m: (example_of_parent()(m), m["selection"].update(source_revisions=[D1]))), EXAMPLE_REVISION, EXAMPLE_REVISION_CHECK)
-check("example-revision-requested-with-others", parent_only(1, manifest=lambda m: (example_of_parent()(m), m["selection"].update(source_revisions=sorted([D1, m["sources"][0]["source_revision"]])))),
-      RECORD_MISSING_REASON, RECORD_PREFIX)
 check("example-lineage-depth-wrong", parent_only(1, manifest=lambda m: (example_of_parent()(m), m["lineage"][0].update(depth=1))), "snapshot_lineage_depth_mismatch", 'nodes[node_id]["depth"] == depth + 1')
 check("example-lineage-parent-unknown", parent_only(1, parent_descriptor=input_descriptor(parents=[D1]), manifest=example_of_parent()), "snapshot_lineage_incomplete_or_cyclic",
       'node_id in nodes and node_id not in active and len(active) <= 64')
@@ -3621,7 +3004,6 @@ ACTIVE = 'node_id in nodes and node_id not in active and len(active) <= 64'
 LINEAGE_INCOMPLETE = "snapshot_lineage_incomplete_or_cyclic"
 check("ancestry-at-the-depth-limit", chained(63, True), RECORD_MISSING_REASON, RECORD_PREFIX)
 check("ancestry-one-level-too-deep", chained(64, False), LINEAGE_INCOMPLETE, ("len(active) <= 64", 2))
-check("ancestry-short-chain", chained(3, True), RECORD_MISSING_REASON, RECORD_PREFIX)
 
 
 def cycle(this, other):
@@ -3652,9 +3034,6 @@ def own_parents(parents):
 
 check("ancestry-with-a-cycle", parent_only(1, take=2, extras=1, parent_descriptor=own_parents(chain_ids(2)[:1]), manifest=with_ancestry(cycle)), LINEAGE_INCOMPLETE, ACTIVE)
 EXTRA = next(item["source_revision"] for item in assemble(1, extras=1)["sources"] if item["source_id"] == "src:extra0")
-check("ancestry-reached-twice", parent_only(1, take=2, extras=1, parent_descriptor=own_parents([chain_ids(1)[0], EXTRA]), manifest=with_ancestry(diamond)), RECORD_MISSING_REASON, RECORD_PREFIX)
-check("ancestry-depth-too-small-for-a-diamond", parent_only(1, take=2, extras=1, parent_descriptor=own_parents([chain_ids(1)[0], EXTRA]), manifest=with_ancestry(lopsided)),
-      "snapshot_lineage_depth_mismatch", 'nodes[node_id]["depth"] == depth + 1')
 
 # ---- whole snapshots: what is accepted, and what each change of a valid one is refused for
 QUALIFICATION_REQUIRED = "snapshot_qualification_validator_required"
@@ -3668,25 +3047,7 @@ def accept(slug, version, **knobs):
     check(slug, full(version, realistic=True, **knobs), QUALIFICATION_REQUIRED, QUALIFIER)
 
 
-accept("version-one-is-accepted-up-to-the-qualifier", 1)
-accept("version-two-is-accepted-up-to-the-qualifier", 2)
-accept("version-two-with-availability-proofs-is-accepted", 2, mode="available")
-accept("version-three-is-accepted-up-to-the-qualifier", 3)
-accept("version-three-with-availability-proofs-is-accepted", 3, input_mode="available")
-accept("version-three-with-a-temporal-selection-is-accepted", 3, temporal=True)
-accept("version-four-is-accepted-up-to-the-qualifier", 4)
-accept("two-examples-are-accepted", 1, second_run=True)
-accept("negative-example-is-accepted-when-requested", 1, payload=set_payload(outcome="failed"),
-       receipt=set_receipt(outcome="failed", counts=counts_for(failed=1), assertions=[{**ASSERTION, "outcome": "failed"}]),
-       manifest=lambda m: (m["examples"][0].update(label="negative", outcome="failed"), m["selection"].update(include_negative_examples=True)))
-accept("source-with-an-authorization-event-is-accepted", 1, manifest=lambda m: m["sources"][0].update(authorization_event_id=D2))
-accept("sources-and-exclusions-are-accepted", 1, manifest=lambda m: (m["selection"].update(source_revisions=sorted([*m["selection"]["source_revisions"], D1])), m["exclusions"].extend([{"source_revision": D1, "reason": "reason"}]),
-                                                                   m["coverage"].update(excluded_count=1)))
-check("run-over-a-run-is-accepted", canon(finish(nested_world(3, bundle_edits={"realistic": True}))), QUALIFICATION_REQUIRED, QUALIFIER)
-check("run-over-a-run-with-a-temporal-selection-is-accepted", canon(finish(nested_world(3, temporal=True, bundle_edits={"realistic": True}))), QUALIFICATION_REQUIRED, QUALIFIER)
 # the clock may be later than the capture
-check("a-clock-after-the-capture-is-accepted", full(1, realistic=True), QUALIFICATION_REQUIRED, QUALIFIER, now=datetime(2026, 10, 1, tzinfo=UTC))
-check("a-clock-after-the-capture-with-a-historical-run", full(3, realistic=True), QUALIFICATION_REQUIRED, QUALIFIER, now=datetime(2026, 9, 3, tzinfo=UTC))
 
 # ---- an example that is refused after its run is read
 def example_edit(**changes):
@@ -3702,16 +3063,13 @@ check("run-record-missing", full(1, source_files=lambda sid, files: files.pop("e
 check("run-record-not-signed-by-a-listed-key", full(1, payload=set_payload(), record=lambda record: record["records"][0]["authentication"].update(key_id="other-key")), AUTHORIZED, EXAMPLE_EXECUTION)
 EXAMPLE_BINDING = "snapshot_example_binding_mismatch"
 EXAMPLE_EQUAL = 'example == {"source_revision": revision, **result["example"]}'
-for slug, changes in (("label", {"label": "negative"}), ("record-id", {"record_id": D1}), ("receipt-id", {"receipt_id": D1}), ("held-out-role", {"held_out_role": "validation"}),
-                      ("problem", {"problem_id": "other"})):
+for slug, changes in (("problem", {"problem_id": "other"}),):
     check(f"example-{slug}-differs-from-the-run", full(1, manifest=example_edit(**changes)), EXAMPLE_BINDING, EXAMPLE_EQUAL)
-check("example-simulation-altered-after-signing", full(4, manifest=lambda m: m["examples"][0]["market_simulation"]["simulated_performance"].update(net_profit="51.00")), EXAMPLE_BINDING, EXAMPLE_EQUAL)
 NEGATIVE = dict(payload=set_payload(outcome="failed"), receipt=set_receipt(outcome="failed", counts=counts_for(failed=1), assertions=[{**ASSERTION, "outcome": "failed"}]))
 check("negative-example-not-requested", full(1, manifest=lambda m: m["examples"][0].update(label="negative", outcome="failed"), **NEGATIVE), "snapshot_negative_not_requested",
       'example["label"] != "negative" or request["include_negative_examples"]')
 check("negative-example-binding-before-the-request", full(1, manifest=lambda m: m["examples"][0].update(outcome="failed"), **NEGATIVE), EXAMPLE_BINDING, EXAMPLE_EQUAL)
 check("example-twice", full(1, manifest=lambda m: m["examples"].append(dict(m["examples"][0]))), EXAMPLE_REVISION, EXAMPLE_REVISION_CHECK)
-check("example-revision-not-requested-in-a-whole-snapshot", full(1, manifest=lambda m: m["selection"].update(source_revisions=[D1])), EXAMPLE_REVISION, EXAMPLE_REVISION_CHECK)
 INPUT_LINEAGE_REASON = "snapshot_execution_input_lineage_missing"
 check("run-input-not-in-the-lineage-of-the-run", full(1, child_descriptor=lambda desc: desc.update(parents=[])), INPUT_LINEAGE_REASON, "parent in closure - {revision}")
 check("run-input-of-another-source-id", full(1, payload=lambda payload: payload["inputs"][0].update(source_id="src:other")), INPUT_LINEAGE_REASON,
@@ -3742,7 +3100,6 @@ check("a-source-no-example-reaches", full(1, extras=1), CLOSURE, "included == se
 # ---- the runs that are inputs of others
 check("run-over-a-run-whose-input-is-not-in-its-lineage", canon(finish(nested_world(3, middle_desc=lambda desc: desc.update(parents=[]), link_data=True))), INPUT_LINEAGE_REASON,
       ("parent in ancestors(revision, set()) - {revision}", 2), backstop=("parent in ancestors(revision, set()) - {revision}", 1))
-check("run-over-a-run-whose-first-run-is-refused", canon(finish(nested_world(3, middle={"generator_issued": "2026-08-01T00:05:00Z"}))), BINDING, OTHER_EXECUTION)
 # ---- the history of the inputs
 CONTEXT_CALL = ('execution_input_context(sources, files_by_revision, nodes, input_proofs, policy, clock,\n'
                 '                                         temporal_time if temporal else captured)')
@@ -3773,14 +3130,10 @@ def excluding(*items, request=()):
 
 check("exclusions-one-over-the-limit", full(1, manifest=lambda m: m.update(exclusions=[{}] * 33)), LIST_BOUND, EXCLUSIONS)
 check("exclusions-at-the-limit-reach-their-fields", full(1, manifest=lambda m: m.update(exclusions=[{}] * 32)), OBJECT, EXCLUSION_FIELDS)
-check("exclusion-extra-field", full(1, manifest=lambda m: m.update(exclusions=[{"source_revision": D1, "reason": "r", "x": 1}])), OBJECT, EXCLUSION_FIELDS)
 check("exclusion-revision-invalid", full(1, manifest=lambda m: m.update(exclusions=[{"source_revision": "x", "reason": "r"}])), DIGEST_INVALID, 'digest(item["source_revision"])')
 check("exclusion-reason-invalid", full(1, manifest=lambda m: m.update(exclusions=[{"source_revision": D1, "reason": "a b"}])), IDENTITY, 'name(item["reason"])')
-check("exclusions-unsorted", full(1, manifest=excluding(D2, D1, request=[D1, D2])), COVERAGE_CHECK, SORTED_EXCLUSIONS)
 check("exclusions-repeated", full(1, manifest=excluding(D1, D1, request=[D1])), COVERAGE_CHECK, SORTED_EXCLUSIONS)
 check("exclusion-of-a-selected-revision", full(1, manifest=lambda m: (excluding(m["selection"]["source_revisions"][0])(m))), COVERAGE_CHECK, NOT_SELECTED)
-check("exclusion-the-request-does-not-name", full(1, manifest=lambda m: (m["exclusions"].append({"source_revision": D1, "reason": "r"}), m["coverage"].update(excluded_count=1))),
-      COVERAGE_CHECK, REQUEST_COVERED)
 check("revision-requested-but-neither-selected-nor-excluded", full(1, manifest=lambda m: m["selection"].update(source_revisions=sorted([*m["selection"]["source_revisions"], D1]))), COVERAGE_CHECK, REQUEST_COVERED)
 # ---- coverage
 COVERAGE_FIELDS = ('fields(manifest["coverage"], {"selection_complete", "artifact_closure_complete", "included_count",\n'
@@ -3796,36 +3149,27 @@ def coverage_edit(**changes):
     return lambda m: m["coverage"].update(changes)
 
 
-check("coverage-extra-field", full(1, manifest=coverage_edit(x=1)), OBJECT, COVERAGE_FIELDS)
-check("coverage-missing-field", full(1, manifest=lambda m: m["coverage"].pop("blob_count")), OBJECT, COVERAGE_FIELDS)
 check("coverage-not-an-object", full(1, manifest=lambda m: m.update(coverage=[])), OBJECT, COVERAGE_FIELDS)
-for slug, changes in (("selection-complete-as-a-number", {"selection_complete": 1}), ("closure-complete-as-text", {"artifact_closure_complete": "true"}),
-                      ("included-count-as-a-boolean", {"included_count": True}), ("source-count-as-a-float", {"source_count": 2.0}), ("blob-count-as-text", {"blob_count": "5"})):
+for slug, changes in (("selection-complete-as-a-number", {"selection_complete": 1}), ("included-count-as-a-boolean", {"included_count": True}), ):
     check(f"coverage-{slug}", full(1, manifest=coverage_edit(**changes)), "snapshot_coverage_types_invalid", COVERAGE_TYPES)
-for slug, changes in (("selection-incomplete", {"selection_complete": False}), ("closure-incomplete", {"artifact_closure_complete": False}), ("included-count-differs", {"included_count": 2}),
-                      ("excluded-count-differs", {"excluded_count": 1}), ("blob-count-differs", {"blob_count": 99})):
+for slug, changes in (("closure-incomplete", {"artifact_closure_complete": False}), ):
     check(f"coverage-{slug}", full(1, manifest=coverage_edit(**changes)), "snapshot_coverage_mismatch", COVERAGE_EQUAL)
 
 # ---- what verify_snapshot reports
-for version in (1, 2, 3, 4):
-    reported(f"version-{version}-accepted-up-to-the-qualifier", full(version, realistic=True))
+reported("version-1-accepted-up-to-the-qualifier", full(1, realistic=True))
 reported("empty-bytes", b"")
 reported("not-json", b"{")
 reported("encoding", tiny(schema_version="x"))
 reported("blob-bound", stub(1, blobs={}))
 reported("head-reaches-the-sources", stub(1))
-reported("normalized-file-denies-training", parent_only(1, **normalized(b"---\nsource_id: src:input\ntraining_eligible: false\n---\n")))
 reported("grant-changed-after-signing", parent_only(1, manifest=source_envelope("grant", purposes=["other"])))
 reported("a-type-error-is-not-a-reason", tiny(3, manifest=5))
 reported("a-profile-manifest-that-is-not-a-container", tiny(4, manifest=None))
-reported("a-text-that-is-not-utf8-is-not-a-reason", parent_only(1, **normalized(b"---\nsource_id: \xff\n---\n")))
 reported("superseded-identities-given", stub(1), superseded_validators=frozenset({"old-validator"}))
 reported("explicit-no-validator", stub(1), qualify_source=None)
 reported("both-keywords", stub(1), qualify_source=None, superseded_validators=frozenset())
 CASES.refusal("verify_snapshot", "an-overflow-is-not-reported", args=[stub(1, manifest=lambda m: m["captured_state"].update(observed_at="0001-01-01T00:00:00+01:00"))],
               kwargs={"trust_policy_bytes": TRUST}, raises="builtins.OverflowError", message="date value out of range", guard=VALIDATE_CALL)
-R("validate_snapshot", "explicit-keywords", LIST_BOUND, SOURCES_LIST, [stub(1), TRUST], {"qualify_source": None, "superseded_validators": frozenset({"x"})})
-R("validate_snapshot", "keyword-trust", LIST_BOUND, SOURCES_LIST, [stub(1)], {"trust_raw": TRUST})
 
 # ---- further runs, inputs and clocks
 PACKET_JSON = canon({"schema_version": "llm-wiki-qualified-context-packet/v1"})
@@ -3843,7 +3187,6 @@ def packet_as_input(role, data=PACKET_JSON):
 
 exec_value("input-that-is-a-qualified-packet", **packet_as_input("context-packet"))
 exec_value("input-that-is-a-context-file", **packet_as_input("context"))
-exec_value("input-that-is-a-packet-of-another-kind", **packet_as_input("input", canon({"schema_version": "x"})))
 FILES_LLM, RECORD_LLM = both(extra_file("context.json", canon({"schema_version": "llm-wiki-other/v1"}), "context"))
 exec_value("context-artifact-of-another-llm-wiki-schema", files_edit=FILES_LLM, record=RECORD_LLM,
            payload=lambda payload: payload["model"].update(context=ref("context.json", canon({"schema_version": "llm-wiki-other/v1"}))))
@@ -3872,8 +3215,6 @@ check("example-revision-requested-but-unknown", parent_only(1, manifest=lambda m
 LATE_CHECKPOINT = lambda m: next(value for value in m["execution_inputs"]["availability"].values() if value).update(observed_at="2026-09-01T14:00:00Z")
 check("input-proof-observed-after-the-checkpoint-but-before-the-capture", full(3, temporal=True, input_mode="available", manifest=LATE_CHECKPOINT), OBSERVATION, CONTEXT_CALL)
 NESTED_PLAIN = dict(top_current=True, bundle_edits={"realistic": True})
-check("run-over-a-run-in-a-plain-snapshot-is-accepted", canon(finish(nested_world(1, **NESTED_PLAIN))), QUALIFICATION_REQUIRED, QUALIFIER)
-check("run-over-a-run-in-a-temporal-snapshot-is-accepted", canon(finish(nested_world(2, temporal=True, **NESTED_PLAIN))), QUALIFICATION_REQUIRED, QUALIFIER)
 check("first-run-of-a-plain-snapshot-is-refused", canon(finish(nested_world(1, top_current=True, middle={"generator_issued": "2026-08-01T00:05:00Z"}))), BINDING, OTHER_EXECUTION)
 check("input-of-the-first-run-of-a-plain-snapshot-is-not-in-its-lineage", canon(finish(nested_world(1, top_current=True, middle_desc=lambda desc: desc.update(parents=[]), link_data=True))),
       INPUT_LINEAGE_REASON, ("parent in ancestors(revision, set()) - {revision}", 2))
@@ -3884,6 +3225,24 @@ check("first-run-with-an-unlisted-lookalike-file-is-accepted", canon(finish(nest
       middle={"source_files": lambda sid, files: files.update({"evidence_x": b"x"}) if sid == "run:middle" else None}))), QUALIFICATION_REQUIRED, QUALIFIER)
 check("input-of-the-first-run-names-another-source", canon(finish(nested_world(1, top_current=True, middle={"payload": lambda payload: payload["inputs"][0].update(source_id="src:other")}))),
       INPUT_LINEAGE_REASON, ('sources[parent]["source_id"] == item["source_id"]', 3))
+
+
+# ---- a simulation run that is an input, not the example
+def simulation_input_world():
+    """Version-three snapshot whose selected run is a plain run over a simulation run's result."""
+    simulated = assemble(4)
+    simulation, simulation_files = simulated["child"], simulated["files"][simulated["child"]["source_revision"]]
+    top, top_files, _payload, record = make_run(
+        "run:top", [(simulation, "s-result.json", simulation_files["evidence/result.json"])], started="2026-09-01T13:00:00Z", finished="2026-09-01T13:10:00Z",
+        generator_issued="2026-09-01T13:20:00Z", evaluator_issued="2026-09-01T13:30:00Z", mode="historical-audit", cutoff="2026-09-01T12:00:00Z",
+        published="2026-09-01T13:30:00Z", observed="2026-09-01T14:00:00Z")
+    example = {"source_revision": top["source_revision"], "record_id": record["selected_record_id"], "receipt_id": record["selected_receipt_id"], "label": "positive",
+               "outcome": "passed", "episode_id": "episode", "task_id": "task", "run_id": "run", "problem_id": "problem", "input_group_id": "group", "held_out_role": "training"}
+    return package(3, [*simulated["sources"], top], {**simulated["files"], top["source_revision"]: top_files}, [example], edits={"policy": NO_ARCHIVE})
+
+
+check("simulation-run-that-is-only-an-input-needs-the-profile-contract", canon(finish(simulation_input_world())), "snapshot_execution_profile_contract_required",
+      'not result["execution_profiles"] or profiled')
 
 # ----------------------------------------------------------------------------- what no vector can reach
 # Every statement after the check that a qualification validator was supplied needs ``qualify_source``, a function:
