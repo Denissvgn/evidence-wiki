@@ -18,7 +18,9 @@ Parts, in order:
 * the runner -- loads a stem from each target tree the way the package loads flat
   scripts, executes one vector on a thread of its own under a pinned interpreter
   environment, and returns the observed outcome in stored form;
-* the pytest suite -- ``define_tests`` gives a family module every test at once.
+* the pytest suite -- ``define_tests`` gives a family module every test at once: a
+  handful for each vector file, and one for each function of each tree, which runs
+  every vector of that function and names each one that fails.
 """
 
 from __future__ import annotations
@@ -35,7 +37,9 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import inspect
+import itertools
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -893,6 +897,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 MIN_REASON = 12
 #: Bytes a vector file may contain: printable ASCII and LF. Everything else is escaped.
 ALLOWED_BYTES = frozenset(range(0x20, 0x7F)) | {0x0A}
+_ALLOWED = bytes(sorted(ALLOWED_BYTES))
 
 
 def _list_lines(key: str, items: list, end: str) -> list[str]:
@@ -930,13 +935,33 @@ def _no_json_constant(text: str) -> float:
     raise VectorFormatError(f"JSON constant {text} is not allowed; floats are spelled {{\"$float\": ...}}")
 
 
+#: How many JSON brackets may be open at once in a vector file. A container of a recorded value is written
+#: with at most six (a stub's table of answers) and the file wraps a value in fewer than thirty, so no file
+#: the capture tool writes comes near it, and every build's JSON parser reads this many.
+MAX_JSON_NESTING = 8 * MAX_DEPTH
+_JSON_STRING = re.compile(rb'"(?:[^"\\]|\\.)*"')
+_BRACKETS = bytes(byte for byte in range(256) if byte not in b"[]{}")
+_BRACKET_STEP = [1 if byte in b"[{" else -1 for byte in range(256)]
+
+
+def json_nesting(raw: bytes) -> int:
+    """The most JSON brackets ``raw`` has open at once, counted from its bytes without parsing them."""
+    brackets = _JSON_STRING.sub(b"", raw).translate(None, _BRACKETS)
+    return max(itertools.accumulate(map(_BRACKET_STEP.__getitem__, brackets), initial=0))
+
+
 def parse_document(raw: bytes, *, name: str) -> dict:
     """Parse and validate a vector file's bytes. Every rule here is a refusal, never a repair."""
-    for offset, byte in enumerate(raw):
-        if byte not in ALLOWED_BYTES:
-            hint = " (a CRLF rewrite of the file)" if byte == 0x0D else ""
-            raise VectorFormatError(f"{name}: byte 0x{byte:02x} at offset {offset} is not printable ASCII "
-                                    f"or LF{hint}; every other character is stored escaped")
+    if raw.translate(None, _ALLOWED) != b"":
+        offset, byte = next((offset, byte) for offset, byte in enumerate(raw) if byte not in ALLOWED_BYTES)
+        hint = " (a CRLF rewrite of the file)" if byte == 0x0D else ""
+        raise VectorFormatError(f"{name}: byte 0x{byte:02x} at offset {offset} is not printable ASCII "
+                                f"or LF{hint}; every other character is stored escaped")
+    # Counted here and not left to the parser: how deep a document a JSON parser reads before it gives up
+    # differs from one interpreter build to the next, and what a file is refused for must not.
+    if json_nesting(raw) > MAX_JSON_NESTING:
+        raise VectorFormatError(f"{name}: not a readable vector file: more than {MAX_JSON_NESTING} JSON brackets "
+                                "are open at once, which no recorded value needs")
     try:
         document = json.loads(raw.decode("ascii"), object_pairs_hook=_no_duplicate_keys,
                               parse_float=_no_json_float, parse_constant=_no_json_constant)
@@ -1946,9 +1971,12 @@ class VectorFile:
         return self.path.name.removesuffix(".json")
 
 
-def read_vector_files(directory: Path = VECTOR_DIR) -> list[VectorFile]:
+def read_vector_files(directory: Path = VECTOR_DIR, module: str | None = None) -> list[VectorFile]:
+    """Every vector file of ``directory``, or those of one family module: no other file is read for it."""
     files = []
     for path in sorted(directory.glob("*.json")):
+        if module is not None and module_for(path.name.removesuffix(".json")) != module:
+            continue
         try:
             files.append(VectorFile(path, parse_document(path.read_bytes(), name=path.name), None))
         except VectorFormatError as error:
@@ -1979,7 +2007,7 @@ class FileCheck:
     Under another Python version line the vectors mean nothing and this test says so.
     Under another version or build of a distribution the stem imports, this test runs
     every vector itself and fails once, naming that difference, when any outcome
-    differs; the file's ``test_vector`` cases are skipped either way.
+    differs; the file's ``test_vectors`` cases are skipped either way.
     """
 
     file: VectorFile
@@ -2108,17 +2136,67 @@ class VectorCheck:
         return None
 
 
+#: Set to a vector id (``decimal_text:plain``) to run that vector alone; see ``VectorGroup``.
+ONLY_VECTOR = "CONFORMANCE_VECTOR"
+
+
+@dataclasses.dataclass
+class VectorGroup:
+    """Every vector one stem has for one function, run against one target: one test.
+
+    Each vector runs as it does alone -- ``VectorCheck`` is what runs it, on a thread
+    of its own under the pinned settings -- and one that fails or cannot be run does
+    not keep the ones after it from running. The failure lists each of them by tree,
+    stem and vector id with its differences.
+
+    With ``ONLY_VECTOR`` in the environment only the vector of that id is run, and a
+    test never passes: it fails if that vector does, and is skipped otherwise, saying
+    what was left out.
+    """
+
+    target: Any
+    stem: str
+    function: str
+    vectors: list[dict]
+    elsewhere: bool = False
+
+    def __str__(self) -> str:
+        return f"{self.target.name}/{self.stem}/{self.function}"
+
+    def check(self) -> str | None:
+        if self.elsewhere:
+            return VectorCheck(self.target, self.stem, self.vectors[0], True).check()
+        only = os.environ.get(ONLY_VECTOR)
+        chosen = [vector for vector in self.vectors if only in (None, "", vector["id"])]
+        failed = []
+        for vector in chosen:
+            one = VectorCheck(self.target, self.stem, vector)
+            try:
+                one.check()
+            except AssertionError as failure:
+                failed.append(str(failure))
+            except Exception as error:  # said under the vector's name, and the rest still run
+                failed.append(f"{one}: the vector could not be run: {type(error).__name__}: {error}")
+        assert not failed, (f"{self}: {len(failed)} of {len(chosen)} vectors failed\n\n" + "\n\n".join(failed))
+        if len(chosen) != len(self.vectors):
+            return (f"{self}: {ONLY_VECTOR}={only} is set, so "
+                    + (f"only that vector was run (it does what it records) and {len(self.vectors) - 1} were not"
+                       if chosen else f"none of its {len(self.vectors)} vectors was run"))
+        return None
+
+
 @dataclasses.dataclass
 class Suite:
     """The vector files one family module owns: those whose stem belongs to that family."""
 
     module: str
     files: list[VectorFile]
+    targets: tuple = TARGETS
 
     @classmethod
     def for_module(cls, module_file: str) -> Suite:
         module = Path(module_file).resolve().relative_to(REPO_ROOT).as_posix()
-        return cls(module, [item for item in read_vector_files() if module_for(item.stem) == module])
+        return cls(module, read_vector_files(module=module))
 
     def file_checks(self) -> list[FileCheck]:
         return [FileCheck(item) for item in self.files]
@@ -2130,16 +2208,24 @@ class Suite:
         return [HistoryCheck(item) for item in self.files]
 
     def surface_checks(self) -> list[SurfaceCheck]:
-        return [SurfaceCheck(target, item) for item in self.files if item.document for target in TARGETS]
+        return [SurfaceCheck(target, item) for item in self.files if item.document for target in self.targets]
 
     def basis_checks(self) -> list[BasisCheck]:
-        return [BasisCheck(target, item) for item in self.files if item.document for target in TARGETS]
+        return [BasisCheck(target, item) for item in self.files if item.document for target in self.targets]
 
-    def vector_checks(self) -> list[VectorCheck]:
-        return [VectorCheck(target, item.stem, vector, elsewhere)
-                for item in self.files if item.document
-                for elsewhere in [any(environment_differences(item.document["capture"]))]
-                for target in TARGETS for vector in item.document["vectors"]]
+    def vector_checks(self) -> list[VectorGroup]:
+        """One group for each target, stem and function: the vectors of a file by ``target``, in file order."""
+        groups = []
+        for item in self.files:
+            if not item.document:
+                continue
+            elsewhere = any(environment_differences(item.document["capture"]))
+            by_function: dict[str, list[dict]] = {}
+            for vector in item.document["vectors"]:
+                by_function.setdefault(vector["target"], []).append(vector)
+            groups += [VectorGroup(target, item.stem, function, vectors, elsewhere)
+                       for target in self.targets for function, vectors in by_function.items()]
+        return groups
 
 
 #: Every test a family module has, by name, with the ``Suite`` method that lists its cases.
@@ -2148,7 +2234,7 @@ TESTS = {"test_vector_file_is_well_formed": "file_checks",
          "test_vectors_on_the_default_branch_are_unchanged": "history_checks",
          "test_function_list_matches_stem": "surface_checks",
          "test_guards_and_executed_lines_match_the_basis": "basis_checks",
-         "test_vector": "vector_checks"}
+         "test_vectors": "vector_checks"}
 OWNERSHIP_TEST = "test_this_module_owns_vector_files"
 #: The whole body of a family module after its docstring.
 FAMILY_MODULE = ("from tests import _conformance as conformance", "conformance.define_tests(__file__, globals())")
