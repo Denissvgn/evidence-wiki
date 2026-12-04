@@ -158,6 +158,19 @@ class OperationControl:
             os.killpg(process.pid, sig)
         except ProcessLookupError:
             pass
+        except PermissionError as denied:
+            # macOS answers EPERM, not ESRCH, for a group whose only member is
+            # its exiting or exited, unreaped leader. Only an exited leader may
+            # explain a denial: reap it and ask again, so a group that still
+            # has members answers for itself.
+            try:
+                process.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                raise denied from None
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                pass
 
     def run(self, command: Sequence[str]) -> int:
         """Wait for a local isolated worker and stop its process group on exit.
