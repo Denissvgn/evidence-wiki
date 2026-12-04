@@ -38,26 +38,48 @@ def interruptible():
         signal.signal(signal.SIGTERM, previous)
 
 
+def _leader_exited(process):
+    """Reap a leader that is exiting; one that keeps running has not exited."""
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def _signal_group(process, selected_signal):
+    """Signal the command's group; a group that no longer exists is already stopped."""
+    try:
+        os.killpg(process.pid, selected_signal)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # macOS answers EPERM, not ESRCH, for a group whose only member is its
+        # exiting or exited, unreaped leader. Only an exited leader may explain
+        # a denial: reap it and ask again, so a group that still has members
+        # answers for itself and a denial with a running leader is reported.
+        if not _leader_exited(process):
+            raise
+        try:
+            os.killpg(process.pid, selected_signal)
+        except ProcessLookupError:
+            pass
+
+
 def stop_process(process):
     """Stop the command's process group, including ordinary child processes."""
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],  # noqa: S603,S607 -- fixed Windows utility.
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
     else:
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        _signal_group(process, signal.SIGTERM)
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
     finally:
         if os.name != "nt":
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            _signal_group(process, signal.SIGKILL)
         elif process.poll() is None:
             process.kill()
         process.wait(timeout=5)

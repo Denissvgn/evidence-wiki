@@ -174,6 +174,22 @@ def _group_alive(process):
     return True
 
 
+def _denied_group_alive(process):
+    """Decide whether a denied group signal left anything running.
+
+    macOS answers EPERM, not ESRCH, for a group whose only member is its
+    exiting or exited, unreaped leader, and the read-only listing still counts
+    that leader. Reaping it first leaves the listing to answer for real
+    members; a denial while the leader keeps running is never treated as
+    absence.
+    """
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        return True
+    return _group_alive(process)
+
+
 def _stop_group(process):
     """Confirm both leader reaping and disappearance of its process group."""
     from evidence_wiki._process_groups import ownership_for
@@ -189,7 +205,7 @@ def _stop_group(process):
     except ProcessLookupError:
         pass
     except PermissionError:
-        if _group_alive(process):
+        if _denied_group_alive(process):
             raise
     try:
         process.wait(timeout=5)
@@ -200,7 +216,7 @@ def _stop_group(process):
     except ProcessLookupError:
         pass
     except PermissionError:
-        if _group_alive(process):
+        if _denied_group_alive(process):
             raise
     process.wait(timeout=5)
     limit = time.monotonic() + 5

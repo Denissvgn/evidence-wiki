@@ -924,3 +924,60 @@ def test_installed_html_revision_qualification_refuses_missing_checks(key):
     del report["revision"][key]
     with pytest.raises(ValueError, match="Incomplete installed HTML revision"):
         artifacts.checked_html_outcomes(report)
+
+
+def _exited_unreaped_leader():
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+    return process
+
+
+def _deny_group_signals(monkeypatch, denied):
+    actual = os.killpg
+
+    def killpg(group, selected_signal):
+        if denied():
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return actual
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX-only")
+def test_stop_process_accepts_a_group_holding_only_its_exited_unreaped_leader():
+    # macOS itself answers EPERM for this group; other kernels deliver the signal.
+    process = _exited_unreaped_leader()
+    assert process.returncode is None
+    stop_process(process)
+    assert process.returncode == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX-only")
+def test_stop_process_accepts_a_denial_explained_by_a_leader_that_is_exiting(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "0.2"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    _deny_group_signals(monkeypatch, lambda: process.returncode is None)
+    stop_process(process)
+    assert process.returncode == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX-only")
+def test_stop_process_reports_a_denial_while_the_leader_keeps_running(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = _deny_group_signals(monkeypatch, lambda: True)
+    try:
+        with pytest.raises(PermissionError):
+            stop_process(process)
+        assert process.returncode is None
+    finally:
+        actual(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX-only")
+def test_stop_process_reports_a_denial_that_outlives_its_exited_leader(monkeypatch):
+    process = _exited_unreaped_leader()
+    _deny_group_signals(monkeypatch, lambda: True)
+    with pytest.raises(PermissionError):
+        stop_process(process)
+    assert process.returncode == 0
