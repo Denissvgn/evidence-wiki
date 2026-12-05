@@ -7,7 +7,7 @@ from typing import Any
 
 from ._onboarding_operations import rows as onboarding_rows
 
-OPERATION_MATRIX_VERSION = "44"
+OPERATION_MATRIX_VERSION = "45"
 
 # API name, shell entry point, filesystem effects, locking, subprocess boundary.
 _ROWS = (
@@ -170,6 +170,14 @@ _ROWS = (
     ("assessments.plan_refresh", "evidence-wiki assessments plan-refresh", "none", "shared host state lock; bounded dependency scan and resume cursor", "none"),
     ("assessments.apply_refresh", "evidence-wiki assessments apply-refresh", "monotone host assessment invalidation and reevaluation records", "exclusive host state lock; signed command, expected checkpoint and recomputed plan", "none"),
     ("verify_snapshot", "evidence-wiki snapshot verify", "none", "no workspace; explicit independent trust bytes", "none"),
+    ("verification.quote_match", None, "none", "none; pure function of its arguments", "none"),
+    ("verification.resolve_text_anchor", None, "none", "none; pure function of its arguments", "none"),
+    ("verification.resolve_pointer", None, "none", "none; pure function of its arguments", "none"),
+    ("verification.anchor_expected_matches", None, "none", "none; pure function of its arguments", "none"),
+    ("verification.split_record", None, "none", "none; pure function of its arguments", "none"),
+    ("verification.validate_document", None, "none; reads only the record's structured-view sidecar under the given directory", "none; no workspace is opened", "none"),
+    ("verification.expression_references", None, "none", "none; pure function of its arguments", "none"),
+    ("verification.Evaluator", None, "none", "none; bounded interpretation of inert expressions, no input or output", "none"),
     ("questions.claim", "scripts/question_claim.py claim", "question claim and activity log", "per-question lock; separate log append lock", "none"),
     ("questions.release", "scripts/question_claim.py release", "question claim and activity log", "per-question lock; separate log append lock", "none"),
     ("questions.answer", "scripts/question_resolve.py answer", "question resolution and activity log", "per-question lock; separate log append lock", "none"),

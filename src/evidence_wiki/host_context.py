@@ -548,6 +548,19 @@ _READ_SEAMS = frozenset({
     ("evidence_snapshots", "run_check"),
     ("source_requests", "run_list_requests"),
 })
+# Pure functions of the packaged owners: they take no workspace path and touch no
+# workspace, so a selection grants each by name and scopes it to no root. The grant
+# is the public function's name, as the owners behind it are not public modules.
+_PURE_SEAMS = {
+    ("verify_quotes", "quote_match"): "verification.quote_match",
+    ("verify_quotes", "resolve_anchor"): "verification.resolve_text_anchor",
+    ("_structured_view", "resolve_pointer"): "verification.resolve_pointer",
+    ("_structured_view", "expected_matches"): "verification.anchor_expected_matches",
+    ("_normalized_contract", "split_record"): "verification.split_record",
+    ("_normalized_contract", "validate_document"): "verification.validate_document",
+    ("_computation_expression", "references"): "verification.expression_references",
+}
+_ROOTLESS_SEAMS = frozenset(_PURE_SEAMS) | {("qualified_packet", "profiles"), ("evidence_snapshots", "run_verify")}
 _WRITE_SEAMS = frozenset({
     ("refresh_owner", "apply"),
     ("acquisition_operations", "fulfill"),
@@ -600,7 +613,7 @@ def _historical_read_allowed(key: tuple[str, str], kwargs: Mapping[str, Any]) ->
         return kwargs.get("dry_run", False) is True
     if key == ("strict_evidence", "run_operation"):
         return kwargs.get("operation") in {"check", "prepare-review", "export", "review-status", "machine-compatibility"}
-    if key in _READ_SEAMS or key in {("qualified_packet", "profiles"), ("evidence_snapshots", "run_verify")}:
+    if key in _READ_SEAMS or key in _ROOTLESS_SEAMS:
         return True
     stem, seam = key
     if stem == "mutation_operations":
@@ -628,9 +641,11 @@ def checked_operation(stem: str, seam: str, args: tuple[Any, ...], kwargs: Mappi
         operation = "coverage_manifest.run_evaluate"
     elif key == ("mutation_capture_recovery", "resume"):
         operation = "source_capture_operations.resume"
+    if key in _PURE_SEAMS:
+        operation = _PURE_SEAMS[key]
     write = key in _WRITE_SEAMS
     roots = args[:1]
-    rootless = key in {("qualified_packet", "profiles"), ("evidence_snapshots", "run_verify")}
+    rootless = key in _ROOTLESS_SEAMS
     if rootless:
         roots = ()
     elif key == ("fleet_status", "run_fleet_status"):

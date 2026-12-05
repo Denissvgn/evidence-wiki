@@ -29,6 +29,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers only; never executed
     # rather than written out, so this is what tells a static checker (and ruff)
     # that these names are deliberate re-exports and not dead imports.
     from . import errors as errors
+    from . import verification as verification
     from ._contract import contract as contract
     from ._facades.diagnostics import fleet_status as fleet_status
     from ._facades.snapshots import verify_snapshot as verify_snapshot
@@ -104,6 +105,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str | None]] = {
     "SigningIdentity": (".agent_qualification", "SigningIdentity"),
     "contract": ("._contract", "contract"),
     "errors": (".errors", None),
+    "verification": (".verification", None),
     # Module-level rather than a handle method: it aggregates across many
     # workspaces, so no single handle owns it.
     "fleet_status": ("._facades.diagnostics", "fleet_status"),

@@ -1607,6 +1607,61 @@ See [Evidence snapshots](evidence-snapshots.md) for the selection, host signing,
 canonical bundle, offline verification, and current-use contracts. Offline
 verification opens no workspace and requires explicit independent trust bytes.
 
+**`evidence_wiki.verification`** — checks that need no workspace. Each function
+runs one function of the packaged workspace scripts on the values it is given,
+so a host that checks quotes, anchors and normalized records itself reaches the
+verdict the workspace would. None opens a workspace or reads a configuration,
+manifest or source from one:
+
+| Operation | Signature |
+| --- | --- |
+| `verification.quote_match` | `quote_match(text: str, quote: str) -> dict` |
+| `verification.resolve_text_anchor` | `resolve_text_anchor(frontmatter: dict, body: str, location_hint: str \| None) -> tuple[str \| None, dict]` |
+| `verification.resolve_pointer` | `resolve_pointer(obj, pointer: str) -> PointerResolution` |
+| `verification.anchor_expected_matches` | `anchor_expected_matches(target, expected) -> bool` |
+| `verification.split_record` | `split_record(text: str) -> tuple[dict \| None, str, str \| None]` |
+| `verification.validate_document` | `validate_document(path, frontmatter: dict, body: str, *, manifest_by_id: dict, normalized_root, config: dict \| None = None) -> list[Violation]` |
+| `verification.expression_references` | `expression_references(expression: str) -> set[str]` |
+| `verification.Evaluator` | `Evaluator(policy: dict)` with `evaluate(expression, environment) -> Value` and `render(value) -> dict` |
+
+`quote_match` returns the kind of match (`exact`, `normalized`,
+`normalized_dehyphenated` or `None`) and how many times the quote occurs.
+`resolve_text_anchor` selects the title, page or section of a record that a
+quote is claimed to be in, and reports whether that location matched, was not
+found or was ambiguous. `resolve_pointer` walks a JSON pointer through a
+document, and `anchor_expected_matches` compares the scalar it reaches with the
+value an anchor expects: equality after folding text, comparing numbers as
+decimals, and never containment.
+
+`split_record` returns `(frontmatter, body, error)` and gives the reason when a
+record has no readable frontmatter. `validate_document` returns the violations of
+an already parsed normalized record and an empty list when it passes. It runs the
+record check the workspace runs when it has no workspace to read from, so
+evidence that only a workspace can authenticate is never reported clean. A
+qualified packet, an execution or market evidence profile, a host capture or
+configured usage evidence returns a violation whose message is
+`packet_original_context_required`, `execution_original_context_required`,
+`market_original_context_required`,
+`host_capture_original_or_qualifications_invalid` or
+`usage_original_context_required`. The only file it reads is the record's
+structured-view sidecar, from `normalized_root`.
+
+`Evaluator`, `Value` and `ComputationInvalid` are the packaged expression
+evaluator, its value type and its error, returned as they are. An evaluator
+interprets bounded, inert expressions with isolated decimal arithmetic under an
+arithmetic `policy` (`mode`, `precision`, `scale`, `rounding`); `evaluate` takes
+an `environment` mapping names to `Value` objects and returns a `Value` carrying
+the value, the names it came from (`lineage`) and whether it was rounded. A
+refused expression raises `ComputationInvalid`, a `ValueError` whose message is
+a bounded reason code.
+
+Refusals are not rewritten: `ValueError` subclasses and their reason strings,
+and `TypeError` or `AttributeError` from a malformed argument, reach the caller
+as raised. A refusal that carries an error envelope becomes the matching
+[`EvidenceWikiError`](#errors), as for every other operation. Under an active
+host selection each function needs a grant of its own name, for example
+`verification.quote_match`, and scopes no path.
+
 **`ws.questions`** — the question lifecycle. Every keyword mirrors the CLI flag
 of the same name, and every mutating call writes its `log.md` entry and its page
 frontmatter inside the call, so a question moved in-process leaves the same audit
