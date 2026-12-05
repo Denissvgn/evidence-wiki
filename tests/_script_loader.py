@@ -186,6 +186,20 @@ def _packaged_loader(loader_path: Path) -> ModuleType:
         return module
 
 
+def load_isolated_module_uncached(name: str, path: str | Path) -> ModuleType:
+    """:func:`load_isolated_module` again from scratch: a module, with siblings, that nothing else holds.
+
+    For callers whose subject is what a script does on its first use in a process --
+    a lazily filled module cache is empty here and already full in the shared module.
+    """
+    script = Path(path)
+    loader_path = script.parent / f"{_WORKSPACE_LOADER_STEM}.py"
+    if script == loader_path or not loader_path.is_file():
+        return load_module_uncached(name, script)
+    with _LOAD_LOCK:
+        return _packaged_loader(loader_path).load_workspace_module(script.parent, script.stem)
+
+
 def load_isolated_module(name: str, path: str | Path) -> ModuleType:
     """Load ``path`` the way the installed package loads a workspace script.
 
