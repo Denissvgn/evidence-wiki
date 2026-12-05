@@ -366,7 +366,9 @@ with context.activate():
 The application supplies this context from trusted configuration. Root and
 operation declarations in model output are insufficient. Grants name canonical
 `owner.seam` operations; onboarding grants use `onboarding.operation` and
-intersect the handle's existing grants. Calls check their actual arguments and
+intersect the handle's existing grants; the workspace-free functions of
+`evidence_wiki.verification` are granted by public function name
+(`verification.quote_match`) and scope no path. Calls check their actual arguments and
 effects. A context without a writable root cannot authorize a mutation.
 Direct handle reads require `workspace.open` and `workspace.versions` grants.
 Unknown operations and the deployed orchestration subprocess refuse under an
@@ -1606,6 +1608,61 @@ retained history. Host action approval and execution remain separate.
 See [Evidence snapshots](evidence-snapshots.md) for the selection, host signing,
 canonical bundle, offline verification, and current-use contracts. Offline
 verification opens no workspace and requires explicit independent trust bytes.
+
+**`evidence_wiki.verification`** — building blocks for checking quotes, locations
+and records without a workspace. Each runs one function of the packaged workspace
+scripts on the values it is given, reads no file and returns plain data
+(dicts, lists, tuples, strings, numbers, booleans and `None`):
+
+| Operation | Signature |
+| --- | --- |
+| `verification.quote_match` | `quote_match(text: str, *, quote: str) -> dict` |
+| `verification.resolve_location_hint` | `resolve_location_hint(frontmatter: dict, body: str, *, location_hint: str \| None) -> tuple[str \| None, dict]` |
+| `verification.resolve_pointer` | `resolve_pointer(document, pointer: str) -> dict` |
+| `verification.anchor_value_matches` | `anchor_value_matches(value, *, expected) -> bool` |
+| `verification.split_record` | `split_record(text: str) -> tuple[dict \| None, str, str \| None]` |
+
+They are parts of a check, not the workspace's verdict, and composing them does
+not reproduce it. What each does not decide:
+
+- `quote_match` finds a quote in a text and counts it. It does not require exactly
+  one occurrence inside the claimed location, as the workspace's verdict does, and
+  it does not reject an empty quote (`quote_match("abc", quote="")` is `exact`
+  with a count of 4).
+- `resolve_location_hint` selects the title, a page or a section of a body. The
+  workspace splits records with a different splitter than `split_record`: a
+  heading after a form feed is found by the workspace and not in a body that
+  `split_record` returned.
+- `resolve_pointer` walks a pointer through any object; the leading `/` is
+  optional. `ok`, `pointer`, `value`, `result` and `detail` are the contract
+  (`value` only when `ok`; `result` and `detail` say why it is not); other keys
+  may appear and should be ignored. The workspace's anchor verdict also binds the
+  structured view to its record by hash, which this does not.
+- `anchor_value_matches` compares a scalar with an expected value: equality, never
+  containment; text after the folding `quote_match` applies, numbers as decimals,
+  booleans and null by their JSON spelling. It cannot tell a target that is not a
+  scalar from a mismatch; both are `False`.
+- `split_record` returns `(frontmatter, body, error)` and normalises line endings
+  to `\n` first. It does not validate the record.
+
+Contract strings. `match_type` is `exact`, `normalized`, `normalized_dehyphenated`
+or `None`: open, so it may gain values, and no value is renamed. The location
+description is `{type, label, status}`: `status` is `not_requested`, `matched`,
+`not_found` or `ambiguous` (closed); `type` is `None`, `title`, `page` or `section`
+(open). `split_record`'s `error` is `missing YAML frontmatter`,
+`unterminated YAML frontmatter` or `frontmatter must be a mapping` (closed), or a
+string starting `invalid YAML frontmatter: ` (the prefix is fixed, the rest is the
+parser's text).
+
+Verdicts are in the results. A refusal that carries an error envelope, or a script
+exit, arrives as [`EvidenceWikiError`](#errors); the exception raised for an
+argument of the wrong type is unspecified. Matching folds text with the
+interpreter's Unicode tables, so normalised results are fixed per Python minor
+version. Each call revalidates the packaged scripts on disk: roughly half a
+millisecond per call, and tens of milliseconds per call under an active host
+selection, where the script tree is hashed again. Under an active host selection
+each function needs a grant named for it, such as `verification.quote_match`; no
+path is scoped.
 
 **`ws.questions`** — the question lifecycle. Every keyword mirrors the CLI flag
 of the same name, and every mutating call writes its `log.md` entry and its page
