@@ -108,6 +108,9 @@ them a megabyte. Aim for a file under 1 MB: use the smallest input that reaches 
 line (a bound of 65,536 bytes needs one vector at the bound and one over it, not a
 megabyte "far over"), and one vector per behaviour, not per value. Capture prints a
 warning with the five largest vectors when the file it wrote is over 1,000,000 bytes.
+The figure is a guideline and not a limit. A stem whose own bounds are a mebibyte or
+more goes over it with one vector at the bound and one past it, and that is the right
+trade; the warning is there so that a large file is a choice and not an accident.
 
 ## Names without vectors
 
@@ -813,3 +816,18 @@ module, and one test for each tree and function; the number of vectors adds no t
 `_computation_expression` has 305 vectors for 24 functions: 48 `test_vectors` cases
 over two trees plus 8 others, under a second; capture and verify take about a second
 each.
+
+**Why values are written out in full.** The format has no shorthand for a repeated
+character or for content two vectors share, although long inputs at a bound are most
+of the bytes. The files are almost all repetition, so Git stores them at about a
+twentieth of their size (roughly 40 MB of vectors in about 2 MB of objects), and a
+source archive compresses them the same way. A shorthand would shrink the working
+tree and little else. It would also make an expected value something the loader
+builds, where now it is the literal text a reader and `git diff` see, and it would
+mean capturing every existing file again.
+
+**When `FORMAT_VERSION` changes.** It changes when the loader would refuse, or read
+differently, a vector file that is already on the default branch. Those files are then
+captured again in the same change. A change to the format that is made before any file
+of the older shape has reached the default branch needs no new version, because no
+reader has ever had to tell the two apart.
