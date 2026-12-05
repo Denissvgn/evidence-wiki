@@ -1,176 +1,136 @@
-"""Verification functions that need no workspace.
+"""Building blocks for checking quotes, locations and records without a workspace.
 
-Each function here runs one function of the packaged workspace scripts on the
-values it is given. None opens a workspace, and none reads a research
-configuration, a manifest or a source from one. They are the same functions the
-workspace tooling calls, so a host that checks quotes, anchors and normalized
-records for itself gets the verdicts the workspace would reach.
+Five functions, each running one function of the packaged workspace scripts on
+the values it is given and returning plain data (dicts, lists, tuples, strings,
+numbers, booleans and ``None``). None opens a workspace or reads a file. They are
+parts of a check, not the check: each docstring says what it does not decide.
 
-Refusals arrive as the packaged function raises them, with two exceptions that
-follow every other library operation: a refusal that carries an error envelope
-becomes the matching :mod:`evidence_wiki.errors` exception, and a script exit
-becomes a typed error rather than ending the process. Ordinary Python errors
-from a bad argument, ``ValueError`` subclasses and their reason strings
-included, are not translated.
+Every call loads the packaged scripts through the same route as every other
+library operation, which revalidates them on disk. That costs roughly half a
+millisecond per call, and tens of milliseconds per call under an active host
+selection, where the script tree is hashed again; a host checking thousands of
+quotes should expect it.
+
+Verdicts are in the results. A refusal that carries an error envelope, or a
+script exit, arrives as :class:`evidence_wiki.errors.EvidenceWikiError`. The
+exception raised for an argument of the wrong type is unspecified.
+
+Matching folds text with the interpreter's Unicode tables, so normalised
+results are fixed per Python minor version.
 
 Under an active :class:`~evidence_wiki.host_context.HostContext` each function
-needs a grant of its own name (for example ``verification.quote_match``); no path
-is scoped.
+needs a grant named for it (``verification.quote_match``); no path is scoped.
 """
 
-from __future__ import annotations
+from typing import Any as _Any
 
-from collections.abc import Mapping
-from pathlib import Path
-from types import ModuleType
-from typing import Any
+from ._facades._base import call_seam as _call_seam
+from ._script_host import load_packaged_script as _load_packaged_script
+from ._script_host import shared_assets_root as _shared_assets_root
 
-from ._facades._base import call_seam
-from ._script_host import load_packaged_script, shared_assets_root
-
-# The first three names resolve on access (see ``__getattr__``), which the checker cannot see.
-__all__ = [  # noqa: F822
-    "ComputationInvalid",
-    "Evaluator",
-    "Value",
-    "anchor_expected_matches",
-    "expression_references",
+__all__ = [
+    "anchor_value_matches",
     "quote_match",
+    "resolve_location_hint",
     "resolve_pointer",
-    "resolve_text_anchor",
     "split_record",
-    "validate_document",
 ]
 
-_QUOTES = "verify_quotes"
-_STRUCTURED = "_structured_view"
-_RECORDS = "_normalized_contract"
-_EXPRESSIONS = "_computation_expression"
 
-# Names of the expression module re-exported as they are, resolved on access.
-_EXPRESSION_NAMES = frozenset({"ComputationInvalid", "Evaluator", "Value"})
+def _call(stem: str, seam: str, /, *args: _Any) -> _Any:
+    return _call_seam(lambda name: _load_packaged_script(_shared_assets_root(), name), stem, seam, *args)
 
 
-def _packaged(stem: str) -> ModuleType:
-    return load_packaged_script(shared_assets_root(), stem)
-
-
-def _call(stem: str, seam: str, /, *args: Any, **kwargs: Any) -> Any:
-    return call_seam(_packaged, stem, seam, *args, **kwargs)
-
-
-def quote_match(text: str, quote: str) -> dict[str, Any]:
+def quote_match(text: str, *, quote: str) -> dict[str, _Any]:
     """Find ``quote`` in ``text``.
 
-    Returns ``{"match_type", "occurrence_count"}``. ``match_type`` is ``"exact"``,
-    ``"normalized"`` (case, whitespace, dashes, quotation marks and Unicode
-    compatibility forms folded) or ``"normalized_dehyphenated"`` (also joining
-    words a line break split), or ``None`` with a count of zero when the quote
-    is not there. The first kind that matches decides.
+    Returns ``{"match_type", "occurrence_count"}``. ``match_type`` is
+    ``"exact"``, ``"normalized"`` (case, whitespace, dashes, quotation marks and
+    Unicode compatibility forms folded), ``"normalized_dehyphenated"`` (also
+    joining words a line break split), or ``None`` with a count of zero when the
+    quote is not there. The first kind that matches decides, and the count is
+    that kind's count. The set of ``match_type`` values is open: it may gain
+    values and no value will be renamed.
+
+    Does not decide whether a quote is verified. The workspace's verdict also
+    requires exactly one occurrence inside the claimed location, and an empty
+    quote is not rejected here (``quote=""`` is an exact match with a count one
+    more than the length of ``text``).
     """
-    return _call(_QUOTES, "quote_match", text, quote)
+    return _call("verify_quotes", "quote_match", text, quote)
 
 
-def resolve_text_anchor(
-    frontmatter: dict[str, Any],
-    body: str,
-    location_hint: str | None,
-) -> tuple[str | None, dict[str, Any]]:
-    """Select the part of a record a quote is claimed to be in.
-
-    ``location_hint`` names the normalized title, a page marker (``page 3``,
-    ``p. 3``) or a section heading of ``body``. Returns the selected text, or
-    ``None`` when the hint matches nothing or more than one part, and a
-    description ``{"type", "label", "status"}`` whose status is
-    ``"not_requested"``, ``"matched"``, ``"not_found"`` or ``"ambiguous"``.
-    With no hint the whole body is selected.
-    """
-    return _call(_QUOTES, "resolve_anchor", frontmatter, body, location_hint)
-
-
-def resolve_pointer(obj: Any, pointer: str) -> Any:
-    """Walk an RFC 6901 JSON pointer through ``obj``.
-
-    Returns a result object with ``ok``, the normalized ``pointer`` and, when
-    the walk reaches a value, ``value``; otherwise ``result`` and ``detail``
-    say why it did not.
-    """
-    return _call(_STRUCTURED, "resolve_pointer", obj, pointer)
-
-
-def anchor_expected_matches(target: Any, expected: Any) -> bool:
-    """Whether a scalar a pointer reached equals the value an anchor expects.
-
-    Equality, never containment. Text is compared after the same folding
-    :func:`quote_match` applies, numbers as decimals, and booleans and null by
-    their JSON spelling. A target that is not a scalar never matches.
-    """
-    return _call(_STRUCTURED, "expected_matches", target, expected)
-
-
-def split_record(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
-    """Split a normalized record into ``(frontmatter, body, error)``.
-
-    ``frontmatter`` is ``None`` and ``error`` names the reason when the record
-    has no readable YAML frontmatter mapping.
-    """
-    return _call(_RECORDS, "split_record", text)
-
-
-def validate_document(
-    path: Path,
-    frontmatter: dict[str, Any],
+def resolve_location_hint(
+    frontmatter: dict[str, _Any],
     body: str,
     *,
-    manifest_by_id: Mapping[str, dict[str, Any]],
-    normalized_root: Path,
-    config: dict[str, Any] | None = None,
-) -> list[Any]:
-    """Validate a parsed normalized record without a workspace.
+    location_hint: str | None,
+) -> tuple[str | None, dict[str, _Any]]:
+    """Select the part of a record body a location hint names.
 
-    Returns the list of violations, empty when the record passes; each has
-    ``code``, ``message``, ``field``, ``expected``, ``actual`` and
-    ``remediation`` and a ``to_dict()``. A record that declares evidence only a
-    workspace can authenticate is never reported clean for it. A qualified
-    packet, an execution or market evidence profile, a host capture or
-    configured usage evidence returns a violation whose message is
-    ``packet_original_context_required``, ``execution_original_context_required``,
-    ``market_original_context_required``,
-    ``host_capture_original_or_qualifications_invalid`` or
-    ``usage_original_context_required``.
+    The hint names the normalized title, a page marker (``page 3``, ``p. 3``) or
+    a section heading of ``body``. Returns ``(selected_text, description)``.
+    ``selected_text`` is ``None`` when the hint matches nothing or more than one
+    part. ``description`` is ``{"type", "label", "status"}``:
 
-    ``path`` names the record and ``normalized_root`` is the directory its
-    structured-view sidecar is expected in; that sidecar is the only thing read
-    from disk. ``manifest_by_id`` maps source ids to their manifest entries, and
-    ``config`` carries the usage settings, if any.
+    * ``status`` is ``"not_requested"``, ``"matched"``, ``"not_found"`` or
+      ``"ambiguous"``; the set is closed.
+    * ``type`` is ``None``, ``"title"``, ``"page"`` or ``"section"``; the set is
+      open (it may gain values and no value will be renamed).
+
+    With no hint the whole body is selected. Does not decide whether a quote is
+    in the selected text. It splits nothing: the workspace splits a record with
+    a different splitter than :func:`split_record` (a heading after a form feed
+    is found there and not in a body :func:`split_record` returned), so the
+    location a workspace finds can differ from the one found here.
     """
-    return _call(
-        _RECORDS, "validate_document", path, frontmatter, body,
-        manifest_by_id=manifest_by_id, normalized_root=normalized_root, project_root=None, config=config,
-    )
+    return _call("verify_quotes", "resolve_anchor", frontmatter, body, location_hint)
 
 
-def expression_references(expression: str) -> set[str]:
-    """Names and dotted fields an expression reads, without evaluating it.
+def resolve_pointer(document: _Any, pointer: str) -> dict[str, _Any]:
+    """Walk a JSON pointer (RFC 6901) through ``document``.
 
-    Raises :class:`ComputationInvalid` when the expression is not a valid
-    bounded expression.
+    The leading ``/`` is optional. Returns a dict. Its contract is ``ok``
+    (whether the pointer reached a value), ``pointer`` (the normalized pointer),
+    ``value`` (the value reached, meaningful only when ``ok``; ``None`` is itself
+    a value) and, when ``ok`` is false, ``result`` and ``detail`` saying why.
+    Other keys may appear and should be ignored.
+
+    Does not decide whether an anchor holds. The workspace's anchor verdict also
+    binds the structured view to its record by hash, which no check on an
+    arbitrary object performs.
     """
-    return _call(_EXPRESSIONS, "references", expression)
+    from dataclasses import asdict
+
+    return asdict(_call("_structured_view", "resolve_pointer", document, pointer))
 
 
-def __getattr__(name: str) -> Any:
-    """Resolve the expression evaluator and its value and error types on access.
+def anchor_value_matches(value: _Any, *, expected: _Any) -> bool:
+    """Whether a scalar equals the value an anchor expects.
 
-    ``Evaluator(policy).evaluate(expression, environment)`` returns a ``Value``
-    and ``Evaluator.render`` turns one into a plain mapping; both raise
-    ``ComputationInvalid``, a ``ValueError``, with a bounded reason code. The
-    classes are the packaged ones, so every access returns the same objects.
+    Equality, never containment. Text is compared after the folding
+    :func:`quote_match` applies, numbers as decimals, and booleans and null by
+    their JSON spelling.
+
+    Does not decide why it is false: a ``value`` that is not a scalar, an
+    ``expected`` that cannot match a scalar and a plain mismatch all return
+    ``False``.
     """
-    if name in _EXPRESSION_NAMES:
-        return getattr(_packaged(_EXPRESSIONS), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _call("_structured_view", "expected_matches", value, expected)
 
 
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | _EXPRESSION_NAMES)
+def split_record(text: str) -> tuple[dict[str, _Any] | None, str, str | None]:
+    """Split a normalized record into ``(frontmatter, body, error)``.
+
+    Line endings are normalised to ``\\n`` first, so the body is not byte for
+    byte what ``text`` held. ``frontmatter`` is ``None`` and ``error`` says why
+    when there is no readable frontmatter mapping. ``error`` is one of
+    ``"missing YAML frontmatter"``, ``"unterminated YAML frontmatter"``,
+    ``"frontmatter must be a mapping"`` (these three are closed) or a string that
+    starts with ``"invalid YAML frontmatter: "`` (that prefix is fixed; the rest
+    is the parser's text).
+
+    Does not validate the record; for that the workspace checks the sections,
+    the format version and the manifest as well.
+    """
+    return _call("_normalized_contract", "split_record", text)
