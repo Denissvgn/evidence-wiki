@@ -608,3 +608,83 @@ def test_process_group_cleanup_confirms_ordinary_descendant(tmp_path):
     finally:
         if process.poll() is None:
             owners._stop_group(process)
+
+
+def _deny_group_signals(monkeypatch, denied):
+    actual = os.killpg
+
+    def killpg(group, selected_signal):
+        if denied():
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return actual
+
+
+def _leader_exiting_under_denial(monkeypatch):
+    """Deny group signals to a leader that exits, unreaped, as the first one is sent."""
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = os.killpg
+
+    def killpg(group, selected_signal):
+        if process.returncode is None:
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return process
+
+
+def test_stop_group_accepts_a_leader_that_exits_after_the_liveness_check(monkeypatch):
+    # The leader is running when the stop begins and is an exited, unreaped
+    # sole member when the signal is sent: macOS itself then answers EPERM.
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual, sent = os.killpg, []
+
+    def killpg(group, selected_signal):
+        if not sent:
+            assert process.returncode is None
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        sent.append(selected_signal)
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    owners._stop_group(process)
+    assert sent[0] == signal.SIGTERM and process.returncode == 0
+    monkeypatch.undo()
+    assert not owners._group_alive(process)
+
+
+def test_stop_group_accepts_a_denial_explained_by_a_leader_that_is_exiting(monkeypatch):
+    process = _leader_exiting_under_denial(monkeypatch)
+    owners._stop_group(process)
+    assert process.returncode == 0
+
+
+def test_stop_group_reports_a_denial_while_the_leader_keeps_running(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = _deny_group_signals(monkeypatch, lambda: True)
+    try:
+        with pytest.raises(PermissionError):
+            owners._stop_group(process)
+        assert process.returncode is None
+    finally:
+        actual(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)
+
+
+def test_stop_group_reports_a_denial_when_a_member_outlives_the_exited_leader(monkeypatch):
+    process = subprocess.Popen(["/bin/sh", "-c", "sleep 30 & exit 0"],  # noqa: S603 -- fixed test child.
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+    actual = _deny_group_signals(monkeypatch, lambda: True)
+    try:
+        with pytest.raises(PermissionError):
+            owners._stop_group(process)
+        assert process.returncode == 0 and owners._group_alive(process)
+    finally:
+        actual(process.pid, signal.SIGKILL)

@@ -1805,6 +1805,7 @@ class OrchestrationHostTests(unittest.TestCase):
     def test_process_group_cleanup_propagates_permission_error_for_live_runner(self):
         process = mock.Mock(pid=1234)
         process.poll.return_value = None
+        process.wait.side_effect = subprocess.TimeoutExpired("runner", 1)
 
         with mock.patch.object(orchestration.sys, "platform", "darwin"), mock.patch.object(
             orchestration.os,
@@ -1817,6 +1818,28 @@ class OrchestrationHostTests(unittest.TestCase):
             orchestration._terminate_process_group(process, force=True)
 
         quiescent.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "process-group signaling is POSIX-specific")
+    def test_process_group_cleanup_accepts_permission_error_from_runner_that_is_exiting(self):
+        # macOS denies the signal from the start of the runner's exit, before
+        # one poll can observe it; the bounded wait is what sees it finish.
+        process = mock.Mock(pid=1234)
+        process.poll.return_value = None
+        process.wait.return_value = 0
+
+        with mock.patch.object(orchestration.sys, "platform", "darwin"), mock.patch.object(
+            orchestration.os,
+            "killpg",
+            side_effect=PermissionError("denied"),
+        ), mock.patch.object(
+            orchestration,
+            "_darwin_process_group_is_quiescent",
+            return_value=True,
+        ) as quiescent:
+            orchestration._terminate_process_group(process, force=True)
+
+        process.wait.assert_called_once_with(timeout=1)
+        quiescent.assert_called_once_with(1234)
 
     @unittest.skipUnless(os.name == "posix", "process-group signaling is POSIX-specific")
     def test_process_group_cleanup_propagates_permission_error_with_live_darwin_descendants(self):

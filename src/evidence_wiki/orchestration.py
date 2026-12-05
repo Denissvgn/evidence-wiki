@@ -735,6 +735,17 @@ def _darwin_process_group_is_quiescent(process_group_id: int) -> bool:
     return saw_record
 
 
+def _leader_exited(process: subprocess.Popen[bytes]) -> bool:
+    """Reap a leader that is exiting; one that keeps running has not exited."""
+    if process.poll() is not None:
+        return True
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
 def _terminate_process_group(process: subprocess.Popen[bytes], *, force: bool) -> None:
     """Terminate the runner's initial process group and ordinary descendants."""
     if os.name == "posix":
@@ -744,11 +755,13 @@ def _terminate_process_group(process: subprocess.Popen[bytes], *, force: bool) -
             pass
         except PermissionError:
             # Darwin can report EPERM when a reaped leader leaves a zombie-only
-            # group, but EPERM also covers unsignalable live processes. Treat it
-            # as complete only after an independent process-table check.
+            # group, and while the leader itself is exiting or exited but not
+            # yet reaped. EPERM also covers unsignalable live processes. Treat
+            # it as complete only after the leader has exited and an
+            # independent process-table check.
             if (
                 sys.platform != "darwin"
-                or process.poll() is None
+                or not _leader_exited(process)
                 or not _darwin_process_group_is_quiescent(process.pid)
             ):
                 raise

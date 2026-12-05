@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import queue
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -310,3 +312,81 @@ def test_native_worker_refuses_unsupported_process_groups_before_dispatch(owners
         operation.run([sys.executable, "-c", "raise RuntimeError('must not run')"])
     assert error.value.error_code == "OPERATION_PROCESS_BOUNDARY_UNSUPPORTED"
     assert not calls
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native worker control requires POSIX process groups.")
+def test_refusal_survives_a_worker_that_exits_before_its_group_is_stopped(tmp_path, owners, monkeypatch):
+    # The worker is running when the wait is refused and is an exited, unreaped
+    # sole member of its group when cleanup signals it: macOS then answers EPERM.
+    _, normalizer = owners
+    release = tmp_path / "release"
+    worker = tmp_path / "worker.py"
+    worker.write_text("import pathlib, time\nwhile not pathlib.Path(" + repr(str(release))
+                      + ").exists():\n    time.sleep(0.005)\n")
+    started = []
+    actual = subprocess.Popen
+
+    def popen(*args, **kwargs):
+        started.append(actual(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    class RefusedAsWorkerExits(normalizer.OperationControl):
+        def checkpoint(self, name):
+            if name == "worker_wait":
+                assert started[0].returncode is None
+                release.write_text("go")
+                os.waitid(os.P_PID, started[0].pid, os.WEXITED | os.WNOWAIT)
+                self._refuse("OPERATION_CANCELLED", name)
+            super().checkpoint(name)
+
+    deadline = (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
+    operation = RefusedAsWorkerExits(deadline_utc=deadline, timeout_seconds=10, cancel_requested=None)
+    with pytest.raises(Exception) as error:
+        operation.run([sys.executable, str(worker)])
+    assert getattr(error.value, "error_code", None) == "OPERATION_CANCELLED"
+    assert started[0].returncode == 0
+
+
+def _leader_exiting_under_denial(monkeypatch):
+    """Deny group signals to a leader that exits, unreaped, as the first one is sent."""
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = os.killpg
+
+    def killpg(group, selected_signal):
+        if process.returncode is None:
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return process
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native worker control requires POSIX process groups.")
+def test_group_signal_accepts_a_denial_explained_by_a_leader_that_is_exiting(owners, monkeypatch):
+    _, normalizer = owners
+    process = _leader_exiting_under_denial(monkeypatch)
+    normalizer.OperationControl._signal_group(process, signal.SIGTERM)
+    assert process.returncode == 0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native worker control requires POSIX process groups.")
+def test_group_signal_reports_a_denial_while_the_leader_keeps_running(owners, monkeypatch):
+    _, normalizer = owners
+    process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = os.killpg
+
+    def killpg(_group, _signal):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    try:
+        with pytest.raises(PermissionError):
+            normalizer.OperationControl._signal_group(process, signal.SIGTERM)
+        assert process.returncode is None
+    finally:
+        actual(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)

@@ -940,6 +940,19 @@ class BoundedSubprocessExecutor:
             os.killpg(running.process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError as denied:
+            # macOS answers EPERM, not ESRCH, for a group whose only member is
+            # its exiting or exited, unreaped leader. Only an exited leader may
+            # explain a denial: reap it and ask again, so a group that still
+            # has members answers for itself.
+            try:
+                running.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                raise denied from None
+            try:
+                os.killpg(running.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     def _read(self, running: _Running) -> None:
         try:

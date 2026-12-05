@@ -5,11 +5,14 @@ from __future__ import annotations
 import copy
 import json
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
 from dataclasses import FrozenInstanceError, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -354,3 +357,75 @@ def test_reference_executor_refuses_unsupported_platform_before_dispatch(tmp_pat
     monkeypatch.setattr(execution, "os", SimpleNamespace(name="nt"))
     with pytest.raises(ExecutionError, match="execution_process_boundary_unsupported"):
         BoundedSubprocessExecutor(profile(), commands={}, cwd=tmp_path)
+
+
+def _kill_group(process):
+    agent_execution.BoundedSubprocessExecutor._kill(None, SimpleNamespace(process=process))
+
+
+def _deny_group_signals(monkeypatch, denied):
+    actual = os.killpg
+
+    def killpg(group, selected_signal):
+        if denied():
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return actual
+
+
+def _leader_exiting_under_denial(monkeypatch):
+    """Deny group signals to a leader that exits, unreaped, as the first one is sent."""
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = os.killpg
+
+    def killpg(group, selected_signal):
+        if process.returncode is None:
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return process
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_kill_accepts_a_group_holding_only_its_exited_unreaped_leader():
+    # macOS itself answers EPERM for this group; other kernels deliver the signal.
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+    assert process.returncode is None
+    _kill_group(process)
+    assert process.wait(timeout=5) == 0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_kill_accepts_a_denial_explained_by_a_leader_that_is_exiting(monkeypatch):
+    process = _leader_exiting_under_denial(monkeypatch)
+    _kill_group(process)
+    assert process.returncode == 0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_kill_reports_a_denial_while_the_leader_keeps_running(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = _deny_group_signals(monkeypatch, lambda: True)
+    try:
+        with pytest.raises(PermissionError):
+            _kill_group(process)
+        assert process.returncode is None
+    finally:
+        actual(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_kill_reports_a_denial_that_outlives_its_exited_leader(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+    _deny_group_signals(monkeypatch, lambda: True)
+    with pytest.raises(PermissionError):
+        _kill_group(process)
+    assert process.returncode == 0
