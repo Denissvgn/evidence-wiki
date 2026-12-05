@@ -349,18 +349,26 @@ def test_refusal_survives_a_worker_that_exits_before_its_group_is_stopped(tmp_pa
     assert started[0].returncode == 0
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Native worker control requires POSIX process groups.")
-def test_group_signal_accepts_a_denial_explained_by_a_leader_that_is_exiting(owners, monkeypatch):
-    _, normalizer = owners
-    process = subprocess.Popen(["/bin/sleep", "0.1"], start_new_session=True)  # noqa: S603 -- fixed test child.
+def _leader_exiting_under_denial(monkeypatch):
+    """Deny group signals to a leader that exits, unreaped, as the first one is sent."""
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
     actual = os.killpg
 
     def killpg(group, selected_signal):
         if process.returncode is None:
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
             raise PermissionError(1, "Operation not permitted")
         actual(group, selected_signal)
 
     monkeypatch.setattr(os, "killpg", killpg)
+    return process
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native worker control requires POSIX process groups.")
+def test_group_signal_accepts_a_denial_explained_by_a_leader_that_is_exiting(owners, monkeypatch):
+    _, normalizer = owners
+    process = _leader_exiting_under_denial(monkeypatch)
     normalizer.OperationControl._signal_group(process, signal.SIGTERM)
     assert process.returncode == 0
 

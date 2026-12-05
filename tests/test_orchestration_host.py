@@ -1821,30 +1821,25 @@ class OrchestrationHostTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "process-group signaling is POSIX-specific")
     def test_process_group_cleanup_accepts_permission_error_from_runner_that_is_exiting(self):
-        # The runner is still running when the signal is denied and exits
-        # shortly after: macOS denies the signal from the start of that exit.
-        process = subprocess.Popen(["/bin/sleep", "0.2"], start_new_session=True)  # noqa: S603 -- fixed test child.
+        # macOS denies the signal from the start of the runner's exit, before
+        # one poll can observe it; the bounded wait is what sees it finish.
+        process = mock.Mock(pid=1234)
+        process.poll.return_value = None
+        process.wait.return_value = 0
 
-        def killpg(_group, _signal):
-            self.assertIsNone(process.returncode)
-            raise PermissionError(1, "Operation not permitted")
+        with mock.patch.object(orchestration.sys, "platform", "darwin"), mock.patch.object(
+            orchestration.os,
+            "killpg",
+            side_effect=PermissionError("denied"),
+        ), mock.patch.object(
+            orchestration,
+            "_darwin_process_group_is_quiescent",
+            return_value=True,
+        ) as quiescent:
+            orchestration._terminate_process_group(process, force=True)
 
-        try:
-            with mock.patch.object(orchestration.sys, "platform", "darwin"), mock.patch.object(
-                orchestration.os,
-                "killpg",
-                side_effect=killpg,
-            ), mock.patch.object(
-                orchestration,
-                "_darwin_process_group_is_quiescent",
-                return_value=True,
-            ) as quiescent:
-                orchestration._terminate_process_group(process, force=True)
-        finally:
-            process.wait(timeout=5)
-
-        self.assertEqual(0, process.returncode)
-        quiescent.assert_called_once_with(process.pid)
+        process.wait.assert_called_once_with(timeout=1)
+        quiescent.assert_called_once_with(1234)
 
     @unittest.skipUnless(os.name == "posix", "process-group signaling is POSIX-specific")
     def test_process_group_cleanup_propagates_permission_error_with_live_darwin_descendants(self):

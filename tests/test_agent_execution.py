@@ -375,6 +375,22 @@ def _deny_group_signals(monkeypatch, denied):
     return actual
 
 
+def _leader_exiting_under_denial(monkeypatch):
+    """Deny group signals to a leader that exits, unreaped, as the first one is sent."""
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
+    actual = os.killpg
+
+    def killpg(group, selected_signal):
+        if process.returncode is None:
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return process
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
 def test_kill_accepts_a_group_holding_only_its_exited_unreaped_leader():
     # macOS itself answers EPERM for this group; other kernels deliver the signal.
@@ -387,8 +403,7 @@ def test_kill_accepts_a_group_holding_only_its_exited_unreaped_leader():
 
 @pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
 def test_kill_accepts_a_denial_explained_by_a_leader_that_is_exiting(monkeypatch):
-    process = subprocess.Popen(["/bin/sleep", "0.2"], start_new_session=True)  # noqa: S603 -- fixed test child.
-    _deny_group_signals(monkeypatch, lambda: process.returncode is None)
+    process = _leader_exiting_under_denial(monkeypatch)
     _kill_group(process)
     assert process.returncode == 0
 
