@@ -3668,7 +3668,7 @@ def test_self_reading_a_loader_cache_is_a_load():
 # -- the standard library: an allow-list judged by whole chains ------------------------
 
 
-def reachable_hazards(depth: int = 3) -> list[str]:
+def reachable_hazards(depth: int = 3, denied: tuple[str, ...] = STDLIB_DENIED) -> list[str]:
     """Chains from an allowed entry, through attributes that are not dunders, to a module or an effectful callable.
 
     Each one an entry covers but ``STDLIB_DENIED`` does not is a hole of the kind ``PurePosixPath.parser``
@@ -3711,13 +3711,16 @@ def reachable_hazards(depth: int = 3) -> list[str]:
                 module = getattr(inner, "__module__", None) if callable(inner) else None
                 if not (isinstance(inner, types.ModuleType) or id(inner) in hazardous or module in effect_modules):
                     pending.append((reached, inner, level + 1))
-                elif analysis.allowed(reached, STDLIB_ALLOWED, False, whole=True, denied=STDLIB_DENIED) is None:
+                elif analysis.allowed(reached, STDLIB_ALLOWED, False, whole=True, denied=denied) is None:
                     found.append(chain_text(reached))
     return sorted(found)
 
 
 def test_self_no_allowed_entry_reaches_a_module_or_an_effect():
     assert reachable_hazards() == []
+    assert reachable_hazards(denied=tuple(entry for entry in STDLIB_DENIED if not entry.endswith(".parser"))) == [
+        "pathlib.PurePosixPath.parser"
+    ]
 
 
 def test_self_standard_library_names_are_allowed_only_when_listed():
