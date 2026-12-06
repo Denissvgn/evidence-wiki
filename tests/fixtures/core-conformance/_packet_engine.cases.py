@@ -84,6 +84,10 @@ CASES.refusal("validate_context_packet", "text-is-not-bytes", args=["{}"], raise
               guard=VALIDATE, needs=ENGINE)
 CASES.refusal("validate_context_packet", "none-is-not-bytes", args=[None], raises="builtins.TypeError", message="packet_bytes must be bytes-like",
               guard=VALIDATE, needs=ENGINE)
+# Some lines are run by these vectors and seen by none: each vector imports the engine afresh, so the ``setattr`` that binds the verified
+# files to the package module, the ``_check_loaded`` and ``_check_bound`` calls after the import and the RECORD digest and size comparison
+# give the same outcome whether they are there or not while the installation is intact. They count as executed (``coverage.optional``);
+# ``tests/test_packet_engine_identity.py`` checks them against damaged copies of the installation.
 # What no vector can do: damage the installation. Each statement below is reached only by a distribution that is absent, of another
 # version, installed as a zip or with files that differ from its RECORD, and the harness runs vectors against the installation it has.
 DAMAGED = ("effectful: reached only by an installation of the engine that differs from the pinned distribution's recorded files "

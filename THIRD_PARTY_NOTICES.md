@@ -20,14 +20,31 @@ content, its entry must record the source work, version, origin and terms URLs,
 retrieval date, rights holder where known, redistribution permission,
 attribution, transformations, and every shipped path before the content lands.
 
-`tests/fixtures/retired-scripts/shipped-versions.tar.xz` is the one exception. It
-holds every shipped version of the retired `_packet_vendor_services_*.py` workspace
+Two fixtures are the exceptions, each recorded in the inventory as
+`redistributable_third_party`.
+
+`tests/fixtures/retired-scripts/shipped-versions.tar.xz` (inventory entry
+`retired-packet-validator-scripts`) holds every shipped version of the retired
+`_packet_vendor_services_*.py` workspace
 scripts, which contained the offline packet validation closure of `agent-wiki-cli`
 1.8.0 and 4.0.0, copyright 2026 Denis Sivagin, under the MIT license, as adapted
 for EvidenceWiki. Each archived module carries the complete permission and
 copyright notice, which is also in `tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt`.
 These bytes serve only to confirm that an upgrade removes exactly those
 versions from a workspace; no workspace script imports them.
+
+`tests/fixtures/qualified-context-packets/packets.json` (inventory entry
+`upstream-qualified-context-packets`) holds eight qualified-context packet
+documents. Seven are copied unchanged, with their case names, from the conformance
+cases that `agent-wiki-cli` 6.2.0 publishes for its packet schemas v1 and v2
+(`llm_wiki_cli/schemas/conformance/llm-wiki-qualified-context-packet-v1.cases.json`
+and `-v2.cases.json` in the wheel `agent_wiki_cli-6.2.0-py3-none-any.whl`, sha256
+`538afaacec19b149696b451b039e988df7835a9cfdc7ffd8c42b610b9381dcb2`), copyright 2026 Denis
+Sivagin, under the MIT license. The eighth is derived from one of them: the
+path policy receipt is changed and the packet identifier recomputed, and the file
+marks it as derived. The complete permission and copyright notice is in
+`tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt`. The packets serve as inputs to
+conformance tests of the pinned validator; no workspace script imports them.
 
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.

@@ -3400,6 +3400,9 @@ accepted("accepted-with-the-real-qualifier", bundle_of(1), qualifier=REAL_QUALIF
 
 
 # ---- the real qualifier on a run that holds a context packet: it calls the installed validator (``needs``)
+# These two vectors freeze only that the real qualifier returns something the manifest does not record, so the snapshot is refused as
+# a qualification mismatch. They freeze no value derived by the engine (a different qualification would be refused the same way);
+# the qualification of a packet is frozen where a vector returns it, in ``_execution_evidence``.
 ENGINE = "llm-wiki-engine"
 
 

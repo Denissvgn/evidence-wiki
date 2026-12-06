@@ -1,12 +1,14 @@
 {
  "format": "qualified-context-packet-inputs/v1",
  "origin": {
+  "copyright": "Copyright (c) 2026 Denis Sivagin",
   "distribution": "agent-wiki-cli",
   "files": [
    "llm_wiki_cli/schemas/conformance/llm-wiki-qualified-context-packet-v1.cases.json",
    "llm_wiki_cli/schemas/conformance/llm-wiki-qualified-context-packet-v2.cases.json"
   ],
   "licence": "MIT",
+  "licence_text": "tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt",
   "version": "6.2.0",
   "wheel_sha256": "538afaacec19b149696b451b039e988df7835a9cfdc7ffd8c42b610b9381dcb2"
  },

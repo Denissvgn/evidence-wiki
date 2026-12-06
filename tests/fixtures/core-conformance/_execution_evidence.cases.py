@@ -644,11 +644,11 @@ def packet_world(*packets_):
     return {"inputs": inputs, "workspace": workspace}, (members, files)
 
 
-def PV(slug, *packets_):
+def PV(slug, *packets_, needs=ENGINE):
     edits, world_ = packet_world(*packets_)
     payload = gen(edits)
     members, files = trimmed(payload, world_)
-    CASES.value("validate_generation", slug, args=[payload, members, files], needs=ENGINE)
+    CASES.value("validate_generation", slug, args=[payload, members, files], needs=needs)
 
 
 def PR(slug, *packets_):
@@ -670,7 +670,8 @@ PV("packet-v2", ("context.bin", "context-packet", pk(V2)))
 PV("packet-v2-with-markdown-content", ("context.bin", "context-packet", pk(V2MD)))
 # A context artifact that is a packet is qualified like one that declares the packet role.
 PV("context-role-packet-in-a-json-file", ("context.json", "context", pk(V1)))
-PV("packet-in-the-input-role-is-not-qualified", ("second.txt", "input", pk(V1)))
+# A packet in the input role is not looked at by the validator, so this vector does not need the engine.
+PV("packet-in-the-input-role-is-not-qualified", ("second.txt", "input", pk(V1)), needs=None)
 PV("two-packets-qualified-in-path-order", ("b.json", "context-packet", pk(V2)), ("a.json", "context-packet", pk(V1)))
 PV("packet-and-a-context-that-is-not-a-packet", ("context.bin", "context-packet", pk(V1)), ("notes.md", "context", FILES["notes.md"]))
 PR("packet-with-an-identifier-in-capitals", ("context.bin", "context-packet", pk("v1-uppercase-packet-id")))
