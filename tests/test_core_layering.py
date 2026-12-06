@@ -29,7 +29,8 @@ each of these is an edge, a baseline entry ``[stem, target]``:
 * A sibling stem that is not core, a ``_core_*`` stem missing from the tree, a relative import, a third
   party outside the allow-list, and ``llm_wiki_engine`` outside the packet code. Every entry of the script
   directory is a sibling: a package directory or an extension module named ``textwrap`` shadows the
-  standard module, and a ``.py`` stem that another entry shadows is not core.
+  standard module, and a ``.py`` stem that another entry shadows is not core (a listed one is reported
+  as missing from the membership).
 * The builtins in ``LOADER_BUILTINS`` (``exec``, ``eval``, ``compile``, ``globals``, ``locals``, ``vars``,
   ``__import__``, ...); ``getattr``, ``setattr`` and ``delattr`` called with an attribute name that is not
   a literal identifier, or with a dunder, and any other use of them. ``getattr(x, "name")`` is judged as
@@ -58,9 +59,11 @@ in the stem, every top-level unit that rebinds a name in that set (``global``, o
 through ``globals()``, ``vars()``, ``locals()``, ``__import__``, ``sys.modules`` or the stem itself),
 every module-level statement other than a definition unless it binds only engine-listed names
 (expressions, ``if``/``while`` tests, ``for``/``with`` headers, ``match`` subjects and patterns, handler
-types; ``match`` bodies are walked like any other block), and an import that binds a core name. Reaching
-a name listed as staying with the engine is an edge ``stem.name``. Other engine-side code of a mixed stem
-is not checked. The packet permission covers the listed packet names and what only they reach.
+types; ``match`` bodies are walked like any other block) with every top-level name it reaches, and an
+import that binds a core name. Reaching a name listed as staying with the engine is an edge
+``stem.name``. Other engine-side code of a mixed stem is not checked, nor is its
+``if __name__ == "__main__":`` block, which never runs on import. The packet permission covers the
+listed packet names and what only they reach.
 
 The baseline, ``tests/fixtures/core-layering/baseline.json``, lists today's edges. An edge in the code and
 not in the file fails; an entry in the file and not in the code fails and asks for the entry to be
@@ -91,7 +94,8 @@ What pins it:
   - checks that every module-level constant is classified in ``CONSTANT_POLICY`` and that none loosened;
     lists each new constant and each changed ``free`` constant for review;
   - fails when a core stem or core name left the membership while its stem still defines it, and when a
-    definition that is core at the reference is newly defined outside the core (a renamed stem);
+    definition that is core at the reference is no longer core and is newly defined, or redefined,
+    outside the core (a renamed stem, or core code moved into an engine stem);
   - refuses module-level code in the branch's module that runs at import: a call, lambda, walrus or
     comprehension anywhere in a constant, decorator, default or class body, other than calls of
     ``IMPORT_TIME_CALLS`` in the constants named in ``CALL_INITIALISERS``, in decorators and in class
@@ -99,16 +103,18 @@ What pins it:
   - fails on any change to a definition in ``GUARDED_DEFINITIONS`` (the ratchet, the edge rules and the
     comparison with their entry points) and lists every other changed function and method for review.
 
-  So a change to the analyser always fails this comparison and is judged by its reviewer. It lands on its
-  own, before any baseline or script change that relies on it; a change that only shrinks the baseline or
+  Because the ratchet runs with the reference's analyser, a baseline or script change that relies on a
+  changed analyser fails until that analyser is on the default branch: analyser changes land on their
+  own, first, and their reviewer judges the listed changes. A change that only shrinks the baseline or
   edits scripts passes against an unchanged module. When the reference's copy has no ``verify``, ``main``
   runs the branch's own comparison and fails.
-* In the suite, the comparison runs only when this module equals the default branch's copy. A test also
-  checks that no ``conftest.py`` or pytest configuration names this module or its tests, or defines a
-  collection or run hook; the manual command does not depend on it.
+* In the suite, the parts of the comparison the other tests do not cover (baseline entries gained since
+  the default branch, core definitions moved out of the core) run only when this module equals the
+  default branch's copy. A test also checks that no ``conftest.py`` or pytest configuration names this
+  module or its tests, or defines a collection or run hook; the manual command does not depend on it.
 
 Limits, besides those above: attribute reads past the first object an allowed name returns are judged
-only for dunders and frame attributes; a load kept in a local variable and then used (the load is the
+only for dunders, frame attributes and PyYAML registration; a load kept in a local variable and then used (the load is the
 edge, the attributes used are not); ``str.encode``/``bytes.decode`` with a codec name, which imports from
 ``encodings``; an allowed function handed a forbidden callable obtained some other way; another process
 started by core code; and the writer scan's own blind spots (``writer_findings``).
@@ -1132,8 +1138,6 @@ class StemFacts:
         scope = self.scopes.scope_of.get(id(node))
         if scope is None:
             return frozenset(), False, False
-        if scope.declared.get(node.id) == "global":
-            scope = self.scopes.module
         current: Scope | None = scope
         first = True
         while current is not None:
@@ -1320,8 +1324,6 @@ class TreeAnalysis:
 
         top = tokens[0]
         head = ".".join(tokens[:2]) if len(tokens) > 1 and tokens[1] != "()" else top
-        if top.startswith("."):
-            return top
         if top in self.siblings:
             return None if self.is_core_module(top) else head
         if top.startswith(self.membership.prefix):
@@ -1827,6 +1829,13 @@ class TreeAnalysis:
 
     # -- definitions -----------------------------------------------------------------
 
+    def definition(self, stem: str, name: str) -> str:
+        """What ``name`` is in ``stem``: its definitions and imports, without positions."""
+
+        facts = self.facts(stem)
+        units = [ast.dump(node) for label in sorted(facts.name_labels.get(name, ())) for node in facts.units[label]]
+        return "\n".join(units + [repr(provided) for provided in facts.providers.get(name, ())])
+
     def top_names(self, stem: str) -> set[str]:
         """Names a stem defines or re-exports from a sibling stem."""
 
@@ -2194,7 +2203,8 @@ def core_definition_failures(
             movers = sorted(
                 other
                 for other in new.python
-                if name in new.top_names(other) and not new.defines_core(other, name) and name not in old.top_names(other)
+                if name in new.top_names(other) and not new.defines_core(other, name)
+                and (name not in old.top_names(other) or old.definition(other, name) != new.definition(other, name))
             )
             if movers:
                 failures.append(f"{tree}: {stem}.{name} is core at the reference and is now defined outside the core in {movers}")
@@ -2520,7 +2530,7 @@ def _write_targets(node: ast.AST) -> list[ast.expr] | None:
         text = _literal(mode)
         return None if mode is None or (text is not None and not set(text) & set("wax+")) else node.args[:1]
     if isinstance(func, ast.Name) and func.id == "_git_in":
-        if any(_literal(arg) in ("-C", "--git-dir", "--work-tree") or (_literal(arg) or "").startswith(("--git-dir=", "--work-tree="))
+        if any(_literal(arg) == "-C" or any(word in ast.unparse(arg) for word in ("--git-dir", "--work-tree", "core.worktree"))
                for arg in node.args):
             return []
         command = _literal(node.args[1]) if len(node.args) > 1 else None
@@ -2786,6 +2796,7 @@ def test_self_module_level_statements_of_a_whole_stem_are_scanned():
     for source, expected in cases.items():
         assert targets_of(source) == expected, source
     assert targets_of("if True:\n    pass\nmatch 0:\n    case _:\n        pass\n") == set()
+    assert targets_of("if __name__ == '__main__':\n    import _engine\n") == {"_engine"}
 
 
 COMPOUND_WRAPPERS = (
@@ -2896,6 +2907,8 @@ def test_self_a_core_function_that_loads_what_its_caller_cannot_name_is_opaque()
     assert edges_of({"_core_b": rebinding, "_core_a": other}) != found
     runner = {"_core_b": "def run(text):\n    exec(text)\n", "_core_a": "from _core_b import run\ndef f():\n    run('x')\n"}
     assert edges_of(runner) == {("_core_b", "builtins.exec"), ("_core_a", "<dynamic> _core_b.run('x') in f")}
+    inside = {"_core_b": "def run(text):\n    exec(text)\ndef g():\n    run('x')\n    return run\n"}
+    assert edges_of(inside) == {("_core_b", "builtins.exec")}
     assert targets_of("def helper(x):\n    return x\ndef g():\n    return helper('_engine')\n") == set()
     plain = {"_core_b": "from _engine import X\ndef read():\n    return X\n", "_core_a": "from _core_b import read\ndef f():\n    read()\n"}
     assert edges_of(plain) == {("_core_b", "_engine.X")}
@@ -2913,6 +2926,7 @@ def test_self_reading_a_loader_cache_is_a_load():
         "def f():\n    return _CACHE.get\n": {("_core_b", "<dynamic> _core_b._CACHE used as a value in f")},
         "def f():\n    return 'x' in _CACHE\n": set(),
         "def f():\n    return _CACHE == {}\n": {("_core_b", "<dynamic> _core_b._CACHE used as a value in f")},
+        "def f():\n    return {} == _CACHE\n": {("_core_b", "<dynamic> _core_b._CACHE used as a value in f")},
         "def f(_CACHE):\n    return list(_CACHE)\n": set(),
     }
     for addition, expected in cases.items():
@@ -2964,6 +2978,7 @@ def test_self_module_objects_used_as_values_are_edges():
     assert targets_of("import json\ndef f(x):\n    if json:\n        return x\n") == set()
     assert targets_of("import json\ndef f():\n    j = json\n    return j\n") == {"json used as a value"}
     assert targets_of("import json\ndef f(m):\n    return m == json\n") == {"json used as a value"}
+    assert targets_of("import json\ndef f():\n    return -json\n") == {"json used as a value"}
     assert targets_of("import json\ndef f(x, codec=json):\n    return x\n") == {"json used as a value"}
     assert targets_of("import importlib\nil = importlib\n") == {"importlib", "importlib used as a value"}
     lookup = "import importlib\ndef f():\n    return getattr(importlib, 'import_module')('_engine')\n"
@@ -3049,6 +3064,8 @@ def test_self_names_are_resolved_by_scope():
     assert targets_of("import json\nclass K:\n    json = 1\n    def m(self):\n        return json\n") == {"json used as a value"}
     assert targets_of("import json\ndef f():\n    global json\n    return json\n") == {"json used as a value"}
     assert targets_of("def f():\n    import importlib as m\n    return 1\ndef g(m):\n    return m.import_module('_engine')\n") == {"importlib"}
+    assert targets_of("def f():\n    import json as m\n    return m.dumps(1)\ndef g():\n    return m.purge()\n") == set()
+    assert targets_of("import json\nX = [json for json in ()]\n") == set()
 
 
 def test_self_aliases_are_kept_for_every_binding_of_a_name():
@@ -3211,7 +3228,8 @@ def test_self_engine_side_of_a_split_stem_is_free():
     engine_import = MIXED.replace("return _native.read()", "import _other\n    return _other")
     assert mixed_edges(engine_import) == set()
     assert mixed_edges(MIXED + "def tool():\n    import importlib\n    return importlib\n") == set()
-    assert mixed_edges(MIXED + "for effect in ():\n    pass\n") == set()
+    assert mixed_edges(MIXED + "for effect in __import__('_x').Y:\n    pass\n") == set()
+    assert mixed_edges(MIXED + "if __name__ == '__main__':\n    import _x\n    effect()\n") == set()
 
 
 def test_self_module_level_statements_of_a_split_stem_are_core():
@@ -3242,6 +3260,8 @@ def test_self_a_unit_that_rebinds_core_names_is_core():
     for addition, expected in cases.items():
         assert {target for _, target in mixed_edges(MIXED + addition)} == expected, addition
     assert mixed_edges(MIXED + "def tool():\n    import _x\n    return _x\n") == set()
+    assert mixed_edges(MIXED + "def tool(x):\n    import _x\n    return vars(x), locals\n") == {("_mixed", "_x"), ("_mixed", "builtins.locals"), ("_mixed", "builtins.vars")}
+    assert mixed_edges(MIXED + "def tool(x):\n    import _x\n    return vars(x)\n") == set()
 
 
 def test_self_core_name_reaching_an_engine_name_is_an_edge():
@@ -3469,7 +3489,12 @@ def synthetic_guard(basis: str, **overrides: Any) -> str:
     return "from __future__ import annotations\n" + body + "\n\ndef ratchet():\n    return 1\n\n\ndef analyse():\n    return 1\n"
 
 
-SYNTHETIC_SCRIPTS = {"_engine": "X = 1\nY = 2\n", "_pure": "from _engine import X\n", "_mixed": "def pure():\n    return 1\n"}
+SYNTHETIC_SCRIPTS = {
+    "_engine": "X = 1\nY = 2\n",
+    "_pure": "from _engine import X\n",
+    "_mixed": "def pure():\n    return 1\ndef other():\n    return 2\n",
+    "_quiet": "Z = 1\n",
+}
 
 
 def synthetic_snapshot(source: str, entries=(("_pure", "_engine.X"),), scripts: Mapping[str, str] | None = None) -> Snapshot:
@@ -3526,6 +3551,11 @@ def test_self_loosening_since_the_reference_fails():
         assert failures, case
     failures, _ = compared(new_entries=(("_pure", "_engine.X"), ("_pure", "_engine.Y")))
     assert any("gained entries" in failure for failure in failures)
+    quiet = compared(old_overrides={"WHOLE_CORE_STEMS": ("_pure", "_quiet")})
+    assert quiet[0] == ["_quiet left the core while it still exists"], quiet
+    two = {"_mixed": {"core": ("other", "pure"), "engine": (), "packet": ("pure",)}}
+    wider = compared(old_overrides={"SPLIT_STEMS": two}, new_overrides={"SPLIT_STEMS": {"_mixed": {**two["_mixed"], "packet": ("other", "pure")}}})
+    assert wider[0] == ["_mixed packet names gained ['other']"], wider
 
 
 def test_self_the_comparison_reruns_the_ratchet_on_the_branch_trees():
@@ -3590,6 +3620,9 @@ def test_self_a_core_definition_moved_out_of_the_core_fails():
     assert not any("now defined outside the core" in f for f in failures)
     deleted = {k: v for k, v in SYNTHETIC_SCRIPTS.items() if k != "_pure"}
     assert compared(new_overrides={"WHOLE_CORE_STEMS": ()}, scripts=deleted, new_entries=()) == ([], [])
+    replaced = {**deleted, "_engine": "X = 3\nY = 2\n"}
+    failures, _ = compared(new_overrides={"WHOLE_CORE_STEMS": ()}, scripts=replaced, new_entries=())
+    assert any("_pure.X is core at the reference and is now defined outside the core in ['_engine']" in f for f in failures)
 
 
 def test_self_demotion_is_allowed_once_the_code_is_gone():
@@ -3795,6 +3828,8 @@ def test_self_writer_scan_sees_writes():
         "_git_in(REPO_ROOT, 'commit')",
         "def t(tmp_path):\n    (tmp_path / BASELINE_PATH).write_text('x')",
         "def t(tmp_path):\n    _git_in(tmp_path, '-C', str(REPO_ROOT), 'commit')",
+        "def t(tmp_path, other):\n    _git_in(tmp_path, '-C', other, 'commit')",
+        "def t(tmp_path, other):\n    _git_in(tmp_path, f'--git-dir={other}', 'commit')",
         "def t(tmp_path):\n    _git_in(tmp_path, 'commit', str(REPO_ROOT))",
         "def t(tmp_path):\n    shutil.rmtree(tmp_path / REPO_ROOT)",
         "def t(tmp_path):\n    getattr(BASELINE_PATH, 'write_text')('x')",
