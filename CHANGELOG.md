@@ -20,11 +20,12 @@
 
 - Add `evidence_wiki.verification`: five building blocks for quote matching,
   location selection, JSON pointer resolution, scalar comparison and record
-  splitting that need no workspace. Results are plain data, except the pointer
-  `value`, which is the object found in the document, and the frontmatter that
-  `split_record` returns, which holds what YAML safe loading produces. They are
-  parts of a check, not the workspace's verdict. Library API 65, operation
-  matrix 45.
+  splitting that need no workspace. Results are plain data, except the selected
+  text of `resolve_location_hint`, which is the caller's own object when it is the
+  title or the whole body, the pointer `value`, which is the object found in the
+  document and is not copied, and the frontmatter that `split_record` returns,
+  which holds what YAML safe loading produces. They are parts of a check, not the
+  workspace's verdict. Library API 66, operation matrix 46.
 
 - Add an explicit 48-hour execution profile and RunPolicy v4 for larger total
   run budgets.

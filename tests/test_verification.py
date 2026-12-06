@@ -216,10 +216,16 @@ def assert_plain(value):
         assert type(value) in (str, int, float, bool, type(None)), type(value)
 
 
-def test_every_result_is_built_from_plain_builtins_and_pickles():
+def test_every_result_for_plain_inputs_is_built_from_plain_builtins_and_pickles():
     for value in results():
         assert_plain(value)
         assert pickle.loads(pickle.dumps(value)) == value  # noqa: S301 - our own bytes
+
+
+def test_resolve_pointer_returns_a_value_that_cannot_be_pickled_as_it_is():
+    function = lambda: None  # noqa: E731
+    result = verification.resolve_pointer({"a": [function]}, "/a/0")
+    assert result["ok"] is True and result["value"] is function
 
 
 def test_split_record_frontmatter_is_what_yaml_safe_loading_produces():

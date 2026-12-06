@@ -1613,10 +1613,12 @@ verification opens no workspace and requires explicit independent trust bytes.
 and records without a workspace. Each runs one function of the packaged workspace
 scripts on the values it is given and reads no file the caller names (the first
 call reads the package's own script files). Results are plain data (dicts, lists,
-tuples, strings, numbers, booleans and `None`) with two exceptions that carry what
-the input holds: the `value` of `resolve_pointer` is the object found in the
-document, not a copy, and the frontmatter values of `split_record` are what YAML
-safe loading produces:
+tuples, strings, numbers, booleans and `None`) with exceptions that carry what
+the input holds: the selected text of `resolve_location_hint` is the caller's own
+object when it is the title or the whole body (a `str` subclass comes back as that
+subclass), the `value` of `resolve_pointer` is the object found in the document,
+not a copy, and the frontmatter values of `split_record` are what YAML safe
+loading produces:
 
 | Operation | Signature |
 | --- | --- |
@@ -1642,9 +1644,13 @@ not reproduce it. What each does not decide:
   `Page N`, `p. N`) up to the next marker. Any other hint names a section: it
   matches a heading whose folded text equals, contains or is contained in the
   folded hint, so `part` selects `# Counterpart`; several matching headings are
-  `ambiguous`. The workspace splits records with a different splitter than
-  `split_record`: a heading after a form feed is found by the workspace and not in
-  a body that `split_record` returned.
+  `ambiguous`. Page numbers are compared as digit text, so `page 03` does not match
+  `Page 3`. The workspace splits records with a different splitter than
+  `split_record`: with empty or missing frontmatter it uses the whole text,
+  delimiters included, as the body, and its line splitting drops a trailing newline
+  and breaks on characters other than the form feed (`\v`, `\x1c`, U+2028 and
+  others), so a heading after one of them is found by the workspace and not in a
+  body that `split_record` returned.
 - `resolve_pointer` walks a pointer through any object; the leading `/` is
   optional. `ok`, `pointer`, `value`, `result` and `detail` are the contract
   (`value` only when `ok`; `result` and `detail` say why it is not); other keys
@@ -1666,12 +1672,14 @@ not reproduce it. What each does not decide:
   to `\n` first. It does not validate the record. The frontmatter is what YAML safe
   loading produces, unconverted, so it is not always JSON data: values may be
   `datetime.date` (`d: 2024-01-02`), `datetime.datetime`, `bytes` (`!!binary`),
-  `set` (`!!set`) or, for `!!omap`, a list of tuples; keys may be integers, `None`
-  or dates; and a YAML alias can make a structure that contains itself. Some
+  `set` (`!!set`) or, for `!!omap`, a list of tuples; keys may be integers, floats,
+  booleans, `None` or dates; and a YAML alias can make a structure that contains itself. Some
   malformed frontmatter values raise a plain `ValueError` from the YAML loader
-  instead of returning an `invalid YAML frontmatter` error: an impossible date such
-  as `retrieved: 2024-13-45`, or an integer longer than the interpreter's limit for
-  integer text (4,300 digits by default). The workspace's own splitter differs in
+  instead of returning an `invalid YAML frontmatter` error: a decimal integer
+  (underscores included) longer than the interpreter's limit for integer text (4,300
+  digits by default), or an impossible date or timestamp (`2024-02-30`,
+  `2024-01-02 25:00:00`); hexadecimal or binary integers do not raise and come back
+  as (possibly very large) ints. The workspace's own splitter differs in
   more than the form feed: it reads a missing, unterminated or non-mapping
   frontmatter as empty and refuses invalid YAML, where `split_record` reports each
   as an `error`.
@@ -1693,8 +1701,8 @@ interpreter's Unicode tables, so normalised results are fixed per Python minor
 version. Each call revalidates the packaged scripts on disk: roughly half a
 millisecond per call, and tens of milliseconds per call under an active host
 selection, where the script tree is hashed again. The process-wide lock that
-serializes script loading is held while the scripts load and not while a function
-runs. Under an active host selection
+serializes script loading is held while the packaged scripts load, which includes a
+one-time lazy load inside the first text comparison of `anchor_value_matches`. Under an active host selection
 each function needs a grant named for it, such as `verification.quote_match`; no
 path is scoped.
 

@@ -6,18 +6,23 @@ They are parts of a check, not the check: each docstring says what it does not
 decide.
 
 Results are dicts, lists, tuples, strings, numbers, booleans and ``None``, with
-two exceptions that carry what the input holds: the ``value`` that
-:func:`resolve_pointer` returns is the object found in the document (not a
-copy), and the frontmatter values :func:`split_record` returns are what YAML
-safe loading produces, which include dates, timestamps, bytes and sets.
+exceptions that carry what the input holds: the selected text that
+:func:`resolve_location_hint` returns is the caller's own object when it is the
+title or the whole body (a ``str`` subclass comes back as that subclass), the
+``value`` that :func:`resolve_pointer` returns is the object found in the
+document (not a copy), and the frontmatter values :func:`split_record` returns
+are what YAML safe loading produces, which include dates, timestamps, bytes and
+sets.
 
 Every call loads the packaged scripts through the same route as every other
 library operation, which revalidates them on disk; the first call reads the
 package's own script files. That costs roughly half a millisecond per call, and
 tens of milliseconds per call under an active host selection, where the script
 tree is hashed again; a host checking thousands of quotes should expect it. The
-process-wide lock that serializes script loading is held while the scripts load
-and not while a function runs.
+process-wide lock that serializes script loading is held while the packaged
+scripts load, which includes a one-time lazy load inside the first text
+comparison of :func:`anchor_value_matches`; it is not held while the rest of a
+function runs.
 
 Verdicts are in the results. A refusal that carries an error envelope, or a
 script exit, arrives as :class:`evidence_wiki.errors.EvidenceWikiError`. The
@@ -107,11 +112,19 @@ def resolve_location_hint(
       ``"ambiguous"``. The section runs to the next heading of the same or a
       higher level.
 
+    Page numbers are compared as digit text: ``page 03`` does not match ``Page 3``.
+    The title and, for an empty hint, the body are returned as the caller's own
+    objects (a ``str`` subclass comes back as that subclass); other selections
+    are new strings.
+
     Does not decide whether a quote is in the selected text. It splits nothing:
     the workspace splits a record with a different splitter than
-    :func:`split_record` (a heading after a form feed is found there and not in a
-    body :func:`split_record` returned), so the location a workspace finds can
-    differ from the one found here.
+    :func:`split_record`, so the location a workspace finds can differ from the
+    one found here. With empty or missing frontmatter the workspace uses the whole
+    text, delimiters included, as the body; its line splitting drops a trailing
+    newline and breaks on characters other than the form feed (``\v``,
+    ``\x1c``, U+2028 and others), so a heading after one of them is found there
+    and not in a body :func:`split_record` returned.
     """
     return _call("verify_quotes", "resolve_anchor", frontmatter, body, location_hint)
 
@@ -176,13 +189,15 @@ def split_record(text: str) -> tuple[dict[str, _Any] | None, str, str | None]:
     not always JSON data. Values may be ``datetime.date`` (``d: 2024-01-02``),
     ``datetime.datetime`` (a timestamp), ``bytes`` (``!!binary``), ``set``
     (``!!set``) or, for ``!!omap``, a list of tuples; keys may be integers,
-    ``None``, dates or other hashable scalars; and a YAML alias can make a
-    structure that contains itself. Shared aliases are the same object.
+    floats, booleans, ``None``, dates or other hashable scalars; and a YAML alias
+    can make a structure that contains itself. Shared aliases are the same object.
 
     Some malformed frontmatter values raise a plain :class:`ValueError` from the
-    YAML loader instead of returning an ``invalid YAML frontmatter`` error: an
-    impossible date such as ``retrieved: 2024-13-45``, or an integer longer than
-    the interpreter's limit for integer text (4,300 digits by default).
+    YAML loader instead of returning an ``invalid YAML frontmatter`` error: a
+    decimal integer (underscores included) longer than the interpreter's limit
+    for integer text (4,300 digits by default), or an impossible date or
+    timestamp (``2024-02-30``, ``2024-01-02 25:00:00``). Hexadecimal or binary
+    integers do not raise; they come back as ints, possibly very large.
 
     Does not validate the record; for that the workspace checks the sections,
     the format version and the manifest as well. The workspace's own splitter
