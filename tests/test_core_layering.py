@@ -1865,9 +1865,17 @@ def tree_edges(relative: str) -> dict[Edge, set[str]]:
 
 
 def membership_gaps(analysis: TreeAnalysis, whole: Iterable[str], split: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    """Members the tree no longer has: a stem that is gone, or a core name its stem no longer defines."""
+    """Members the tree no longer has: a stem that is gone or shadowed, or a core name its stem no longer defines.
+
+    A shadowed stem is one that a package directory or another file of that name hides from ``import``.
+    """
 
     gaps = [stem for stem in (*whole, *split) if stem not in analysis.python]
+    gaps += [
+        f"{stem} (shadowed by another entry of the script directory)"
+        for stem in sorted(analysis.shadowed)
+        if stem in whole or stem in split or stem.startswith(analysis.membership.prefix)
+    ]
     for stem, parts in split.items():
         if stem in analysis.python:
             labels = analysis.facts(stem).name_labels
@@ -2697,13 +2705,20 @@ def test_baseline_entries_are_edges_of_the_basis_tree():
 
 
 def test_nothing_loosened_since_the_default_branch():
-    def check() -> tuple[list[str], list[str]]:
-        commit = reference_commit(REPO_ROOT, DEFAULT_REF)
-        if git_blobs(REPO_ROOT, commit, [MODULE_RELATIVE])[MODULE_RELATIVE] != own_source():
-            raise HistoryUnavailable(f"this module differs from {DEFAULT_REF}'s copy, so only its reviewer can judge it")
-        return verify(REPO_ROOT, DEFAULT_REF)
+    """With this module unchanged, what the comparison adds to the tests above: the baseline and core definitions."""
 
-    failures, _ = _history(check)
+    def check() -> list[str]:
+        commit = reference_commit(REPO_ROOT, DEFAULT_REF)
+        trees, blobs = git_trees(REPO_ROOT, commit, TREES, [MODULE_RELATIVE, BASELINE_RELATIVE])
+        if blobs[MODULE_RELATIVE] != own_source():
+            raise HistoryUnavailable(f"this module differs from {DEFAULT_REF}'s copy, so only its reviewer can judge it")
+        reference = Snapshot(blobs[MODULE_RELATIVE], blobs[BASELINE_RELATIVE], trees)
+        branch = Snapshot(own_source(), BASELINE_PATH.read_text(encoding="utf-8"), {tree: directory_tree(REPO_ROOT / tree) for tree in TREES})
+        gained = sorted(set(baseline_entries()) - set(parse_baseline(reference.baseline or "")))
+        failures = [f"the baseline gained entries: {[list(entry) for entry in gained]}"] if gained else []
+        return failures + core_definition_failures(reference, branch, MEMBERSHIP, MEMBERSHIP, TREES)
+
+    failures = _history(check)
     assert not failures, "\n".join(failures)
 
 
@@ -3309,6 +3324,8 @@ def test_self_membership_gaps_name_what_the_tree_lost():
     assert membership_gaps(analysis, ["_core_a", "_gone"], split) == ["_gone"]
     assert membership_gaps(analysis, ["_core_a"], {"_mixed": {"core": ("pure", "moved")}}) == ["_mixed.moved"]
     assert membership_gaps(analysis, [], {"_absent": {"core": ("x",)}}) == ["_absent"]
+    shadowed = TreeAnalysis(Tree(frozenset({"_core_a.py", "_core_a", "_mixed.py"}), {"_mixed": "def pure():\n    return 1\n"}.__getitem__), synthetic())
+    assert membership_gaps(shadowed, [], split) == ["_core_a (shadowed by another entry of the script directory)"]
 
 
 def test_self_ratchet_reports_new_and_stale_edges():
