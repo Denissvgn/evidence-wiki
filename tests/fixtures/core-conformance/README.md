@@ -450,18 +450,26 @@ CASES.refusal("validate_context_packet", "...", ..., needs="llm-wiki-engine")
   vectors with `needs` bring in must be exactly the ones the cases name, which become
   `capture.optional`. A vector with `needs` may read that distribution (its files as the
   installed metadata lists them, and the directories of `sys.path` as the import system
-  looks through them to find it) and nothing else: any other outside read is refused as
-  before. The distribution's own functions that read outside state are covered by such
+  looks through them to find it) and nothing else: reading only (opening a file for reading,
+  looking at a path, listing a directory), never a write, removal or rename, and a RECORD
+  entry that leaves the distribution (`..`, an absolute path) is not part of it. Any other
+  outside read is refused as before. Capture also refuses a vector that declares `needs` and
+  whose call imports nothing from that distribution. The distribution's own functions that read outside state are covered by such
   vectors instead of being excluded as `effectful`, and what only a damaged installation
   reaches (a missing, zipped, edited or other-version distribution) is declared unreached
   as `effectful`, because the harness runs vectors against the installation it has.
 - **Guards.** A refusal with `needs` is checked like any other where it runs.
-- **Verify.** `--verify-against` runs every vector it can. Vectors whose distribution is
-  not installed in that interpreter are not run, so not verified: the command prints a
-  `note:` per stem and still exits 0, unless `--require-optional` is given, which makes
-  them problems. A gate that is to vouch for the whole file runs under an environment that
-  has the distribution, with that flag. `--check-guards` skips the same vectors and says
-  how many.
+- **Verify.** `--verify-against` and `--check-guards` fail (exit 1) when any vector of a file
+  needs a distribution that is not installed in that interpreter, naming the stem, how
+  many vectors were not run, the distribution, and that `coverage.optional` was not
+  checked either: a file that was only partly run is not verified. Run them in an
+  environment that has every optional distribution of the project (a gate does). Without
+  one, `--allow-missing-optional` prints the same text as a `note:` per stem, runs and
+  checks everything else, exits 0 and says `partly verified` on stdout instead of
+  `verified`. What that leaves unchecked: every vector that needs the distribution (a
+  changed expected value passes), the guards of its refusals, and `coverage.optional`
+  (taken on trust; only a line that the other vectors run, or that is not a statement, is
+  found). It is for working locally, never for the review step.
 
 Qualified-context packets that cases use as inputs are read, by name, from
 `tests/fixtures/qualified-context-packets/packets.json` through `tests/_packet_inputs.py`:
@@ -675,7 +683,9 @@ gate tests a copy without history. So in every automated gate today:
 The verify command closes that gap: it compares every stored vector with what the
 recorded basis commit does. Until a gate with history runs it, running it is a required
 step of reviewing any pull request that touches this directory or a stem that has
-vectors.
+vectors. The step is complete only in an environment with every optional distribution of
+the vector files installed: otherwise the command fails, and the opt-out
+(`--allow-missing-optional`) leaves the vectors that need them unverified (see *Verifying*).
 
 ## Vectors already on the default branch
 
@@ -706,8 +716,7 @@ files; a reviewer reads the reason.
 ```
 
 Writes nothing, needs no network (only `origin/main` and the basis commits in the local
-repository) and exits 0 or 1. It runs every vector the interpreter can; for the vectors
-that need a distribution it lacks, see *Vectors that need a distribution* (`--require-optional`). For every stem with a cases file or a vector file here,
+repository) and exits 0 or 1. For every stem with a cases file or a vector file here,
 and every vector file at the tip of `origin/main`, it checks: the history and ledger
 against that tip; that the recorded basis is an ancestor of `origin/main`; that
 `capture.tree`, `capture.source_sha256`, the Python version line and the dependency
@@ -716,6 +725,12 @@ before builds were recorded is told to capture again, which changes its capture 
 and no vector); that every stored vector is what
 the basis does; and every capture check again (cases, function list, executed lines,
 guards, hash seeds). On a branch behind `origin/main` it exits 1 and says to merge.
+
+Running it is complete only in an environment where every optional distribution of the
+vector files is installed (`llm-wiki-engine` today): in any other the command exits 1
+for each file with vectors that need one. The review step above is satisfied only by a run
+without `--allow-missing-optional`, or by a run that names the opt-out and what it left
+unchecked (see *Vectors that need a distribution*).
 
 It checks vector files, not the stems in the working tree: the tests do that, so a gate
 runs both. It trusts the local `origin/main` and needs that branch's history back to
@@ -776,6 +791,24 @@ and the arguments, all by value. It does not see:
   results taken from a directory entry, `len(os.environ)`, the top-level code of a
   module or sibling that the call imports or loads, or reads through a file object
   handed in as an argument. It runs at capture and verify, not in the tests.
+
+- **Executed, but not frozen, in a vector that needs a distribution.** Each such vector runs
+  with the distribution's modules freshly imported, so what only shows across calls or
+  across imports is run by the vectors and seen by none of them. In `_packet_engine`:
+  the `setattr` that binds the verified files to the engine package on its first import,
+  the `_check_loaded` and `_check_bound` calls after the import, and the comparison of each
+  file's RECORD digest and size (a vector sees the same result whether the comparison is
+  there or not, because the installation is intact). They count as executed lines
+  (`coverage.optional`), but breaking them turns no vector red; `tests/test_packet_engine_identity.py`
+  covers them with a damaged copy of the installation. The same holds for every line a vector
+  runs only to reach its result: the executed-lines check says a line ran, never that the
+  outcome depends on it.
+- **The two `needs` vectors of `_snapshot_verifier`** run the real snapshot qualifier on a run
+  that holds a packet and freeze one thing: that the qualifier's result is not the manifest's
+  recorded (empty) qualification, so the snapshot is refused as
+  `snapshot_packet_qualifications_mismatch`. No value derived by the engine is frozen there,
+  and a different qualification would give the same refusal. What the engine derives from a
+  packet is frozen where a vector returns it, in `_execution_evidence`.
 
 Mutants that differ only there are equivalent for these vectors. The mechanical checks
 have limits of their own: executed lines are counted per line, so a one-line

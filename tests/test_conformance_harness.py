@@ -4809,8 +4809,13 @@ def test_a_vector_that_needs_a_distribution_may_read_that_distribution_and_nothi
     outside.write_text("outside", encoding="utf-8")
     problems, core, everything = replaying(tmp_path, monkeypatch, special_needs=True, reads_needs=True, outside=outside)
     # The distribution is read without a word; its package is the one module the vector with needs brings in.
-    assert len(problems) == 1 and problems[0].startswith("reads:outside: its call reaches outside its arguments (open ")
-    assert str(outside) in problems[0]
+    reach = [item for item in problems if "reaches outside its arguments" in item]
+    assert len(reach) == 1 and reach[0].startswith("reads:outside: its call reaches outside its arguments (open ")
+    assert str(outside) in reach[0]
+    # That vector declares a distribution its call never imports, which is refused as well.
+    assert [item for item in problems if item not in reach] == [
+        "reads:outside: declares needs='tzdata', but its call imported nothing from that distribution; a vector that does "
+        "not use it is a vector without needs"]
     assert core == set() and everything == {NEEDED}
 
 
@@ -4880,6 +4885,13 @@ class NeedingScratch:
         self.scratch.publish()
         return raw
 
+    def draft(self) -> bytes:
+        """The vector file committed on the branch but not yet on the default branch, so that nothing freezes its lines."""
+        raw = self.scratch.build(self.basis)
+        self.scratch.file.write_bytes(raw)
+        self.scratch.commit("add vectors")
+        return raw
+
 
 @pytest.fixture
 def needing(scratch) -> NeedingScratch:
@@ -4912,18 +4924,111 @@ def test_a_capture_refuses_vectors_that_need_a_distribution_this_interpreter_lac
         needing.scratch.build(needing.basis)
 
 
-@needs_git
-def test_verifying_where_a_distribution_is_absent_runs_what_it_can_and_says_what_it_did_not(needing, monkeypatch):
-    needing.land()
+def absent(monkeypatch):
     monkeypatch.setattr(conformance, "installed", lambda name: name != NEEDED)
-    notes = []
-    assert capture.verify(STEM, "origin/main", needing.scratch.checkout, notes=notes) == []
-    assert len(notes) == 1 and notes[0].startswith("2 of ") and f"need {NEEDED}, which is not installed in this interpreter" in notes[0]
-    problems = capture.verify(STEM, "origin/main", needing.scratch.checkout, require_optional=True)
-    assert len(problems) == 1 and problems[0].startswith("2 of ")
-    # What can be run is still verified: a vector that differs is found without the distribution.
+
+
+@needs_git
+def test_verifying_where_a_distribution_is_absent_fails_by_default_and_says_what_was_not_checked(needing, monkeypatch):
+    needing.land()
+    absent(monkeypatch)
+    problems = capture.verify(STEM, "origin/main", needing.scratch.checkout)
+    assert len(problems) == 1
+    assert problems[0].startswith("2 of ") and f"need {NEEDED}, which is not installed in this interpreter" in problems[0]
+    assert "were not run" in problems[0] and "coverage.optional (" in problems[0] and "was not checked" in problems[0]
+    assert "--allow-missing-optional" in problems[0]
+    # What can be run is still verified, whatever the mode: a vector that differs is found without the distribution.
     needing.scratch.edit_file(lambda document: vector(document, "double:two")["args"].__setitem__(0, 3))
-    assert any("double:two" in item for item in capture.verify(STEM, "origin/main", needing.scratch.checkout, notes=[]))
+    assert any("double:two" in item for item in capture.verify(STEM, "origin/main", needing.scratch.checkout))
+    assert any("double:two" in item for item in capture.verify(STEM, "origin/main", needing.scratch.checkout,
+                                                               allow_missing_optional=True, notes=[]))
+
+
+@needs_git
+def test_the_opt_out_runs_what_it_can_and_reports_the_same_text_as_a_note(needing, monkeypatch):
+    needing.land()
+    assert capture.verify(STEM, "origin/main", needing.scratch.checkout) == []  # nothing is left out where it is installed
+    absent(monkeypatch)
+    notes = []
+    assert capture.verify(STEM, "origin/main", needing.scratch.checkout, allow_missing_optional=True, notes=notes) == []
+    assert notes == capture.verify(STEM, "origin/main", needing.scratch.checkout)
+
+
+@needs_git
+def test_a_changed_vector_that_needs_the_missing_distribution_is_not_verified_and_the_file_does_not_pass(needing, monkeypatch):
+    needing.draft()
+    needing.scratch.edit_file(lambda document: vector(document, "special:one")["expect"].__setitem__("value", "9.9.9"))
+    assert any("special:one" in item for item in needing.scratch.verify())  # where it can run, the change is found
+    # The replay processes would run it again where the distribution is installed; here it is as if they could not.
+    absent(monkeypatch)
+    monkeypatch.setattr(capture, "replay_modules", lambda scripts, stem, raw: ([], set(), set()))
+    notes = []
+    assert capture.verify(STEM, "origin/main", needing.scratch.checkout, allow_missing_optional=True, notes=notes) == []
+    assert len(notes) == 1 and NEEDED in notes[0]
+    strict = capture.verify(STEM, "origin/main", needing.scratch.checkout)
+    assert len(strict) == 1 and NEEDED in strict[0] and "were not run" in strict[0]
+
+
+@needs_git
+def test_a_line_the_other_vectors_execute_cannot_be_claimed_as_optional_and_the_rest_is_reported_as_unchecked(needing, monkeypatch):
+    needing.draft()
+    lines = (needing.scratch.scripts / f"{STEM}.py").read_text(encoding="utf-8").splitlines()
+    plain = next(number for number, text in enumerate(lines, 1) if text == "    return value * 2")
+
+    def move(value):
+        value["coverage"]["optional"] = sorted({*value["coverage"]["optional"], plain})
+
+    needing.scratch.edit_file(move)
+    assert needing.scratch.verify() != []
+    absent(monkeypatch)
+    # Found without the distribution: the vectors that run execute that line.
+    notes = []
+    found = capture.verify(STEM, "origin/main", needing.scratch.checkout, allow_missing_optional=True, notes=notes)
+    assert any("that the vectors without needs execute" in item for item in found)
+    # And what the header says about the lines only the vectors that cannot run execute is taken on trust, as the text says.
+    assert len(notes) == 1 and "coverage.optional (" in notes[0] and "was not checked" in notes[0]
+
+
+@needs_git
+def test_guard_checks_where_a_distribution_is_absent_fail_by_default_and_are_partial_with_the_opt_out(needing, monkeypatch):
+    with open(needing.scratch.cases, "a", encoding="utf-8") as handle:
+        handle.write('CASES.refusal("special", "none", args=[None], raises="builtins.TypeError", '
+                     'message="\'<\' not supported between instances of \'NoneType\' and \'int\'", '
+                     'guard=("value < 0", 3), needs="tzdata")\n')
+    needing.scratch.git("add", "--all")
+    needing.basis = needing.scratch.commit("a refusal that needs tzdata")
+    needing.scratch.publish()
+    needing.land()
+    absent(monkeypatch)
+    problems = capture.check_guards(STEM, needing.scratch.checkout)
+    assert len(problems) == 1 and "their guards were not removed" in problems[0] and NEEDED in problems[0]
+    notes = []
+    assert capture.check_guards(STEM, needing.scratch.checkout, notes, allow_missing_optional=True) == []
+    assert len(notes) == 1 and "their guards were not removed" in notes[0]
+
+
+def test_the_command_says_partly_verified_for_a_partial_result_and_fails_for_a_missing_distribution(monkeypatch, capsys):
+    monkeypatch.setattr(capture, "all_stems", lambda ref, checkout=None: ["_one"])
+    seen = []
+
+    def fake(stem, ref, checkout=None, *, allow_missing_optional=False, notes=None):
+        seen.append(allow_missing_optional)
+        if allow_missing_optional:
+            notes.append("2 of 9 vectors need x")
+            return []
+        return ["2 of 9 vectors need x"]
+
+    monkeypatch.setattr(capture, "verify", fake)
+    assert capture.main(["--all", "--verify-against", "origin/main", "--allow-missing-optional"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "_one: partly verified against origin/main\n" and "note: _one: 2 of 9 vectors need x" in out.err
+    assert capture.main(["--all", "--verify-against", "origin/main"]) == 1
+    out = capsys.readouterr()
+    assert out.out == "_one: 1 problems\n" and "problem: _one: 2 of 9 vectors need x" in out.err
+    assert seen == [True, False]
+    monkeypatch.setattr(capture, "verify", lambda *args, **kwargs: [])
+    assert capture.main(["--all", "--verify-against", "origin/main"]) == 0
+    assert capsys.readouterr().out == "_one: verified against origin/main\n"
 
 
 @needs_git
@@ -4960,3 +5065,78 @@ def test_the_replay_lets_a_vector_that_needs_a_distribution_list_the_directories
     assert all(item.endswith(os.sep) for item in (*roots, *listed))
     assert os.path.join(os.path.realpath(os.path.dirname(os.path.dirname(__import__("tzdata").__file__))), "") in listed or listed
     assert tripwire.distribution("evidence-wiki-no-such-distribution")[0] == ()
+
+
+def test_a_vector_that_declares_a_distribution_it_never_imports_is_refused_at_capture(tmp_path, monkeypatch):
+    cases = cases_api.Cases("_needing_stem")
+    cases.exclude("reads", "effectful: reads the file it is given, which the vectors of the replay tests do")
+    cases.value("plain", "one", args=[1], needs=NEEDED)
+    cases.value("special", "one", args=[1], needs=NEEDED)
+    document, scripts, _tree = needing_document(tmp_path, cases)
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1", "2"))
+    problems, _core, everything = capture.replay_modules(scripts, "_needing_stem", conformance.render_file(document))
+    assert problems == ["plain:one: declares needs='tzdata', but its call imported nothing from that distribution; a vector "
+                        "that does not use it is a vector without needs"]
+    assert everything == {NEEDED}
+
+
+def test_the_imports_a_vector_with_needs_makes_are_told_per_vector(tmp_path):
+    document, _scripts, tree = needing_document(tmp_path)
+    module = tree.fresh("_needing_stem")
+    conformance.IMPORTED_BY_VECTOR.clear()
+    conformance.run_vector(module, document["vectors"][1])
+    assert conformance.unused_needs(document["vectors"][1]) == []
+    conformance.run_vector(module, {**document["vectors"][0], "needs": [NEEDED]})
+    assert conformance.unused_needs({**document["vectors"][0], "needs": [NEEDED]}) == [NEEDED]
+
+
+def tripwire_for(tmp_path):
+    """A tripwire that has been told which directories hold a distribution and which are on ``sys.path``."""
+    scripts, package, listed = tmp_path / "scripts", tmp_path / "site" / "dist", tmp_path / "site"
+    for directory in (scripts, package):
+        directory.mkdir(parents=True)
+    tripwire = capture.Tripwire(scripts)
+    tripwire._distributions[NEEDED] = ((os.path.join(package, ""),), (os.path.join(listed, ""),))
+    return tripwire, os.path.join(package, "m.py"), os.path.join(listed, "")
+
+
+def test_inside_a_distribution_a_vector_that_needs_it_may_only_read(tmp_path):
+    tripwire, inside, listed = tripwire_for(tmp_path)
+    path = lambda text: os.path.join(os.path.abspath(text), "")  # noqa: E731
+    reading = ("open", "r", os.O_RDONLY)
+    assert tripwire.permits(NEEDED, "open", path(inside), reading)
+    assert tripwire.permits(NEEDED, "open", path(inside), ("x", "rb", None))
+    assert tripwire.permits(NEEDED, "open", path(inside), ("x", None, os.O_RDONLY))
+    for what in ("os.stat", "os.lstat", "os.listdir", "os.scandir", "os.walk", "os.access", "os.readlink"):
+        assert tripwire.permits(NEEDED, what, path(inside)), what
+    # Writing in any form is not reading.
+    for detail in (("x", "w", None), ("x", "a", None), ("x", "r+", None), ("x", "x", None), ("x", "wb", os.O_WRONLY),
+                   ("x", None, os.O_WRONLY), ("x", None, os.O_RDWR), ("x", None, os.O_RDONLY | os.O_CREAT),
+                   ("x", None, os.O_RDONLY | os.O_TRUNC), ("x", None, os.O_RDONLY | os.O_APPEND)):
+        assert not tripwire.permits(NEEDED, "open", path(inside), detail), detail
+    for what in ("os.remove", "os.mkdir", "os.rename", "os.rmdir", "os.chmod", "shutil.rmtree", "os.truncate", "os.symlink"):
+        assert not tripwire.permits(NEEDED, what, path(inside)), what
+    # Elsewhere: nothing, except looking at and listing the directories of sys.path.
+    outside = os.path.join(tmp_path, "other.txt")
+    assert not tripwire.permits(NEEDED, "open", path(outside), reading)
+    assert not tripwire.permits(NEEDED, "os.listdir", path(outside))
+    assert tripwire.permits(NEEDED, "os.listdir", listed) and tripwire.permits(NEEDED, "os.stat", listed)
+    assert tripwire.permits(NEEDED, "open", listed, reading)  # a zip file entry of sys.path that is not there
+    assert not tripwire.permits(NEEDED, "os.remove", listed) and not tripwire.permits(NEEDED, "open", listed, ("x", "w", None))
+
+
+def test_a_record_entry_that_leaves_the_distribution_is_no_part_of_it(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    base = tmp_path / "site"
+    (base / "pkg").mkdir(parents=True)
+    entries = [SimpleNamespace(parts=parts) for parts in (
+        ("pkg", "__init__.py"), ("pkg-1.dist-info", "RECORD"), ("..", "evil", "x.py"), ("pkg", "..", "..", "evil2"),
+        ("/", "etc", "passwd"), ("/etc", "hosts"), ())]
+    fake = SimpleNamespace(files=entries, locate_file=lambda top: os.path.join(base, top))
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: fake)
+    tripwire = capture.Tripwire(tmp_path)
+    roots, _listed = tripwire.distribution("fake-distribution")
+    assert {os.path.realpath(root) for root in roots} == {os.path.realpath(base / "pkg"), os.path.realpath(base / "pkg-1.dist-info")}
+    assert not any(root.rstrip(os.sep) in ("", "/", "/etc") for root in roots)
+    assert not tripwire.permits("fake-distribution", "open", os.path.join(os.path.abspath("/etc/hosts"), ""), ("x", "r", None))

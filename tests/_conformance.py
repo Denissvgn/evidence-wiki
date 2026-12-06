@@ -1789,6 +1789,14 @@ def pinned_zones() -> Iterator[None]:
 #: The top-level names of the distributions' packages that vectors with ``needs`` imported in this process; the
 #: capture tool reads it, because ``fresh_distributions`` takes those modules out of ``sys.modules`` again.
 IMPORTED_BY_NEEDS: set[str] = set()
+#: For each vector id, the top-level names its call imported from the distributions it needs.
+IMPORTED_BY_VECTOR: dict[str, set[str]] = {}
+
+
+def unused_needs(vector: dict) -> list[str]:
+    """The distributions a vector declares that its last run in this process did not import anything from."""
+    imported = IMPORTED_BY_VECTOR.get(vector["id"], set())
+    return [name for name in vector_needs(vector) if not distribution_packages(name) & imported]
 
 
 def distribution_packages(distribution: str) -> set[str]:
@@ -1799,7 +1807,7 @@ def distribution_packages(distribution: str) -> set[str]:
 
 
 @contextlib.contextmanager
-def fresh_distributions(needs: tuple[str, ...]) -> Iterator[None]:
+def fresh_distributions(needs: tuple[str, ...], imported: set[str] | None = None) -> Iterator[None]:
     """Run a vector that needs distributions with their modules not imported yet, and put them back afterwards.
 
     A distribution's code may keep state in its modules, or in what a script of the
@@ -1815,14 +1823,17 @@ def fresh_distributions(needs: tuple[str, ...]) -> Iterator[None]:
     try:
         yield
     finally:
-        IMPORTED_BY_NEEDS.update(key.split(".")[0] for key in sys.modules if key.split(".")[0] in names)
+        used = {key.split(".")[0] for key in sys.modules if key.split(".")[0] in names}
+        IMPORTED_BY_NEEDS.update(used)
+        if imported is not None:
+            imported.update(used)
         for key in [key for key in sys.modules if key.split(".")[0] in names]:
             del sys.modules[key]
         sys.modules.update(held)
 
 
 @contextlib.contextmanager
-def pinned_environment(needs: tuple[str, ...] = ()) -> Iterator[None]:
+def pinned_environment(needs: tuple[str, ...] = (), imported: set[str] | None = None) -> Iterator[None]:
     """Run a vector under ``PINNED``, a fresh decimal context, ``WARNING_FILTERS`` and ``pinned_zones``.
 
     A vector with ``needs`` also runs under ``fresh_distributions``.
@@ -1838,7 +1849,7 @@ def pinned_environment(needs: tuple[str, ...] = ()) -> Iterator[None]:
     sys.set_int_max_str_digits(PINNED["int_max_str_digits"])
     sys.setrecursionlimit(PINNED["recursion_limit"])
     try:
-        with decimal.localcontext(fresh_context()), warnings.catch_warnings(), pinned_zones(), fresh_distributions(needs):
+        with decimal.localcontext(fresh_context()), warnings.catch_warnings(), pinned_zones(), fresh_distributions(needs, imported):
             warnings.resetwarnings()
             for action, category, where in WARNING_FILTERS:
                 warnings.filterwarnings(action, category=category, module=where, append=True)
@@ -1919,7 +1930,8 @@ def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> d
 
 
 def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
-    with pinned_environment(vector_needs(vector)):
+    imported = IMPORTED_BY_VECTOR.setdefault(vector["id"], set()) if vector_needs(vector) else None
+    with pinned_environment(vector_needs(vector), imported):
         if vector["kind"] == "constant":
             return {"value": encode(getattr(module, vector["target"]), module)}
         _RUN.stubs = stubs = []
