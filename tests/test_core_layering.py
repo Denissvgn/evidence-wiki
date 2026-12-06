@@ -421,8 +421,10 @@ ENGINE_SIDE_VECTORED_STEMS = ("_packet_engine",)
 #: scripts), plus a few names that evaluate no code, import nothing and return no module: more
 #: ``re``, ``json``, ``math`` and ``dataclasses`` functions of the kind already used, the ``functools``
 #: decorators with ``partial`` and ``reduce`` (not ``singledispatch``, which evaluates annotations),
-#: the ``typing`` names that only mark types, and abstract collection types. ``string.Formatter`` is
-#: allowed only as ``Formatter().parse``: its ``get_field`` follows attribute paths named by a string.
+#: the ``typing`` names that only mark types, abstract collection types, ``copy`` (which rebuilds an
+#: object only through that object's own class), two ``string`` constants and ``time.monotonic``.
+#: ``string.Formatter`` is allowed only as ``Formatter().parse``: its ``get_field`` follows attribute
+#: paths named by a string.
 STDLIB_ALLOWED = (
     "__future__.annotations",
     "ast.Add",
@@ -462,6 +464,8 @@ STDLIB_ALLOWED = (
     "collections.abc.Iterable",
     "collections.abc.Mapping",
     "collections.abc.Sequence",
+    "copy.copy",
+    "copy.deepcopy",
     "dataclasses.asdict",
     "dataclasses.dataclass",
     "dataclasses.field",
@@ -511,6 +515,9 @@ STDLIB_ALLOWED = (
     "re.split",
     "re.sub",
     "string.Formatter().parse",
+    "string.ascii_letters",
+    "string.digits",
+    "time.monotonic",
     "typing.Any",
     "typing.Literal",
     "typing.TYPE_CHECKING",
@@ -3066,6 +3073,9 @@ def test_self_names_are_resolved_by_scope():
     assert targets_of("def f():\n    import importlib as m\n    return 1\ndef g(m):\n    return m.import_module('_engine')\n") == {"importlib"}
     assert targets_of("def f():\n    import json as m\n    return m.dumps(1)\ndef g():\n    return m.purge()\n") == set()
     assert targets_of("import json\nX = [json for json in ()]\n") == set()
+    assert targets_of("import time\ndef p():\n    return time.monotonic()\ndef q(time):\n    return time + 1\n") == set()
+    assert targets_of("def p():\n    import copy\n    return copy.copy(1)\ndef q(items):\n    copy = list(items)\n    return copy\n") == set()
+    assert targets_of("def p(vars):\n    return vars['x']\ndef q(text, compile=True):\n    return text if compile else None\n") == set()
 
 
 def test_self_aliases_are_kept_for_every_binding_of_a_name():
