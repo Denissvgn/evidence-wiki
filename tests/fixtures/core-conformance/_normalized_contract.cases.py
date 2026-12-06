@@ -1506,8 +1506,64 @@ validate("rendered-coverage-that-is-not-a-block", frontmatter(**NO_ID, rendered_
 validate("structured-view-block-without-a-source-id", frontmatter(**NO_ID, structured_view={}), config=CONFIGURED)
 validate("manifest-is-not-read-without-a-source-id", frontmatter(**NO_ID), manifest={"a": {"kind": "host_capture", "raw_paths": ["x"]}}, config=CONFIGURED)
 
+# With no project root and no usable source id the original evidence of every profile is out of reach, so a record that claims one
+# is refused for lack of it (``..._original_context_required``), a block that names another profile is refused as unsupported, and a
+# claim that is not a block is no claim. The workspace is configured for usage, so that the usage validator, which asks the
+# environment whether the host selected a usage state when there is neither a configuration nor a usage claim, asks nothing; the
+# records that make a usage claim are seen without a configuration as well.
+for slug, extra in (
+        ("qualified-context-naming-the-profile", {"qualified_context": {"profile": QPROFILE}}),
+        ("qualified-context-naming-another-profile", {"qualified_context": {"profile": "other"}}),
+        ("qualified-context-block-that-is-empty", {"qualified_context": {}}),
+        ("qualified-context-that-is-text", {"qualified_context": QPROFILE}),
+        ("qualified-context-set-to-none", {"qualified_context": None}),
+        ("execution-evidence-naming-the-profile", {"execution_evidence": {"profile": EPROFILE}}),
+        ("execution-evidence-naming-another-profile", {"execution_evidence": {"profile": "other"}}),
+        ("execution-evidence-block-that-is-empty", {"execution_evidence": {}}),
+        ("execution-evidence-that-is-zero", {"execution_evidence": 0}),
+        ("execution-evidence-set-to-none", {"execution_evidence": None}),
+        ("market-evidence-naming-the-profile", {"market_evidence": {"profile": MPROFILE}}),
+        ("market-evidence-naming-another-profile", {"market_evidence": {"profile": "other"}}),
+        ("market-evidence-block-that-is-empty", {"market_evidence": {}}),
+        ("market-evidence-set-to-none", {"market_evidence": None}),
+        ("host-capture-set-to-none", {"host_capture": None}),
+        ("host-capture-that-is-text", {"host_capture": "x"}),
+        ("host-capture-method-in-another-case", {"extraction_method": "Host_Text"}),
+        ("another-extraction-method", {"extraction_method": "pdf_text"}),
+        ("usage-policy-label", {"usage_policy": {}}),
+        ("usage-retrieval-denied", {"retrieval_eligible": False}),
+        ("usage-retrieval-allowed", {"retrieval_eligible": True}),
+        ("usage-revision-that-is-not-a-digest", {"usage_revision_id": "x"}),
+        ("usage-revision-digest", {"usage_revision_id": REVISION}),
+        ("every-block-names-another-profile", {"qualified_context": {"profile": "other"}, "execution_evidence": {"profile": "other"},
+                                               "market_evidence": {"profile": "other"}, "host_capture": {}}),
+        ("every-block-names-its-profile", {"qualified_context": {"profile": QPROFILE}, "execution_evidence": {"profile": EPROFILE},
+                                           "market_evidence": {"profile": MPROFILE}, "host_capture": {}, "extraction_method": "host_text"})):
+    validate(slug, frontmatter(**NO_ID, **extra), config=CONFIGURED)
+    if slug in ("usage-policy-label", "usage-retrieval-denied", "usage-revision-that-is-not-a-digest"):
+        validate(f"{slug}-without-configuration", frontmatter(**NO_ID, **extra))
+# Falsy configurations are the same as none; one that is not a mapping is refused where the first validator that reads it does.
+for slug, config in (("false", False), ("zero", 0), ("empty-text", ""), ("empty-list", [])):
+    validate(f"configuration-that-is-{slug}", frontmatter(**NO_ID, qualified_context={"profile": QPROFILE}, usage_policy=1), config=config)
+for slug, config, kind in (("list", [1], "list"), ("text", "integrations", "str"), ("int", 5, "int"), ("tuple", (1,), "tuple"), ("true", True, "bool")):
+    CASES.refusal(VD, f"configuration-has-no-get-{slug}", args=[RECORD, frontmatter(**NO_ID), FULL_BODY],
+                  kwargs={"manifest_by_id": {}, "normalized_root": ROOT, "project_root": None, "config": config},
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard='config.get("integrations")')
+# Neither the record's path nor the normalized directory is looked at without a usable source id.
+CASES.value(VD, "path-and-directory-are-not-read-without-a-source-id", args=[None, frontmatter(**NO_ID, usage_policy=1), FULL_BODY],
+            kwargs={"manifest_by_id": None, "normalized_root": None, "project_root": None, "config": None})
+CASES.value(VD, "project-root-is-not-read-without-a-source-id", args=[RECORD, frontmatter(**NO_ID), FULL_BODY],
+            kwargs={"manifest_by_id": {}, "normalized_root": ROOT, "project_root": Path("/ws"), "config": CONFIGURED})
+CASES.value(VD, "keyword-arguments-in-another-order", args=[RECORD, frontmatter(**NO_ID), FULL_BODY],
+            kwargs={"config": CONFIGURED, "project_root": None, "normalized_root": ROOT, "manifest_by_id": {}})
+for slug, text, reason in (("none", None, "expected string or bytes-like object, got 'NoneType'"),
+                           ("bytes", b"## A", "cannot use a string pattern on a bytes-like object")):
+    CASES.refusal(VD, f"body-is-{slug}", args=[RECORD, frontmatter(**NO_ID), text],
+                  kwargs={"manifest_by_id": {}, "normalized_root": ROOT, "project_root": None, "config": CONFIGURED},
+                  raises="builtins.TypeError", message=reason, guard=("_SECTION_HEADING_RE.finditer(body)", 1))
+
 # ----------------------------------------------------------------------------- names that touch the outside
-CASES.exclude("validate_record", "effectful: reads the record file from disk before it checks anything")
+CASES.exclude("validate_record", "effectful: reads the record file from disk before it checks anything; it, the sidecar branches and the manifest agreement are checked by tests/test_normalized_record_files.py, which writes the files")
 
 CASES.unreached("def _check_sidecar_file(", "effectful: reads the sidecar file from disk; only the structured-view check calls it, "
                                             "once a declared path names the record's own sidecar")
