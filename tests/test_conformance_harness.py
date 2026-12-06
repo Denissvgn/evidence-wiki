@@ -4516,3 +4516,447 @@ def test_json_reader_limits_are_what_the_codec_assumes():
     assert len(str(2**conformance.JSON_INT_BITS)) < sys.get_int_max_str_digits()
     with pytest.raises(ValueError):
         json.loads("9" * 5000)
+
+
+# ------------------------------------------------------------------------- vectors that need a distribution
+
+# ``tzdata`` is a declared dependency of the project that every environment has, and a package of data only:
+# a vector that needs it can read it, and importing it twice is harmless. ``absent`` is a distribution nobody has.
+NEEDED = "tzdata"
+ABSENT = "evidence-wiki-no-such-distribution"
+
+NEEDING_STEM = '''import importlib.metadata
+from pathlib import Path
+
+
+def plain(value):
+    return value + 1
+
+
+def special(value):
+    import tzdata
+
+    return importlib.metadata.version("tzdata"), Path(tzdata.__file__).name, value
+
+
+def reads(path):
+    return Path(path).read_text(encoding="utf-8")
+'''
+LINE_OF = {text: number for number, text in enumerate(NEEDING_STEM.splitlines(), 1)}
+
+
+def needing_cases(*, needs=NEEDED, with_needs=True):
+    cases = cases_api.Cases("_needing_stem")
+    cases.exclude("reads", "effectful: reads the file it is given, which the vectors of the replay tests do")
+    cases.value("plain", "one", args=[1])
+    cases.value("special", "one", args=[1], needs=needs if with_needs else None)
+    return cases
+
+
+def needing_document(tmp_path, cases=None, *, source=NEEDING_STEM):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir(exist_ok=True)
+    (scripts / "_needing_stem.py").write_text(source, encoding="utf-8")
+    tree = conformance.ScriptTree("needing", scripts)
+    document = document_for(cases or needing_cases(), lambda: tree.fresh("_needing_stem"), source)
+    document["capture"]["source"] = "scripts/_needing_stem.py"
+    if any(item.get("needs") for item in document["vectors"]):
+        document["capture"]["optional"] = [conformance.dependency_entry(NEEDED)]
+    return document, scripts, tree
+
+
+def test_a_case_may_name_the_distributions_it_needs_and_the_vector_records_them_sorted():
+    cases = cases_api.Cases("_s")
+    cases.value("f", "none")
+    cases.value("f", "one", needs="b-dist")
+    cases.value("f", "two", needs=["b-dist", "a-dist", "b-dist"])
+    cases.refusal("f", "refused", raises="builtins.KeyError", message="x", guard="g", needs=("z",))
+    assert [item.needs for item in cases.cases] == [(), ("b-dist",), ("a-dist", "b-dist"), ("z",)]
+    module = ModuleType("m")
+    module.f = lambda: 1
+    stored = [cases_api.case_vector(item, module) for item in cases.cases]
+    assert ["needs" in item for item in stored] == [False, True, True, True]
+    assert stored[2]["needs"] == ["a-dist", "b-dist"]
+
+
+@pytest.mark.parametrize("needs", [5, [""], [" padded "], [None], ("a", 1)])
+def test_a_case_that_needs_something_that_is_no_distribution_name_is_refused(needs):
+    with pytest.raises(ValueError, match="needs= is the name of a distribution"):
+        cases_api.Cases("_s").value("f", "x", needs=needs)
+
+
+def test_a_vector_file_records_what_its_vectors_need(tmp_path):
+    document, _scripts, _tree = needing_document(tmp_path)
+    raw = conformance.render_file(document)
+    parsed = conformance.parse_document(raw, name="_needing_stem.json")
+    assert [item.get("needs") for item in parsed["vectors"]] == [None, [NEEDED]]
+    assert parsed["capture"]["optional"] == [conformance.dependency_entry(NEEDED)]
+    assert parsed["coverage"]["optional"]
+    assert b'"needs"' in raw and raw.count(b'"needs"') == 1
+
+
+def mutated(tmp_path, change):
+    document, _scripts, _tree = needing_document(tmp_path)
+    change(document)
+    with pytest.raises(conformance.VectorFormatError) as error:
+        conformance.parse_document(conformance.render_file(document), name="_needing_stem.json")
+    return str(error.value)
+
+
+@pytest.mark.parametrize(("change", "pattern"), [
+    (lambda d: d["vectors"][0].__setitem__("needs", [ABSENT]), "is not among the distributions in capture.optional"),
+    (lambda d: d["vectors"][1].__setitem__("needs", []), "needs: expected the sorted names"),
+    (lambda d: d["vectors"][1].__setitem__("needs", [NEEDED, "a-dist"]), "needs: expected the sorted names"),
+    (lambda d: d["vectors"][1].__setitem__("needs", [NEEDED, NEEDED]), "needs: expected the sorted names"),
+    (lambda d: d["vectors"][1].__setitem__("needs", NEEDED), "needs: expected the sorted names"),
+    (lambda d: d["vectors"][1].__setitem__("needs", [5]), "needs: expected the sorted names"),
+    (lambda d: d["vectors"][1].pop("needs"), "names exactly the distributions that some vector needs"),
+    (lambda d: d["capture"].__setitem__("optional", []), "capture.optional: expected a non-empty"),
+    (lambda d: d["capture"].__setitem__("optional", [["z-dist", "1"], ["a-dist", "1"]]), "capture.optional: expected a non-empty"),
+    (lambda d: d["capture"].__setitem__("optional", [[NEEDED, "1"], [ABSENT, "1"]]), "capture.optional"),
+    (lambda d: d["capture"].__setitem__("dependencies", [[NEEDED, "1"]]), "naming no distribution that capture.dependencies names"),
+    (lambda d: d["capture"].__delitem__("optional"), "unknown fields"),
+    (lambda d: d["coverage"].__setitem__("optional", []), "coverage.optional"),
+    (lambda d: d["coverage"].__setitem__("optional", [9, 3]), "coverage.optional"),
+    (lambda d: d["coverage"].__setitem__("optional", [3, 3]), "coverage.optional"),
+    (lambda d: d["coverage"].__setitem__("optional", ["3"]), "coverage.optional"),
+])
+def test_what_a_vector_file_says_about_needs_must_agree_with_itself(tmp_path, change, pattern):
+    assert re.search(pattern, mutated(tmp_path, change))
+
+
+def test_a_file_whose_coverage_names_optional_lines_without_optional_dependencies_is_refused(tmp_path):
+    document, _scripts, _tree = needing_document(tmp_path, needing_cases(with_needs=False))
+    document["coverage"]["optional"] = [3]
+    with pytest.raises(conformance.VectorFormatError, match="unknown fields"):
+        conformance.parse_document(conformance.render_file(document), name="_needing_stem.json")
+
+
+def test_a_file_without_needs_has_none_of_the_new_keys(tmp_path):
+    document, _scripts, _tree = needing_document(tmp_path, needing_cases(with_needs=False))
+    raw = conformance.render_file(document)
+    assert b"optional" not in raw and b"needs" not in raw
+    conformance.parse_document(raw, name="_needing_stem.json")
+
+
+def test_a_distribution_is_available_where_it_is_installed(monkeypatch):
+    assert conformance.installed(NEEDED) and not conformance.installed(ABSENT)
+    assert conformance.missing_needs([NEEDED, ABSENT]) == [ABSENT]
+    assert conformance.missing_needs({"needs": [ABSENT, NEEDED]}) == [ABSENT]
+    assert conformance.missing_needs({"id": "no needs"}) == [] and conformance.runnable({"id": "x"})
+    assert conformance.runnable({"needs": [NEEDED]}) and not conformance.runnable({"needs": [ABSENT]})
+
+
+def test_a_missing_optional_distribution_is_no_reason_to_distrust_the_other_vectors(tmp_path):
+    document, *_ = needing_document(tmp_path)
+    capture_ = document["capture"]
+    assert conformance.environment_differences(capture_) == ([], [])
+    capture_["optional"] = [[ABSENT, "1.0"]]
+    assert conformance.environment_differences(capture_) == ([], [])
+    capture_["optional"] = [[NEEDED, "0.0.1"]]
+    fatal, other = conformance.environment_differences(capture_)
+    assert fatal == [] and other == [f"captured with {NEEDED} 0.0.1, running {importlib.metadata.version(NEEDED)}"]
+    capture_["dependencies"] = [[ABSENT, "1"]]
+    assert conformance.environment_differences(capture_)[0] == [f"captured with {ABSENT} 1, which is not installed here"]
+
+
+def test_vectors_that_need_a_distribution_are_a_group_of_their_own_and_are_skipped_where_it_is_absent(tmp_path, monkeypatch):
+    cases = needing_cases()
+    cases.value("special", "plain-one", args=[2])
+    document, _scripts, tree = needing_document(tmp_path, cases)
+    suite = conformance.Suite("tests/test_core_conformance_needing.py",
+                              [conformance.VectorFile(tmp_path / "_needing_stem.json", document, None)],
+                              targets=(tree,))
+    groups = suite.vector_checks()
+    assert [str(group) for group in groups] == ["needing/_needing_stem/plain", f"needing/_needing_stem/special (needs {NEEDED})",
+                                                "needing/_needing_stem/special"]
+    assert [group.needs for group in groups] == [(), (NEEDED,), ()]
+    assert [len(group.vectors) for group in groups] == [1, 1, 1]
+    assert [group.check() for group in groups] == [None, None, None]
+    # Where the distribution is not installed only the group that needs it is left out, with the reason.
+    monkeypatch.setattr(conformance, "installed", lambda name: name != NEEDED)
+    reasons = [group.check() for group in groups]
+    assert [reasons[0], reasons[2]] == [None, None]
+    assert reasons[1].startswith(f"needing/_needing_stem/special (needs {NEEDED}): 1 vectors are not run: {NEEDED} is not installed here")
+    assert "capture.optional" in reasons[1]
+
+
+def test_a_group_that_needs_a_distribution_still_fails_when_a_vector_differs(tmp_path):
+    document, _scripts, tree = needing_document(tmp_path)
+    document["vectors"][1]["args"] = [{"$tuple": []}]
+    group = conformance.VectorGroup(tree, "_needing_stem", "special", [document["vectors"][1]], False, (NEEDED,))
+    with pytest.raises(AssertionError, match="special:one"):
+        group.check()
+
+
+def test_where_a_distribution_differs_the_file_check_runs_only_the_vectors_that_can_run(tmp_path, monkeypatch):
+    document, _scripts, tree = needing_document(tmp_path)
+    # Another distribution differs, so that the vectors are run by the file check whether or not the one they need is there.
+    document["capture"]["dependencies"] = [["pytest", "0.0.1"]]
+    file = conformance.VectorFile(tmp_path / "_needing_stem.json", document, None)
+    ran = []
+    original = conformance.observed_differences
+    monkeypatch.setattr(conformance, "observed_differences", lambda module, item: ran.append(item["id"]) or original(module, item))
+    conformance.FileCheck(file, (tree,)).check()
+    assert ran == ["plain:one", "special:one"]
+    ran.clear()
+    monkeypatch.setattr(conformance, "installed", lambda name: name != NEEDED)
+    conformance.FileCheck(file, (tree,)).check()
+    assert ran == ["plain:one"]
+
+
+def test_a_vector_that_needs_a_distribution_runs_with_its_modules_not_yet_imported_and_leaves_the_process_as_it_was(tmp_path):
+    import tzdata
+
+    held = {name: module for name, module in sys.modules.items() if name == "tzdata" or name.startswith("tzdata.")}
+    before = set(conformance.IMPORTED_BY_NEEDS)
+    document, _scripts, tree = needing_document(tmp_path)
+    module = tree.load("_needing_stem")
+    seen = []
+    original = module.special
+
+    def watching(value):
+        seen.append("tzdata" in sys.modules)
+        return original(value)
+
+    module.special = watching
+    outcome = conformance.run_vector(module, document["vectors"][1])
+    assert seen == [False] and "value" in outcome
+    assert "tzdata" in conformance.IMPORTED_BY_NEEDS
+    assert sys.modules["tzdata"] is tzdata and {name: sys.modules[name] for name in held} == held
+    assert not [name for name in sys.modules if (name == "tzdata" or name.startswith("tzdata.")) and name not in held]
+    # A vector without needs runs with the modules the process has.
+    seen.clear()
+    conformance.run_vector(module, {**document["vectors"][1], "needs": []})
+    assert seen == [True]
+    assert before <= conformance.IMPORTED_BY_NEEDS
+
+
+def test_the_modules_of_a_distribution_are_put_back_even_when_the_vector_raises():
+    import tzdata
+
+    with pytest.raises(RuntimeError, match="boom"), conformance.fresh_distributions((NEEDED,)):
+        assert "tzdata" not in sys.modules
+        import tzdata as inner
+
+        assert inner is not tzdata
+        raise RuntimeError("boom")
+    assert sys.modules["tzdata"] is tzdata
+
+
+def test_coverage_names_the_lines_only_the_vectors_with_needs_execute(tmp_path):
+    document, _scripts, tree = needing_document(tmp_path)
+    assert document["coverage"]["optional"] == [LINE_OF["    import tzdata"], LINE_OF['    return importlib.metadata.version("tzdata"), Path(tzdata.__file__).name, value']]
+    fresh = lambda: tree.fresh("_needing_stem")  # noqa: E731
+    assert basis.coverage_problems(document, NEEDING_STEM, fresh) == []
+
+
+def test_without_a_distribution_the_lines_that_need_it_may_stay_unexecuted_and_nothing_else_may(tmp_path):
+    document, _scripts, tree = needing_document(tmp_path)
+    fresh = lambda: tree.fresh("_needing_stem")  # noqa: E731
+    left_out = lambda item: not item.get("needs")  # noqa: E731
+    assert basis.coverage_problems(document, NEEDING_STEM, fresh, left_out) == []
+    # Whole header, with the optional lines counted as executed.
+    record, problems = basis.coverage_record(document["vectors"], document["surface"]["excluded"], [], NEEDING_STEM, fresh, left_out,
+                                             document["coverage"]["optional"])
+    assert problems == [] and record == document["coverage"]
+    # A line that no vector without needs runs and the header does not call optional is a line nothing executes.
+    stale = copy.deepcopy(document)
+    stale["coverage"]["optional"] = stale["coverage"]["optional"][:-1]
+    problems = basis.coverage_problems(stale, NEEDING_STEM, fresh, left_out)
+    assert len(problems) == 1 and "executed by no vector" in problems[0]
+    # An optional line that the vectors without needs do execute is stale, too.
+    wrong = copy.deepcopy(document)
+    wrong["coverage"]["optional"] = sorted({*wrong["coverage"]["optional"], LINE_OF["    return value + 1"]})
+    problems = basis.coverage_problems(wrong, NEEDING_STEM, fresh, left_out)
+    assert any("that the vectors without needs execute" in item for item in problems)
+    # Where every vector runs the header must be exactly what they execute.
+    assert basis.coverage_problems(wrong, NEEDING_STEM, fresh) != []
+    assert basis.coverage_problems(stale, NEEDING_STEM, fresh) != []
+
+
+def test_a_vector_that_needs_a_distribution_is_left_out_of_the_guard_removal_where_it_is_absent(tmp_path, monkeypatch):
+    cases = needing_cases()
+    cases.refusal("reads", "no-such-file", args=[str(tmp_path / "missing.txt")], raises="builtins.FileNotFoundError",
+                  message=f"[Errno 2] No such file or directory: {str(tmp_path / 'missing.txt')!r}", guard="Path(path).read_text(encoding=\"utf-8\")",
+                  beyond="effectful: reads a file", needs=NEEDED)
+    document, scripts, _tree = needing_document(tmp_path, cases)
+    reached = []
+    monkeypatch.setattr(basis, "_vector_removal_problems", lambda module, probe, index, item, *rest: reached.append(item["id"]) or [])
+    assert basis.guard_removal_problems(document, scripts) == []
+    assert reached == ["reads:no-such-file"]
+    reached.clear()
+    monkeypatch.setattr(conformance, "installed", lambda name: name != NEEDED)
+    assert basis.guard_removal_problems(document, scripts) == []
+    assert reached == []
+
+
+REPLAY_CASES = ("plain", "special", "reads")
+
+
+def replaying(tmp_path, monkeypatch, *, special_needs, reads_needs, outside):
+    cases = cases_api.Cases("_needing_stem")
+    cases.value("plain", "one", args=[1])
+    cases.value("special", "one", args=[1], needs=NEEDED if special_needs else None)
+    cases.value("reads", "outside", args=[str(outside)], needs=NEEDED if reads_needs else None)
+    document, scripts, _tree = needing_document(tmp_path, cases)
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    return capture.replay_modules(scripts, "_needing_stem", conformance.render_file(document))
+
+
+def test_a_vector_that_needs_a_distribution_may_read_that_distribution_and_nothing_else(tmp_path, monkeypatch):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    problems, core, everything = replaying(tmp_path, monkeypatch, special_needs=True, reads_needs=True, outside=outside)
+    # The distribution is read without a word; its package is the one module the vector with needs brings in.
+    assert len(problems) == 1 and problems[0].startswith("reads:outside: its call reaches outside its arguments (open ")
+    assert str(outside) in problems[0]
+    assert core == set() and everything == {NEEDED}
+
+
+def test_a_vector_without_needs_that_reads_a_distribution_is_an_outside_read(tmp_path, monkeypatch):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    problems, core, everything = replaying(tmp_path, monkeypatch, special_needs=False, reads_needs=False, outside=outside)
+    found = {item.split(":", 2)[0] + ":" + item.split(":", 2)[1] for item in problems}
+    assert found == {"special:one", "reads:outside"}
+    assert core == {NEEDED} == everything
+
+
+def test_the_replay_of_a_file_without_needs_reports_one_set_of_modules(tmp_path, monkeypatch):
+    document, scripts, _tree = needing_document(tmp_path, needing_cases(with_needs=False))
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    raw = conformance.render_file(document)
+    problems, core, everything = capture.replay_modules(scripts, "_needing_stem", raw)
+    assert core == everything and capture.replay_report(scripts, "_needing_stem", raw) == (problems, core)
+
+
+def test_the_distributions_a_replay_finds_must_be_the_ones_the_cases_declare():
+    entries = [["tzdata", "2026.3"], ["PyYAML", "6.0.3"]]
+    assert capture.optional_problems(["tzdata"], [["PyYAML", "6.0.3"]], entries) == []
+    assert capture.optional_problems([], [["PyYAML", "6.0.3"], ["tzdata", "2026.3"]], entries) == []
+    wrong = capture.optional_problems(["tzdata"], [], entries)
+    assert len(wrong) == 2 or len(wrong) == 1
+    assert "declare needs=['tzdata']" in wrong[0] and "['PyYAML', 'tzdata']" in wrong[0]
+    assert any("also" in item or "as well" in item for item in capture.optional_problems(["tzdata"], [["tzdata", "2026.3"]], entries))
+    assert capture.optional_problems(["tzdata"], [["PyYAML", "6.0.3"]], [["PyYAML", "6.0.3"]]) == [
+        "vectors declare needs=['tzdata'], and the distributions that only they import are []; declare exactly "
+        "those on the vectors that import them"]
+
+
+NEEDING_CASES_FILE = '''
+CASES.value("special", "one", args=[1], needs="tzdata")
+CASES.value("special", "negative", args=[-1], needs="tzdata")
+'''
+NEEDING_SCRATCH_STEM = '''
+
+def special(value):
+    import tzdata
+
+    if value < 0:
+        return "negative special"
+    return tzdata.IANA_VERSION, value
+'''
+
+
+class NeedingScratch:
+    """A scratch repository whose stem has a function that imports ``tzdata``, and vectors that need it."""
+
+    def __init__(self, scratch: Scratch) -> None:
+        self.scratch = scratch
+        shutil.copy(conformance.REPO_ROOT / "pyproject.toml", scratch.root / "pyproject.toml")
+        with open(scratch.scripts / f"{STEM}.py", "a", encoding="utf-8") as handle:
+            handle.write(NEEDING_SCRATCH_STEM)
+        with open(scratch.cases, "a", encoding="utf-8") as handle:
+            handle.write(NEEDING_CASES_FILE)
+        scratch.git("add", "--all")
+        self.basis = scratch.commit("a function that needs tzdata")
+        scratch.publish()
+
+    def land(self) -> bytes:
+        raw = self.scratch.build(self.basis)
+        self.scratch.file.write_bytes(raw)
+        self.scratch.commit("add vectors")
+        self.scratch.publish()
+        return raw
+
+
+@pytest.fixture
+def needing(scratch) -> NeedingScratch:
+    return NeedingScratch(scratch)
+
+
+@needs_git
+def test_a_capture_records_the_distribution_only_the_vectors_with_needs_import(needing):
+    raw = needing.land()
+    document = conformance.parse_document(raw, name=NAME)
+    assert document["capture"]["dependencies"] == []
+    assert document["capture"]["optional"] == [conformance.dependency_entry(NEEDED)]
+    assert [item.get("needs") for item in document["vectors"] if item["target"] == "special"] == [[NEEDED], [NEEDED]]
+    assert document["coverage"]["optional"]
+    assert needing.scratch.verify() == []
+
+
+@needs_git
+def test_a_capture_refuses_a_distribution_the_vectors_with_needs_do_not_use(needing):
+    needing.scratch.edit_cases('CASES.value("special", "one", args=[1], needs="tzdata")', 'CASES.value("special", "one", args=[1], needs="PyYAML")')
+    with pytest.raises(capture.CaptureRefused) as error:
+        needing.scratch.build(needing.basis)
+    assert "declare needs=['PyYAML', 'tzdata']" in str(error.value) and "that only they import are ['tzdata']" in str(error.value)
+
+
+@needs_git
+def test_a_capture_refuses_vectors_that_need_a_distribution_this_interpreter_lacks(needing, monkeypatch):
+    monkeypatch.setattr(conformance, "installed", lambda name: name != NEEDED)
+    with pytest.raises(capture.CaptureRefused, match=f"cases of {STEM} need {NEEDED}, which is not installed in this interpreter"):
+        needing.scratch.build(needing.basis)
+
+
+@needs_git
+def test_verifying_where_a_distribution_is_absent_runs_what_it_can_and_says_what_it_did_not(needing, monkeypatch):
+    needing.land()
+    monkeypatch.setattr(conformance, "installed", lambda name: name != NEEDED)
+    notes = []
+    assert capture.verify(STEM, "origin/main", needing.scratch.checkout, notes=notes) == []
+    assert len(notes) == 1 and notes[0].startswith("2 of ") and f"need {NEEDED}, which is not installed in this interpreter" in notes[0]
+    problems = capture.verify(STEM, "origin/main", needing.scratch.checkout, require_optional=True)
+    assert len(problems) == 1 and problems[0].startswith("2 of ")
+    # What can be run is still verified: a vector that differs is found without the distribution.
+    needing.scratch.edit_file(lambda document: vector(document, "double:two")["args"].__setitem__(0, 3))
+    assert any("double:two" in item for item in capture.verify(STEM, "origin/main", needing.scratch.checkout, notes=[]))
+
+
+@needs_git
+def test_verifying_a_file_with_needs_compares_the_optional_dependencies_where_it_can_run_everything(needing):
+    needing.land()
+    needing.scratch.edit_file(lambda document: document["capture"]["optional"].__setitem__(0, [NEEDED, "0.0.1"]))
+    problems = needing.scratch.verify()
+    assert any("optional dependencies" in item and "0.0.1" in item for item in problems)
+
+
+@needs_git
+def test_the_coverage_check_of_a_file_with_needs_runs_where_the_distribution_is_absent(needing, monkeypatch):
+    raw = needing.land()
+    document = conformance.parse_document(raw, name=NAME)
+    tree = conformance.ScriptTree("scratch", needing.scratch.scripts)
+    check = conformance.BasisCheck(tree, conformance.VectorFile(needing.scratch.file, document, None))
+    assert check.check() is None
+    monkeypatch.setattr(conformance, "installed", lambda name: name != NEEDED)
+    assert check.check() is None
+    document["coverage"]["optional"] = document["coverage"]["optional"][:-1]
+    document["coverage"]["executed"] -= 1
+    with pytest.raises(AssertionError, match="executed by no vector"):
+        conformance.BasisCheck(tree, conformance.VectorFile(needing.scratch.file, document, None)).check()
+
+
+def test_the_replay_lets_a_vector_that_needs_a_distribution_list_the_directories_of_sys_path_and_nothing_more(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    tripwire = capture.Tripwire(scripts)
+    tripwire.vector, tripwire.needs = "v", (NEEDED,)
+    roots, listed = tripwire.distribution(NEEDED)
+    assert any(root.endswith(("tzdata/", "tzdata" + os.sep)) for root in roots)
+    assert any(root.endswith(".dist-info" + os.sep) for root in roots)
+    assert all(item.endswith(os.sep) for item in (*roots, *listed))
+    assert os.path.join(os.path.realpath(os.path.dirname(os.path.dirname(__import__("tzdata").__file__))), "") in listed or listed
+    assert tripwire.distribution("evidence-wiki-no-such-distribution")[0] == ()

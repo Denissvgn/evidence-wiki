@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import importlib.metadata
 import importlib.util
 import io
 import json
@@ -159,6 +160,13 @@ class Tripwire:
     (``conformance.pinned_zones``); the system's zone directories are outside like
     any other path.
 
+    A vector that declares ``needs`` a distribution may also read that distribution:
+    every file of it as the installed metadata lists them (its package and its
+    ``.dist-info`` directory), and the directories on ``sys.path`` as the import system
+    and ``importlib.metadata`` look through them to find it. Only a look at, or a
+    listing of, such a directory is let through, and only for that vector; its other
+    files and every other path stay refused.
+
     An import is under way while the import system finds and loads a module or
     executes its code (``IMPORTING``). Its other functions are calls like any other:
     a loader asked for a file's bytes (``pkgutil.get_data``, ``get_data`` of a
@@ -176,6 +184,8 @@ class Tripwire:
     REPLACED = ("stat", "lstat", "access", "readlink", "statvfs", "getcwd", "getcwdb")
     #: What only looks at a path: allowed on the directories above the scripts directory as well.
     LOOKS = ("os.stat", "os.lstat", "os.access", "os.readlink")
+    #: What lists a directory: allowed, for a vector that needs a distribution, on the directories of ``sys.path``.
+    LISTS = ("os.listdir", "os.scandir")
     #: The frames of the import system below which a module is being found, loaded or executed:
     #: ``import`` and ``importlib.import_module`` pass through the first, a load from a spec
     #: through the next two, and a loader asked to run a module's code through the last.
@@ -190,8 +200,28 @@ class Tripwire:
         self.allowed = self.roots + tuple(sorted({os.path.join(root, "") for place in zones or ()
                                                   for root in (place, os.path.realpath(place))}))
         self.vector: str | None = None
+        self.needs: tuple[str, ...] = ()
         self.reached: dict[str, list[str]] = {}
         self.busy = False
+        self._distributions: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
+
+    def distribution(self, name: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The directories (with a trailing separator) holding the files of an installed distribution, and the
+        directories of ``sys.path``. Taken before the vector runs, and kept: what it reads is theirs."""
+        if name not in self._distributions:
+            roots, listed = set(), set()
+            try:
+                found = importlib.metadata.distribution(name)
+                for item in found.files or ():
+                    top = os.fspath(found.locate_file(item.parts[0]))
+                    roots |= {os.path.join(place, "") for place in (top, os.path.realpath(top))}
+            except importlib.metadata.PackageNotFoundError:
+                pass
+            for entry in sys.path:
+                if entry:
+                    listed |= {os.path.join(place, "") for place in (os.path.abspath(entry), os.path.realpath(entry))}
+            self._distributions[name] = (tuple(sorted(roots)), tuple(sorted(listed)))
+        return self._distributions[name]
 
     def install(self) -> None:
         sys.addaudithook(self.audit)
@@ -240,6 +270,15 @@ class Tripwire:
                     return
                 if what in self.LOOKS and any(root.startswith(path) for root in self.roots):
                     return
+                for name in self.needs:
+                    roots, listed = self.distribution(name)
+                    real = os.path.join(os.path.realpath(path), "")
+                    if path.startswith(roots) or real.startswith(roots):
+                        return
+                    if what in ("open", *self.LOOKS, *self.LISTS) and (path in listed or real in listed):
+                        return  # an entry of sys.path, which may be a zip file that is not there
+                    if what in self.LOOKS and any(root.startswith(path) for root in roots):
+                        return
             elif isinstance(subject, int) and what in ("open", *(f"os.{name}" for name in self.REPLACED)):
                 return  # a descriptor: whatever opened it was seen then, or it was handed in
             said = f"{what} {os.fsdecode(subject)!r}" if isinstance(subject, (str, bytes, os.PathLike)) else what
@@ -257,12 +296,12 @@ def replay_problems(scripts: Path, stem: str, vectors: list[dict], tripwire: Tri
         module = fresh_module(scripts, stem)
         for vector in order:
             if tripwire is not None:
-                tripwire.vector = vector["id"]
+                tripwire.vector, tripwire.needs = vector["id"], conformance.vector_needs(vector)
             try:
                 found = conformance.observed_differences(module, vector)
             finally:
                 if tripwire is not None:
-                    tripwire.vector = None
+                    tripwire.vector, tripwire.needs = None, ()
             if found:
                 problems.append(f"{vector['id']}: a fresh load disagrees ({found[0]})")
     return problems
@@ -273,7 +312,19 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
 
     Returns what disagrees there (an outcome that depends on hash order or on state),
     and the top-level modules from outside the standard library that those processes
-    imported while loading the stem and running every vector.
+    imported while loading the stem and running the vectors that need no distribution
+    of their own (all of them, in a file where no vector declares ``needs``).
+    """
+    problems, modules, _ = replay_modules(scripts, stem, raw)
+    return problems, modules
+
+
+def replay_modules(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[str], set[str]]:
+    """``replay_report``, and also the modules once the vectors that declare ``needs`` have run too.
+
+    The vectors without ``needs`` run first, on their own, in both orders: that is
+    what runs where a distribution is not installed. Then every vector that can be run
+    here runs, in file order and reversed, on a load of its own.
     """
     with tempfile.TemporaryDirectory(prefix="conformance-replay-") as scratch:
         path = Path(scratch) / f"{stem}.json"
@@ -284,7 +335,7 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
              "--report-file", str(Path(scratch) / f"report-{seed}.json")],
             cwd=conformance.REPO_ROOT, env={**os.environ, "PYTHONHASHSEED": seed}, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)) for seed in HASH_SEEDS]
-        problems, modules, deadline = [], set(), time.monotonic() + REPLAY_TIMEOUT
+        problems, modules, everything, deadline = [], set(), set(), time.monotonic() + REPLAY_TIMEOUT
         reached: dict[str, list[str]] = {}
         for seed, child in children:
             try:
@@ -305,6 +356,7 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
                                 + (f": {said}" if said else ""))
                 continue
             modules.update(report["modules"])
+            everything.update(report.get("modules_with_needs", report["modules"]))
             for name, found in report.get("reached", {}).items():
                 reached.setdefault(name, found)
             if report["problems"]:
@@ -315,7 +367,7 @@ def replay_report(scripts: Path, stem: str, raw: bytes) -> tuple[list[str], set[
                  "depend on its arguments and on the scripts beside the stem, and on nothing else: use an input "
                  "that is refused before that code, declare the code unreached as effectful, or exclude the function"
                  for name, found in reached.items()]
-    return problems, modules
+    return problems, modules, everything
 
 
 def dependency_report(modules: set[str], pyproject: Path, stem: str) -> tuple[list[list[str]], list[str]]:
@@ -323,6 +375,22 @@ def dependency_report(modules: set[str], pyproject: Path, stem: str) -> tuple[li
     used, undeclared = basis.loaded_distributions(modules, pyproject)
     return used, [f"running {stem} imports {', '.join(undeclared)}, directly or through a sibling script, from a "
                   "distribution that pyproject.toml does not declare"] if undeclared else []
+
+
+def optional_problems(needing: list[str], dependencies: list[list], used: list[list]) -> list[str]:
+    """Do the vectors that declare ``needs`` bring in exactly the distributions they declare, and no other?
+
+    ``dependencies`` is what the vectors without ``needs`` import, ``used`` what all of them import.
+    """
+    known = {entry[0] for entry in dependencies}
+    brought = sorted(entry[0] for entry in used if entry[0] not in known)
+    wrong = []
+    if sorted(needing) != brought:
+        wrong.append(f"vectors declare needs={needing}, and the distributions that only they import are {brought}; "
+                     "declare exactly those on the vectors that import them")
+    wrong += [f"needs={name!r} names a distribution the vectors without needs import as well: drop it from the "
+              "vectors that declare it" for name in needing if name in known]
+    return wrong
 
 
 def dependency_difference(recorded: list[list], used: list[list]) -> str:
@@ -507,7 +575,7 @@ def basis_problems(document: dict, scripts: Path, module: ModuleType, cases: cas
     problems = (basis.own_source_problems(document, source)
                 + conformance.surface_problems(document, source, module)
                 + cases_api.cases_problems(document, cases, module)
-                + basis.coverage_problems(document, source, lambda: fresh_module(scripts, stem)))
+                + basis.coverage_problems(document, source, lambda: fresh_module(scripts, stem), conformance.runnable))
     if problems or found:
         return problems
     return contained_guard_removal(scripts, stem, conformance.render_file(document))
@@ -524,6 +592,10 @@ def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = 
         raise CaptureRefused(f"{baseline.where} has changed {path.name} since this branch was cut; merge the default "
                              "branch into this one, then capture")
     cases = cases_api.load_cases(stem, checkout.vector_dir / f"{stem}.cases.py")
+    needing = sorted({name for case in cases.cases for name in case.needs})
+    if absent := conformance.missing_needs(needing):
+        raise CaptureRefused(f"cases of {stem} need {', '.join(absent)}, which is not installed in this interpreter; "
+                             "a vector is captured by running it, so capture under an environment that has it")
     with basis_tree(checkout, commit) as scripts:
         module = basis_module(scripts, stem, pyproject)
         source_path = scripts / f"{stem}.py"
@@ -548,6 +620,8 @@ def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = 
             "capture": {"commit": commit, "tree": tree, "python": platform.python_version(),
                         "implementation": sys.implementation.name, "pinned": conformance.PINNED,
                         "dependencies": [],
+                        # Provisional where vectors need a distribution: the replay says which they really use.
+                        **({"optional": [conformance.dependency_entry(name) for name in needing]} if needing else {}),
                         "source": f"{conformance.SOURCE_TREE}/{stem}.py",
                         "source_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest()},
             "coverage": coverage,
@@ -559,9 +633,14 @@ def build(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout = 
         problems = basis_problems(conformance.parse_document(raw, name=path.name), scripts, module, cases)
         if not problems:
             # The replay needs a complete file; what it imports is the one thing still to be written into it.
-            problems, modules = replay_report(scripts, stem, raw)
+            problems, modules, everything = replay_modules(scripts, stem, raw)
             document["capture"]["dependencies"], undeclared = dependency_report(modules, pyproject, stem)
             problems += undeclared
+            used, undeclared = dependency_report(everything, pyproject, stem)
+            problems += [item for item in undeclared if item not in problems]
+            problems += optional_problems(needing, document["capture"]["dependencies"], used)
+            if needing and not problems:
+                document["capture"]["optional"] = [entry for entry in used if entry[0] in needing]
             raw = conformance.render_file(document)
     problems += conformance.history_problems(baseline.tip, raw, baseline.where)
     if problems:
@@ -578,8 +657,14 @@ def capture(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout 
     return path
 
 
-def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HERE) -> list[str]:
-    """Everything that keeps ``stem``'s vector file from being a capture of its recorded basis."""
+def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HERE, *, require_optional: bool = False,
+           notes: list[str] | None = None) -> list[str]:
+    """Everything that keeps ``stem``'s vector file from being a capture of its recorded basis.
+
+    Vectors that need a distribution which is not installed here cannot be run. They are
+    reported in ``notes`` as not verified, or as problems under ``require_optional``;
+    everything else about the file is verified as usual.
+    """
     path, pyproject = checkout.vector_dir / f"{stem}.json", checkout.root / "pyproject.toml"
     try:
         baseline = baseline_of(checkout, path, ref)
@@ -608,16 +693,34 @@ def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HER
             source_path = scripts / f"{stem}.py"
             if recorded["source_sha256"] != hashlib.sha256(source_path.read_bytes()).hexdigest():
                 problems.append(f"capture.source_sha256 is not the sha256 of {recorded['source']} at {commit[:12]}")
+            left_out = [vector for vector in document["vectors"] if not conformance.runnable(vector)]
             for vector in document["vectors"]:
-                found = conformance.observed_differences(module, vector)
-                problems += [f"{vector['id']}: is not what {commit[:12]} does: {item}" for item in found[:1]]
+                if conformance.runnable(vector):
+                    found = conformance.observed_differences(module, vector)
+                    problems += [f"{vector['id']}: is not what {commit[:12]} does: {item}" for item in found[:1]]
+            if left_out:
+                absent = sorted({name for vector in left_out for name in conformance.missing_needs(vector)})
+                said = (f"{len(left_out)} of {len(document['vectors'])} vectors need {', '.join(absent)}, which is not "
+                        f"installed in this interpreter: they are not run, and so not verified, here; verify under an "
+                        "environment that has it")
+                if require_optional:
+                    problems.append(said)
+                elif notes is not None:
+                    notes.append(said)
             problems += basis_problems(document, scripts, module, cases, problems)
             if not problems:
-                problems, modules = replay_report(scripts, stem, raw)
+                problems, modules, everything = replay_modules(scripts, stem, raw)
                 used, undeclared = dependency_report(modules, pyproject, stem)
                 problems += undeclared
                 if recorded["dependencies"] != used:
                     problems.append(dependency_difference(recorded["dependencies"], used))
+                if not left_out:
+                    every, undeclared = dependency_report(everything, pyproject, stem)
+                    brought = [entry for entry in every if entry[0] not in {item[0] for item in used}]
+                    if recorded.get("optional", []) != brought:
+                        problems.append(f"captured with optional dependencies {recorded.get('optional', [])}, "
+                                        f"verifying with {brought}; verify with the versions and builds the capture "
+                                        "names")
         return list(dict.fromkeys(problems))
     except (CaptureRefused, conformance.VectorFormatError) as refusal:
         return [str(refusal)]
@@ -636,11 +739,17 @@ def all_stems(ref: str, checkout: conformance.Checkout = conformance.HERE) -> li
     return sorted(there | set(local_stems(checkout)))
 
 
-def check_guards(stem: str, checkout: conformance.Checkout = conformance.HERE) -> list[str]:
-    """Guard removal alone, against the basis the vector file records."""
+def check_guards(stem: str, checkout: conformance.Checkout = conformance.HERE,
+                 notes: list[str] | None = None) -> list[str]:
+    """Guard removal alone, against the basis the vector file records. Vectors whose distribution is absent are left out."""
     path = checkout.vector_dir / f"{stem}.json"
     try:
         document = conformance.parse_document(path.read_bytes(), name=path.name)
+        left_out = [vector["id"] for vector in document["vectors"]
+                    if vector["guards"] and not conformance.runnable(vector)]
+        if left_out and notes is not None:
+            notes.append(f"{len(left_out)} refusal vectors need a distribution that is not installed in this "
+                         "interpreter, and their guards were not removed")
         with basis_tree(checkout, document["capture"]["commit"]) as scripts:
             return contained_guard_removal(scripts, stem, path.read_bytes())
     except (OSError, CaptureRefused, conformance.VectorFormatError) as refusal:
@@ -654,17 +763,26 @@ def replay_child(stem: str, scripts: str, vector_file: str, report_file: str) ->
     before, root = set(sys.modules), Path(scripts).resolve()
     tripwire = Tripwire(Path(scripts))
     tripwire.install()
-    problems = replay_problems(Path(scripts), stem, document["vectors"], tripwire)
+    plain = [vector for vector in document["vectors"] if not conformance.vector_needs(vector)]
+    wanted = [vector for vector in document["vectors"] if conformance.runnable(vector)]
+    problems = replay_problems(Path(scripts), stem, plain, tripwire)
 
     def elsewhere(name: str) -> bool:
         """Is this module something other than the stem and its sibling scripts?"""
         file = getattr(sys.modules.get(name), "__file__", None)
         return file is None or not Path(file).resolve().is_relative_to(root)
 
-    gained = {name.split(".")[0] for name in set(sys.modules) - before if elsewhere(name)}
-    Path(report_file).write_text(json.dumps({"problems": problems[:5],
-                                             "modules": sorted(gained - sys.stdlib_module_names),
-                                             "reached": tripwire.reached}), encoding="utf-8")
+    def gained() -> list[str]:
+        return sorted({name.split(".")[0] for name in set(sys.modules) - before if elsewhere(name)}
+                      - sys.stdlib_module_names)
+
+    plain_modules = gained()
+    if len(wanted) != len(plain):
+        problems += replay_problems(Path(scripts), stem, wanted, tripwire)
+    with_needs = sorted(set(gained()) | (conformance.IMPORTED_BY_NEEDS - sys.stdlib_module_names))
+    Path(report_file).write_text(json.dumps({"problems": problems[:5], "modules": plain_modules,
+                                             "modules_with_needs": with_needs, "reached": tripwire.reached}),
+                                 encoding="utf-8")
     return 1 if problems else 0
 
 
@@ -692,6 +810,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="remove each refusal vector's guards in a copy of the basis; write nothing")
     action.add_argument("--replay", nargs=2, help=argparse.SUPPRESS)
     action.add_argument("--remove-guards", nargs=2, help=argparse.SUPPRESS)
+    parser.add_argument("--require-optional", action="store_true",
+                        help="with --verify-against: a vector that needs a distribution this interpreter lacks is a "
+                             "problem and not a note")
     parser.add_argument("--after", help=argparse.SUPPRESS)
     parser.add_argument("--report-file", help=argparse.SUPPRESS)
     parser.add_argument("--report-fd", type=int, help=argparse.SUPPRESS)
@@ -724,7 +845,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     failed = 0
     for stem in stems:
-        problems = verify(stem, ref) if options.verify_against else check_guards(stem)
+        notes: list[str] = []
+        problems = (verify(stem, ref, require_optional=options.require_optional, notes=notes) if options.verify_against
+                    else check_guards(stem, notes=notes))
+        for note in notes:
+            print(f"note: {stem}: {note}", file=sys.stderr)
         for problem in problems:
             print(f"problem: {stem}: {problem}", file=sys.stderr)
         done = (f"verified against {ref}" if options.verify_against

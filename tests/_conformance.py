@@ -865,11 +865,17 @@ HEADER_KEYS = frozenset({"capture", "coverage", "format", "format_version", "led
                          "vectors"})
 CAPTURE_KEYS = frozenset({"commit", "dependencies", "implementation", "pinned", "python", "source", "source_sha256",
                           "tree"})
+#: Present only in a file some of whose vectors need a distribution the others do not: those distributions.
+OPTIONAL_CAPTURE_KEYS = frozenset({"optional"})
 COVERAGE_KEYS = frozenset({"executed", "statements", "unreached"})
+#: Present only beside ``capture.optional``: the statement lines that no vector without ``needs`` executes.
+OPTIONAL_COVERAGE_KEYS = frozenset({"optional"})
 UNREACHED_KEYS = frozenset({"lines", "occurrence", "reason", "text"})
 SURFACE_KEYS = frozenset({"covered", "excluded", "refusal_only"})
 VECTOR_KEYS = frozenset({"args", "backstops", "beyond", "expect", "guards", "id", "kind", "kwargs", "receiver",
                          "setup", "target"})
+#: Only a vector that cannot run without a distribution has it: the names of the distributions, sorted.
+OPTIONAL_VECTOR_KEYS = frozenset({"needs"})
 REFUSAL_KEYS = frozenset({"args", "attributes", "cause", "class", "context", "message", "mro", "notes",
                           "suppress_context"})
 OBSERVED_AFTER = frozenset({"receiver_changes", "args_after", "kwargs_after", "receiver_args_after",
@@ -1009,7 +1015,7 @@ def validate_document(document: Any, *, name: str) -> None:
     if document["module"] != module_for(stem):
         raise VectorFormatError(f"header: module must be {module_for(stem)!r}, the family module of {stem}")
     capture = document["capture"]
-    _exact_keys(capture, CAPTURE_KEYS, "capture")
+    _exact_keys(capture, CAPTURE_KEYS, "capture", optional=OPTIONAL_CAPTURE_KEYS)
     for key, pattern in (("commit", OBJECT_ID), ("tree", OBJECT_ID), ("source_sha256", SHA256),
                          ("python", re.compile(r"\d+\.\d+\.\d+\Z"))):
         if type(capture[key]) is not str or pattern.fullmatch(capture[key]) is None:
@@ -1021,14 +1027,15 @@ def validate_document(document: Any, *, name: str) -> None:
         raise VectorFormatError(f"capture.pinned: this harness runs vectors under {PINNED}; a file captured under "
                                 "other settings is captured again")
     used = capture["dependencies"]
-    if (type(used) is not list
-            or not all(type(entry) is list and len(entry) in (2, 3) and all(type(item) is str and item
-                                                                             for item in entry[:2])
-                       and (len(entry) == 2 or _is_build_facts(entry[2])) for entry in used)
-            or [entry[0] for entry in used] != sorted({entry[0] for entry in used})):
+    if not _is_dependency_list(used):
         raise VectorFormatError("capture.dependencies: expected [[distribution, version], ...] sorted by name, an "
                                 "entry ending in {fact: value, ...} where the build of the distribution matters")
-    _validate_coverage(document["coverage"])
+    optional = capture.get("optional")
+    if "optional" in capture and (not optional or not _is_dependency_list(optional)
+                                  or {entry[0] for entry in optional} & {entry[0] for entry in used}):
+        raise VectorFormatError("capture.optional: expected a non-empty [[distribution, version], ...] sorted by "
+                                "name, naming no distribution that capture.dependencies names")
+    _validate_coverage(document["coverage"], optional=optional is not None)
     surface = document["surface"]
     _exact_keys(surface, SURFACE_KEYS, "surface")
     covered, excluded, refusal_only = surface["covered"], surface["excluded"], surface["refusal_only"]
@@ -1065,11 +1072,16 @@ def validate_document(document: Any, *, name: str) -> None:
     for index, vector in enumerate(vectors):
         where = f"vectors[{index}]"
         _validate_vector(vector, where, set(covered))
+        if not set(vector.get("needs", ())) <= {entry[0] for entry in optional or ()}:
+            raise VectorFormatError(f"{where}.needs: {vector['needs']} is not among the distributions in "
+                                    "capture.optional")
         if vector["id"] in seen:
             raise VectorFormatError(f"{where}: duplicate id {vector['id']!r}")
         if vector["id"] in retired:
             raise VectorFormatError(f"{where}: id {vector['id']!r} is retired in the ledger and cannot return")
         seen[vector["id"]] = vector_sha256(vector)
+    if {name for vector in vectors for name in vector.get("needs", ())} != {entry[0] for entry in optional or ()}:
+        raise VectorFormatError("capture.optional: names exactly the distributions that some vector needs")
     # What a ledger must satisfy even where no history is available to compare it with.
     last: dict[str, dict] = {}
     for index, entry in enumerate(ledger):
@@ -1092,8 +1104,16 @@ def _validate_site(text: Any, occurrence: Any, where: str) -> None:
         raise VectorFormatError(f"{where}: an occurrence is null (the only one) or a count from 1")
 
 
-def _validate_coverage(coverage: Any) -> None:
-    _exact_keys(coverage, COVERAGE_KEYS, "coverage")
+def _is_dependency_list(used: Any) -> bool:
+    return (type(used) is list
+            and all(type(entry) is list and len(entry) in (2, 3) and all(type(item) is str and item
+                                                                          for item in entry[:2])
+                    and (len(entry) == 2 or _is_build_facts(entry[2])) for entry in used)
+            and [entry[0] for entry in used] == sorted({entry[0] for entry in used}))
+
+
+def _validate_coverage(coverage: Any, *, optional: bool = False) -> None:
+    _exact_keys(coverage, COVERAGE_KEYS, "coverage", optional=OPTIONAL_COVERAGE_KEYS if optional else frozenset())
     unreached = coverage["unreached"]
     if (type(coverage["statements"]) is not int or type(coverage["executed"]) is not int
             or type(unreached) is not list):
@@ -1108,6 +1128,11 @@ def _validate_coverage(coverage: Any) -> None:
         if type(lines) is not list or not lines or not all(type(line) is int for line in lines):
             raise VectorFormatError(f"{where}.lines: expected the statement lines the declaration covers")
         declared += lines
+    only = coverage.get("optional", [])
+    if ("optional" in coverage and not only) or not (type(only) is list and all(type(line) is int for line in only)
+                                                     and only == sorted(set(only))) or set(only) & set(declared):
+        raise VectorFormatError("coverage.optional: expected the sorted statement lines that only vectors with "
+                                "needs execute, none of them declared unreached")
     if len(set(declared)) != len(declared) or coverage["executed"] + len(declared) != coverage["statements"]:
         raise VectorFormatError("coverage: every statement line is executed or declared unreached exactly once "
                                 f"({coverage['executed']} executed + {len(declared)} unreached is not "
@@ -1137,7 +1162,12 @@ def check_vector_id(target: str, vector_id: Any) -> None:
 
 
 def _validate_vector(vector: Any, where: str, covered: set[str]) -> None:
-    _exact_keys(vector, VECTOR_KEYS, where)
+    _exact_keys(vector, VECTOR_KEYS, where, optional=OPTIONAL_VECTOR_KEYS)
+    needs = vector.get("needs")
+    if "needs" in vector and (type(needs) is not list or not needs or not all(type(item) is str and item
+                                                                              for item in needs)
+                              or needs != sorted(set(needs))):
+        raise VectorFormatError(f"{where}.needs: expected the sorted names of the distributions the vector needs")
     kind, target = vector["kind"], vector["target"]
     if kind not in KINDS:
         raise VectorFormatError(f"{where}.kind: {kind!r} is not one of {sorted(KINDS)}")
@@ -1556,6 +1586,29 @@ def dependency_entry(distribution: str) -> list:
     return [distribution, importlib.metadata.version(distribution), *([facts] if facts else [])]
 
 
+def vector_needs(vector: dict) -> tuple[str, ...]:
+    """The distributions a vector cannot run without, besides those every vector of its file has."""
+    return tuple(vector.get("needs", ()))
+
+
+def installed(distribution: str) -> bool:
+    try:
+        importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True
+
+
+def missing_needs(needs: Any) -> list[str]:
+    """Which of these distributions are not installed here. ``needs`` is a vector, or the names themselves."""
+    return [name for name in (vector_needs(needs) if type(needs) is dict else needs) if not installed(name)]
+
+
+def runnable(vector: dict) -> bool:
+    """Can this vector be run here: is every distribution it needs installed?"""
+    return not missing_needs(vector)
+
+
 def environment_differences(capture: dict) -> tuple[list[str], list[str]]:
     """How this interpreter differs from the one a file was captured under.
 
@@ -1576,6 +1629,17 @@ def environment_differences(capture: dict) -> tuple[list[str], list[str]]:
         if running[1] != version:
             other.append(f"captured with {name} {version}, running {running[1]}")
         # A file from before build facts were recorded says nothing about them; verifying it says so.
+        if recorded and recorded != running[2:]:
+            other.append(f"captured with a {name} build where {recorded[0]}, running one where "
+                         f"{running[2] if running[2:] else 'nothing is known'}")
+    # A distribution only some vectors need is no reason to distrust the others where it is not installed:
+    # those vectors are left out (``runnable``). Where it is installed, its version is compared like any other.
+    for name, version, *recorded in capture.get("optional", []):
+        if not installed(name):
+            continue
+        running = dependency_entry(name)
+        if running[1] != version:
+            other.append(f"captured with {name} {version}, running {running[1]}")
         if recorded and recorded != running[2:]:
             other.append(f"captured with a {name} build where {recorded[0]}, running one where "
                          f"{running[2] if running[2:] else 'nothing is known'}")
@@ -1722,9 +1786,46 @@ def pinned_zones() -> Iterator[None]:
                               f"{ZONE_DATA}")
 
 
+#: The top-level names of the distributions' packages that vectors with ``needs`` imported in this process; the
+#: capture tool reads it, because ``fresh_distributions`` takes those modules out of ``sys.modules`` again.
+IMPORTED_BY_NEEDS: set[str] = set()
+
+
+def distribution_packages(distribution: str) -> set[str]:
+    """The top-level names a distribution installs: its packages and modules, as its metadata lists its files."""
+    found = importlib.metadata.distribution(distribution)
+    return {item.parts[0].removesuffix(".py") for item in found.files or ()
+            if item.parts[0] != "__pycache__" and not item.parts[0].endswith((".dist-info", ".data", ".egg-info"))}
+
+
 @contextlib.contextmanager
-def pinned_environment() -> Iterator[None]:
+def fresh_distributions(needs: tuple[str, ...]) -> Iterator[None]:
+    """Run a vector that needs distributions with their modules not imported yet, and put them back afterwards.
+
+    A distribution's code may keep state in its modules, or in what a script of the
+    stem attaches to them, and what a vector sees must not depend on which test ran
+    before it. So whatever the process has imported from these distributions is set
+    aside, the vector imports what it uses afresh, and the modules the process had are
+    restored exactly: no other test sees a module it did not already have.
+    """
+    names = set().union(*map(distribution_packages, needs)) if needs else set()
+    held = {key: item for key, item in sys.modules.items() if key.split(".")[0] in names}
+    for key in held:
+        del sys.modules[key]
+    try:
+        yield
+    finally:
+        IMPORTED_BY_NEEDS.update(key.split(".")[0] for key in sys.modules if key.split(".")[0] in names)
+        for key in [key for key in sys.modules if key.split(".")[0] in names]:
+            del sys.modules[key]
+        sys.modules.update(held)
+
+
+@contextlib.contextmanager
+def pinned_environment(needs: tuple[str, ...] = ()) -> Iterator[None]:
     """Run a vector under ``PINNED``, a fresh decimal context, ``WARNING_FILTERS`` and ``pinned_zones``.
+
+    A vector with ``needs`` also runs under ``fresh_distributions``.
 
     The integer-to-text digit limit can come from ``PYTHONINTMAXSTRDIGITS``, the
     recursion limit from whoever started the process, and the warnings filters from
@@ -1737,7 +1838,7 @@ def pinned_environment() -> Iterator[None]:
     sys.set_int_max_str_digits(PINNED["int_max_str_digits"])
     sys.setrecursionlimit(PINNED["recursion_limit"])
     try:
-        with decimal.localcontext(fresh_context()), warnings.catch_warnings(), pinned_zones():
+        with decimal.localcontext(fresh_context()), warnings.catch_warnings(), pinned_zones(), fresh_distributions(needs):
             warnings.resetwarnings()
             for action, category, where in WARNING_FILTERS:
                 warnings.filterwarnings(action, category=category, module=where, append=True)
@@ -1818,7 +1919,7 @@ def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> d
 
 
 def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
-    with pinned_environment():
+    with pinned_environment(vector_needs(vector)):
         if vector["kind"] == "constant":
             return {"value": encode(getattr(module, vector["target"]), module)}
         _RUN.stubs = stubs = []
@@ -2025,11 +2126,12 @@ class FileCheck:
         if not other:
             return
         differing = [f"{target.name}/{vector['id']}: {found[0]}"
-                     for target in self.targets for vector in document["vectors"]
+                     for target in self.targets for vector in document["vectors"] if runnable(vector)
                      if (found := observed_differences(target_module(target, self.file.stem), vector))]
         assert not differing, (
             f"{self.file.path.name}: {'; '.join(other)}. Under this one {len(differing)} of "
-            f"{len(document['vectors']) * len(self.targets)} vector runs differ, the first: {differing[0]}. Run the "
+            f"{sum(map(runnable, document['vectors'])) * len(self.targets)} vector runs differ, the first: "
+            f"{differing[0]}. Run the "
             "tests with what the capture names; if the stem is to behave like this from now on, capture again "
             "under it and record each changed vector in the ledger")
 
@@ -2110,7 +2212,8 @@ class BasisCheck:
         if hashlib.sha256(source.encode("utf-8")).hexdigest() != self.file.document["capture"]["source_sha256"]:
             return f"{self}: the stem is no longer the basis source; guards and executed lines describe the basis"
         problems = (basis.guard_site_problems(self.file.document, source)
-                    + basis.coverage_problems(self.file.document, source, lambda: self.target.fresh(self.file.stem)))
+                    + basis.coverage_problems(self.file.document, source, lambda: self.target.fresh(self.file.stem),
+                                              runnable))
         assert not problems, f"{self}: " + "; ".join(problems)
         return None
 
@@ -2159,11 +2262,18 @@ class VectorGroup:
     function: str
     vectors: list[dict]
     elsewhere: bool = False
+    #: Vectors that need a distribution form a group of their own, so that where it is missing
+    #: only that group is skipped and the function's other vectors still run.
+    needs: tuple[str, ...] = ()
 
     def __str__(self) -> str:
-        return f"{self.target.name}/{self.stem}/{self.function}"
+        return f"{self.target.name}/{self.stem}/{self.function}" + (f" (needs {', '.join(self.needs)})" if self.needs else "")
 
     def check(self) -> str | None:
+        if missing := missing_needs(self.needs):
+            return (f"{self}: {len(self.vectors)} vectors are not run: {', '.join(missing)} is not installed here. They "
+                    "were captured with it (see capture.optional) and run wherever the project's dependencies "
+                    "are installed")
         if self.elsewhere:
             return VectorCheck(self.target, self.stem, self.vectors[0], True).check()
         only = os.environ.get(ONLY_VECTOR)
@@ -2220,11 +2330,11 @@ class Suite:
             if not item.document:
                 continue
             elsewhere = any(environment_differences(item.document["capture"]))
-            by_function: dict[str, list[dict]] = {}
+            by_function: dict[tuple[str, tuple[str, ...]], list[dict]] = {}
             for vector in item.document["vectors"]:
-                by_function.setdefault(vector["target"], []).append(vector)
-            groups += [VectorGroup(target, item.stem, function, vectors, elsewhere)
-                       for target in self.targets for function, vectors in by_function.items()]
+                by_function.setdefault((vector["target"], vector_needs(vector)), []).append(vector)
+            groups += [VectorGroup(target, item.stem, function, vectors, elsewhere, needs)
+                       for target in self.targets for (function, needs), vectors in by_function.items()]
         return groups
 
 
