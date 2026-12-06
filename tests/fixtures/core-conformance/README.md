@@ -463,7 +463,7 @@ CASES.refusal("validate_context_packet", "...", ..., needs="llm-wiki-engine")
   needs a distribution that is not installed in that interpreter, naming the stem, how
   many vectors were not run, the distribution, and that `coverage.optional` was not
   checked either: a file that was only partly run is not verified. Run them in an
-  environment that has every optional distribution of the project (a gate does). Without
+  environment that has every optional distribution of the project (no automated gate runs it yet; hosted CI installs the dependencies, so one that did would). Without
   one, `--allow-missing-optional` prints the same text as a `note:` per stem, runs and
   checks everything else, exits 0 and says `partly verified` on stdout instead of
   `verified`. What that leaves unchecked: every vector that needs the distribution (a
@@ -780,13 +780,13 @@ and the arguments, all by value. It does not see:
   iteration over `os.environ`, when code of the scripts directory is on the stack and
   no module is being imported or executed. Only that counts as an import: a loader
   asked for a file's bytes (`pkgutil.get_data`, a loader's `get_data`) is seen like
-  any other read. It lets every path inside the scripts directory through, and a
+  any other read. It lets every path inside the scripts directory through for reading (a write, removal or rename there is refused like any outside effect), and a
   `stat` of the directories above it (a loader resolving the directory's own path),
-  and every path inside the installed `tzdata` package (a read of the system's zone
+  and every path inside the installed `tzdata` package, for reading only (a read of the system's zone
   directories, or of a zone file anywhere else, is refused like any outside read),
-  and, for a vector that declares `needs`, every file of that distribution and every look
-  at or listing of a `sys.path` directory (so a vector with `needs` can list a directory
-  that is not its distribution's, but cannot read a file in it),
+  and, for a vector that declares `needs`, a read of any file of that distribution (never a write,
+  removal or rename) and every look at or listing of a `sys.path` directory (so a vector with
+  `needs` can list a directory that is not its distribution's, but cannot read a file in it),
   and it does not see what an extension module does without an audit event, `stat`
   results taken from a directory entry, `len(os.environ)`, the top-level code of a
   module or sibling that the call imports or loads, or reads through a file object

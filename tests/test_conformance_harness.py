@@ -4951,7 +4951,11 @@ def test_the_opt_out_runs_what_it_can_and_reports_the_same_text_as_a_note(needin
     absent(monkeypatch)
     notes = []
     assert capture.verify(STEM, "origin/main", needing.scratch.checkout, allow_missing_optional=True, notes=notes) == []
-    assert notes == capture.verify(STEM, "origin/main", needing.scratch.checkout)
+    strict = capture.verify(STEM, "origin/main", needing.scratch.checkout)
+    assert len(strict) == 1 and "--allow-missing-optional" in strict[0]
+    # The note is the same text without the advice to pass the flag it was given with.
+    assert notes == [strict[0].replace(", or pass --allow-missing-optional to accept a partial result", "")]
+    assert "--allow-missing-optional" not in notes[0]
 
 
 @needs_git
@@ -5001,10 +5005,13 @@ def test_guard_checks_where_a_distribution_is_absent_fail_by_default_and_are_par
     needing.land()
     absent(monkeypatch)
     problems = capture.check_guards(STEM, needing.scratch.checkout)
-    assert len(problems) == 1 and "their guards were not removed" in problems[0] and NEEDED in problems[0]
+    guarded = sum(bool(item["guards"]) for item in json.loads(needing.scratch.file.read_bytes())["vectors"])
+    assert len(problems) == 1 and f"1 of the {guarded} refusal vectors with a guard need {NEEDED}" in problems[0]
+    assert "guards were not removed and not checked" in problems[0] and "--allow-missing-optional" in problems[0]
+    assert "coverage.optional" not in problems[0]  # the guard check never looks at it
     notes = []
     assert capture.check_guards(STEM, needing.scratch.checkout, notes, allow_missing_optional=True) == []
-    assert len(notes) == 1 and "their guards were not removed" in notes[0]
+    assert len(notes) == 1 and "guards were not removed" in notes[0] and "--allow-missing-optional" not in notes[0]
 
 
 def test_the_command_says_partly_verified_for_a_partial_result_and_fails_for_a_missing_distribution(monkeypatch, capsys):
@@ -5140,3 +5147,106 @@ def test_a_record_entry_that_leaves_the_distribution_is_no_part_of_it(tmp_path, 
     assert {os.path.realpath(root) for root in roots} == {os.path.realpath(base / "pkg"), os.path.realpath(base / "pkg-1.dist-info")}
     assert not any(root.rstrip(os.sep) in ("", "/", "/etc") for root in roots)
     assert not tripwire.permits("fake-distribution", "open", os.path.join(os.path.abspath("/etc/hosts"), ""), ("x", "r", None))
+
+
+def test_the_audit_detail_of_an_open_is_read_whatever_its_length():
+    for detail in ((), ("p",), ("p", "r"), ("p", "w"), ("p", None, os.O_WRONLY), ("p", "r", os.O_RDONLY, "extra"), ("p", 5, "x")):
+        assert capture.Tripwire.writes(detail) in (True, False), detail
+    assert [capture.Tripwire.writes(detail) for detail in ((), ("p",), ("p", "r"), ("p", "w"), ("p", None, os.O_WRONLY))] == [
+        False, False, False, True, True]
+
+
+WRITING_STEM = '''import os
+
+
+def package():
+    import iniconfig
+
+    return os.path.dirname(iniconfig.__file__)
+
+
+def reads():
+    with open(os.path.join(package(), "__init__.py"), "rb") as handle:
+        handle.read(1)
+    return sorted(os.listdir(package()))[:1], os.stat(package()).st_mode > 0
+
+
+def write_mode_open():
+    try:
+        open(os.path.join(package(), "no-such-directory", "x"), "w")
+    except OSError as error:
+        return type(error).__name__
+
+
+def os_open_for_writing():
+    try:
+        os.open(os.path.join(package(), "no-such-directory", "x"), os.O_WRONLY | os.O_CREAT)
+    except OSError as error:
+        return type(error).__name__
+
+
+def remove():
+    try:
+        os.remove(os.path.join(package(), "no-such-file"))
+    except OSError as error:
+        return type(error).__name__
+
+
+def make_directory():
+    try:
+        os.mkdir(os.path.join(package(), "no-such-directory", "x"))
+    except OSError as error:
+        return type(error).__name__
+'''
+READ = "iniconfig"
+WRITERS = ("write_mode_open", "os_open_for_writing", "remove", "make_directory")
+
+
+def writing_replay(tmp_path, monkeypatch, *, needs):
+    """Replay vectors that read a real distribution (``iniconfig``, which every environment that runs pytest has) and try to write inside it, with paths that cannot exist."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "_writing_stem.py").write_text(WRITING_STEM, encoding="utf-8")
+    cases = cases_api.Cases("_writing_stem")
+    cases.exclude("package", "effectful: finds the directory of an installed distribution")
+    for name in ("reads", *WRITERS):
+        cases.value(name, "attempt", needs=READ if needs else None)
+    tree = conformance.ScriptTree("writing", scripts)
+    document = document_for(cases, lambda: tree.fresh("_writing_stem"), WRITING_STEM)
+    document["capture"]["source"] = "scripts/_writing_stem.py"
+    if needs:
+        document["capture"]["optional"] = [conformance.dependency_entry(READ)]
+    monkeypatch.setattr(capture, "HASH_SEEDS", ("1",))
+    problems, *_ = capture.replay_modules(scripts, "_writing_stem", conformance.render_file(document))
+    return problems
+
+
+def test_a_vector_that_needs_a_distribution_cannot_write_inside_it(tmp_path, monkeypatch):
+    # Every path below is under the installed iniconfig and cannot exist, so a refused attempt and an allowed one both fail
+    # with an OSError: only the tripwire tells them apart.
+    problems = writing_replay(tmp_path, monkeypatch, needs=True)
+    refused = {item.split(":")[0]: item.split("(", 1)[1].split(" '")[0] for item in problems}
+    assert refused == {"write_mode_open": "open", "os_open_for_writing": "open", "remove": "os.remove", "make_directory": "os.mkdir"}
+    # The same vectors read the distribution without a word.
+    assert not any(item.startswith("reads:") for item in problems)
+
+
+def test_without_needs_the_same_vectors_are_outside_reads_as_before(tmp_path, monkeypatch):
+    problems = writing_replay(tmp_path, monkeypatch, needs=False)
+    assert {item.split(":")[0] for item in problems} == {"reads", *WRITERS}
+
+
+def test_a_scripts_directory_and_tzdata_are_open_for_reading_only(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    tripwire = capture.Tripwire(scripts)
+    inside = os.path.join(scripts, "x.py")
+    zone = os.path.join(tripwire.allowed[-1], "Europe", "x")
+    assert tripwire.allowed
+    tripwire.vector = "v"
+    for path in (inside, zone):
+        for what, detail in (("open", ("p", "w", None)), ("open", ("p", None, os.O_WRONLY)), ("os.remove", ()), ("os.mkdir", ()),
+                             ("os.rename", ()), ("os.rmdir", ())):
+            assert not tripwire.reading(what, detail), (path, what)
+        for what, detail in (("open", ("p", "rb", os.O_RDONLY)), ("os.stat", ()), ("os.listdir", ()), ("os.scandir", ())):
+            assert tripwire.reading(what, detail), (path, what)

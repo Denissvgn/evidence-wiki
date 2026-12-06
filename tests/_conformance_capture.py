@@ -255,10 +255,14 @@ class Tripwire:
     @staticmethod
     def writes(detail: tuple) -> bool:
         """Does the audited ``open`` event say the file is opened for anything but reading?"""
-        mode, flags = (*detail, None, None)[1:3]
+        mode, flags = (*detail, None, None, None)[1:3]
         if isinstance(mode, str) and any(letter in mode for letter in "wxa+"):
             return True
         return isinstance(flags, int) and bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
+
+    def reading(self, what: str, detail: tuple = ()) -> bool:
+        """Is this event one that only reads: a look at a path, a listing, an open that is not for writing?"""
+        return what in (*self.LOOKS, *self.LISTS) or (what == "open" and not self.writes(detail))
 
     def permits(self, name: str, what: str, path: str, detail: tuple = ()) -> bool:
         """May a vector that needs distribution ``name`` do ``what`` to ``path`` (which ends in a separator)?
@@ -269,7 +273,7 @@ class Tripwire:
         """
         roots, listed = self.distribution(name)
         real = os.path.join(os.path.realpath(path), "")
-        reading = what in (*self.LOOKS, *self.LISTS) or (what == "open" and not self.writes(detail))
+        reading = self.reading(what, detail)
         if reading and (path.startswith(roots) or real.startswith(roots)):
             return True
         if reading and (path in listed or real in listed):
@@ -296,7 +300,8 @@ class Tripwire:
                 return
             if isinstance(subject, (str, bytes, os.PathLike)) and what != "os.environ":
                 path = os.path.join(os.path.abspath(os.fsdecode(subject)), "")
-                if path.startswith(self.allowed) or os.path.join(os.path.realpath(path), "").startswith(self.allowed):
+                if self.reading(what, detail) and (path.startswith(self.allowed)
+                                                   or os.path.join(os.path.realpath(path), "").startswith(self.allowed)):
                     return
                 if what in self.LOOKS and any(root.startswith(path) for root in self.roots):
                     return
@@ -681,14 +686,24 @@ def capture(stem: str, basis_ref: str, ref: str, checkout: conformance.Checkout 
     return path
 
 
-def partly_checked(left_out: list[dict], document: dict, what: str) -> str:
+def partly_checked(left_out: list[dict], document: dict, what: str, *, allowed: bool = False) -> str:
     """What to say about vectors that were left out because a distribution they need is not installed here."""
     absent = sorted({name for vector in left_out for name in conformance.missing_needs(vector)})
     optional = len(document["coverage"].get("optional", []))
     return (f"{len(left_out)} of {len(document['vectors'])} vectors need {', '.join(absent)}, which is not installed in "
             f"this interpreter, so they were not run and {what}; coverage.optional ({optional} lines) was not checked "
-            "either. Run it in an environment that has the distribution, or pass --allow-missing-optional to accept a "
-            "partial result")
+            "either. Run it in an environment that has the distribution"
+            + ("" if allowed else ", or pass --allow-missing-optional to accept a partial result"))
+
+
+def partly_guarded(left_out: list[dict], document: dict, *, allowed: bool = False) -> str:
+    """What to say about refusal vectors whose guards were not removed because a distribution they need is absent."""
+    absent = sorted({name for vector in left_out for name in conformance.missing_needs(vector)})
+    guarded = sum(bool(vector["guards"]) for vector in document["vectors"])
+    return (f"{len(left_out)} of the {guarded} refusal vectors with a guard need {', '.join(absent)}, which is not "
+            "installed in this interpreter, so their guards were not removed and not checked here. Run it in an "
+            "environment that has the distribution"
+            + ("" if allowed else ", or pass --allow-missing-optional to accept a partial result"))
 
 
 def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HERE, *,
@@ -748,7 +763,7 @@ def verify(stem: str, ref: str, checkout: conformance.Checkout = conformance.HER
                                         f"verifying with {brought}; verify with the versions and builds the capture "
                                         "names")
         if left_out:
-            said = partly_checked(left_out, document, "are not verified")
+            said = partly_checked(left_out, document, "are not verified", allowed=allow_missing_optional)
             if allow_missing_optional:
                 notes.append(said) if notes is not None else None
             else:
@@ -785,7 +800,7 @@ def check_guards(stem: str, checkout: conformance.Checkout = conformance.HERE, n
         with basis_tree(checkout, document["capture"]["commit"]) as scripts:
             problems = contained_guard_removal(scripts, stem, path.read_bytes())
         if left_out:
-            said = partly_checked(left_out, document, "their guards were not removed")
+            said = partly_guarded(left_out, document, allowed=allow_missing_optional)
             if allow_missing_optional:
                 notes.append(said) if notes is not None else None
             else:
