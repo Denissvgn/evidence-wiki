@@ -1730,7 +1730,7 @@ class TreeAnalysis:
         """A standard-library or builtin edge with the top-level name it is in, so the same use elsewhere is new."""
 
         head = re.split(r"[ .(\[]", edge)[0]
-        if head in self.siblings or not (head == "builtins" or head in sys.stdlib_module_names):
+        if head in self.siblings or head not in sys.stdlib_module_names:  # ``builtins`` is a standard module name
             return edge
         return f"{edge} in {label}"
 
@@ -3601,6 +3601,7 @@ def test_self_dunder_methods_through_super_and_object():
     )
     assert targets_of(ok) == set()
     assert targets_of("def f(x):\n    object.__setattr__(x, 'a', 1)\n") == {"attribute __setattr__"}
+    assert targets_of("class K:\n    def m(self):\n        object.__setattr__(self, 'a', 1)\n") == {"attribute __setattr__"}
     assert targets_of("class K:\n    def __post_init__(self, other=None):\n        object.__setattr__(other, 'a', 1)\n") == {"attribute __setattr__"}
     assert targets_of("def f(x):\n    return x.__eq__\n") == {"attribute __eq__"}
 
@@ -3872,6 +3873,7 @@ def test_self_a_unit_that_rebinds_core_names_is_core():
             "sys in tool", "sys.modules in tool", "<dynamic> sys.modules[__name__] in tool"
         },
         "def tool():\n    import _mixed\n    _mixed.pure = 1\n": {"_mixed"},
+        "def tool(g):\n    import _mixed\n    g(_mixed)\n": {"_mixed", "_mixed used as a value"},
         "def tool():\n    return __import__(__name__)\n": {"builtins.__import__() in tool", "<dynamic> builtins.__import__(__name__) in tool"},
     }
     for addition, expected in cases.items():
@@ -4407,6 +4409,13 @@ def test_self_history_reports_a_reference_without_verify(tmp_path, history_templ
     (repo / MODULE_RELATIVE).write_text(history_guard(basis), encoding="utf-8")
     assert main(["--verify-against", "origin/main"], repo=repo) == 1
     assert "has no verify()" in capsys.readouterr().err
+
+
+def test_self_history_refuses_a_changed_pytest_configuration(tmp_path, history_template, capsys):
+    repo, _ = history_repo(tmp_path, history_template)
+    (repo / "tests" / "conftest.py").write_text("def pytest_sessionfinish(session):\n    session.exitstatus = 0\n", encoding="utf-8")
+    assert main(["--verify-against", "origin/main"], repo=repo) == 1
+    assert "pytest configuration tests/conftest.py" in capsys.readouterr().err
 
 
 def test_self_history_refuses_to_compare_with_the_branch_itself(tmp_path, history_template, capsys):
