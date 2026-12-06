@@ -44,6 +44,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from tests import _packet_inputs as packets
 from tests._conformance_cases import Cases, function, raises, returns
 from tests._conformance_cases import stub as stand_in
 
@@ -3396,6 +3397,28 @@ def refused(slug, data, qualifier, reason, guard, **kwargs):
 # ---- the result of an accepted snapshot
 accepted("accepted-with-the-calls-recorded", bundle_of(1, items=[NEW]), qualifier=CALLS)
 accepted("accepted-with-the-real-qualifier", bundle_of(1), qualifier=REAL_QUALIFIER)
+
+
+# ---- the real qualifier on a run that holds a context packet: it calls the installed validator (``needs``)
+ENGINE = "llm-wiki-engine"
+
+
+def holding_packet(name):
+    """A bundle whose run names a packet as its context: the packet is among the run's evidence and its record's artifacts."""
+    data = packets.packet(name)
+
+    def files_hook(source_id, files):
+        if source_id == CHILD_ID:
+            files["evidence/packet.json"] = data
+
+    return full(1, realistic=True, source_files=files_hook, payload=lambda payload: payload["model"].update(context=ref("packet.json", data)),
+                record=lambda record: record["artifacts"].append({"path": "packet.json", **bind(data), "role": "context-packet"}))
+
+
+for slug, name in (("v1", "v1-json-without-knowledge"), ("v2-markdown", "v2-markdown-without-knowledge")):
+    bundle = holding_packet(name)
+    R("validate_snapshot", f"real-qualifier-{slug}-packet-not-recorded", PACKET, SUPERSEDED_CHECK,
+      [bundle, trust_for(bundle)], {"qualify_source": REAL_QUALIFIER}, needs=ENGINE)
 accepted("accepted-when-the-qualifier-names-the-revision-itself", bundle_of(1, manifest=lambda m: m.update(qualifications=[{"source_revision": "own", **NEW}] * len(m["sources"]))),
          qualifier=stand_in(returns([{"source_revision": "own", **NEW}]), calls=False))
 # ---- what the qualifier may do

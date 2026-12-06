@@ -299,3 +299,18 @@ fixtures:
     shipped_paths:
       - tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt
       - tests/fixtures/retired-scripts/shipped-versions.tar.xz
+  - stable_id: upstream-qualified-context-packets
+    classification: redistributable_third_party
+    source_work: agent-wiki-cli 6.2.0 conformance cases for the llm-wiki qualified-context packet schemas v1 and v2 (the cases the published llm-wiki-engine validator is checked against), seven documents copied unchanged and one derived from them
+    origin_url: https://github.com/Denissvgn/python-wiki-llm
+    created_at: 2026-12-06
+    retrieved_at: 2026-12-06
+    copyright_holder: Denis Sivagin (agent-wiki-cli)
+    license: MIT
+    license_url: tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt
+    terms_url: tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt
+    redistribution_permission: true
+    attribution: The permission and copyright notice of agent-wiki-cli is tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the documents the conformance vectors need were copied, with their case names, from the wheel agent_wiki_cli-6.2.0-py3-none-any.whl (sha256 538afaac...b9381dcb2) into one file. One more document is derived from a copied one (the path policy receipt changed and the packet identifier recomputed); it is marked as derived in the file.
+    shipped_paths:
+      - tests/fixtures/qualified-context-packets/**
