@@ -26,8 +26,9 @@
     ["_market_simulation", "_evidence_revision.content_id"],
     ["_market_simulation", "_record_artifacts.file_binding"],
     ["_market_simulation", "_record_artifacts.json_document"],
-    ["_normalized_contract", "pathlib.Path"],
-    ["_normalized_contract", "sys"],
+    ["_normalized_contract", "pathlib.Path().resolve().parent in _SCRIPT_DIR"],
+    ["_normalized_contract", "sys.path in <module>"],
+    ["_normalized_contract", "sys.path.insert() in <module>"],
     ["_qualified_packet", "_packet_engine.ENGINE_DISTRIBUTION"],
     ["_qualified_packet", "_packet_engine.ENGINE_VERSION"],
     ["_record_artifacts", "_evidence_authority.EvidenceInvalid"],
@@ -59,8 +60,9 @@
     ["_structured_view", "<dynamic> _structured_view._SIBLING_CACHE[stem] in _sibling_module"],
     ["_structured_view", "<dynamic> _workspace_module_loader.load_workspace_module(stem) in _sibling_module"],
     ["_structured_view", "_workspace_module_loader.load_workspace_module"],
-    ["_structured_view", "pathlib.Path"],
-    ["_structured_view", "sys"],
+    ["_structured_view", "pathlib.Path().resolve().parent in _SCRIPT_DIR"],
+    ["_structured_view", "sys.path in <module>"],
+    ["_structured_view", "sys.path.insert() in <module>"],
     ["_structured_view", "verify_quotes.normalize_quote_text"],
     ["_temporal_contract", "_evidence_authority.EvidenceInvalid"],
     ["_temporal_contract", "_evidence_authority.bounded_list"],
@@ -72,8 +74,9 @@
     ["_usage_gate", "_evidence_authority.EvidenceInvalid"],
     ["_usage_gate", "_evidence_authority.digest"],
     ["_usage_gate", "_evidence_usage.CLAIM_KEYS"],
-    ["verify_quotes", "os"],
-    ["verify_quotes", "pathlib.Path"],
-    ["verify_quotes", "sys"]
+    ["verify_quotes", "os.name in <module>"],
+    ["verify_quotes", "pathlib.Path().resolve().parent in _SCRIPT_DIR"],
+    ["verify_quotes", "sys.path in <module>"],
+    ["verify_quotes", "sys.path.insert() in <module>"]
   ]
 }

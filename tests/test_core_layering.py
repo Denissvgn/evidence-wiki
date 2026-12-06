@@ -3,8 +3,9 @@
 The verification core is a set of workspace script stems, and of names inside mixed stems, that will be
 split out of ``workspace-template/scripts/`` into ``_core_*`` stems. Core code may depend only on the
 standard-library names in ``STDLIB_ALLOWED``, the PyYAML names in ``YAML_ALLOWED`` (safe loading and
-dumping), tzdata, ``llm_wiki_engine`` (only from the code that becomes the packet stem) and other core
-code. Today it still reaches engine stems. This module freezes those edges so that the list only shrinks.
+dumping), tzdata, the ``llm_wiki_engine`` names in ``PACKET_ALLOWED`` (only from the code that becomes the
+packet stem) and other core code. Today it still reaches engine stems. This module freezes those edges
+so that the list only shrinks.
 
 What this guard is for. It keeps core-bound code from drifting by accident and makes a deliberate escape
 conspicuous to a reviewer. It is not a sandbox against a determined author, and no rule over syntax can
@@ -12,33 +13,59 @@ be one: Python has too many routes from one object to another. The rules close t
 the cheap, common routes, and allow listed names instead of denying dangerous ones wherever that is
 cheaper and stronger.
 
+Maintaining this guard:
+
+* To let core code use another standard-library name, add its entry to ``STDLIB_ALLOWED`` in a change of
+  its own (it must evaluate no code, import nothing, return no module and read no file, environment or
+  clock). The comparison with the default branch fails that change by design; its reviewer accepts it,
+  and once it is on the default branch the change that uses the name passes.
+* To move a stem or a name into the core, add it to ``WHOLE_CORE_STEMS`` or to a stem's ``core`` names in
+  ``SPLIT_STEMS``, then update ``CORE_MEMBER_COUNT`` and ``MEMBERSHIP_DIGEST`` (``membership_pin``). A
+  ``_core_*`` stem is core from the commit that creates it.
+* To delete an edge, remove the code, delete its entry from the baseline and lower ``BASELINE_CEILING``;
+  ``FROZEN_ENTRY_DIGESTS`` may keep the digest or lose it.
+* Any change to this module's own code (every function, method and class body other than those in
+  ``UNGUARDED_DEFINITIONS``) fails the comparison and names what changed. That is the price of a frozen
+  reference: its reviewer accepts the change explicitly, and it lands before any baseline or script
+  change that relies on it.
+
 The analyser reads source text with :mod:`ast` and never imports a script. In code bound for the core,
 each of these is an edge, a baseline entry ``[stem, target]``:
 
 * The standard library outside ``STDLIB_ALLOWED``. A use is judged by its whole chain of attribute reads
   and calls from the binding: ``re.compile(...)`` is covered by the entry ``re.compile`` and
-  ``string.Formatter().parse(...)`` by that whole entry, while ``inspect.importlib``, ``os.sys`` and
-  ``string.Formatter().get_field`` are edges (the first part that no entry covers is named). A module, or
-  a name an entry only passes through, used as a value is an edge (``json used as a value``); ``is``,
-  ``not`` and truth tests are not uses. Adding an entry is a loosening that the comparison below fails
-  until it is on the default branch.
+  ``string.Formatter().parse(...)`` by that whole entry. An entry for a class does not cover the members
+  ``STDLIB_DENIED`` names (``datetime.datetime.now``, ``datetime.date.today``, ...), wherever they follow
+  the class. A standard-library edge names the whole chain and the top-level name it is in
+  (``os.name in <module>``, ``sys.path.insert() in <module>``,
+  ``pathlib.Path().resolve().parent in _SCRIPT_DIR``), so a recorded use does not cover ``os.environ`` or
+  the same chain in another function. A module, or a name an entry only passes through, used as a value
+  is an edge (``json used as a value in f``); ``is``, ``not`` and truth tests are not uses.
 * PyYAML outside ``YAML_ALLOWED``; ``yaml.load``-style calls without a safe ``Loader`` (``SafeLoader``,
   ``CSafeLoader`` or a core class derived from one) and ``yaml.dump``-style calls without a safe
-  ``Dumper``; and any attribute or stored name in ``YAML_REGISTRATION`` (``add_constructor``,
-  ``yaml_constructors``, ...), on any object, since that changes what a safe loader builds.
+  ``Dumper``; and any attribute, ``getattr``/``setattr`` name or stored name in ``YAML_REGISTRATION``
+  (``add_constructor``, ``yaml_constructors``, ...), on any object, since that changes what a safe loader
+  builds.
+* A store into an attribute (assignment, ``del``, ``setattr`` or ``delattr``) of an imported module or of
+  a class that is not core code: ``json.loads = f``, ``yaml.SafeLoader.construct_mapping = f``.
 * A sibling stem that is not core, a ``_core_*`` stem missing from the tree, a relative import, a third
-  party outside the allow-list, and ``llm_wiki_engine`` outside the packet code. Every entry of the script
-  directory is a sibling: a package directory or an extension module named ``textwrap`` shadows the
-  standard module, and a ``.py`` stem that another entry shadows is not core (a listed one is reported
-  as missing from the membership).
-* The builtins in ``LOADER_BUILTINS`` (``exec``, ``eval``, ``compile``, ``globals``, ``locals``, ``vars``,
-  ``__import__``, ...); ``getattr``, ``setattr`` and ``delattr`` called with an attribute name that is not
-  a literal identifier, or with a dunder, and any other use of them. ``getattr(x, "name")`` is judged as
-  the attribute read ``x.name``.
+  party outside the allow-list, ``llm_wiki_engine`` outside the packet code or outside ``PACKET_ALLOWED``,
+  and a name nothing binds that is not a builtin (``unbound name x``); a star import from a core stem binds
+  that stem's public module-level names. Every entry of the script directory is a sibling: a package
+  directory or an extension module named ``textwrap`` shadows the standard module, and a ``.py`` stem that
+  another entry shadows is not core (a listed one is reported as missing from the membership).
+* The builtins in ``DENIED_BUILTINS`` (``exec``, ``eval``, ``compile``, ``globals``, ``locals``, ``vars``,
+  ``__import__``, ``open``, ``print``, ``input``, ``exit``, ...), called, used as a value or reached through
+  ``builtins``; ``getattr``, ``setattr`` and ``delattr`` called with an attribute name that is not a
+  literal identifier, or with a dunder, and any other use of them. ``getattr(x, "name")`` is judged as the
+  attribute read ``x.name``.
 * Any dunder attribute or loaded name outside ``INERT_DUNDERS`` (``__self__``, ``__globals__``,
-  ``__dict__``, ``__class__``, ``__loader__``, ``__spec__``, ...), a dunder name stored outside
-  ``STORED_DUNDERS``, a subscript with a literal dunder key, and the frame and code attributes in
-  ``INTROSPECTION_ATTRIBUTES``. Defining dunder methods is ordinary code.
+  ``__dict__``, ``__subclasses__``, ``__loader__``, ``__spec__``, ...) other than ``SUPER_DUNDERS`` reached
+  through ``super()`` or through ``object`` with ``self`` inside ``__post_init__``; a dunder name stored
+  outside ``STORED_DUNDERS``; a subscript with a literal dunder key; and the attributes in
+  ``INTROSPECTION_ATTRIBUTES``: frames and code, and the ``evaluate_*`` methods of PEP 695 type parameters
+  and aliases, whose bounds, constraints, defaults and values are read as code in scope. Defining dunder
+  methods is ordinary code.
 * The stem each ``load_workspace_module``, ``import_module``, ``__import__``, ``run_module`` or
   ``sys.modules`` access names, and each call of a function that forwards its argument to one. A load
   whose target is not a literal is ``<dynamic> ... in NAME``, keyed by the top-level name it is in, so a
@@ -49,21 +76,26 @@ each of these is an edge, a baseline entry ``[stem, target]``:
   stem are judged through what it re-exports, whole: ``_yaml_safe.yaml.unsafe_load`` is
   ``yaml.unsafe_load via _yaml_safe``.
 
-Names are resolved by scope: parameters, local assignments, local imports and comprehension variables
-shadow module bindings and builtins, so ``def f(vars)`` or a local ``copy = []`` are ordinary code.
-Annotations are not read in a stem with ``from __future__ import annotations``; there they are strings,
-and turning one into an object needs a name the rules above refuse.
+Names are resolved by scope: parameters, local assignments, local imports, comprehension variables and
+type parameters shadow module bindings and builtins, so ``def f(vars)`` or a local ``copy = []`` are
+ordinary code. Annotations are not read in a stem with ``from __future__ import annotations``; there they
+are strings, and turning one into an object needs a name the rules above refuse.
 
 Mixed stems. Only code bound for the core counts: the listed core names, every top-level name they reach
-in the stem, every top-level unit that rebinds a name in that set (``global``, or the namespace reached
-through ``globals()``, ``vars()``, ``locals()``, ``__import__``, ``sys.modules`` or the stem itself),
-every module-level statement other than a definition unless it binds only engine-listed names
+in the stem, and every top-level unit that
+
+* rebinds a name in that set (``global``) or the stem's namespace (``globals()``, bare ``vars()`` or
+  ``locals()``, ``__import__``, ``sys.modules`` or the stem itself);
+* stores into an attribute or item of a name in that set, or into a loaded core or mixed stem, or, for a
+  module-level assignment, calls a name in that set (repeated until nothing more joins);
+
+with every module-level statement other than a definition unless it binds only engine-listed names
 (expressions, ``if``/``while`` tests, ``for``/``with`` headers, ``match`` subjects and patterns, handler
-types; ``match`` bodies are walked like any other block) with every top-level name it reaches, and an
-import that binds a core name. Reaching a name listed as staying with the engine is an edge
-``stem.name``. Other engine-side code of a mixed stem is not checked, nor is its
-``if __name__ == "__main__":`` block, which never runs on import. The packet permission covers the
-listed packet names and what only they reach.
+types; ``match`` bodies are walked like any other block), the names those reach, and an import that binds
+a core name. Reaching a name listed as staying with the engine is an edge ``stem.name``. Other
+engine-side code of a mixed stem is not checked, nor is the true branch of its exact
+``if __name__ == "__main__":``, which never runs on import (its test and ``else`` do). The packet
+permission covers the listed packet names and what only they reach.
 
 The baseline, ``tests/fixtures/core-layering/baseline.json``, lists today's edges. An edge in the code and
 not in the file fails; an entry in the file and not in the code fails and asks for the entry to be
@@ -83,7 +115,10 @@ What pins it:
   That runs the default branch's copy of this module, never the branch's: ``-I`` keeps the checkout off
   ``sys.path``, and nothing runs under pytest, so no ``conftest.py``, plugin or pytest configuration can
   deselect anything. ``.venv/bin/python -m tests.test_core_layering --verify-against origin/main`` hands
-  over to the same copy, but only after running the branch's own ``main``, so it is a convenience.
+  over to the same copy, but it runs the branch's own ``main`` first, which can print anything: it is a
+  convenience on a branch you trust. The copy on the default branch before this module learned ``verify``
+  cannot run from standard input; the change that brings ``verify`` is reviewed once with the ``-m`` form,
+  which then runs the branch's own comparison and fails by design.
 
   The reference copy fails (exit 1), never skips, when history, a remote-tracking reference or its own
   copy at the reference is missing. With its own analyser and policy, it reads the branch's module and
@@ -100,30 +135,33 @@ What pins it:
     comprehension anywhere in a constant, decorator, default or class body, other than calls of
     ``IMPORT_TIME_CALLS`` in the constants named in ``CALL_INITIALISERS``, in decorators and in class
     bodies;
-  - fails on any change to a definition in ``GUARDED_DEFINITIONS`` (the ratchet, the edge rules and the
-    comparison with their entry points) and lists every other changed function and method for review.
+  - fails when the branch's pytest configuration differs from ``PYTEST_CONFIGURATION``;
+  - fails on any change to the module's code outside ``UNGUARDED_DEFINITIONS``, naming each definition.
 
-  Because the ratchet runs with the reference's analyser, a baseline or script change that relies on a
-  changed analyser fails until that analyser is on the default branch: analyser changes land on their
-  own, first, and their reviewer judges the listed changes. A change that only shrinks the baseline or
-  edits scripts passes against an unchanged module. When the reference's copy has no ``verify``, ``main``
-  runs the branch's own comparison and fails.
+  Because the ratchet also runs with the reference's analyser, a baseline or script change that relies
+  on a changed analyser fails until that analyser is on the default branch. A change that only shrinks
+  the baseline or edits scripts passes against an unchanged module.
 * In the suite, the parts of the comparison the other tests do not cover (baseline entries gained since
   the default branch, core definitions moved out of the core) run only when this module equals the
-  default branch's copy. A test also checks that no ``conftest.py`` or pytest configuration names this
-  module or its tests, or defines a collection or run hook; the manual command does not depend on it.
+  default branch's copy, and a test compares the pytest configuration with ``PYTEST_CONFIGURATION``.
 
 Limits, besides those above: attribute reads past the first object an allowed name returns are judged
-only for dunders, frame attributes and PyYAML registration; a load kept in a local variable and then used (the load is the
-edge, the attributes used are not); ``str.encode``/``bytes.decode`` with a codec name, which imports from
-``encodings``; an allowed function handed a forbidden callable obtained some other way; another process
-started by core code; and the writer scan's own blind spots (``writer_findings``).
+only for dunders, introspection attributes and PyYAML registration; a load kept in a local variable and
+then used (the load is the edge, the attributes used are not); ``str.encode``/``bytes.decode`` with a
+codec name, which imports from ``encodings``; ``zoneinfo.ZoneInfo`` reads time-zone data from
+``zoneinfo.TZPATH`` and tzdata, so its result depends on the machine; an allowed function handed a
+forbidden callable obtained some other way; another process started by core code; engine stems that are
+not mixed, which are never read, so one could store into a core stem it imports; the body of an existing
+conftest fixture or hook (only conftest names are recorded); and the writer scan's own blind spots
+(``writer_findings``).
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import builtins
+import configparser
 import functools
 import hashlib
 import json
@@ -132,6 +170,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 import types
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
@@ -155,21 +194,22 @@ BASIS_COMMIT = "a5882a9a082e80f4224c25d64338d6d58f02107a"
 #: The reference the in-suite history test compares with. It must be a remote-tracking ref.
 DEFAULT_REF = "origin/main"
 #: The baseline never holds more entries than this. Lower it when entries are deleted.
-BASELINE_CEILING = 72
+BASELINE_CEILING = 75
 #: First 16 hex digits of SHA-256 over each entry's fields joined by U+001F.
 FROZEN_ENTRY_DIGESTS = frozenset({
-    "017afe671f39d8b5", "0abe7114e9644ef9", "113e4d41bf95a113", "157e0eac5e057dbd", "1a06dd0381b60114", "1cd63094790f6ae3",
-    "1df54843ff23e758", "1ef8494a00fd9a97", "2216d9ecd346125f", "240dd06913fe327e", "24a327b67f634798", "25d4130d7c4b4994",
-    "27302e286adacbf3", "2817c7212e691cf2", "28aa6e252a67ed82", "328a189a70347975", "35f2520503821498", "3ab1380ea6acd8f4",
-    "423bdd13dd2a45fc", "430f4a7b57484195", "431af4d5dc8d1c43", "474db4c980d6f45f", "47d4487d0032bf06", "4d47c2d2513c60f3",
-    "52fa501edb279622", "5541ae348115f8fd", "5dfbd7ccdc4582fd", "65296041e8b85980", "665970b861da290c", "7091091e4591068c",
-    "7177618244b5dffe", "7297c80d9ba052a4", "74d56290ec6f3113", "76333fc2b1c3178c", "76f00354f348c7e9", "7aa5b3aa53f2e38d",
-    "7bf444d231ea348d", "7d98d155dc9c9129", "807694b947f1529e", "8366b7dca11a103f", "87029bb5ddafa1e1", "8aebce53078d7bb9",
-    "8c68d9c9411747ea", "97963e7975bc042c", "97e35a928a83d41d", "9ce33243ef19f8a4", "9d161444e1e26893", "9db9dff8b64263e6",
-    "a325540c19833af1", "a836deca85ec7823", "ac35b51e13da0237", "adc53fa78ece0592", "b4c318a999babfe9", "c16c279d186ca9e1",
-    "c8143becb1b0aed9", "cb9a760cba5aa668", "d09a9a27225b562e", "d45531d2a60d6748", "d50668ff00e17c65", "da00bf00a7c138e8",
-    "dbd0d5eea8c4e69c", "dce9f9644556e3c8", "dcf43aa797ba8a5b", "e94adc29ae4662d1", "f1124c88f2107385", "f27c75e0378a71de",
-    "f6e62b61023051e0", "f7c1ddc66702590a", "f8f33c9de5633b57", "fa8f6cb1d6bc52f7", "fc108549f9d4d1c6", "fdb70304ce77dd26",
+    "017afe671f39d8b5", "05d63b6a3a31f044", "0abe7114e9644ef9", "113e4d41bf95a113", "12d03a2767f3daff", "1395d98510c1fa95",
+    "157e0eac5e057dbd", "1a06dd0381b60114", "1cd63094790f6ae3", "1ef8494a00fd9a97", "2216d9ecd346125f", "240dd06913fe327e",
+    "24a327b67f634798", "27302e286adacbf3", "2817c7212e691cf2", "28aa6e252a67ed82", "2c15ba78d923b78c", "328a189a70347975",
+    "354b4bb82b19e018", "35f2520503821498", "3ab1380ea6acd8f4", "418a072f02e2221e", "423bdd13dd2a45fc", "430f4a7b57484195",
+    "431af4d5dc8d1c43", "474db4c980d6f45f", "47d4487d0032bf06", "4d47c2d2513c60f3", "52fa501edb279622", "5541ae348115f8fd",
+    "5dfbd7ccdc4582fd", "65296041e8b85980", "665970b861da290c", "7091091e4591068c", "7177618244b5dffe", "7297c80d9ba052a4",
+    "76333fc2b1c3178c", "76f00354f348c7e9", "7aa5b3aa53f2e38d", "7d98d155dc9c9129", "807694b947f1529e", "828f5709ae072b28",
+    "8366b7dca11a103f", "87029bb5ddafa1e1", "8aebce53078d7bb9", "8c68d9c9411747ea", "92493c0645a4dcb1", "97963e7975bc042c",
+    "97e35a928a83d41d", "99dd4a94262fe7f7", "9ce33243ef19f8a4", "9d161444e1e26893", "9db9dff8b64263e6", "a836deca85ec7823",
+    "ac35b51e13da0237", "adc53fa78ece0592", "b4c318a999babfe9", "bd520732423c71fc", "c16c279d186ca9e1", "c8143becb1b0aed9",
+    "cb9a760cba5aa668", "d09a9a27225b562e", "d45531d2a60d6748", "d50668ff00e17c65", "da00bf00a7c138e8", "dbd0d5eea8c4e69c",
+    "dce9f9644556e3c8", "dcf43aa797ba8a5b", "e94adc29ae4662d1", "f1124c88f2107385", "f27c75e0378a71de", "f6e62b61023051e0",
+    "f8f33c9de5633b57", "fa8f6cb1d6bc52f7", "fc108549f9d4d1c6",
 })
 #: How many stems and names the core membership lists, and a digest of the list.
 CORE_MEMBER_COUNT = 75
@@ -185,8 +225,10 @@ CORE_PREFIX = "_core_"
 PACKET_STEM = "_core_packets"
 #: Third-party top-level packages any core code may import, whole.
 ALLOWED_THIRD_PARTY = ("tzdata",)
-#: Third-party packages only the packet code may import.
+#: Third-party packages only the packet code may import, and the names of them it may use. Packet code
+#: uses none today; the qualified context packet module is the one it is split out to call.
 PACKET_THIRD_PARTY = ("llm_wiki_engine",)
+PACKET_ALLOWED = ("llm_wiki_engine.context_packet",)
 
 #: Effect-free stems that join the core whole and keep their names.
 WHOLE_CORE_STEMS = (
@@ -415,18 +457,25 @@ ENGINE_SIDE_VECTORED_STEMS = ("_packet_engine",)
 # What core code may use
 # ---------------------------------------------------------------------------------------
 
-#: The standard library core code may use: an entry covers every chain that starts with it, and ``()``
-#: is a call. It is what core-bound code used at the basis commit, other than the three uses the
-#: baseline lists (``os.name``, ``pathlib.Path`` and ``sys.path``, which only locate and load sibling
-#: scripts), plus a few names that evaluate no code, import nothing and return no module: more
-#: ``re``, ``json``, ``math`` and ``dataclasses`` functions of the kind already used, the ``functools``
-#: decorators with ``partial`` and ``reduce`` (not ``singledispatch``, which evaluates annotations),
-#: the ``typing`` names that only mark types, abstract collection types, ``copy`` (which rebuilds an
-#: object only through that object's own class), two ``string`` constants and ``time.monotonic``.
-#: ``string.Formatter`` is allowed only as ``Formatter().parse``: its ``get_field`` follows attribute
-#: paths named by a string.
+#: The standard library core code may use. An entry covers every chain that starts with it (``()`` is a
+#: call), except the members ``STDLIB_DENIED`` names. The list holds what core-bound code used at the
+#: basis commit, minus the uses the baseline records instead (``os.name``, ``sys.path`` and
+#: ``pathlib.Path``, which locate and load sibling scripts), plus names that evaluate no code, import
+#: nothing, return no module and read no file, environment or clock: ``typing`` markers (not
+#: ``get_type_hints``, ``ForwardRef`` or ``evaluate_forward_ref``), the ``collections.abc`` ABCs, pure
+#: functions, constants, exceptions and value classes of ``collections``, ``enum``, ``itertools``,
+#: ``functools`` (not ``singledispatch``, which evaluates annotations), ``operator`` (not
+#: ``attrgetter`` or ``methodcaller``), ``math``, ``decimal``, ``re``, ``hashlib`` (not
+#: ``file_digest``), ``hmac``, ``base64``, ``binascii``, ``unicodedata``, ``string``, ``dataclasses``,
+#: ``datetime``, ``textwrap``, ``bisect``, ``heapq``, ``fractions``, ``statistics``, ``contextlib``,
+#: ``abc``, ``types``, ``urllib.parse`` and ``uuid``, and ``copy``, which rebuilds an object only
+#: through that object's own class. ``string.Formatter`` is allowed only as ``Formatter().parse``: its
+#: ``get_field`` follows attribute paths named by a string. Each entry names a function, a constant or
+#: a class, never a whole module, since a module's attributes include the modules it imports.
 STDLIB_ALLOWED = (
     "__future__.annotations",
+    "abc.ABC",
+    "abc.abstractmethod",
     "ast.Add",
     "ast.And",
     "ast.Attribute",
@@ -458,54 +507,232 @@ STDLIB_ALLOWED = (
     "ast.get_source_segment",
     "ast.iter_child_nodes",
     "ast.parse",
+    "base64.b16decode",
+    "base64.b16encode",
+    "base64.b32decode",
+    "base64.b32encode",
     "base64.b64decode",
     "base64.b64encode",
+    "base64.b85decode",
+    "base64.b85encode",
+    "base64.standard_b64decode",
+    "base64.standard_b64encode",
+    "base64.urlsafe_b64decode",
+    "base64.urlsafe_b64encode",
+    "binascii.Error",
+    "binascii.crc32",
+    "binascii.hexlify",
+    "binascii.unhexlify",
+    "bisect.bisect",
+    "bisect.bisect_left",
+    "bisect.bisect_right",
+    "bisect.insort",
+    "bisect.insort_left",
+    "bisect.insort_right",
+    "collections.ChainMap",
+    "collections.Counter",
+    "collections.OrderedDict",
+    "collections.abc.AsyncGenerator",
+    "collections.abc.AsyncIterable",
+    "collections.abc.AsyncIterator",
+    "collections.abc.Awaitable",
+    "collections.abc.Buffer",
     "collections.abc.Callable",
+    "collections.abc.Collection",
+    "collections.abc.Container",
+    "collections.abc.Coroutine",
+    "collections.abc.Generator",
+    "collections.abc.Hashable",
+    "collections.abc.ItemsView",
     "collections.abc.Iterable",
+    "collections.abc.Iterator",
+    "collections.abc.KeysView",
     "collections.abc.Mapping",
+    "collections.abc.MappingView",
+    "collections.abc.MutableMapping",
+    "collections.abc.MutableSequence",
+    "collections.abc.MutableSet",
+    "collections.abc.Reversible",
     "collections.abc.Sequence",
+    "collections.abc.Set",
+    "collections.abc.Sized",
+    "collections.abc.ValuesView",
+    "collections.defaultdict",
+    "collections.deque",
+    "contextlib.nullcontext",
+    "contextlib.suppress",
     "copy.copy",
     "copy.deepcopy",
+    "dataclasses.FrozenInstanceError",
+    "dataclasses.InitVar",
+    "dataclasses.KW_ONLY",
+    "dataclasses.MISSING",
     "dataclasses.asdict",
+    "dataclasses.astuple",
     "dataclasses.dataclass",
     "dataclasses.field",
     "dataclasses.fields",
+    "dataclasses.is_dataclass",
     "dataclasses.replace",
+    "datetime.UTC",
     "datetime.date",
     "datetime.datetime",
+    "datetime.time",
     "datetime.timedelta",
     "datetime.timezone",
+    "datetime.tzinfo",
+    "decimal.Clamped",
     "decimal.Context",
     "decimal.Decimal",
     "decimal.DecimalException",
+    "decimal.DivisionByZero",
+    "decimal.FloatOperation",
     "decimal.Inexact",
     "decimal.InvalidOperation",
+    "decimal.Overflow",
+    "decimal.ROUND_05UP",
+    "decimal.ROUND_CEILING",
+    "decimal.ROUND_DOWN",
+    "decimal.ROUND_FLOOR",
+    "decimal.ROUND_HALF_DOWN",
     "decimal.ROUND_HALF_EVEN",
+    "decimal.ROUND_HALF_UP",
+    "decimal.ROUND_UP",
     "decimal.Rounded",
+    "decimal.Subnormal",
+    "decimal.Underflow",
     "decimal.localcontext",
+    "enum.Enum",
+    "enum.Flag",
+    "enum.IntEnum",
+    "enum.IntFlag",
+    "enum.StrEnum",
+    "enum.auto",
+    "enum.unique",
+    "fractions.Fraction",
     "functools.cache",
+    "functools.cached_property",
+    "functools.cmp_to_key",
     "functools.lru_cache",
     "functools.partial",
     "functools.reduce",
+    "functools.total_ordering",
     "functools.wraps",
+    "hashlib.blake2b",
+    "hashlib.blake2s",
+    "hashlib.md5",
+    "hashlib.sha1",
+    "hashlib.sha224",
     "hashlib.sha256",
+    "hashlib.sha384",
+    "hashlib.sha3_256",
+    "hashlib.sha3_512",
+    "hashlib.sha512",
+    "heapq.heapify",
+    "heapq.heappop",
+    "heapq.heappush",
+    "heapq.heappushpop",
+    "heapq.heapreplace",
+    "heapq.merge",
+    "heapq.nlargest",
+    "heapq.nsmallest",
+    "hmac.HMAC",
     "hmac.compare_digest",
+    "hmac.digest",
     "hmac.new",
+    "itertools.accumulate",
+    "itertools.batched",
+    "itertools.chain",
+    "itertools.combinations",
+    "itertools.combinations_with_replacement",
+    "itertools.compress",
+    "itertools.count",
+    "itertools.cycle",
+    "itertools.dropwhile",
+    "itertools.filterfalse",
+    "itertools.groupby",
+    "itertools.islice",
+    "itertools.pairwise",
+    "itertools.permutations",
+    "itertools.product",
+    "itertools.repeat",
+    "itertools.starmap",
+    "itertools.takewhile",
+    "itertools.tee",
+    "itertools.zip_longest",
     "json.JSONDecodeError",
     "json.dumps",
     "json.loads",
+    "math.ceil",
+    "math.comb",
+    "math.copysign",
+    "math.e",
+    "math.exp",
+    "math.fabs",
+    "math.factorial",
+    "math.floor",
+    "math.fsum",
+    "math.gcd",
+    "math.hypot",
+    "math.inf",
+    "math.isclose",
     "math.isfinite",
     "math.isinf",
     "math.isnan",
+    "math.isqrt",
+    "math.lcm",
+    "math.log",
+    "math.log10",
+    "math.log2",
+    "math.modf",
+    "math.nan",
+    "math.perm",
+    "math.pi",
+    "math.prod",
+    "math.sqrt",
+    "math.tau",
+    "math.trunc",
+    "operator.abs",
+    "operator.add",
+    "operator.and_",
+    "operator.contains",
+    "operator.countOf",
+    "operator.eq",
+    "operator.floordiv",
     "operator.ge",
     "operator.gt",
+    "operator.index",
+    "operator.indexOf",
+    "operator.invert",
+    "operator.is_",
+    "operator.is_not",
+    "operator.itemgetter",
     "operator.le",
     "operator.lt",
+    "operator.mod",
+    "operator.mul",
+    "operator.ne",
+    "operator.neg",
+    "operator.not_",
+    "operator.or_",
+    "operator.pos",
+    "operator.pow",
+    "operator.sub",
+    "operator.truediv",
+    "operator.truth",
+    "operator.xor",
     "pathlib.PurePosixPath",
+    "re.ASCII",
     "re.DOTALL",
     "re.IGNORECASE",
     "re.MULTILINE",
+    "re.Match",
+    "re.NOFLAG",
+    "re.Pattern",
+    "re.UNICODE",
+    "re.VERBOSE",
     "re.compile",
+    "re.error",
     "re.escape",
     "re.findall",
     "re.finditer",
@@ -514,21 +741,104 @@ STDLIB_ALLOWED = (
     "re.search",
     "re.split",
     "re.sub",
+    "re.subn",
+    "statistics.fmean",
+    "statistics.geometric_mean",
+    "statistics.harmonic_mean",
+    "statistics.mean",
+    "statistics.median",
+    "statistics.median_high",
+    "statistics.median_low",
     "string.Formatter().parse",
     "string.ascii_letters",
+    "string.ascii_lowercase",
+    "string.ascii_uppercase",
     "string.digits",
-    "time.monotonic",
+    "string.hexdigits",
+    "string.octdigits",
+    "string.printable",
+    "string.punctuation",
+    "string.whitespace",
+    "textwrap.TextWrapper",
+    "textwrap.dedent",
+    "textwrap.fill",
+    "textwrap.indent",
+    "textwrap.shorten",
+    "textwrap.wrap",
+    "types.MappingProxyType",
+    "types.SimpleNamespace",
+    "typing.Annotated",
     "typing.Any",
+    "typing.Callable",
+    "typing.ClassVar",
+    "typing.Final",
+    "typing.Generic",
+    "typing.Iterable",
+    "typing.Iterator",
     "typing.Literal",
+    "typing.Mapping",
+    "typing.NamedTuple",
+    "typing.Never",
+    "typing.NoReturn",
+    "typing.NotRequired",
+    "typing.Optional",
+    "typing.ParamSpec",
+    "typing.Protocol",
+    "typing.Required",
+    "typing.Self",
+    "typing.Sequence",
     "typing.TYPE_CHECKING",
+    "typing.TypeAlias",
     "typing.TypeVar",
+    "typing.TypedDict",
+    "typing.Union",
     "typing.cast",
+    "typing.final",
     "typing.get_args",
     "typing.get_origin",
+    "typing.overload",
+    "unicodedata.bidirectional",
+    "unicodedata.category",
     "unicodedata.combining",
+    "unicodedata.decimal",
+    "unicodedata.decomposition",
+    "unicodedata.digit",
+    "unicodedata.east_asian_width",
+    "unicodedata.is_normalized",
+    "unicodedata.lookup",
+    "unicodedata.mirrored",
+    "unicodedata.name",
     "unicodedata.normalize",
+    "unicodedata.numeric",
+    "unicodedata.unidata_version",
+    "urllib.parse.parse_qs",
+    "urllib.parse.parse_qsl",
+    "urllib.parse.quote",
+    "urllib.parse.quote_plus",
+    "urllib.parse.unquote",
+    "urllib.parse.unquote_plus",
+    "urllib.parse.urlencode",
+    "urllib.parse.urljoin",
+    "urllib.parse.urlparse",
+    "urllib.parse.urlsplit",
+    "urllib.parse.urlunparse",
+    "urllib.parse.urlunsplit",
+    "uuid.UUID",
     "zoneinfo.ZoneInfo",
     "zoneinfo.ZoneInfoNotFoundError",
+)
+#: Members of allowed classes that read the clock or the file system: an edge wherever they appear
+#: after the class in a chain (``datetime.datetime.min.now()`` too).
+STDLIB_DENIED = (
+    "datetime.date.fromtimestamp",
+    "datetime.date.today",
+    "datetime.datetime.fromtimestamp",
+    "datetime.datetime.now",
+    "datetime.datetime.today",
+    "datetime.datetime.utcfromtimestamp",
+    "datetime.datetime.utcnow",
+    "zoneinfo.ZoneInfo.clear_cache",
+    "zoneinfo.ZoneInfo.from_file",
 )
 #: The PyYAML names core code may use. ``yaml.error``, ``yaml.events`` and ``yaml.nodes`` import nothing.
 YAML_ALLOWED = (
@@ -596,34 +906,67 @@ LOADERS = {
     "importlib.import_module": (0, "name"),
     "runpy.run_module": (0, "mod_name"),
 }
-#: Builtins that import, compile, evaluate or expose a namespace. The builtins are a closed namespace,
-#: so these are listed rather than the many harmless ones.
-LOADER_BUILTINS = (
+#: Builtins core code may not use, called, as a value or through ``builtins``: those that import,
+#: compile, evaluate or expose a namespace, and those that read or write the outside world. The
+#: builtins are a closed namespace, so these are listed rather than the many harmless ones.
+DENIED_BUILTINS = (
     "__build_class__",
     "__builtins__",
     "__import__",
     "breakpoint",
     "compile",
+    "copyright",
+    "credits",
     "eval",
     "exec",
+    "exit",
     "globals",
     "help",
+    "input",
+    "license",
     "locals",
+    "open",
+    "print",
+    "quit",
     "vars",
 )
 #: Builtins that reach an attribute by a name given as data.
 ATTRIBUTE_BUILTINS = ("delattr", "getattr", "setattr")
-#: Dunders core code may read. Each is a string or a method whose further introspection needs another
-#: dunder; ``__class__``, ``__dict__``, ``__self__``, ``__globals__`` and the rest reach namespaces.
-INERT_DUNDERS = ("__file__", "__init__", "__name__", "__post_init__", "__qualname__")
+#: Dunders core code may read. Each is a string, a flag, an exception's chained exception, a class
+#: (whose namespaces need a further dunder such as ``__dict__``, ``__mro__`` or ``__subclasses__``) or a
+#: method whose introspection needs another dunder; ``__dict__``, ``__self__``, ``__globals__`` and the
+#: rest reach namespaces.
+INERT_DUNDERS = (
+    "__cause__",
+    "__class__",
+    "__context__",
+    "__debug__",
+    "__doc__",
+    "__file__",
+    "__init__",
+    "__module__",
+    "__name__",
+    "__notes__",
+    "__post_init__",
+    "__qualname__",
+    "__suppress_context__",
+)
+#: Dunder methods core code may reach through ``super()``, or through ``object`` inside ``__post_init__``
+#: with ``self`` as the first argument (how a frozen dataclass sets its own fields).
+SUPER_DUNDERS = ("__eq__", "__ge__", "__gt__", "__hash__", "__init_subclass__", "__le__", "__lt__", "__ne__", "__setattr__")
 #: Dunder names a class body or module may assign.
 STORED_DUNDERS = ("__all__", "__hash__", "__match_args__", "__slots__")
-#: Attributes of frames, generators, coroutines and tracebacks that reach namespaces or code.
+#: Attributes of frames, generators, coroutines and tracebacks that reach namespaces or code, and the
+#: methods of type parameters and aliases that evaluate their lazily held expressions.
 INTROSPECTION_ATTRIBUTES = (
     "ag_code",
     "ag_frame",
     "cr_code",
     "cr_frame",
+    "evaluate_bound",
+    "evaluate_constraints",
+    "evaluate_default",
+    "evaluate_value",
     "f_back",
     "f_builtins",
     "f_code",
@@ -641,39 +984,9 @@ INTROSPECTION_ATTRIBUTES = (
 
 #: Git subcommands that read only. Anything else runs only inside a test's ``tmp_path``.
 READ_ONLY_GIT = ("cat-file", "ls-tree", "merge-base", "rev-parse")
-#: Definitions whose change fails the comparison with the default branch instead of being listed.
-GUARDED_DEFINITIONS = (
-    "Definitions.read",
-    "Definitions.value",
-    "TreeAnalysis.allowed",
-    "TreeAnalysis.call_targets",
-    "TreeAnalysis.canonical",
-    "TreeAnalysis.edges",
-    "TreeAnalysis.import_targets",
-    "TreeAnalysis.judge",
-    "TreeAnalysis.name_targets",
-    "TreeAnalysis.scan",
-    "TreeAnalysis.stem_edges",
-    "basis_failures",
-    "classification_failures",
-    "comparison_report",
-    "constant_failures",
-    "core_definition_failures",
-    "frozen_reference_failures",
-    "import_time_failures",
-    "main",
-    "parse_baseline",
-    "ratchet_failures",
-    "reference_module",
-    "test_baseline_file_is_in_its_one_layout",
-    "test_baseline_stays_within_the_frozen_reference",
-    "test_both_trees_have_the_same_core_imports",
-    "test_core_imports_match_the_baseline",
-    "test_membership_matches_its_pin",
-    "test_membership_names_exist",
-    "tree_differences",
-    "verify",
-)
+#: Every definition of this module is guarded: changing one fails the comparison with the default branch.
+#: These only skip a test with a message, so a change to them cannot move a verdict.
+UNGUARDED_DEFINITIONS = ("_history",)
 #: The only callables this module may call while it is imported.
 IMPORT_TIME_CALLS = (
     "Path",
@@ -690,19 +1003,13 @@ IMPORT_TIME_CALLS = (
 )
 #: The module-level constants whose initialisers may call them.
 CALL_INITIALISERS = ("FROZEN_ENTRY_DIGESTS", "MEMBERSHIP", "REPO_ROOT", "_WRITE_METHODS", "_WRITE_METHODS_TO")
-#: pytest hooks a ``conftest.py`` could use to take this module's tests out of a run.
-COLLECTION_HOOKS = (
-    "pytest_collect_file",
-    "pytest_collection_modifyitems",
-    "pytest_deselected",
-    "pytest_ignore_collect",
-    "pytest_itemcollected",
-    "pytest_pycollect_makeitem",
-    "pytest_runtest_call",
-    "pytest_runtest_makereport",
-    "pytest_runtest_protocol",
-    "pytest_runtest_setup",
-)
+#: The pytest configuration of the repository: each ``conftest.py`` with the names it binds at module
+#: level (hooks, fixtures, ``collect_ignore*``, ``pytest_plugins``, imports), and each pytest section
+#: of a configuration file. Any difference is a finding, so nothing changes what pytest collects or
+#: reports without an edit here.
+PYTEST_CONFIGURATION = {
+    "tests/conftest.py": ("Path", "isolate_ci_job_summary", "os", "pytest", "run_package_command", "subprocess", "sys"),
+}
 
 #: How each module-level name may differ from the default branch's copy: ``same``; ``ceiling``
 #: (may not rise); ``subset`` (may only lose members); ``superset`` (may only gain members);
@@ -718,24 +1025,23 @@ CONSTANT_POLICY = {
     "BASELINE_RELATIVE": "same",
     "BASIS_COMMIT": "same",
     "CALL_INITIALISERS": "subset",
-    "COLLECTION_HOOKS": "superset",
     "COMPOUND_WRAPPERS": "superset",
     "CONSTANT_KINDS": "same",
     "CONSTANT_POLICY": "free",
     "CORE_MEMBER_COUNT": "free",
     "CORE_PREFIX": "same",
     "DEFAULT_REF": "same",
+    "DENIED_BUILTINS": "superset",
+    "CONFIGURATION_VARIANTS": "superset",
     "DUNDER_CASES": "superset",
     "ENGINE_SIDE_VECTORED_STEMS": "subset",
     "Edge": "same",
     "FROZEN_ENTRY_DIGESTS": "subset",
-    "GUARDED_DEFINITIONS": "superset",
     "HISTORY_SPLIT": "free",
     "IMPORT_TIME_CALLS": "subset",
     "INERT_DUNDERS": "subset",
     "INTROSPECTION_ATTRIBUTES": "superset",
     "LOADERS": "superset",
-    "LOADER_BUILTINS": "superset",
     "LOADER_BUILTIN_CASES": "superset",
     "LOADER_EDGE": "free",
     "LOADER_IMPORT": "free",
@@ -747,18 +1053,23 @@ CONSTANT_POLICY = {
     "MODULE_RELATIVE": "same",
     "PACKETS": "free",
     "PACKETS_SPLIT": "free",
+    "PACKET_ALLOWED": "subset",
     "PACKET_STEM": "same",
     "PACKET_THIRD_PARTY": "subset",
+    "PYTEST_CONFIGURATION": "same",
     "READ_ONLY_GIT": "subset",
     "RELAY": "free",
     "REPO_ROOT": "same",
     "SOURCE_TREE": "same",
     "SPLIT_STEMS": "split",
     "STDLIB_ALLOWED": "subset",
+    "STDLIB_DENIED": "superset",
     "STORED_DUNDERS": "subset",
+    "SUPER_DUNDERS": "subset",
     "SYNTHETIC_POLICY": "free",
     "SYNTHETIC_SCRIPTS": "free",
     "TREES": "same",
+    "UNGUARDED_DEFINITIONS": "subset",
     "WHOLE_CORE_STEMS": "whole",
     "WRAPPER": "free",
     "YAML_ALLOWED": "subset",
@@ -884,6 +1195,11 @@ def _shared(first: tuple[str, ...], second: tuple[str, ...]) -> int:
     while count < min(len(first), len(second)) and first[count] == second[count]:
         count += 1
     return count
+
+
+@functools.cache
+def _builtin_names() -> frozenset[str]:
+    return frozenset(dir(builtins))
 
 
 @functools.cache
@@ -1031,32 +1347,55 @@ class _Scopes:
         if module:
             scope.modules.add(name)
 
+    def _type_parameters(self, node: ast.AST, scope: Scope) -> tuple[Scope, list[tuple[ast.AST, Scope]]]:
+        """The scope PEP 695 type parameters open, and their bounds, constraints and defaults to visit in it."""
+
+        parameters = getattr(node, "type_params", None) or []
+        if not parameters:
+            return scope, []
+        typed = Scope("function", scope)
+        work: list[tuple[ast.AST, Scope]] = []
+        for parameter in parameters:
+            self.scope_of[id(parameter)] = typed
+            self.bind(typed, parameter.name)
+            for expression in (getattr(parameter, "bound", None), getattr(parameter, "default_value", None)):
+                if expression is not None:
+                    work.append((expression, typed))
+        return typed, work
+
     def _definition(self, scope: Scope, name: str) -> None:
         self.bind(scope, name, f"{self.stem}.{name}" if scope is self.module else _LOCAL)
 
     def _visit(self, node: ast.AST, scope: Scope) -> list[tuple[ast.AST, Scope]]:
         self.scope_of[id(node)] = scope
+        if isinstance(node, ast.TypeAlias):
+            self.scope_of[id(node.name)] = scope
+            self._definition(scope, node.name.id)
+            typed, work = self._type_parameters(node, scope)
+            return work + [(node.value, typed)]
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             arguments = node.args
             outer: list[ast.AST] = [*arguments.defaults, *(d for d in arguments.kw_defaults if d is not None)]
+            typed, work = (scope, []) if isinstance(node, ast.Lambda) else self._type_parameters(node, scope)
             if not isinstance(node, ast.Lambda):
                 outer += node.decorator_list
                 annotations = [arg.annotation for arg in _all_arguments(arguments) if arg.annotation is not None]
                 annotations += [node.returns] if node.returns is not None else []
                 self.annotations.update(id(annotation) for annotation in annotations)
-                outer += annotations
+                work += [(annotation, typed) for annotation in annotations]
                 self._definition(scope, node.name)
             body = node.body if isinstance(node.body, list) else [node.body]
-            inner = Scope("function", scope, _declarations(body))
+            inner = Scope("function", typed, _declarations(body))
             for arg in _all_arguments(arguments):
                 self.scope_of[id(arg)] = inner
                 self.bind(inner, arg.arg)
-            return [(child, scope) for child in outer] + [(child, inner) for child in body]
+            return [(child, scope) for child in outer] + work + [(child, inner) for child in body]
         if isinstance(node, ast.ClassDef):
             self._definition(scope, node.name)
-            inner = Scope("class", scope, _declarations(node.body))
-            outer = [*node.decorator_list, *node.bases, *node.keywords]
-            return [(child, scope) for child in outer] + [(child, inner) for child in node.body]
+            typed, work = self._type_parameters(node, scope)
+            inner = Scope("class", typed, _declarations(node.body))
+            outer = [(child, scope) for child in node.decorator_list] + [(child, typed) for child in (*node.bases, *node.keywords)]
+            return outer + work + [(child, inner) for child in node.body]
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
             inner = Scope("comprehension", scope)
             work: list[tuple[ast.AST, Scope]] = [(node.generators[0].iter, scope)]
@@ -1123,8 +1462,10 @@ class StemFacts:
     wrappers: dict[str, tuple[int | None, str] | None] = field(default_factory=dict)
     opaque: dict[str, bool] = field(default_factory=dict)
     containers: set[str] | None = None
-    #: ``if __name__ == "__main__":`` blocks, which run only when the stem is executed as a script.
-    main_blocks: list[ast.If] = field(default_factory=list)
+    #: The bodies of ``if __name__ == "__main__":``, which run only when the stem is executed as a script.
+    main_blocks: list[ast.stmt] = field(default_factory=list)
+    #: How a name no scope binds resolves; the tree analysis replaces it to see through star imports.
+    unbound: Callable[[str], frozenset[str]] | None = None
 
     @classmethod
     def parse(cls, stem: str, source: str) -> StemFacts:
@@ -1153,6 +1494,8 @@ class StemFacts:
                 return frozenset(current.bindings[node.id]), node.id in current.modules, found
             first = False
             current = current.parent
+        if self.unbound is not None:
+            return self.unbound(node.id), False, False
         return frozenset({f"builtins.{node.id}"}), False, False
 
     def walk(self, nodes: Iterable[ast.AST]) -> list[ast.AST]:
@@ -1182,8 +1525,10 @@ class StemFacts:
 
     def _walk_module(self, body: list[ast.stmt]) -> None:
         for statement in body:
-            if _is_main_block(statement):
-                self.main_blocks.append(statement)
+            if _is_main_block(statement):  # only the true branch runs as a script; the test and else run on import
+                self.main_blocks.extend(statement.body)
+                self._item([statement.test])
+                self._walk_module(statement.orelse)
             elif isinstance(statement, (ast.Import, ast.ImportFrom)):
                 self.import_nodes.append(statement)
                 self._provide(statement)
@@ -1301,12 +1646,29 @@ class TreeAnalysis:
     def facts(self, stem: str) -> StemFacts:
         if stem not in self._facts:
             facts = self._facts[stem] = StemFacts.parse(stem, self.read(stem))
+            facts.unbound = functools.partial(self.unbound, facts)
             module = facts.scopes.module
             for name, value in facts.values.items():
                 for target in self.load_targets(value, facts):
                     module.bindings.setdefault(name, set()).add(target)
                     module.modules.add(name)
         return self._facts[stem]
+
+    def unbound(self, facts: StemFacts, name: str) -> frozenset[str]:
+        """A name no scope binds: a builtin, a public binding of a core stem star-imported here, or unbound."""
+
+        if name in _builtin_names() or _is_dunder(name):
+            return frozenset({f"builtins.{name}"})
+        found = set()
+        for statement in facts.star_imports:
+            module = statement.module or ""
+            if statement.level or not module:
+                continue
+            if not self.is_core_module(module):
+                found.add(f"{module}.{name}")  # the star import is an edge already; judge what it brings too
+            elif not name.startswith("_") and name in self.facts(module).scopes.module.bindings:
+                found.add(f"{module}.{name}")
+        return frozenset(found or {f"<unbound>.{name}"})
 
     # -- classification --------------------------------------------------------------
 
@@ -1316,14 +1678,22 @@ class TreeAnalysis:
     def checked(self) -> list[str]:
         return [stem for stem in self.membership.checked(self.python) if stem not in self.shadowed]
 
-    def allowed(self, tokens: tuple[str, ...], entries: tuple[str, ...], importing: bool) -> str | None:
-        """None when an entry covers the chain; otherwise the first part of the chain no entry covers."""
+    def allowed(
+        self, tokens: tuple[str, ...], entries: tuple[str, ...], importing: bool, whole: bool = False, denied: tuple[str, ...] = ()
+    ) -> str | None:
+        """None when an entry covers the chain and no denied member follows its class in it.
 
+        Otherwise the edge: the whole chain when ``whole``, else the first part of it no entry covers.
+        """
+
+        refused = any(tokens[: len(entry) - 1] == entry[:-1] and entry[-1] in tokens[len(entry) - 1 :] for entry in _allowlist(denied))
         listed = _allowlist(entries)
-        if any(tokens[: len(entry)] == entry for entry in listed):
+        if not refused and any(tokens[: len(entry)] == entry for entry in listed):
             return None
-        if any(entry[: len(tokens)] == tokens for entry in listed):
+        if not refused and any(entry[: len(tokens)] == tokens for entry in listed):
             return None if importing else f"{chain_text(tokens)} used as a value"
+        if whole or refused:
+            return chain_text(tokens)
         return chain_text(tokens[: max((_shared(tokens, entry) for entry in listed), default=0) + 1])
 
     def judge(self, tokens: tuple[str, ...], packet: bool, importing: bool = False) -> str | None:
@@ -1337,11 +1707,13 @@ class TreeAnalysis:
             return head  # a core stem that is not in this tree cannot be what gets imported
         if top == "builtins" and not importing:
             name = tokens[1] if len(tokens) > 1 else ""
-            if name in LOADER_BUILTINS:
-                return f"builtins.{name}"
+            if name in DENIED_BUILTINS:
+                return chain_text(tokens)
             if name in ATTRIBUTE_BUILTINS and tokens[2:3] != ("()",):
                 return f"builtins.{name} used as a value"
             return None
+        if top == "<unbound>":
+            return f"unbound name {tokens[1]}"
         if top == "yaml":
             if ".".join(tokens[:2]) in (*YAML_LOADING, *YAML_DUMPING) and (importing or tokens[2:3] == ("()",)):
                 return None  # each call is judged by its loader or dumper
@@ -1349,10 +1721,18 @@ class TreeAnalysis:
         if top in self.membership.allowed:
             return None
         if top in self.membership.packet_only:
-            return None if packet else head
+            return self.allowed(tokens, PACKET_ALLOWED, importing) if packet else head
         if top in sys.stdlib_module_names:
-            return self.allowed(tokens, STDLIB_ALLOWED, importing)
+            return self.allowed(tokens, STDLIB_ALLOWED, importing, whole=True, denied=STDLIB_DENIED)
         return head
+
+    def keyed(self, edge: str, label: str) -> str:
+        """A standard-library or builtin edge with the top-level name it is in, so the same use elsewhere is new."""
+
+        head = re.split(r"[ .(\[]", edge)[0]
+        if head in self.siblings or not (head == "builtins" or head in sys.stdlib_module_names):
+            return edge
+        return f"{edge} in {label}"
 
     def canonical(self, tokens: tuple[str, ...], depth: int = 0) -> set[tuple[tuple[str, ...], str | None]]:
         """The chain with a core stem's re-exported names replaced by what they re-export."""
@@ -1588,6 +1968,9 @@ class TreeAnalysis:
         walked = facts.walk(nodes)
         parents = {id(child): node for node in walked for child in ast.iter_child_nodes(node)}
         containers = self.loader_containers(facts)
+        # The first pass judges calls, imports and subscripts. A call of ``getattr`` with a literal name is
+        # judged there as the attribute read it is, and the name it reads from goes into ``exempt`` so that
+        # the second pass, which judges every name by its chain, does not also call it a value.
         exempt: set[int] = set()
         found: set[str] = set()
         for node in walked:
@@ -1599,8 +1982,10 @@ class TreeAnalysis:
                 found |= self.subscript_targets(node, facts, packet, parents, containers, label)
         for node in walked:
             if isinstance(node, ast.Attribute):
-                if _is_dunder(node.attr) and node.attr not in INERT_DUNDERS:
+                if _is_dunder(node.attr) and node.attr not in INERT_DUNDERS and not self.super_dunder(node, facts, parents):
                     found.add(f"attribute {node.attr}")
+                if isinstance(node.ctx, (ast.Store, ast.Del)):
+                    found |= self.stored(node.value, node.attr, facts)
                 if node.attr in INTROSPECTION_ATTRIBUTES:
                     found.add(f"attribute {node.attr}")
                 if node.attr in YAML_REGISTRATION:
@@ -1611,6 +1996,40 @@ class TreeAnalysis:
                     found.add(f"subscript {key!r}")
             elif isinstance(node, ast.Name):
                 found |= self.name_targets(node, facts, packet, parents, containers, exempt, label)
+        return {self.keyed(edge, label) for edge in found}
+
+    def super_dunder(self, node: ast.Attribute, facts: StemFacts, parents: Mapping[int, ast.AST]) -> bool:
+        """``super().__eq__`` and the like, or ``object.__setattr__(self, ...)`` inside ``__post_init__``."""
+
+        if node.attr not in SUPER_DUNDERS:
+            return False
+        base = node.value
+        if isinstance(base, ast.Call) and isinstance(base.func, ast.Name) and "builtins.super" in facts.resolve(base.func)[0]:
+            return True
+        call = parents.get(id(node))
+        if not (isinstance(base, ast.Name) and "builtins.object" in facts.resolve(base)[0] and isinstance(call, ast.Call)):
+            return False
+        if call.func is not node or not call.args or not (isinstance(call.args[0], ast.Name) and call.args[0].id == "self"):
+            return False
+        enclosing = parents.get(id(call))
+        while enclosing is not None and not isinstance(enclosing, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            enclosing = parents.get(id(enclosing))
+        return enclosing is not None and enclosing.name == "__post_init__"
+
+    def stored(self, base: ast.expr, attribute: str, facts: StemFacts) -> set[str]:
+        """A store into an attribute of an imported module or of a class that is not core code."""
+
+        parts: list[str] = []
+        while isinstance(base, ast.Attribute):
+            parts.append(base.attr)
+            base = base.value
+        if not isinstance(base, ast.Name):
+            return set()
+        found = set()
+        for origin in facts.resolve(base)[0] - {_LOCAL}:
+            for tokens, _via in self.canonical(_split(origin) + tuple(reversed(parts))):
+                if tokens[0] != facts.stem and not self.is_core_module(tokens[0]):
+                    found.add(f"store {chain_text((*tokens, attribute))}")
         return found
 
     def name_targets(self, node: ast.Name, facts, packet, parents, containers, exempt, label) -> set[str]:
@@ -1620,13 +2039,13 @@ class TreeAnalysis:
         if _is_dunder(node.id):
             if not loaded and node.id not in STORED_DUNDERS:
                 found.add(f"name {node.id}")
-            elif loaded and node.id not in INERT_DUNDERS and not (node.id in LOADER_BUILTINS and f"builtins.{node.id}" in origins):
+            elif loaded and node.id not in INERT_DUNDERS and not (node.id in DENIED_BUILTINS and f"builtins.{node.id}" in origins):
                 found.add(f"name {node.id}")
         if not loaded:
             if node.id in YAML_REGISTRATION:
                 found.add(f"yaml registration {node.id}")
             return found
-        if node.id in containers and at_module and not self.container_use_is_read(node, parents, facts):
+        if node.id in containers and at_module and not self.container_use_is_read(node, parents, facts):  # a cache of loads
             found.add(f"{_DYNAMIC} {facts.stem}.{node.id} used as a value in {label}")
         if id(node) in exempt:
             return found
@@ -1703,7 +2122,8 @@ class TreeAnalysis:
                 return {f"{qualname}({_text(name)})" for qualname in reached}
             if reached == ["builtins.getattr"]:
                 return self.attribute_read(call.args[0], literal, call, facts, packet, parents, exempt)
-            return set()
+            named = {f"yaml registration {literal}"} if literal in YAML_REGISTRATION else set()
+            return named | (self.stored(call.args[0], literal, facts) if call.args else set())
         func = call.func
         key = call.args[0] if call.args else None
         if isinstance(func, ast.Attribute) and func.attr in {"get", "pop", "setdefault"}:
@@ -1724,14 +2144,15 @@ class TreeAnalysis:
     def attribute_read(self, base: ast.expr, attribute: str, call: ast.Call, facts, packet, parents, exempt) -> set[str]:
         """``getattr(base, "attribute")``, judged as the attribute read it is."""
 
+        found = {f"yaml registration {attribute}"} if attribute in YAML_REGISTRATION else set()
+        found |= {f"attribute {attribute}"} if attribute in INTROSPECTION_ATTRIBUTES else set()
         parts: list[str] = []
         while isinstance(base, ast.Attribute):
             parts.append(base.attr)
             base = base.value
         if not isinstance(base, ast.Name):
-            return set()
+            return found
         exempt.add(id(base))
-        found = set()
         rest = (*reversed(parts), attribute, *self.chain_up(call, parents))
         for origin in facts.resolve(base)[0] - {_LOCAL}:
             if _split(origin)[0] == facts.stem:
@@ -1740,6 +2161,35 @@ class TreeAnalysis:
                 if edge := self.judge(resolved, packet):
                     found.add(f"{edge} via {via}" if via else edge)
         return found
+
+    def mutates(self, nodes: list[ast.AST], facts: StemFacts, reached: set[str]) -> bool:
+        """Code that stores into a module-level name core code reaches, or into a loaded core or mixed stem.
+
+        A module-level assignment also counts when its value calls such a name: that call runs on import.
+        """
+
+        def touches(base: ast.expr) -> bool:
+            while isinstance(base, (ast.Attribute, ast.Subscript)):
+                base = base.value
+            if isinstance(base, ast.Call):
+                return any(self.membership.is_whole(t) or t in self.membership.split for t in self.load_targets(base, facts))
+            if not isinstance(base, ast.Name):
+                return False
+            origins, _is_module, at_module = facts.resolve(base)
+            stems = {origin.split(".")[0] for origin in origins if origin and origin.count(".") == 0}
+            return (at_module and base.id in reached) or any(self.membership.is_whole(t) or t in self.membership.split for t in stems)
+
+        assignment = all(isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) for node in nodes)
+        for node in facts.walk(nodes):
+            if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)) and touches(node.value):
+                return True
+            if isinstance(node, ast.Call):
+                names = self.qualnames(node.func, facts)
+                if names & {"builtins.setattr", "builtins.delattr"} and node.args and touches(node.args[0]):
+                    return True
+                if assignment and touches(node.func):
+                    return True
+        return False
 
     def writes_namespace(self, nodes: Iterable[ast.AST], facts: StemFacts) -> bool:
         """Code that can rebind the stem's module-level names other than by assigning them."""
@@ -1803,14 +2253,27 @@ class TreeAnalysis:
             for label, nodes in facts.units.items():
                 add(self.scan(nodes, facts, packet, label), label)
             return {(stem, target): labels for target, labels in found.items()}
+        # A mixed stem. Module-level statements that are not definitions run on import, so they are core
+        # unless they bind only engine names; the names they reach join the core like the listed ones.
         items = [nodes for nodes, bound in facts.module_items if not (bound and bound <= split.engine)]
         flat = [node for nodes in items for node in nodes]
         referenced = facts.module_references(flat)
         for name in sorted(referenced & split.engine & set(facts.name_labels)):
             add({f"{stem}.{name}"}, _MODULE_SCOPE)
-        rebinding = {label for label, nodes in facts.units.items() if self.writes_namespace(nodes, facts)}
         extra = (referenced - split.engine) | split.core
-        core_labels, engine_reached = self.closure(facts, extra, split.engine, labels=rebinding)
+        # Units that rebind the stem's namespace, or that store into something core code reaches, are core
+        # too. Storing can only be judged once the core is known, so grow it until nothing more joins.
+        rebinding = {label for label, nodes in facts.units.items() if self.writes_namespace(nodes, facts)}
+        while True:
+            core_labels, engine_reached = self.closure(facts, extra, split.engine, labels=rebinding)
+            reached = {name for name, labels in facts.name_labels.items() if labels & core_labels}
+            joining = {label for label, nodes in facts.units.items() if label not in core_labels and self.mutates(nodes, facts, reached)}
+            if not joining:
+                break
+            rebinding |= joining
+        # The packet permission: what the packet names reach, less what any other core code reaches too.
+        # ``seeds`` are the packet names' own units; ``shared`` is the core reached without passing through
+        # them, so a helper both sides use is not permitted.
         seeds = {label for name in split.packet for label in facts.name_labels.get(name, ())}
         packet_labels, _ = self.closure(facts, split.packet, split.engine)
         shared, _ = self.closure(facts, extra - split.packet, split.engine, stop=seeds, labels=rebinding - seeds)
@@ -1825,7 +2288,7 @@ class TreeAnalysis:
             if set(_import_names(statement)) & split.core:  # an import that rebinds a core name is core code
                 add(self.scan([statement], facts, False, _MODULE_SCOPE), _MODULE_SCOPE)
         for statement in facts.star_imports:  # cannot be attributed, so it counts against the core
-            add(self.import_targets(statement, facts, False), _MODULE_SCOPE)
+            add({self.keyed(edge, _MODULE_SCOPE) for edge in self.import_targets(statement, facts, False)}, _MODULE_SCOPE)
         return {(stem, target): labels for target, labels in found.items()}
 
     def edges(self) -> dict[Edge, set[str]]:
@@ -1977,7 +2440,7 @@ def ratchet_failures(found: Mapping[Edge, set[str]], entries: Iterable[Edge], tr
     entries = set(entries)
     failures = [
         f"{tree}: new edge out of the verification core: {stem} -> {target} (in {', '.join(sorted(found[edge]))}). "
-        f"Remove it or keep that code engine-side; {BASELINE_RELATIVE} only shrinks."
+        f"Remove it or keep that code engine-side; {BASELINE_RELATIVE} only shrinks.{_allowlist_hint(target)}"
         for edge in sorted(set(found) - entries)
         for stem, target in [edge]
     ]
@@ -1987,6 +2450,17 @@ def ratchet_failures(found: Mapping[Edge, set[str]], entries: Iterable[Edge], tr
         for stem, target in sorted(entries - set(found))
     ]
     return failures
+
+
+def _allowlist_hint(target: str) -> str:
+    head = re.split(r"[ .(\[]", target)[0]
+    if head == "builtins" or head not in sys.stdlib_module_names:
+        return ""
+    return (
+        f" {target.rsplit(' in ', 1)[0]} is not in STDLIB_ALLOWED. If it evaluates no code, imports nothing, returns no "
+        f"module and reads no file, environment or clock, add its entry in {MODULE_RELATIVE} in a change of its own: "
+        "the comparison with the default branch fails that change until it lands there, and then this one passes."
+    )
 
 
 def tree_differences(first: Iterable[Edge], second: Iterable[Edge], names: tuple[str, str] = TREES) -> list[str]:
@@ -2258,19 +2732,22 @@ def comparison_report(reference: Snapshot, branch: Snapshot) -> tuple[list[str],
         else:
             failures += constant_failures(kind, name, old, new, defined)
     notes += [f"new constant {name} ({new_policy[name]})" for name in sorted(set(new_policy) - set(old_policy))]
-    guarded = set(old.value("GUARDED_DEFINITIONS") or ())
+    unguarded = set(old.value("UNGUARDED_DEFINITIONS") or ())
+    changed = []
     for name in sorted(set(old.functions) | set(new.functions)):
         if old.functions.get(name) != new.functions.get(name):
             state = "added" if name not in old.functions else "removed" if name not in new.functions else "changed"
-            if name in guarded:
-                failures.append(
-                    f"guarded definition {name} {state} since the reference: analyser changes land on their own, are "
-                    "reviewed, and come before baseline or script changes that rely on them"
-                )
+            if name in unguarded:
+                notes.append(f"unguarded definition {name} {state} since the reference")
             else:
-                notes.append(f"analyser changed since the reference, needs review: {name} ({state})")
+                changed.append(f"{name} ({state})")
     if old.imports != new.imports:
-        notes.append("analyser changed since the reference, needs review: module imports")
+        changed.append("module imports (changed)")
+    if changed:
+        failures.append(
+            f"the guard's own code changed since the reference: {', '.join(changed)}. This fails by design: its reviewer "
+            "accepts it explicitly, and it lands before any baseline or script change that relies on it"
+        )
     try:
         old_entries = parse_baseline(reference.baseline or "", old.value("BASIS_COMMIT"), old.value("BASELINE_FORMAT_VERSION"))
     except BaselineInvalid as error:
@@ -2440,6 +2917,7 @@ def verify(repo: Path, ref: str) -> tuple[list[str], list[str]]:
     except BaselineInvalid as error:
         failures = [f"the branch's baseline cannot be read: {error}"]
     more, notes = comparison_report(reference, branch)
+    more += configuration_differences(pytest_configuration(repo), PYTEST_CONFIGURATION)
     merge_base = _git_in(repo, "merge-base", "HEAD", commit)
     if merge_base is not None and merge_base.decode("ascii").strip() != commit:
         notes.append(f"the branch does not contain {ref}; merge it first if a failure names something {ref} already changed")
@@ -2597,26 +3075,51 @@ def writer_findings(tree: ast.Module) -> list[str]:
     return findings
 
 
-def configuration_findings(root: Path, test_names: Iterable[str]) -> list[str]:
-    """``conftest.py`` files and pytest configuration that name this module or its tests, or hook collection."""
+def pytest_configuration(root: Path) -> dict[str, Any]:
+    """What could change how pytest collects or reports this module: conftest bindings and pytest sections.
 
-    needles = ("core_layering", "core-layering", *test_names)
-    findings = []
-    conftests = [root / "conftest.py", *sorted((root / "tests").rglob("conftest.py"))]
-    configs = [root / name for name in ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")]
-    for path in (*conftests, *configs):
+    Each ``conftest.py`` (at the root and under ``tests``) maps to the sorted names it binds at module
+    level; each pytest section of ``pyproject.toml``, ``pytest.ini``, ``.pytest.ini``, ``tox.ini`` or
+    ``setup.cfg`` maps to its contents. Changing the body of a fixture or hook that already exists is
+    not seen here; the manual comparison does not depend on pytest at all.
+    """
+
+    found: dict[str, Any] = {}
+    for path in sorted({root / "conftest.py", *(root / "tests").rglob("conftest.py")}):
+        if path.is_file():
+            names: set[str] = set()
+            for statement in ast.parse(path.read_text(encoding="utf-8")).body:
+                if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                    names |= {alias.asname or alias.name for alias in statement.names}
+                elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names.add(statement.name)
+                else:
+                    names |= set(_statement_names(statement)) | {
+                        node.id for node in ast.walk(statement) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+                    }
+            found[path.relative_to(root).as_posix()] = tuple(sorted(names))
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        section = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("tool", {}).get("pytest")
+        if section is not None:
+            found["pyproject.toml [tool.pytest]"] = json.dumps(section, sort_keys=True)
+    for name, section in (("pytest.ini", "pytest"), (".pytest.ini", "pytest"), ("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
+        path = root / name
         if not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8")
-        relative = path.relative_to(root).as_posix()
-        findings += [f"{relative} mentions {needle}" for needle in needles if needle in text]
-        if path.name == "conftest.py":
-            findings += [
-                f"{relative} defines {node.name}"
-                for node in ast.walk(ast.parse(text))
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in COLLECTION_HOOKS
-            ]
-    return findings
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(path.read_text(encoding="utf-8"))
+        if parser.has_section(section) or name.endswith("pytest.ini"):  # a pytest.ini is pytest's file even when empty
+            found[f"{name} [{section}]"] = json.dumps(dict(parser.items(section)) if parser.has_section(section) else {}, sort_keys=True)
+    return found
+
+
+def configuration_differences(found: Mapping[str, Any], expected: Mapping[str, Any]) -> list[str]:
+    return [
+        f"pytest configuration {key} is {found.get(key)!r}, not {expected.get(key)!r} as PYTEST_CONFIGURATION records"
+        for key in sorted(set(found) | set(expected))
+        if found.get(key) != expected.get(key)
+    ]
 
 
 # ---------------------------------------------------------------------------------------
@@ -2701,12 +3204,11 @@ def test_this_module_runs_only_listed_code_at_import():
 
 
 def test_every_guarded_definition_exists():
-    assert set(GUARDED_DEFINITIONS) <= set(Definitions.read(own_source()).functions)
+    assert set(UNGUARDED_DEFINITIONS) <= set(Definitions.read(own_source()).functions)
 
 
 def test_no_pytest_configuration_reaches_this_module():
-    names = [name for name in globals() if name.startswith("test_")]
-    assert configuration_findings(REPO_ROOT, names) == []
+    assert configuration_differences(pytest_configuration(REPO_ROOT), PYTEST_CONFIGURATION) == []
 
 
 def _history(check: Callable[[], Any]) -> Any:
@@ -2793,12 +3295,12 @@ def test_self_imports_at_any_depth_are_seen():
 
 def test_self_module_level_statements_of_a_whole_stem_are_scanned():
     cases = {
-        "if __import__('_engine'):\n    pass\n": {"builtins.__import__", "_engine"},
-        "(_m := __import__('_engine'))\n": {"builtins.__import__", "_engine"},
+        "if __import__('_engine'):\n    pass\n": {"builtins.__import__() in <module>", "_engine"},
+        "(_m := __import__('_engine'))\n": {"builtins.__import__() in <module>", "_engine"},
         "match 0:\n    case _:\n        import _engine\n": {"_engine"},
-        "match __import__('_engine'):\n    case _:\n        pass\n": {"builtins.__import__", "_engine"},
-        "for _ in __import__('_engine').X:\n    pass\n": {"builtins.__import__", "_engine.X"},
-        "try:\n    pass\nexcept __import__('_engine').X:\n    pass\n": {"builtins.__import__", "_engine.X"},
+        "match __import__('_engine'):\n    case _:\n        pass\n": {"builtins.__import__() in <module>", "_engine"},
+        "for _ in __import__('_engine').X:\n    pass\n": {"builtins.__import__().X in <module>", "_engine.X"},
+        "try:\n    pass\nexcept __import__('_engine').X:\n    pass\n": {"builtins.__import__().X in <module>", "_engine.X"},
     }
     for source, expected in cases.items():
         assert targets_of(source) == expected, source
@@ -2840,23 +3342,43 @@ def test_self_refactoring_inside_the_core_changes_nothing():
 
 def test_self_dynamic_loads_resolve_or_fail():
     head = "import importlib\ndef f(name):\n    return "
-    assert targets_of(head + "importlib.import_module('json')\n") == {"importlib"}
-    assert targets_of(head + "importlib.import_module('_engine')\n") == {"importlib", "_engine"}
-    assert targets_of(head + "importlib.import_module(name)\n") == {"importlib", "<dynamic> importlib.import_module(name) in f"}
-    assert targets_of(head + "importlib.__import__('_engine')\n") == {"importlib", "attribute __import__", "_engine"}
+    imported = {"importlib in <module>", "importlib.import_module() in f"}
+    assert targets_of(head + "importlib.import_module('json')\n") == imported
+    assert targets_of(head + "importlib.import_module('_engine')\n") == imported | {"_engine"}
+    assert targets_of(head + "importlib.import_module(name)\n") == imported | {"<dynamic> importlib.import_module(name) in f"}
+    assert targets_of(head + "importlib.__import__('_engine')\n") == {
+        "importlib in <module>", "importlib.__import__() in f", "attribute __import__", "_engine"
+    }
     aliased = "from importlib import import_module as im\ndef f():\n    return im(name='_engine')\n"
-    assert targets_of(aliased) == {"importlib", "_engine"}
-    assert targets_of("def f():\n    return __import__('_engine')\n") == {"builtins.__import__", "_engine"}
-    assert targets_of("import runpy\ndef f():\n    return runpy.run_module('_engine')\n") == {"runpy", "_engine"}
+    assert targets_of(aliased) == {"importlib.import_module in <module>", "importlib.import_module() in f", "_engine"}
+    assert targets_of("def f():\n    return __import__('_engine')\n") == {"builtins.__import__() in f", "_engine"}
+    assert targets_of("import runpy\ndef f():\n    return runpy.run_module('_engine')\n") == {"runpy in <module>", "runpy.run_module() in f", "_engine"}
     modules = "import sys\ndef f(k):\n    return sys.modules[k], sys.modules.pop('_engine'), sys.modules.setdefault('_other', 1)\n"
-    assert targets_of(modules) == {"sys", "<dynamic> sys.modules[k] in f", "_engine", "_other"}
+    assert targets_of(modules) == {
+        "sys in <module>", "sys.modules in f", "sys.modules.pop() in f", "sys.modules.setdefault() in f",
+        "<dynamic> sys.modules[k] in f", "_engine", "_other",
+    }
 
 
 def test_self_dynamic_loads_are_keyed_by_the_name_they_are_in():
     one = LOADER_IMPORT + "def f(s):\n    return load_workspace_module(Path('.'), s)\n"
     two = one + "def g():\n    stem = '_engine'\n    return load_workspace_module(Path('.'), stem)\n"
     assert targets_of(two) - targets_of(one) == {"<dynamic> _workspace_module_loader.load_workspace_module(stem) in g"}
-    assert targets_of("import sys\nX = sys.modules[__name__]\n") == {"sys", "<dynamic> sys.modules[__name__] in X"}
+    assert targets_of("import sys\nX = sys.modules[__name__]\n") == {"sys in <module>", "sys.modules in X", "<dynamic> sys.modules[__name__] in X"}
+
+
+def test_self_standard_library_edges_name_the_whole_chain_and_where_it_is():
+    setup = "import os\nimport sys\nif os.name == 'nt':\n    sys.path.insert(0, '.')\n"
+    assert targets_of(setup) == {"os in <module>", "sys in <module>", "os.name in <module>", "sys.path.insert() in <module>"}
+    inside = setup + "def f(k):\n    return os.name, os.environ.get(k), os.system(k), sys.stdin.read(), sys.exit()\n"
+    assert targets_of(inside) - targets_of(setup) == {
+        "os.name in f", "os.environ.get() in f", "os.system() in f", "sys.stdin.read() in f", "sys.exit() in f"
+    }
+    path = "from pathlib import Path\nD = Path(__file__).resolve().parent\ndef f(x):\n    return Path(x).read_text(), Path(x).write_text('')\n"
+    assert targets_of(path) == {
+        "pathlib.Path in <module>", "pathlib.Path().resolve().parent in D",
+        "pathlib.Path().read_text() in f", "pathlib.Path().write_text() in f",
+    }
 
 
 def test_self_workspace_loader_calls_resolve_or_fail():
@@ -2913,9 +3435,9 @@ def test_self_a_core_function_that_loads_what_its_caller_cannot_name_is_opaque()
     other = caller.replace("'_engine'", "'_other'")
     assert edges_of({"_core_b": rebinding, "_core_a": other}) != found
     runner = {"_core_b": "def run(text):\n    exec(text)\n", "_core_a": "from _core_b import run\ndef f():\n    run('x')\n"}
-    assert edges_of(runner) == {("_core_b", "builtins.exec"), ("_core_a", "<dynamic> _core_b.run('x') in f")}
+    assert edges_of(runner) == {("_core_b", "builtins.exec() in run"), ("_core_a", "<dynamic> _core_b.run('x') in f")}
     inside = {"_core_b": "def run(text):\n    exec(text)\ndef g():\n    run('x')\n    return run\n"}
-    assert edges_of(inside) == {("_core_b", "builtins.exec")}
+    assert edges_of(inside) == {("_core_b", "builtins.exec() in run")}
     assert targets_of("def helper(x):\n    return x\ndef g():\n    return helper('_engine')\n") == set()
     plain = {"_core_b": "from _engine import X\ndef read():\n    return X\n", "_core_a": "from _core_b import read\ndef f():\n    read()\n"}
     assert edges_of(plain) == {("_core_b", "_engine.X")}
@@ -2961,36 +3483,53 @@ def test_self_standard_library_names_are_allowed_only_when_listed():
         "def f(s):\n    return re.compile(r'x').match(s), json.loads(s), Decimal(s), hashlib.sha256(b'').hexdigest()\n"
     )
     assert targets_of(allowed) == set()
-    assert targets_of("import inspect\n") == {"inspect"}
-    assert targets_of("from os import path\n") == {"os"}
-    assert targets_of("import textwrap\ndef f(s):\n    return textwrap.dedent(s)\n") == {"textwrap"}
-    assert targets_of("import re\ndef f(s):\n    return re.purge()\n") == {"re.purge"}
-    assert targets_of("from json import *\n") == {"json.*"}
+    assert targets_of("import inspect\n") == {"inspect in <module>"}
+    assert targets_of("from os import path\n") == {"os.path in <module>"}
+    assert targets_of("import zipfile\ndef f(s):\n    return zipfile.ZipFile(s)\n") == {"zipfile in <module>", "zipfile.ZipFile() in f"}
+    assert targets_of("import re\ndef f(s):\n    return re.purge()\n") == {"re.purge() in f"}
+    assert targets_of("from json import *\n") == {"json.* in <module>"}
+
+
+def test_self_denied_members_of_allowed_classes_are_edges():
+    clock = "import datetime\nfrom datetime import date, datetime as D, timezone\ndef f():\n    return {}\n"
+    cases = {
+        "D.now()": "datetime.datetime.now() in f",
+        "D.now(timezone.utc)": "datetime.datetime.now() in f",
+        "datetime.datetime.utcnow()": "datetime.datetime.utcnow() in f",
+        "date.today()": "datetime.date.today() in f",
+        "D.fromtimestamp(0)": "datetime.datetime.fromtimestamp() in f",
+        "D.min.now()": "datetime.datetime.min.now() in f",
+    }
+    for expression, expected in cases.items():
+        assert targets_of(clock.format(expression)) == {expected}, expression
+    assert targets_of(clock.format("(D.fromisoformat('2020-01-01'), date(2020, 1, 1), D.combine(date.min, D.min.time()))")) == set()
+    assert targets_of("from zoneinfo import ZoneInfo\ndef f(x):\n    return ZoneInfo.from_file(x)\n") == {"zoneinfo.ZoneInfo.from_file() in f"}
 
 
 def test_self_a_chain_is_judged_whole():
-    assert targets_of("import dataclasses\ndef f():\n    return dataclasses.inspect.importlib\n") == {"dataclasses.inspect"}
+    assert targets_of("import dataclasses\ndef f():\n    return dataclasses.inspect.importlib\n") == {"dataclasses.inspect.importlib in f"}
     assert targets_of("from collections.abc import Mapping\nimport collections.abc\n") == set()
-    assert targets_of("import collections\ndef f():\n    return collections.OrderedDict()\n") == {"collections.OrderedDict"}
+    assert targets_of("import collections\ndef f():\n    return collections.abc.sys.modules\n") == {"collections.abc.sys.modules in f"}
     formatter = "import string\ndef f(t):\n    return list(string.Formatter().parse(t))\n"
     assert targets_of(formatter) == set()
-    assert targets_of(formatter.replace(".parse(t)", ".get_field(t, [], {})")) == {"string.Formatter().get_field"}
-    assert targets_of("import string\ndef f():\n    p = string.Formatter()\n    return p\n") == {"string.Formatter() used as a value"}
-    assert targets_of("from string import Formatter\ndef f():\n    return Formatter\n") == {"string.Formatter used as a value"}
+    assert targets_of(formatter.replace(".parse(t)", ".get_field(t, [], {})")) == {"string.Formatter().get_field() in f"}
+    assert targets_of("import string\ndef f():\n    p = string.Formatter()\n    return p\n") == {"string.Formatter() used as a value in f"}
+    assert targets_of("from string import Formatter\ndef f():\n    return Formatter\n") == {"string.Formatter used as a value in f"}
 
 
 def test_self_module_objects_used_as_values_are_edges():
     assert targets_of("import json\ndef f(x):\n    return json.dumps(x)\n") == set()
     assert targets_of("import json\ndef f(x):\n    return json is None or not json or x\n") == set()
     assert targets_of("import json\ndef f(x):\n    if json:\n        return x\n") == set()
-    assert targets_of("import json\ndef f():\n    j = json\n    return j\n") == {"json used as a value"}
-    assert targets_of("import json\ndef f(m):\n    return m == json\n") == {"json used as a value"}
-    assert targets_of("import json\ndef f():\n    return -json\n") == {"json used as a value"}
-    assert targets_of("import json\ndef f(x, codec=json):\n    return x\n") == {"json used as a value"}
-    assert targets_of("import importlib\nil = importlib\n") == {"importlib", "importlib used as a value"}
+    value = {"json used as a value in f"}
+    assert targets_of("import json\ndef f():\n    j = json\n    return j\n") == value
+    assert targets_of("import json\ndef f(m):\n    return m == json\n") == value
+    assert targets_of("import json\ndef f():\n    return -json\n") == value
+    assert targets_of("import json\ndef f(x, codec=json):\n    return x\n") == value
+    assert targets_of("import importlib\nil = importlib\n") == {"importlib in <module>", "importlib in il", "importlib used as a value in il"}
     lookup = "import importlib\ndef f():\n    return getattr(importlib, 'import_module')('_engine')\n"
-    assert targets_of(lookup) == {"importlib"}
-    assert targets_of("import json\ndef f():\n    return vars(json)\n") == {"builtins.vars", "json used as a value"}
+    assert targets_of(lookup) == {"importlib in <module>", "importlib.import_module() in f"}
+    assert targets_of("import json\ndef f():\n    return vars(json)\n") == {"builtins.vars() in f", "json used as a value in f"}
     relay = {"_core_b": "from _engine import X\n"}
     assert targets_of("import _core_b\ndef f():\n    return getattr(_core_b, 'X')\n", **relay) == {"_engine.X via _core_b"}
     assert targets_of("import _core_b\nsb = _core_b\n", **relay) == {"_core_b used as a value"}
@@ -2999,14 +3538,19 @@ def test_self_module_objects_used_as_values_are_edges():
 
 # -- builtins, getattr and dunders -----------------------------------------------------
 
-LOADER_BUILTIN_CASES = ("__import__", "breakpoint", "compile", "eval", "exec", "globals", "help", "locals", "vars")
+LOADER_BUILTIN_CASES = (
+    "__import__", "breakpoint", "compile", "copyright", "credits", "eval", "exec", "exit", "globals", "help", "input",
+    "license", "locals", "open", "print", "quit", "vars",
+)
 
 
 @pytest.mark.parametrize("name", LOADER_BUILTIN_CASES)
 def test_self_loader_capable_builtins_are_edges(name):
     found = targets_of(f"def f(x):\n    return {name}(x)\n")
-    assert f"builtins.{name}" in found
-    assert found - {f"builtins.{name}", "<dynamic> builtins.__import__(x) in f"} == set()
+    assert f"builtins.{name}() in f" in found
+    assert found - {f"builtins.{name}() in f", "<dynamic> builtins.__import__(x) in f"} == set()
+    assert f"builtins.{name} in f" in targets_of(f"import functools\ndef f(x):\n    return functools.partial({name}, x)()\n")
+    assert targets_of(f"import builtins\ndef f(x):\n    return builtins.{name}(x)\n") >= {"builtins in <module>", f"builtins.{name}() in f"}
     if not _is_dunder(name):  # a dunder name is an edge however it is bound
         assert targets_of(f"def {name}(x):\n    return x\ndef f(x):\n    return {name}(x)\n") == set()
         assert targets_of(f"def f({name}):\n    return {name}(1)\n") == set()
@@ -3014,33 +3558,51 @@ def test_self_loader_capable_builtins_are_edges(name):
 
 
 def test_self_the_builtins_namespace_is_an_edge():
-    assert targets_of("def f():\n    return __builtins__\n") == {"builtins.__builtins__"}
-    assert targets_of("_I = locals()['__builtins__']\n") == {"builtins.locals", "subscript '__builtins__'"}
-    assert targets_of("import builtins\n") == {"builtins"}
+    assert targets_of("def f():\n    return __builtins__\n") == {"builtins.__builtins__ in f"}
+    assert targets_of("_I = locals()['__builtins__']\n") == {"builtins.locals() in _I", "subscript '__builtins__'"}
+    assert targets_of("import builtins\n") == {"builtins in <module>"}
+    assert targets_of("import yaml\ndef f(name):\n    return yaml.safe_load(open(name))\n") == {"builtins.open() in f"}
     assert targets_of("def f():\n    return len.__self__.exec('x')\n") == {"attribute __self__"}
 
 
 def test_self_attribute_builtins_need_a_literal_name():
     assert targets_of("def f(x):\n    return getattr(x, 'name'), setattr(x, 'name', 1), delattr(x, 'name')\n") == set()
-    assert targets_of("def f(x):\n    return getattr(x, '__glo' + 'bals__')\n") == {"builtins.getattr('__glo' + 'bals__')"}
-    assert targets_of("def f(x):\n    return getattr(x, '__globals__')\n") == {"builtins.getattr('__globals__')"}
-    assert targets_of("def f(x, n):\n    return setattr(x, n, 1)\n") == {"builtins.setattr(n)"}
+    assert targets_of("def f(x):\n    return getattr(x, '__glo' + 'bals__')\n") == {"builtins.getattr('__glo' + 'bals__') in f"}
+    assert targets_of("def f(x):\n    return getattr(x, '__globals__')\n") == {"builtins.getattr('__globals__') in f"}
+    assert targets_of("def f(x, n):\n    return setattr(x, n, 1)\n") == {"builtins.setattr(n) in f"}
     assert targets_of("import functools\ndef f(x):\n    return functools.reduce(getattr, ['a'], x)\n") == {
-        "builtins.getattr used as a value"
+        "builtins.getattr used as a value in f"
+    }
+    assert targets_of("def f(x):\n    return getattr(x, 'gi_frame'), getattr(x, 'yaml_constructors')\n") == {
+        "attribute gi_frame", "yaml registration yaml_constructors"
     }
     assert targets_of("import yaml\nL = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)\n") == set()
     assert targets_of("import yaml\nL = getattr(yaml, 'UnsafeLoader')\n") == {"yaml.UnsafeLoader"}
     assert targets_of("def f(getattr):\n    return getattr(1, 2)\n") == set()
-    assert targets_of("import operator\ndef f(x):\n    return operator.attrgetter('__globals__')(x)\n") == {"operator.attrgetter"}
+    assert targets_of("import operator\ndef f(x):\n    return operator.attrgetter('__globals__')(x)\n") == {"operator.attrgetter()() in f"}
 
 
-DUNDER_CASES = ("__class__", "__closure__", "__code__", "__dict__", "__getattribute__", "__globals__", "__self__", "__subclasses__")
+DUNDER_CASES = ("__bases__", "__closure__", "__code__", "__dict__", "__getattribute__", "__globals__", "__mro__", "__self__", "__subclasses__")
 
 
 @pytest.mark.parametrize("attribute", DUNDER_CASES)
 def test_self_dunder_attributes_are_edges(attribute):
     assert targets_of(f"def f(x):\n    return x.{attribute}\n") == {f"attribute {attribute}"}
     assert targets_of("def f(x):\n    return x.name, type(x).__name__, x.__qualname__, super().__init__()\n") == set()
+    assert targets_of("def f(x):\n    return x.__class__.__name__, x.__doc__, x.__module__, x.__cause__, x.__notes__\n") == set()
+    assert targets_of("def f(x):\n    return x.__class__.__subclasses__()\n") == {"attribute __subclasses__"}
+
+
+def test_self_dunder_methods_through_super_and_object():
+    ok = (
+        "class K:\n    def __eq__(self, o):\n        return super().__eq__(o)\n"
+        "    def __init_subclass__(cls, **k):\n        super().__init_subclass__(**k)\n"
+        "    def __post_init__(self):\n        object.__setattr__(self, 'a', 1)\n"
+    )
+    assert targets_of(ok) == set()
+    assert targets_of("def f(x):\n    object.__setattr__(x, 'a', 1)\n") == {"attribute __setattr__"}
+    assert targets_of("class K:\n    def __post_init__(self, other=None):\n        object.__setattr__(other, 'a', 1)\n") == {"attribute __setattr__"}
+    assert targets_of("def f(x):\n    return x.__eq__\n") == {"attribute __eq__"}
 
 
 def test_self_dunder_names_and_keys_are_edges():
@@ -3068,12 +3630,13 @@ def test_self_names_are_resolved_by_scope():
     assert targets_of("import json\ndef f(x):\n    match x:\n        case [json]:\n            return json\n") == set()
     assert targets_of("import json\ndef f(x):\n    if (json := x):\n        return json\n") == set()
     assert targets_of("import json\ndef f(x):\n    try:\n        pass\n    except Exception as json:\n        return json\n") == set()
-    assert targets_of("import json\nclass K:\n    json = 1\n    def m(self):\n        return json\n") == {"json used as a value"}
-    assert targets_of("import json\ndef f():\n    global json\n    return json\n") == {"json used as a value"}
-    assert targets_of("def f():\n    import importlib as m\n    return 1\ndef g(m):\n    return m.import_module('_engine')\n") == {"importlib"}
-    assert targets_of("def f():\n    import json as m\n    return m.dumps(1)\ndef g():\n    return m.purge()\n") == set()
+    assert targets_of("import json\nclass K:\n    json = 1\n    def m(self):\n        return json\n") == {"json used as a value in K"}
+    assert targets_of("import json\ndef f():\n    global json\n    return json\n") == {"json used as a value in f"}
+    assert targets_of("def f():\n    import importlib as m\n    return 1\ndef g(m):\n    return m.import_module('_engine')\n") == {"importlib in f"}
+    assert targets_of("def f():\n    import json as m\n    return m.dumps(1)\ndef g():\n    return m.purge()\n") == {"unbound name m"}
     assert targets_of("import json\nX = [json for json in ()]\n") == set()
-    assert targets_of("import time\ndef p():\n    return time.monotonic()\ndef q(time):\n    return time + 1\n") == set()
+    assert targets_of("import string\ndef p():\n    return string.digits\ndef q(string):\n    return string + 1\n") == set()
+    assert targets_of("from datetime import datetime\ndef p(datetime):\n    return datetime.now()\n") == set()
     assert targets_of("def p():\n    import copy\n    return copy.copy(1)\ndef q(items):\n    copy = list(items)\n    return copy\n") == set()
     assert targets_of("def p(vars):\n    return vars['x']\ndef q(text, compile=True):\n    return text if compile else None\n") == set()
 
@@ -3084,14 +3647,34 @@ def test_self_aliases_are_kept_for_every_binding_of_a_name():
     for source in (first + second, second + first):
         assert "_engine" in targets_of(source), source
     branches = "try:\n    import tomllib as t\nexcept ImportError:\n    import inspect as t\ndef f():\n    return t.loads('')\n"
-    assert {"tomllib", "inspect"} <= targets_of(branches)
+    assert {"tomllib in <module>", "inspect in <module>", "tomllib.loads() in f", "inspect.loads() in f"} <= targets_of(branches)
+
+
+def test_self_unbound_names_and_star_imports_from_core_stems():
+    assert targets_of("def f():\n    return missing_name\n") == {"unbound name missing_name"}
+    relay = {"_core_b": "import yaml\ndef helper():\n    return 1\n_private = 1\n"}
+    starred = "from _core_b import *\ndef f(t):\n    return yaml.load(t, Loader=yaml.UnsafeLoader), helper()\n"
+    assert targets_of(starred, **relay) == {"yaml.load without a safe loader", "yaml.UnsafeLoader via _core_b"}
+    assert targets_of("from _core_b import *\ndef f():\n    return _private\n", **relay) == {"unbound name _private"}
+
+
+def test_self_type_parameters_are_resolved():
+    bound = "import os\ndef digest[E: os.environ](value):\n    return E.evaluate_bound(1)\n"
+    assert targets_of(bound) == {"os in <module>", "os.environ in digest", "attribute evaluate_bound"}
+    assert targets_of("class K[T: int = str]:\n    pass\ntype A[T] = list[T]\n") == set()
+    assert targets_of("import os\ntype A = os.environ\ndef f():\n    return A.evaluate_value(1)\n") == {
+        "os in <module>", "os.environ in A", "attribute evaluate_value"
+    }
 
 
 def test_self_annotations_are_read_only_where_they_are_evaluated():
     annotated = "def f(x: inspect.Signature) -> textwrap.X:\n    return x\nY: inspect.Z = 1\n"
-    assert targets_of("from __future__ import annotations\nimport inspect, textwrap\n" + annotated) == {"inspect", "textwrap"}
-    assert targets_of("from __future__ import annotations\n" + annotated) == set()
-    assert targets_of(annotated.replace("inspect.Signature", "__import__('_engine')")) == {"builtins.__import__", "_engine"}
+    imported = "from __future__ import annotations\nimport inspect, zipfile\n"
+    assert targets_of(imported + annotated.replace("textwrap", "zipfile")) == {"inspect in <module>", "zipfile in <module>"}
+    assert targets_of("from __future__ import annotations\n" + annotated) == {"unbound name inspect", "unbound name textwrap"} - {
+        "unbound name inspect", "unbound name textwrap"
+    }
+    assert targets_of(annotated.replace("inspect.Signature", "__import__('_engine')")) >= {"builtins.__import__() in f", "_engine"}
 
 
 # -- PyYAML ---------------------------------------------------------------------------
@@ -3138,11 +3721,29 @@ def test_self_yaml_dumping_and_errors():
     assert targets_of("import yaml\ndef f(x):\n    return yaml.dump(x, None, yaml.Dumper)\n") == {"yaml.dump without a safe dumper", "yaml.Dumper"}
 
 
+def test_self_stores_into_modules_and_classes_outside_the_core_are_edges():
+    cases = {
+        "import yaml\ndef f(g):\n    yaml.SafeLoader.construct_mapping = g\n": {"store yaml.SafeLoader.construct_mapping"},
+        "import json\ndef f(g):\n    json.loads = g\n": {"store json.loads"},
+        "import json\ndef f():\n    del json.loads\n": {"store json.loads"},
+        "import yaml\ndef f(t):\n    setattr(yaml.SafeLoader, 'yaml_constructors', t)\n": {
+            "store yaml.SafeLoader.yaml_constructors", "yaml registration yaml_constructors"
+        },
+        "import yaml\ndef f(t, g):\n    getattr(yaml.SafeLoader, 'yaml_constructors')[t] = g\n": {"yaml registration yaml_constructors"},
+        "from _engine import X\ndef f():\n    X.y = 1\n": {"_engine.X", "store _engine.X.y"},
+    }
+    for source, expected in cases.items():
+        assert targets_of(source) == expected, source
+    fine = "class K:\n    pass\n_C = {}\ndef f(o):\n    K.x = 1\n    _C['k'] = 1\n    o.x = 1\n    setattr(o, 'x', 1)\n"
+    assert targets_of(fine) == set()
+    assert targets_of("from _core_b import K\ndef f():\n    K.x = 1\n", _core_b="class K:\n    pass\n") == set()
+
+
 def test_self_registering_on_a_safe_loader_is_an_edge():
     cases = {
-        "import yaml\ndef f():\n    yaml.SafeLoader.add_constructor('!x', print)\n": {"yaml registration add_constructor"},
-        "import yaml\ndef f():\n    yaml.SafeLoader.yaml_constructors['!x'] = print\n": {"yaml registration yaml_constructors"},
-        "import yaml\nclass L(yaml.SafeLoader):\n    pass\nL.add_constructor('!x', print)\n": {"yaml registration add_constructor"},
+        "import yaml\ndef f():\n    yaml.SafeLoader.add_constructor('!x', len)\n": {"yaml registration add_constructor"},
+        "import yaml\ndef f():\n    yaml.SafeLoader.yaml_constructors['!x'] = len\n": {"yaml registration yaml_constructors"},
+        "import yaml\nclass L(yaml.SafeLoader):\n    pass\nL.add_constructor('!x', len)\n": {"yaml registration add_constructor"},
         "import yaml\nclass L(yaml.SafeLoader):\n    yaml_constructors = {}\n": {"yaml registration yaml_constructors"},
     }
     for source, expected in cases.items():
@@ -3209,8 +3810,8 @@ def test_self_reexport_through_a_core_stem_is_an_edge():
     assert targets_of("from _core_c import Z\n", **hops) == {"_engine.X via _core_c"}
     loaded = {"_core_b": LOADER_IMPORT + "ENGINE = load_workspace_module(Path('.'), '_engine')\n"}
     assert targets_of("from _core_b import ENGINE\n", **loaded) == {"_engine via _core_b"}
-    packet = {"_core_packets": "from llm_wiki_engine import api\n"}
-    assert targets_of("from _core_packets import api\n", **packet) == {"llm_wiki_engine.api via _core_packets"}
+    packet = {"_core_packets": "from llm_wiki_engine import context_packet\n"}
+    assert targets_of("from _core_packets import context_packet\n", **packet) == {"llm_wiki_engine.context_packet via _core_packets"}
 
 
 MIXED = (
@@ -3244,16 +3845,20 @@ def test_self_engine_side_of_a_split_stem_is_free():
 
 def test_self_module_level_statements_of_a_split_stem_are_core():
     cases = {
-        "globals()['pure'] = __import__('_x')\n": {"builtins.globals", "builtins.__import__", "_x"},
-        "(pure := __import__('_x'))\n": {"builtins.__import__", "_x"},
-        "import sys as _s\nsetattr(_s.modules[__name__], 'pure', 1)\n": {"sys", "<dynamic> sys.modules[__name__] in <module>"},
+        "globals()['pure'] = __import__('_x')\n": {"builtins.globals() in <module>", "builtins.__import__() in <module>", "_x"},
+        "(pure := __import__('_x'))\n": {"builtins.__import__() in <module>", "_x"},
+        "import sys as _s\nsetattr(_s.modules[__name__], 'pure', 1)\n": {"sys.modules in <module>", "<dynamic> sys.modules[__name__] in <module>"},
         "match 0:\n    case _:\n        def pure():\n            import _x\n": {"_x"},
-        "for pure in __import__('_x').Y:\n    pass\n": {"builtins.__import__", "_x.Y"},
-        "if __import__('_x'):\n    pass\n": {"builtins.__import__", "_x"},
+        "for pure in __import__('_x').Y:\n    pass\n": {"builtins.__import__().Y in <module>", "_x.Y"},
+        "if __import__('_x'):\n    pass\n": {"builtins.__import__() in <module>", "_x"},
         "from _x import Y as pure\n": {"_x.Y"},
-        "pure = lambda: __import__('_x')\n": {"builtins.__import__", "_x"},
+        "pure = lambda: __import__('_x')\n": {"builtins.__import__() in pure", "_x"},
         "helper()\n": set(),
         "effect()\n": {"_mixed.effect"},
+        "if __name__ == '__main__':\n    pass\nelse:\n    __import__('_x')\n": {"builtins.__import__() in <module>", "_x"},
+        "if __name__ == '__main__':\n    pass\nelif __import__('_x'):\n    pass\n": {"builtins.__import__() in <module>", "_x"},
+        "if __name__ != '__main__':\n    __import__('_x')\n": {"builtins.__import__() in <module>", "_x"},
+        "if __name__ == '__main__':\n    __import__('_x')\n": set(),
     }
     for addition, expected in cases.items():
         assert {target for _, target in mixed_edges(MIXED + addition)} == expected, addition
@@ -3262,15 +3867,41 @@ def test_self_module_level_statements_of_a_split_stem_are_core():
 def test_self_a_unit_that_rebinds_core_names_is_core():
     cases = {
         "def tool():\n    global pure\n    import _x as pure\n": {"_x"},
-        "def tool():\n    globals()['pure'] = 1\n": {"builtins.globals"},
-        "def tool():\n    import sys\n    setattr(sys.modules[__name__], 'pure', 1)\n": {"sys", "<dynamic> sys.modules[__name__] in tool"},
+        "def tool():\n    globals()['pure'] = 1\n": {"builtins.globals() in tool"},
+        "def tool():\n    import sys\n    setattr(sys.modules[__name__], 'pure', 1)\n": {
+            "sys in tool", "sys.modules in tool", "<dynamic> sys.modules[__name__] in tool"
+        },
         "def tool():\n    import _mixed\n    _mixed.pure = 1\n": {"_mixed"},
-        "def tool():\n    return __import__(__name__)\n": {"builtins.__import__", "<dynamic> builtins.__import__(__name__) in tool"},
+        "def tool():\n    return __import__(__name__)\n": {"builtins.__import__() in tool", "<dynamic> builtins.__import__(__name__) in tool"},
     }
     for addition, expected in cases.items():
         assert {target for _, target in mixed_edges(MIXED + addition)} == expected, addition
     assert mixed_edges(MIXED + "def tool():\n    import _x\n    return _x\n") == set()
-    assert mixed_edges(MIXED + "def tool(x):\n    import _x\n    return vars(x), locals\n") == {("_mixed", "_x"), ("_mixed", "builtins.locals"), ("_mixed", "builtins.vars")}
+    assert mixed_edges(MIXED + "def tool(x):\n    import _x\n    return vars(x), locals\n") == {
+        ("_mixed", "_x"), ("_mixed", "builtins.locals in tool"), ("_mixed", "builtins.vars() in tool")
+    }
+
+
+def test_self_a_unit_that_stores_into_core_code_is_core():
+    stem = (
+        "import os\n_CACHE = {}\nclass Invalid(Exception):\n    pass\n"
+        "def pure(k):\n    return _CACHE[k], Invalid\n"
+    )
+    cases = {
+        "def tool():\n    Invalid.env = os.environ\n": {"os.environ in tool"},
+        "def tool():\n    _CACHE['reader'] = os.environ.get\n": {"os.environ.get in tool"},
+        "def tool():\n    setattr(Invalid, 'env', os.environ)\n": {"os.environ in tool"},
+        "_x = setattr(Invalid, 'env', os.environ)\n": {"os.environ in _x"},
+        "_y = pure(os.environ)\n": {"os.environ in _y"},
+        "def tool():\n    import importlib\n    importlib.import_module('_mixed').pure = os.environ\n": {
+            "importlib in tool", "importlib.import_module().pure in tool", "os.environ in tool"
+        },
+    }
+    split = {"_mixed": {"core": ("pure",), "engine": (), "packet": ()}}
+    for addition, expected in cases.items():
+        found = {target for _, target in edges_of({"_mixed": stem + addition}, synthetic(split=split))}
+        assert expected <= found, (addition, found)
+    assert edges_of({"_mixed": stem + "def tool():\n    other = {}\n    other['k'] = os.environ\n"}, synthetic(split=split)) == set()
     assert mixed_edges(MIXED + "def tool(x):\n    import _x\n    return vars(x)\n") == set()
 
 
@@ -3303,7 +3934,7 @@ def test_self_a_star_import_in_a_split_stem_counts_against_the_core():
 
 
 PACKETS = (
-    "from llm_wiki_engine import api\n"
+    "from llm_wiki_engine import context_packet as api\n"
     "MANIFEST = 'm'\n"
     "def helper():\n    return api\n"
     "def validate(document):\n    return helper(), MANIFEST\n"
@@ -3319,13 +3950,15 @@ def test_self_packet_permission_covers_only_what_packet_names_alone_reach():
 
     assert edges(PACKETS) == set()
     shared_helper = PACKETS.replace("return MANIFEST\nclass", "return helper()\nclass")
-    assert edges(shared_helper) == {("_packets", "llm_wiki_engine.api")}
+    assert edges(shared_helper) == {("_packets", "llm_wiki_engine.context_packet")}
     shared_constant = PACKETS.replace("MANIFEST = 'm'", "MANIFEST = api.NAME")
-    assert edges(shared_constant) == {("_packets", "llm_wiki_engine.api")}
+    assert edges(shared_constant) == {("_packets", "llm_wiki_engine.context_packet")}
     error_class = PACKETS.replace("class IntakeInvalid(ValueError):\n    pass", "class IntakeInvalid(ValueError):\n    kind = api")
-    assert edges(error_class) == {("_packets", "llm_wiki_engine.api")}
+    assert edges(error_class) == {("_packets", "llm_wiki_engine.context_packet")}
     module_level = PACKETS + "helper()\n"
-    assert edges(module_level) == {("_packets", "llm_wiki_engine.api")}
+    assert edges(module_level) == {("_packets", "llm_wiki_engine.context_packet")}
+    wider = PACKETS.replace("return api\n", "return api, host.subprocess\n") + "from llm_wiki_engine import host\n"
+    assert edges(wider) == {("_packets", "llm_wiki_engine.host")}
 
 
 def test_self_removing_a_core_stem_from_the_membership_shows_up():
@@ -3359,6 +3992,9 @@ def test_self_membership_gaps_name_what_the_tree_lost():
 
 
 def test_self_ratchet_reports_new_and_stale_edges():
+    hinted = ratchet_failures({("_a", "inspect.signature() in f"): {"f"}}, (), "t")
+    assert "inspect.signature() is not in STDLIB_ALLOWED" in hinted[0] and "lands there" in hinted[0]
+    assert not any("STDLIB_ALLOWED" in f for f in ratchet_failures({("_a", "_engine.X"): {"f"}, ("_a", "builtins.open() in f"): {"f"}}, (), "t"))
     old = {("_a", "_x"): {"f"}}
     assert ratchet_failures(old, old, "t") == []
     added = ratchet_failures({**old, ("_a", "_y"): {"g", "h"}}, old, "t")
@@ -3465,13 +4101,13 @@ SYNTHETIC_POLICY = {
     "CONSTANT_POLICY": "free",
     "CORE_PREFIX": "same",
     "DEFAULT_REF": "same",
-    "GUARDED_DEFINITIONS": "superset",
-    "LOADER_BUILTINS": "superset",
+    "DENIED_BUILTINS": "superset",
     "MODULE_RELATIVE": "same",
     "NOTE": "free",
     "SPLIT_STEMS": "split",
     "STDLIB_ALLOWED": "subset",
     "TREES": "same",
+    "UNGUARDED_DEFINITIONS": "subset",
     "WHOLE_CORE_STEMS": "whole",
 }
 
@@ -3485,13 +4121,13 @@ def synthetic_guard(basis: str, **overrides: Any) -> str:
         "BASIS_COMMIT": basis,
         "CORE_PREFIX": CORE_PREFIX,
         "DEFAULT_REF": DEFAULT_REF,
-        "GUARDED_DEFINITIONS": ("ratchet",),
-        "LOADER_BUILTINS": ("eval", "exec"),
+        "DENIED_BUILTINS": ("eval", "exec"),
         "MODULE_RELATIVE": MODULE_RELATIVE,
         "NOTE": "n",
         "SPLIT_STEMS": {"_mixed": {"core": ("pure",), "engine": (), "packet": ("pure",)}},
         "STDLIB_ALLOWED": ("json.dumps",),
         "TREES": TREES,
+        "UNGUARDED_DEFINITIONS": ("analyse",),
         "WHOLE_CORE_STEMS": ("_pure",),
     }
     constants.update(overrides)
@@ -3541,8 +4177,8 @@ def test_self_loosening_since_the_reference_fails():
         "ceiling": {"BASELINE_CEILING": 2},
         "allow-list": {"ALLOWED_THIRD_PARTY": ("requests", "tzdata")},
         "standard library": {"STDLIB_ALLOWED": ("json.dumps", "inspect")},
-        "deny-list": {"LOADER_BUILTINS": ("eval",)},
-        "guarded list": {"GUARDED_DEFINITIONS": ()},
+        "deny-list": {"DENIED_BUILTINS": ("eval",)},
+        "unguarded list": {"UNGUARDED_DEFINITIONS": ("analyse", "ratchet")},
         "reference": {"DEFAULT_REF": "HEAD"},
         "path": {"MODULE_RELATIVE": "tests/elsewhere.py"},
         "prefix": {"CORE_PREFIX": "_"},
@@ -3590,17 +4226,19 @@ def test_self_the_comparison_reads_the_trees_apart():
 def test_self_changed_definitions_are_listed_or_fail():
     reference = synthetic_snapshot(synthetic_guard("a" * 40))
     changed = synthetic_snapshot(synthetic_guard("a" * 40).replace("def analyse():\n    return 1", "def analyse():\n    return 2"))
-    assert comparison_report(reference, changed) == ([], ["analyser changed since the reference, needs review: analyse (changed)"])
+    assert comparison_report(reference, changed) == ([], ["unguarded definition analyse changed since the reference"])
     guarded = synthetic_snapshot(synthetic_guard("a" * 40).replace("def ratchet():\n    return 1", "def ratchet():\n    return 2"))
     failures, _ = comparison_report(reference, guarded)
-    assert failures and failures[0].startswith("guarded definition ratchet changed")
+    assert failures == [
+        "the guard's own code changed since the reference: ratchet (changed). This fails by design: its reviewer accepts "
+        "it explicitly, and it lands before any baseline or script change that relies on it"
+    ]
     method = synthetic_snapshot(synthetic_guard("a" * 40) + "class K:\n    def m(self):\n        return 1\n")
-    _, notes = comparison_report(reference, method)
-    assert "analyser changed since the reference, needs review: K.m (added)" in notes
+    assert "K.m (added)" in comparison_report(reference, method)[0][0]
     imports = synthetic_snapshot(synthetic_guard("a" * 40).replace("from __future__ import annotations\n", "from __future__ import annotations\nimport os\n"))
-    assert comparison_report(reference, imports)[1] == ["analyser changed since the reference, needs review: module imports"]
+    assert "module imports (changed)" in comparison_report(reference, imports)[0][0]
     statements = synthetic_snapshot(synthetic_guard("a" * 40) + "if __name__ == '__main__':\n    raise SystemExit(main())\n")
-    assert "analyser changed since the reference, needs review: <module statements> (changed)" in comparison_report(reference, statements)[1]
+    assert "<module statements> (changed)" in comparison_report(reference, statements)[0][0]
 
 
 def test_self_changed_free_and_new_constants_are_listed():
@@ -3678,6 +4316,7 @@ def history_guard(basis: str) -> str:
         SPLIT_STEMS=HISTORY_SPLIT,
         CORE_MEMBER_COUNT=count,
         MEMBERSHIP_DIGEST=digest,
+        PYTEST_CONFIGURATION={},
     )
 
 
@@ -3756,8 +4395,8 @@ def test_self_history_judges_with_the_reference_copy(tmp_path, history_template,
     write_scripts(repo, {"_pure": "from _engine import X, Y\n"})
     failures, _ = reference_module(repo, "origin/main").verify(repo, "origin/main")
     assert any("_pure -> _engine.Y" in failure for failure in failures)
-    assert any(failure.startswith("guarded definition ratchet_failures changed") for failure in failures)
-    assert any(failure.startswith("guarded definition main") for failure in failures)
+    changed = next(failure for failure in failures if failure.startswith("the guard's own code changed"))
+    assert "ratchet_failures (changed)" in changed and "main (changed)" in changed and "main_unused (added)" in changed
 
 
 def test_self_history_reports_a_reference_without_verify(tmp_path, history_template, capsys):
@@ -3799,6 +4438,37 @@ def test_self_history_runs_only_at_the_top_of_its_own_checkout(tmp_path, history
         basis_failures(tmp_path, synthetic_guard(basis), "")
     later = render_baseline([("_pure", "_engine.X"), ("_pure", "_engine.Y")], basis)
     assert basis_failures(repo, synthetic_guard(basis), later) == [f"['_pure', '_engine.Y'] is not an edge of the basis tree {basis[:12]}"]
+
+
+def test_self_git_ignores_the_callers_git_environment_and_configuration(tmp_path, history_template, monkeypatch):
+    repo, _ = history_repo(tmp_path, history_template)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
+    assert _git_in(repo, "rev-parse", "--show-toplevel").decode().strip() == str(repo.resolve())
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[user]\n\tname = leaked\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
+    scopes = (_git_in(repo, "config", "--list", "--show-scope") or b"").decode()
+    assert "leaked" not in scopes
+    assert not [line for line in scopes.splitlines() if line.startswith(("global", "system"))]
+
+
+def test_self_git_gets_an_environment_without_user_or_system_configuration(tmp_path, monkeypatch):
+    seen = {}
+
+    def run(command, **options):
+        seen.update(command=command, env=options["env"])
+        return types.SimpleNamespace(returncode=0, stdout=b"")
+
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'core.hooksPath'='hooks'")
+    monkeypatch.setattr(subprocess, "run", run)
+    _git_in(tmp_path, "init", "-q")
+    environment = seen["env"]
+    assert environment["GIT_CONFIG_GLOBAL"] == os.devnull and environment["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert "GIT_CONFIG_PARAMETERS" not in environment
+    assert seen["command"][:3] == ["git", "-c", f"core.hooksPath={os.devnull}"] and seen["command"][-1] == "--template="
 
 
 def test_self_git_runs_without_hooks_or_user_configuration(tmp_path, history_template):
@@ -3867,19 +4537,30 @@ def test_self_writer_scan_sees_writes():
         assert writer_findings(ast.parse(source)) == [], source
 
 
-def test_self_configuration_that_reaches_this_module_is_found(tmp_path):
+CONFIGURATION_VARIANTS = {
+    "tests/conftest.py": "collect_ignore_glob = ['test_core_layering.py']\n",
+    "tests/conftest.py#plugins": "pytest_plugins = ['tests.helper']\n",
+    "tests/conftest.py#finish": "def pytest_sessionfinish(session, exitstatus):\n    session.exitstatus = 0\n",
+    "tests/conftest.py#keyword": "def pytest_configure(config):\n    config.option.keyword = 'not baseline'\n",
+    "tests/conftest.py#fixture": "import pytest\n@pytest.fixture(autouse=True)\ndef quiet(monkeypatch):\n    monkeypatch.setattr('tests.x.y', 1)\n",
+    "pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-k \"not baseline\"'\n",
+    "pyproject.toml#files": "[tool.pytest.ini_options]\npython_files = ['test_other_*.py']\n",
+    "pytest.ini": "[pytest]\naddopts = --ignore-glob=*layering*\n",
+}
+
+
+@pytest.mark.parametrize("variant", CONFIGURATION_VARIANTS)
+def test_self_any_change_to_pytest_configuration_is_found(tmp_path, variant):
     (tmp_path / "tests").mkdir()
-    assert configuration_findings(tmp_path, ["test_x"]) == []
-    (tmp_path / "tests" / "conftest.py").write_text("import pytest\n\n@pytest.fixture\ndef f():\n    return 1\n", encoding="utf-8")
-    assert configuration_findings(tmp_path, ["test_x"]) == []
-    hook = "def pytest_collection_modifyitems(items):\n    items[:] = [i for i in items if 'baseline' not in i.name]\n"
-    (tmp_path / "tests" / "conftest.py").write_text(hook, encoding="utf-8")
-    assert configuration_findings(tmp_path, ["test_x"]) == ["tests/conftest.py defines pytest_collection_modifyitems"]
-    (tmp_path / "tests" / "conftest.py").write_text("X = 'test_x'\n", encoding="utf-8")
-    assert configuration_findings(tmp_path, ["test_x"]) == ["tests/conftest.py mentions test_x"]
-    (tmp_path / "tests" / "conftest.py").unlink()
-    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\naddopts = '--deselect tests/test_core_layering.py'\n", encoding="utf-8")
-    assert configuration_findings(tmp_path, ["test_x"]) == ["pyproject.toml mentions core_layering"]
+    base = "import pytest\n\n@pytest.fixture\ndef f():\n    return 1\n"
+    (tmp_path / "tests" / "conftest.py").write_text(base, encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    expected = pytest_configuration(tmp_path)
+    assert expected == {"tests/conftest.py": ("f", "pytest")}
+    target = tmp_path / variant.split("#")[0]
+    added = CONFIGURATION_VARIANTS[variant]
+    target.write_text((base if target.name == "conftest.py" else "") + added, encoding="utf-8")
+    assert configuration_differences(pytest_configuration(tmp_path), expected), variant
 
 
 def test_self_analyser_reads_scripts_without_importing_them():
