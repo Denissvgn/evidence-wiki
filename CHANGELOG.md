@@ -18,6 +18,11 @@
 
 ### Added
 
+- Add `evidence_wiki.verification`: five building blocks for quote matching,
+  location selection, JSON pointer resolution, scalar comparison and record
+  splitting that need no workspace and return plain data. They are parts of a
+  check, not the workspace's verdict. Library API 65, operation matrix 45.
+
 - Add an explicit 48-hour execution profile and RunPolicy v4 for larger total
   run budgets.
 
