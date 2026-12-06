@@ -136,19 +136,35 @@ def test_a_record_read_from_disk_is_checked_as_the_parsed_record_is(workspace, n
 
 
 @pytest.mark.parametrize("newline", ["\r\n", "\r"])
-def test_a_record_with_other_line_ends_is_checked_as_the_record_with_line_feeds(workspace, newline):
-    path = workspace.write(text=record_text(frontmatter(), BODY).replace("\n", newline))
-    with open(path, "rb") as handle:
-        assert newline.encode() in handle.read()
-    assert workspace.check() == []
-
-
-def test_the_project_root_and_the_configuration_reach_the_validators(workspace):
-    workspace.write(frontmatter(qualified_context={"profile": "qualified_context_packet/v1"}))
+def test_a_record_written_with_other_line_ends_is_read_as_the_same_record(workspace, newline):
+    """End to end: the bytes on disk have the line ends, and what the script reads from them is what it reads from line feeds."""
+    text = record_text(frontmatter(parse_warnings=["lost a table"]), BODY.replace("## Parse Warnings\n\nx\n", "## Parse Warnings\n\n- lost a table\n"))
+    workspace.record.write_bytes(text.replace("\n", newline).encode("utf-8"))
+    assert newline.encode() in workspace.record.read_bytes() and (newline == "\r" or b"\r\n" in workspace.record.read_bytes())
     found = workspace.check()
-    assert [(item.code, item.message) for item in found] == [("NORMALIZED_CONTRACT_QUALIFIED_PACKET_INVALID", "packet_original_context_required")]
-    assert workspace.check(config=None) == found
-    assert workspace.check(project_root=None) == found
+    workspace.record.write_bytes(text.encode("utf-8"))
+    assert found == workspace.check() == []
+
+
+def test_the_script_itself_reads_line_ends_of_every_kind_as_line_feeds(workspace):
+    split = workspace.contract.split_record
+    front, body, error = split("---\r\ntype: normalized_source\r\nsource_id: a\r\n---\r\nline one\rline two\r\n")
+    assert (front, body, error) == ({"type": "normalized_source", "source_id": "a"}, "line one\nline two\n", None)
+    assert split("---\rtype: x\r---\rbody\r")[:2] == ({"type": "x"}, "body\n")
+
+
+def test_the_project_root_and_the_configuration_given_to_validate_record_reach_the_validators(workspace, tmp_path):
+    workspace.write(frontmatter(qualified_context={"profile": "qualified_context_packet/v1"}))
+    codes = lambda **kwargs: [(item.code, item.message) for item in workspace.check(**kwargs)]  # noqa: E731
+    without_root = codes()
+    assert without_root == [("NORMALIZED_CONTRACT_QUALIFIED_PACKET_INVALID", "packet_original_context_required")]
+    # A configuration that selects usage adds the usage validator's refusal: it reached it.
+    configured = codes(config={"evidence_usage": {}})
+    assert configured == [*without_root, ("NORMALIZED_CONTRACT_USAGE_EVIDENCE_INVALID", "usage_original_context_required")]
+    # A project root makes the packet validator look for the delivery instead of asking for the root.
+    rooted = codes(project_root=tmp_path)
+    assert rooted != without_root and rooted[0][1] != "packet_original_context_required"
+    assert codes(project_root=None, config=None) == without_root
 
 
 def test_a_record_that_is_not_there_cannot_be_read(workspace):
