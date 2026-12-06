@@ -1,19 +1,29 @@
 """Building blocks for checking quotes, locations and records without a workspace.
 
 Five functions, each running one function of the packaged workspace scripts on
-the values it is given and returning plain data (dicts, lists, tuples, strings,
-numbers, booleans and ``None``). None opens a workspace or reads a file. They are
-parts of a check, not the check: each docstring says what it does not decide.
+the values it is given. None opens a workspace or reads a file the caller names.
+They are parts of a check, not the check: each docstring says what it does not
+decide.
+
+Results are dicts, lists, tuples, strings, numbers, booleans and ``None``, with
+two exceptions that carry what the input holds: the ``value`` that
+:func:`resolve_pointer` returns is the object found in the document (not a
+copy), and the frontmatter values :func:`split_record` returns are what YAML
+safe loading produces, which include dates, timestamps, bytes and sets.
 
 Every call loads the packaged scripts through the same route as every other
-library operation, which revalidates them on disk. That costs roughly half a
-millisecond per call, and tens of milliseconds per call under an active host
-selection, where the script tree is hashed again; a host checking thousands of
-quotes should expect it.
+library operation, which revalidates them on disk; the first call reads the
+package's own script files. That costs roughly half a millisecond per call, and
+tens of milliseconds per call under an active host selection, where the script
+tree is hashed again; a host checking thousands of quotes should expect it. The
+process-wide lock that serializes script loading is held while the scripts load
+and not while a function runs.
 
 Verdicts are in the results. A refusal that carries an error envelope, or a
 script exit, arrives as :class:`evidence_wiki.errors.EvidenceWikiError`. The
 exception raised for an argument of the wrong type is unspecified.
+:func:`split_record` also raises a plain :class:`ValueError` for some malformed
+frontmatter values.
 
 Matching folds text with the interpreter's Unicode tables, so normalised
 results are fixed per Python minor version.
@@ -22,6 +32,7 @@ Under an active :class:`~evidence_wiki.host_context.HostContext` each function
 needs a grant named for it (``verification.quote_match``); no path is scoped.
 """
 
+import dataclasses as _dataclasses
 from typing import Any as _Any
 
 from ._facades._base import call_seam as _call_seam
@@ -68,21 +79,39 @@ def resolve_location_hint(
 ) -> tuple[str | None, dict[str, _Any]]:
     """Select the part of a record body a location hint names.
 
-    The hint names the normalized title, a page marker (``page 3``, ``p. 3``) or
-    a section heading of ``body``. Returns ``(selected_text, description)``.
-    ``selected_text`` is ``None`` when the hint matches nothing or more than one
-    part. ``description`` is ``{"type", "label", "status"}``:
+    ``location_hint`` is required; pass ``None`` or ``""`` to select the whole
+    body. Returns ``(selected_text, description)``. ``selected_text`` is ``None``
+    when the hint matches nothing or more than one part. ``description`` is
+    ``{"type", "label", "status"}``:
 
     * ``status`` is ``"not_requested"``, ``"matched"``, ``"not_found"`` or
       ``"ambiguous"``; the set is closed.
     * ``type`` is ``None``, ``"title"``, ``"page"`` or ``"section"``; the set is
       open (it may gain values and no value will be renamed).
 
-    With no hint the whole body is selected. Does not decide whether a quote is
-    in the selected text. It splits nothing: the workspace splits a record with
-    a different splitter than :func:`split_record` (a heading after a form feed
-    is found there and not in a body :func:`split_record` returned), so the
-    location a workspace finds can differ from the one found here.
+    A hint is read in this order:
+
+    * a title hint is one that folds (as :func:`quote_match` folds) to exactly
+      ``title``, ``normalized title`` or ``document title``. It does not match the
+      title's own words. The selected text is ``frontmatter["title"]``, not text
+      of ``body``, and the title must be a non-blank string or the hint is
+      ``"not_found"``;
+    * a page hint is ``page N`` or ``p. N`` (``N`` digits; ``:``, ``#`` or ``-``
+      may follow the word). It selects what follows a marker line such as
+      ``<!-- page: N -->``, ``Page N`` or ``p. N`` up to the next marker. The marker
+      must stand alone on its line; a number no marker carries is
+      ``"not_found"`` and one two markers carry is ``"ambiguous"``;
+    * any other hint names a section: it matches a heading (``#`` to ``######``)
+      whose folded text equals the folded hint, contains it, or is contained in
+      it, so ``part`` selects ``# Counterpart``. Several matching headings are
+      ``"ambiguous"``. The section runs to the next heading of the same or a
+      higher level.
+
+    Does not decide whether a quote is in the selected text. It splits nothing:
+    the workspace splits a record with a different splitter than
+    :func:`split_record` (a heading after a form feed is found there and not in a
+    body :func:`split_record` returned), so the location a workspace finds can
+    differ from the one found here.
     """
     return _call("verify_quotes", "resolve_anchor", frontmatter, body, location_hint)
 
@@ -94,23 +123,36 @@ def resolve_pointer(document: _Any, pointer: str) -> dict[str, _Any]:
     (whether the pointer reached a value), ``pointer`` (the normalized pointer),
     ``value`` (the value reached, meaningful only when ``ok``; ``None`` is itself
     a value) and, when ``ok`` is false, ``result`` and ``detail`` saying why.
-    Other keys may appear and should be ignored.
+    ``value`` is the object found in ``document`` itself, not a copy: changing it
+    changes the document, and any object (a subclass, a self-referencing
+    structure) comes back as it is. Other keys may appear, may change and should
+    be ignored.
 
     Does not decide whether an anchor holds. The workspace's anchor verdict also
     binds the structured view to its record by hash, which no check on an
     arbitrary object performs.
     """
-    from dataclasses import asdict
-
-    return asdict(_call("_structured_view", "resolve_pointer", document, pointer))
+    result = _call("_structured_view", "resolve_pointer", document, pointer)
+    return {field.name: getattr(result, field.name) for field in _dataclasses.fields(result)}
 
 
 def anchor_value_matches(value: _Any, *, expected: _Any) -> bool:
     """Whether a scalar equals the value an anchor expects.
 
-    Equality, never containment. Text is compared after the folding
-    :func:`quote_match` applies, numbers as decimals, and booleans and null by
-    their JSON spelling.
+    Equality, never containment. The rule is chosen by the type of ``value``,
+    which is the evidence; ``expected`` is the assertion about it:
+
+    * text: both sides folded the way :func:`quote_match` folds for a
+      ``"normalized"`` match (case, whitespace, dashes, quotation marks, Unicode
+      compatibility forms). Line-break hyphens are not joined, so
+      ``("exten-\\nded", expected="extended")`` is ``False`` although
+      :func:`quote_match` finds that quote as ``"normalized_dehyphenated"``;
+    * a number (``int`` or ``float``): both sides as decimals, so
+      ``(23.99, expected="23.990")`` is ``True`` but ``("23.990", expected=23.99)``
+      is ``False``, a text ``value`` being compared as text;
+    * a boolean or ``None``: ``expected`` must read as ``true``, ``false`` or
+      ``null`` (``True`` or ``"TRUE"`` for ``True``); ``(True, expected=1)`` is
+      ``False``.
 
     Does not decide why it is false: a ``value`` that is not a scalar, an
     ``expected`` that cannot match a scalar and a plain mismatch all return
@@ -128,9 +170,24 @@ def split_record(text: str) -> tuple[dict[str, _Any] | None, str, str | None]:
     ``"missing YAML frontmatter"``, ``"unterminated YAML frontmatter"``,
     ``"frontmatter must be a mapping"`` (these three are closed) or a string that
     starts with ``"invalid YAML frontmatter: "`` (that prefix is fixed; the rest
-    is the parser's text).
+    is the parser's text). Empty frontmatter is the empty mapping.
+
+    The frontmatter is what YAML safe loading produces, unconverted, so it is
+    not always JSON data. Values may be ``datetime.date`` (``d: 2024-01-02``),
+    ``datetime.datetime`` (a timestamp), ``bytes`` (``!!binary``), ``set``
+    (``!!set``) or, for ``!!omap``, a list of tuples; keys may be integers,
+    ``None``, dates or other hashable scalars; and a YAML alias can make a
+    structure that contains itself. Shared aliases are the same object.
+
+    Some malformed frontmatter values raise a plain :class:`ValueError` from the
+    YAML loader instead of returning an ``invalid YAML frontmatter`` error: an
+    impossible date such as ``retrieved: 2024-13-45``, or an integer longer than
+    the interpreter's limit for integer text (4,300 digits by default).
 
     Does not validate the record; for that the workspace checks the sections,
-    the format version and the manifest as well.
+    the format version and the manifest as well. The workspace's own splitter
+    differs in more than the form feed: it reads a missing, unterminated or
+    non-mapping frontmatter as empty and refuses invalid YAML, where this reports
+    each as an ``error``.
     """
     return _call("_normalized_contract", "split_record", text)
