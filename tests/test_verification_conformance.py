@@ -22,6 +22,7 @@ dependency the vectors mean nothing and that test skips as well.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import sys
 from collections.abc import Callable
@@ -115,9 +116,20 @@ def exposed_groups(target: PublicModule) -> list:
 GROUPS = exposed_groups(TARGET)
 
 
-def fallback_differences(target: PublicModule) -> list[str]:
+@dataclasses.dataclass
+class FallbackRun:
+    """What the fallback did: the differences it found, and what it ran to find them."""
+
+    differing: list[str]
+    #: (stem, script function) -> how many vectors ran.
+    ran: collections.Counter
+    #: stem -> the module the vectors of that stem ran on.
+    modules: dict[str, ModuleType]
+
+
+def run_fallback(target: PublicModule) -> FallbackRun:
     """Run every exposed vector through ``target`` when its file was captured under another build."""
-    differing = []
+    run = FallbackRun([], collections.Counter(), {})
     for item in vector_files():
         fatal, other = conformance.environment_differences(item.document["capture"])
         if fatal:
@@ -125,10 +137,29 @@ def fallback_differences(target: PublicModule) -> list[str]:
         if not other:
             continue
         module = conformance.target_module(target, item.stem)
-        differing += [f"{item.stem}/{vector['id']}: {found[0]}" for vector in item.document["vectors"]
-                      if vector["target"] in target.exposed[item.stem]
-                      and (found := conformance.observed_differences(module, vector))]
-    return differing
+        run.modules[item.stem] = module
+        for vector in item.document["vectors"]:
+            if vector["target"] not in target.exposed[item.stem]:
+                continue
+            run.ran[(item.stem, vector["target"])] += 1
+            if found := conformance.observed_differences(module, vector):
+                run.differing.append(f"{item.stem}/{vector['id']}: {found[0]}")
+    return run
+
+
+def counting_target(name: str) -> tuple[PublicModule, collections.Counter]:
+    """A target whose functions call the public ones and count each call by public name."""
+    calls: collections.Counter = collections.Counter()
+
+    def counted(public: str) -> Callable:
+        def call(*args, **kwargs):
+            calls[public] += 1
+            return getattr(verification, public)(*args, **kwargs)
+        return call
+
+    exposed = {stem: {function: counted(public) for function, public in names.items()}
+               for stem, names in FUNCTIONS.items()}
+    return PublicModule(name, exposed), calls
 
 
 @pytest.mark.parametrize("group", GROUPS, ids=str)
@@ -139,7 +170,7 @@ def test_vectors_through_the_public_module(group):
 
 
 def test_vectors_through_the_public_module_when_the_environment_differs():
-    differing = fallback_differences(TARGET)
+    differing = run_fallback(TARGET).differing
     assert not differing, f"{len(differing)} vectors differ, the first: {differing[0]}"
 
 
@@ -148,7 +179,21 @@ def test_a_skipped_environment_is_still_run_through_the_public_module(monkeypatc
     monkeypatch.setattr(conformance, "environment_differences", lambda capture: ([], ["captured with PyYAML 0, running 1"]))
     groups = exposed_groups(PublicModule("verification-environment", public_functions()))
     assert groups and all(isinstance(group.check(), str) for group in groups)
-    assert fallback_differences(TARGET) == []
+    target, calls = counting_target("verification-counting")
+    run = run_fallback(target)
+    assert run.differing == []
+    # Every exposed vector ran, counted from the groups the suite itself builds from the stored files.
+    expected = {(group.stem, group.function): len(group.vectors) for group in GROUPS}
+    assert expected and all(expected.values())
+    assert dict(run.ran) == expected
+    # Each ran on the module the public functions are loaded into, and called a public function.
+    assert run.modules == {stem: conformance.target_module(target, stem) for stem in FUNCTIONS}
+    assert all(module.__name__ == f"verification_{stem}" for stem, module in run.modules.items())
+    by_public = collections.Counter()
+    for (stem, function), count in run.ran.items():
+        by_public[FUNCTIONS[stem][function]] += count
+    assert calls == by_public
+    assert sorted(calls) == sorted(verification.__all__)
 
 
 def test_every_public_function_runs_vectors():
