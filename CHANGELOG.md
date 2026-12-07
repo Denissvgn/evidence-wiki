@@ -35,6 +35,17 @@
 
 ### Changed
 
+- The canonical JSON byte form and the content identifiers built on it move from
+  `scripts/_evidence_revision.py` to the new starter script
+  `scripts/_core_canonical.py`, which imports nothing outside the standard library.
+  `_evidence_revision` still provides `canonical_bytes` and `content_id`, and every
+  byte they produce is unchanged. The snapshot exporter's implementation identity
+  (`manifest.exporter.implementation`) and the temporal replay's `implementation_id`
+  now also bind every `scripts/_core_*.py` stem and `scripts/_yaml_safe.py`, so
+  identities recorded from this release on differ from earlier ones for the same
+  workspace. Snapshots exported earlier still verify and check: the verifier reads
+  the exporter identity as a digest and never compares it with the current code.
+  Starter scripts change; run `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

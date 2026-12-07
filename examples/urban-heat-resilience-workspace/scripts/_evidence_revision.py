@@ -10,7 +10,6 @@ than splicing independently read inputs into a purported revision.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import stat
@@ -24,6 +23,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+import _core_canonical
 from _script_errors import ScriptRefusal
 from _workspace_module_loader import load_workspace_module
 
@@ -37,6 +37,11 @@ MAX_DEPTH = 64
 MAX_PINNED_DIRECTORIES = 32
 EXCLUDED_ROOTS = frozenset({".git", ".venv", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 _UNPORTABLE_NAME = re.compile(r'[\\:<>"|?*\x00-\x1f]|[. ]\Z')
+
+# The canonical JSON profile lives in _core_canonical. Callers keep importing it from here; binding the
+# names by assignment keeps them definitions of this stem, as the core layering guard expects.
+canonical_bytes = _core_canonical.canonical_bytes
+content_id = _core_canonical.content_id
 
 
 def refuse(code: str, message: str, **details: Any) -> ScriptRefusal:
@@ -52,14 +57,6 @@ def refuse(code: str, message: str, **details: Any) -> ScriptRefusal:
         ),
         details=details,
     )
-
-
-def canonical_bytes(value: Any) -> bytes:
-    return (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
-
-
-def content_id(domain: str, value: Any) -> str:
-    return "sha256:" + hashlib.sha256(domain.encode("utf-8") + b"\x00" + canonical_bytes(value)).hexdigest()
 
 
 def observation(info: os.stat_result) -> tuple[int, ...]:
