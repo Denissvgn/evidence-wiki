@@ -68,6 +68,7 @@ from _provider_registry import ProviderListError, ProviderNotRegisteredError, va
 from _script_errors import emit_error, handle_system_exit, json_mode_requested, remediation_for
 from _workspace_locks import LockUnavailableError, read_lock_holder, workspace_lock
 from _workspace_module_loader import load_workspace_module
+from _yaml_safe import _LOADER_FAILURES, _failure_text
 from source_failure_taxonomy import is_attempt_failure_code, is_retryable_attempt_failure_code
 
 SCHEMA_VERSION = "1.0"
@@ -2508,7 +2509,7 @@ def valid_blocked_question_baseline(value: Any) -> bool:
             return False
         try:
             fields = yaml.safe_load(text[4:end])
-        except (yaml.YAMLError, RecursionError, ValueError):
+        except _LOADER_FAILURES:
             return False
         if (
             not isinstance(fields, dict)
@@ -6734,8 +6735,8 @@ def normalized_source_quality_failure(
         return {"reason": "normalized evidence has unterminated YAML frontmatter"}
     try:
         frontmatter = yaml.safe_load("\n".join(lines[1:closing_index])) or {}
-    except yaml.YAMLError as exc:
-        return {"reason": "normalized evidence has invalid YAML frontmatter", "error": str(exc)}
+    except _LOADER_FAILURES as exc:
+        return {"reason": "normalized evidence has invalid YAML frontmatter", "error": _failure_text(exc)}
     source_id = record.get("id")
     if (
         not isinstance(frontmatter, dict)

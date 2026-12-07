@@ -13,6 +13,22 @@ except ImportError:  # PyYAML also supports installations without LibYAML.
     from yaml import SafeLoader
 
 
+# What loading YAML text can raise besides a YAMLError: a ValueError (an impossible date or
+# timestamp, a decimal integer past the interpreter's digit limit), a RecursionError (deep
+# nesting), and, for an explicit tag the value does not fit, a KeyError, an AttributeError, an
+# IndexError or a TypeError. A reader of frontmatter or record text that treats a YAMLError as an
+# invalid record catches this tuple instead, and words the error with ``_failure_text``. Names
+# start with an underscore so that they are not public names of this stem.
+_LOADER_FAILURES = (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError)
+_FAILURE_TEXT_LIMIT = 500
+
+
+def _failure_text(error: BaseException) -> str:
+    """The loader's own wording for ``error``, cut to a fixed length so a huge value is not echoed back."""
+    text = str(error)
+    return text if len(text) <= _FAILURE_TEXT_LIMIT else text[:_FAILURE_TEXT_LIMIT] + "..."
+
+
 def safe_load(stream: str | bytes) -> Any:
     """Parse fresh input using only standard YAML constructors, without caching."""
     return yaml.load(stream, Loader=SafeLoader)

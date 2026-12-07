@@ -13,6 +13,7 @@ from _packet_engine import UNAVAILABLE_REASONS, PacketValidatorUnavailable, vali
 from _qualified_packet import VALIDATOR, IntakeInvalid, validate_delivery
 from _snapshot_verifier import ClaimLoader, SnapshotInvalid, binding, document, fields, items, require
 from _usage_gate import requires_authority
+from _yaml_safe import _LOADER_FAILURES
 
 # Refusals of the interpreter, not of any one source: an export cannot exclude a source for them.
 VALIDATOR_UNAVAILABLE = frozenset("snapshot_" + reason for reason in UNAVAILABLE_REASONS)
@@ -46,7 +47,12 @@ def qualify_source(source: dict[str, Any], files: dict[str, bytes]) -> list[dict
         lines = normalized.decode("utf-8").splitlines()
         if lines and lines[0] == "---" and "---" in lines[1:4098]:
             end = lines.index("---", 1)
-            parsed = yaml.load("\n".join(lines[1:end]), Loader=ClaimLoader)  # noqa: S506 -- restricted SafeLoader subclass
+            try:
+                parsed = yaml.load("\n".join(lines[1:end]), Loader=ClaimLoader)  # noqa: S506 -- restricted SafeLoader subclass
+            except SnapshotInvalid:
+                raise  # ClaimLoader names its own reasons
+            except _LOADER_FAILURES as exc:
+                raise SnapshotInvalid("snapshot_normalized_metadata_invalid") from exc
             metadata = parsed if isinstance(parsed, dict) else {}
     except (UnicodeError, yaml.YAMLError, RecursionError) as exc:
         raise SnapshotInvalid("snapshot_normalized_metadata_invalid") from exc

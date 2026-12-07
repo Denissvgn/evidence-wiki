@@ -181,7 +181,12 @@ def bytes_have_claims(relative: str, data: bytes, config: dict[str, Any]) -> boo
             block, _body = split_frontmatter_block(data.decode("utf-8"))
             if block is None and any(key.encode() in data for key in markers):
                 raise EvidenceInvalid("usage_declarations_unreadable")
-            documents = [safe_load(block)] if block is not None else []
+            documents = []
+            if block is not None:
+                try:
+                    documents = [safe_load(block)]
+                except (TypeError, KeyError, AttributeError, IndexError) as exc:  # a tag the value does not fit
+                    raise ValueError("frontmatter cannot be loaded") from exc  # the handler below owns the outcome
         return claims(documents, ["retrieval", "export"])[2] or requires_authority(documents)
     except (ValueError, yaml.YAMLError, RecursionError) as exc:
         if any(key.encode() in data for key in markers):

@@ -25,7 +25,7 @@
   title or the whole body, the pointer `value`, which is the object found in the
   document and is not copied, and the frontmatter that `split_record` returns,
   which holds what YAML safe loading produces. They are parts of a check, not the
-  workspace's verdict. Library API 66, operation matrix 46.
+  workspace's verdict. Library API 67, operation matrix 46.
 
 - Add an explicit 48-hour execution profile and RunPolicy v4 for larger total
   run budgets.
@@ -35,6 +35,28 @@
 
 ### Changed
 
+- A normalized record whose frontmatter holds a value the YAML loader cannot build
+  (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
+  integer longer than the interpreter's limit for integer text, nesting deeper
+  than the parser can follow, or an explicit tag the value does not fit) is now
+  reported as invalid YAML frontmatter, where the splitter used to raise a plain
+  `ValueError`, `RecursionError`, `KeyError` or `AttributeError` and stop the
+  whole verification run. `validate_record` returns its frontmatter violation for
+  such a record, and `evidence_wiki.verification.split_record` returns the
+  `invalid YAML frontmatter` error instead of raising; the loader's wording in the
+  error is cut to 500 characters. The other readers of frontmatter in the starter
+  scripts (`lint.py`, `workspace_status.py`, `query_index.py`,
+  `export_answers.py`, `question_claim.py`, `question_resolve.py`,
+  `question_status.py`, `normalize_sources.py`, the orchestration controller and the
+  snapshot, temporal, usage and materialization readers) treat such a record as
+  they treat a YAML syntax error, where they used to stop with a traceback. A
+  snapshot verification of such a record now gives the reason
+  `snapshot_normalized_metadata_invalid` and a temporal replay
+  `temporal_normalized_metadata_invalid`, in place of the general
+  `snapshot_invalid_contract`, `execution_historical_context_invalid` or
+  `temporal_source_invalid`, and a snapshot export leaves that source out instead
+  of stopping. `verify_quotes.py` still stops on such a record. Starter scripts change;
+  run `evidence-wiki upgrade` to refresh a workspace. Library API 67.
 - `evidence-wiki upgrade` now removes the starter scripts that no longer ship:
   the `_packet_vendor_services_*.py` validator modules, which the published
   `llm-wiki-engine` package replaces (20 files in a workspace created from the

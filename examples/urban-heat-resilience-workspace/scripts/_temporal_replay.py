@@ -28,6 +28,7 @@ from _temporal_contract import (
     source_times,
 )
 from _usage_gate import claims, documents_with_metadata
+from _yaml_safe import _LOADER_FAILURES
 from query_index import Document, extract_headings, extract_title, prepare_document, rank_documents
 
 
@@ -64,7 +65,9 @@ def normalized_document(record: dict[str, Any], revision: str, times: dict[str, 
     require(end <= 4096, "temporal_normalized_metadata_bound_exceeded")
     try:
         metadata = yaml.load("\n".join(lines[1:end]), Loader=ClaimLoader)  # noqa: S506 -- restricted SafeLoader subclass
-    except yaml.YAMLError as exc:
+    except SnapshotInvalid:
+        raise  # ClaimLoader names its own reasons
+    except _LOADER_FAILURES as exc:
         raise EvidenceInvalid("temporal_normalized_metadata_invalid") from exc
     require(isinstance(metadata, dict) and metadata.get("source_id") == record["source_id"], "temporal_normalized_source_mismatch")
     values = {}

@@ -212,6 +212,55 @@ def test_a_record_without_usable_frontmatter_is_refused_with_the_reason(workspac
     assert found[0].actual.startswith(reason)
 
 
+def _over_long_integer():
+    digits = sys.get_int_max_str_digits()
+    return pytest.param("n: " + "1" * (digits + 1), id="integer-past-the-digit-limit",
+                        marks=pytest.mark.skipif(not digits, reason="the interpreter does not limit integer text"))
+
+
+@pytest.mark.parametrize("line", [
+    pytest.param("retrieved: 2024-13-45", id="impossible-month"),
+    pytest.param("retrieved: 2024-02-30", id="impossible-day"),
+    pytest.param("retrieved: 2024-01-02 25:00:00", id="impossible-hour"),
+    pytest.param("retrieved: 2024-01-02T10:00:00+99:00", id="impossible-offset"),
+    pytest.param("retrieved: !!timestamp abc", id="timestamp-tag-on-text"),
+    pytest.param("flag: !!bool abc", id="bool-tag-on-text"),
+    _over_long_integer(),
+    pytest.param("deep: " + "[" * 2_000 + "]" * 2_000 + " # \t", id="nesting-past-the-recursion-limit"),
+])
+def test_a_frontmatter_value_the_yaml_loader_cannot_build_is_a_violation_not_an_exception(workspace, line):
+    """PyYAML raises a ValueError, RecursionError, AttributeError or KeyError for these, and one such record must not stop a verify run."""
+    workspace.write(text=f"---\ntype: normalized_source\n{line}\n---\n" + BODY)
+    found = workspace.check()
+    assert [(item.code, item.field) for item in found] == [(MISSING, "frontmatter")]
+    assert found[0].message.startswith("Normalized record has no usable YAML frontmatter: invalid YAML frontmatter: ")
+    assert found[0].actual.startswith("invalid YAML frontmatter: ")
+    front, body, error = workspace.contract.split_record(workspace.record.read_text(encoding="utf-8"))
+    assert front is None and error.startswith("invalid YAML frontmatter: ") and body == BODY
+
+
+@pytest.mark.parametrize("signal", [MemoryError, KeyboardInterrupt, NameError])
+def test_an_error_that_is_not_the_loaders_to_make_is_not_reported_as_a_record_fault(workspace, monkeypatch, signal):
+    """A process signal, or a mistake in the code on the load path, must stay visible and not become an invalid record."""
+    def fail(_text):
+        raise signal()
+
+    monkeypatch.setattr(workspace.contract, "safe_load", fail)
+    with pytest.raises(signal):
+        workspace.contract.split_record("---\na: 1\n---\nbody")
+
+
+def test_the_loaders_wording_in_the_error_is_cut_to_a_fixed_length(workspace):
+    """``!!bool`` followed by a megabyte makes the loader's KeyError quote all of it; the record's violation does not."""
+    workspace.write(text="---\ntype: normalized_source\nflag: !!bool " + "x" * 1_000_000 + "\n---\n" + BODY)
+    _front, _body, error = workspace.contract.split_record(workspace.record.read_text(encoding="utf-8"))
+    assert error.startswith("invalid YAML frontmatter: ") and error.endswith("...")
+    assert len(error) == len("invalid YAML frontmatter: ") + 500 + len("...")
+    found = workspace.check()
+    assert [(item.code, item.field) for item in found] == [(MISSING, "frontmatter")]
+    assert len(found[0].message) < 600 and len(found[0].actual) < 600
+
+
 def test_empty_frontmatter_is_an_empty_mapping_that_fails_the_field_checks(workspace):
     workspace.write(text="---\n---\n" + BODY)
     front, body = split(workspace.record.read_text(encoding="utf-8"))

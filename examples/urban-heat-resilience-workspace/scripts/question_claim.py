@@ -75,6 +75,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 from _script_errors import ScriptRefusal, emit_refusal, json_mode_requested
 from _workspace_locks import LockUnavailableError, workspace_lock
 from _workspace_module_loader import load_workspace_module
+from _yaml_safe import _LOADER_FAILURES, _failure_text
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -213,8 +214,8 @@ def split_frontmatter_lines(text: str) -> tuple[list[str], list[str], list[str]]
 def frontmatter_mapping(frontmatter_lines: list[str]) -> dict[str, Any]:
     try:
         data = yaml.safe_load("\n".join(frontmatter_lines)) or {}
-    except yaml.YAMLError as exc:
-        raise ClaimError(EXIT_INVALID, "PAGE_INVALID", f"question page has invalid frontmatter YAML: {exc}") from exc
+    except _LOADER_FAILURES as exc:
+        raise ClaimError(EXIT_INVALID, "PAGE_INVALID", f"question page has invalid frontmatter YAML: {_failure_text(exc)}") from exc
     if not isinstance(data, dict):
         raise ClaimError(EXIT_INVALID, "PAGE_INVALID", "question page frontmatter must be a mapping")
     return data
@@ -240,7 +241,7 @@ def render_scalar(value: str, quote: bool) -> str:
         try:
             if yaml.safe_load(f"probe: {value}") == {"probe": value}:
                 return value
-        except yaml.YAMLError:
+        except _LOADER_FAILURES:
             pass
     # `ensure_ascii=False`: a double-quoted YAML scalar carries literal UTF-8, so escaping
     # it would only make the page harder for the human who opens it.

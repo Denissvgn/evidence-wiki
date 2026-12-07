@@ -21,6 +21,7 @@ from _market_evidence import qualify_cutoff as qualify_market_cutoff
 from _market_evidence import validate_closure as validate_market
 from _market_simulation import inspect as inspect_market_simulation
 from _temporal_contract import availability_receipt, qualify_time, source_times
+from _yaml_safe import _LOADER_FAILURES
 
 SCHEMA = "evidence-snapshot/v1"
 MANIFEST_SCHEMA = "evidence-snapshot-manifest/v1"
@@ -307,7 +308,12 @@ def normalized_claims(data: bytes, source_id: str, revision: str) -> None:
         require(lines and lines[0] == "---" and "---" in lines[1:], "snapshot_normalized_metadata_missing")
         end = lines.index("---", 1)
         require(end <= 4096, "snapshot_normalized_metadata_bound_exceeded")
-        metadata = yaml.load("\n".join(lines[1:end]), Loader=ClaimLoader)  # noqa: S506 -- restricted SafeLoader subclass
+        try:
+            metadata = yaml.load("\n".join(lines[1:end]), Loader=ClaimLoader)  # noqa: S506 -- restricted SafeLoader subclass
+        except SnapshotInvalid:
+            raise  # ClaimLoader names its own reasons
+        except _LOADER_FAILURES as exc:
+            raise SnapshotInvalid("snapshot_normalized_metadata_invalid") from exc
         require(isinstance(metadata, dict) and metadata.get("source_id") == source_id, "snapshot_normalized_source_mismatch")
         documents = [metadata] + [metadata[key] for key in ("metadata", "provenance") if isinstance(metadata.get(key), dict)]
         for claims in documents:

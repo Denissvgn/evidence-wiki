@@ -158,6 +158,7 @@ from _request_scope import conflict_details, format_scope, normalize_scope, scop
 from _script_errors import ScriptRefusal, emit_refusal, json_mode_requested
 from _workspace_locks import LockUnavailableError
 from _workspace_module_loader import load_workspace_module
+from _yaml_safe import _LOADER_FAILURES
 
 #: The verb whose principal is not ``--agent-id``, and the namespace attribute it lands on.
 #: Read by both the seams and ``main`` so the recorded principal cannot depend on the door.
@@ -1052,7 +1053,7 @@ def _reloads_bare(probe: str, expected: Any) -> bool:
     """
     try:
         return yaml.safe_load(probe) == expected
-    except yaml.YAMLError:
+    except _LOADER_FAILURES:
         return False
 
 

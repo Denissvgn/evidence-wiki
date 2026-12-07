@@ -77,7 +77,7 @@ from _script_errors import ScriptRefusal, emit_refusal, handle_system_exit, json
 from _usage_gate import require_unrestricted_legacy
 from _usage_query import query_authorized
 from _workspace_locks import workspace_lock
-from _yaml_safe import safe_load, split_frontmatter_block
+from _yaml_safe import _LOADER_FAILURES, safe_load, split_frontmatter_block
 
 # Field weights for lexical scoring. Titles, headings, and source IDs are
 # stronger signals than body text.
@@ -399,7 +399,7 @@ def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         return {}, body
     try:
         data = safe_load(block)
-    except yaml.YAMLError:
+    except _LOADER_FAILURES:
         return {}, body
     if not isinstance(data, dict):
         return {}, body

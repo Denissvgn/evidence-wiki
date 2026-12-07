@@ -95,7 +95,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 from _workspace_module_loader import load_workspace_module
-from _yaml_safe import safe_load
+from _yaml_safe import _LOADER_FAILURES, _failure_text, safe_load
 
 _script_errors = load_workspace_module(_SCRIPT_DIR, "_script_errors")
 emit_error = _script_errors.emit_error
@@ -377,8 +377,8 @@ def load_frontmatter(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, "unterminated YAML frontmatter"
     try:
         frontmatter = safe_load("\n".join(lines[1:closing_index])) or {}
-    except yaml.YAMLError as exc:
-        return None, f"invalid YAML frontmatter: {exc}"
+    except _LOADER_FAILURES as exc:
+        return None, f"invalid YAML frontmatter: {_failure_text(exc)}"
     if not isinstance(frontmatter, dict):
         return None, "frontmatter must be a mapping"
     return frontmatter, None
