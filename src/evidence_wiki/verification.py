@@ -194,12 +194,14 @@ def split_record(text: str) -> tuple[dict[str, _Any] | None, str, str | None]:
     ``invalid YAML frontmatter`` error, not raised: a decimal integer
     (underscores included) longer than the interpreter's limit for integer text
     (4,300 digits by default), an impossible date or timestamp (``2024-02-30``,
-    ``2024-01-02 25:00:00``), and nesting deeper than the parser can follow. The
-    text after the prefix is the loader's own wording, which differs between
-    PyYAML builds and Python versions. Hexadecimal or binary integers are not
-    refused; they come back as ints, possibly very large. A value with an explicit
-    tag it does not fit (``!!timestamp x``, ``!!bool x``) still raises the loader's
-    own built-in exception, which is unspecified.
+    ``2024-01-02 25:00:00``), nesting deeper than the parser can follow, and a
+    value with an explicit tag it does not fit (``!!timestamp x``, ``!!bool x``).
+    Any exception the loader raises is reported this way, except
+    :class:`MemoryError`, which propagates. The text after the prefix is the
+    loader's own wording, which differs between PyYAML builds and Python versions.
+    Hexadecimal or binary integers are not refused; they come back as ints,
+    possibly very large. Apart from an argument that is not text, the function
+    returns for any string.
 
     Does not validate the record; for that the workspace checks the sections,
     the format version and the manifest as well. The workspace's own splitter

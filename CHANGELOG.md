@@ -37,9 +37,10 @@
 
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
-  integer longer than the interpreter's limit for integer text, or nesting deeper
-  than the parser can follow) is now reported as invalid YAML frontmatter, where
-  the splitter used to raise a plain `ValueError` or `RecursionError` and stop the
+  integer longer than the interpreter's limit for integer text, nesting deeper
+  than the parser can follow, or an explicit tag the value does not fit) is now
+  reported as invalid YAML frontmatter, where the splitter used to raise a plain
+  `ValueError`, `RecursionError`, `KeyError` or `AttributeError` and stop the
   whole verification run. `validate_record` returns its frontmatter violation for
   such a record, and `evidence_wiki.verification.split_record` returns the
   `invalid YAML frontmatter` error instead of raising. Starter scripts change in

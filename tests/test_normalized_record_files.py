@@ -223,11 +223,13 @@ def _over_long_integer():
     pytest.param("retrieved: 2024-02-30", id="impossible-day"),
     pytest.param("retrieved: 2024-01-02 25:00:00", id="impossible-hour"),
     pytest.param("retrieved: 2024-01-02T10:00:00+99:00", id="impossible-offset"),
+    pytest.param("retrieved: !!timestamp abc", id="timestamp-tag-on-text"),
+    pytest.param("flag: !!bool abc", id="bool-tag-on-text"),
     _over_long_integer(),
     pytest.param("deep: " + "[" * 2_000 + "]" * 2_000 + " # \t", id="nesting-past-the-recursion-limit"),
 ])
 def test_a_frontmatter_value_the_yaml_loader_cannot_build_is_a_violation_not_an_exception(workspace, line):
-    """PyYAML raises a plain ValueError (or a RecursionError) for these, and one such record must not stop a verify run."""
+    """PyYAML raises a ValueError, RecursionError, AttributeError or KeyError for these, and one such record must not stop a verify run."""
     workspace.write(text=f"---\ntype: normalized_source\n{line}\n---\n" + BODY)
     found = workspace.check()
     assert [(item.code, item.field) for item in found] == [(MISSING, "frontmatter")]
@@ -235,6 +237,16 @@ def test_a_frontmatter_value_the_yaml_loader_cannot_build_is_a_violation_not_an_
     assert found[0].actual.startswith("invalid YAML frontmatter: ")
     front, body, error = workspace.contract.split_record(workspace.record.read_text(encoding="utf-8"))
     assert front is None and error.startswith("invalid YAML frontmatter: ") and body == BODY
+
+
+@pytest.mark.parametrize("signal", [MemoryError, KeyboardInterrupt])
+def test_a_memory_error_or_an_interrupt_in_the_yaml_loader_is_not_reported_as_a_record_fault(workspace, monkeypatch, signal):
+    def fail(_text):
+        raise signal()
+
+    monkeypatch.setattr(workspace.contract, "safe_load", fail)
+    with pytest.raises(signal):
+        workspace.contract.split_record("---\na: 1\n---\nbody")
 
 
 def test_empty_frontmatter_is_an_empty_mapping_that_fails_the_field_checks(workspace):

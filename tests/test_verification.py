@@ -265,6 +265,8 @@ def test_split_record_returns_an_error_for_a_value_the_yaml_loader_cannot_build(
         "---\nretrieved: 2024-13-45\n---\nbody",
         "---\nretrieved: 2024-02-30\n---\nbody",
         "---\nretrieved: 2024-01-02 25:00:00\n---\nbody",
+        "---\nretrieved: !!timestamp abc\n---\nbody",  # AttributeError in the loader
+        "---\nflag: !!bool abc\n---\nbody",  # KeyError in the loader
         # The portable parser reads a tab in a comment; it follows nesting with the interpreter's own stack.
         "---\ndeep: " + "[" * 2_000 + "]" * 2_000 + " # \t\n---\nbody",
     ]
