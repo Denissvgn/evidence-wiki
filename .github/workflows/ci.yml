@@ -323,6 +323,11 @@ jobs:
   # main the reference is the pushed commit itself, so they run only for a pull request
   # and on dispatch. Any change to the guard's own code fails the guard's comparison by
   # design and the owner merges after reading it, so this job stays out of `required`.
+  # Only the guard step runs main's copy: the conformance step runs the branch's own
+  # harness (`tests/_conformance*.py`) against vector files frozen on main, and on a pull
+  # request this job definition comes from the merge ref, so a change to either needs a
+  # reviewer's reading. A failing guard step prints each failure on its own line; an
+  # expected "guard's own code changed" failure does not make the other lines expected.
   frozen-reference:
     name: Compare with the default branch's frozen copies
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft || github.event_name == 'workflow_dispatch'
@@ -368,13 +373,13 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python - <<'PY'
-          import json, os, pathlib, platform, tomllib
+          import json, os, pathlib, platform, re, tomllib
           assert platform.python_version() == os.environ["EVIDENCE_WIKI_EXPECTED_PYTHON"], platform.python_version()
           recorded = {}
           for path in sorted(pathlib.Path("tests/fixtures/core-conformance").glob("*.json")):
               capture = json.loads(path.read_text(encoding="utf-8"))["capture"]
               for name, version, *_ in capture["dependencies"] + capture.get("optional", []):
-                  recorded.setdefault(name, set()).add(version)
+                  recorded.setdefault(re.sub(r"[-_.]+", "-", name).lower(), set()).add(version)
           if any(len(versions) > 1 for versions in recorded.values()):
               raise SystemExit(f"the vector files record more than one version of a distribution: {recorded}")
           dev = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]["dev"]
@@ -385,6 +390,20 @@ jobs:
           PY
           .venv/bin/python -m pip install --upgrade pip
           .venv/bin/python -m pip install --constraint "$RUNNER_TEMP/recorded-versions.txt" --editable . pytest
+          .venv/bin/python - <<'PY'
+          import importlib.metadata, os, pathlib
+          wrong = []
+          for line in pathlib.Path(os.environ["RUNNER_TEMP"], "recorded-versions.txt").read_text(encoding="utf-8").split():
+              name, version = line.split("==")
+              try:
+                  installed = importlib.metadata.version(name)
+              except importlib.metadata.PackageNotFoundError:
+                  installed = None
+              if installed != version:
+                  wrong.append(f"{name} {installed or 'not installed'} (recorded {version})")
+          if wrong:
+              raise SystemExit("the recorded dependency versions are not installed: " + ", ".join(wrong))
+          PY
 
       - name: Compare the core import guard with its copy on main
         if: steps.reference.outputs.compare == 'true'

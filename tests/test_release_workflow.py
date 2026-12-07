@@ -449,9 +449,17 @@ def test_frozen_reference_job_runs_both_comparisons_with_history_outside_the_req
     assert "-m pytest" not in text and "tools/run_test_groups.py" not in text
 
 
-def recorded_versions_code() -> str:
+def install_scripts() -> list[str]:
+    """The inline Python of the install step: the pin writer, then the installed-version check."""
     install = next(step for step in frozen_reference_job()["steps"] if step.get("id") == "install")
-    return install["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    scripts = [part.split("\nPY\n", 1)[0] for part in install["run"].split("<<'PY'\n")[1:]]
+    assert len(scripts) == 2
+    assert install["run"].index("pip install --constraint") < install["run"].index(scripts[1])
+    return scripts
+
+
+def run_install_script(index: int) -> None:
+    exec(compile(install_scripts()[index], str(CI_WORKFLOW_PATH), "exec"), {})  # noqa: S102 - the checked-in step.
 
 
 def write_vector_capture(directory: Path, name: str, dependencies: list, optional: list | None = None) -> None:
@@ -459,28 +467,53 @@ def write_vector_capture(directory: Path, name: str, dependencies: list, optiona
     (directory / name).write_text(json.dumps({"capture": capture}), encoding="utf-8")
 
 
-@pytest.mark.parametrize("conflict", [False, True])
+@pytest.mark.parametrize("conflict", [None, "version", "spelling"])
 def test_frozen_reference_job_pins_the_versions_the_vector_files_record(tmp_path, monkeypatch, conflict):
     vectors = tmp_path / "tests/fixtures/core-conformance"
     vectors.mkdir(parents=True)
     write_vector_capture(vectors, "_a.json", [["PyYAML", "6.0.3", {"with_libyaml": True}]])
-    write_vector_capture(vectors, "_b.json", [["PyYAML", "6.0.4" if conflict else "6.0.3", {"with_libyaml": True}],
-                                              ["tzdata", "2026.3"]], [["llm-wiki-engine", "6.2.0"]])
-    write_vector_capture(vectors, "_c.json", [])
+    # Another spelling of the same distribution is the same distribution (PEP 503).
+    other = {"version": ("PyYAML", "6.0.4"), "spelling": ("pyyaml", "6.0.4")}.get(conflict, ("PYYAML", "6.0.3"))
+    write_vector_capture(vectors, "_b.json", [[*other, {"with_libyaml": True}], ["tzdata", "2026.3"]],
+                         [["LLM_Wiki.Engine", "6.2.0"]])
+    write_vector_capture(vectors, "_c.json", [["llm-wiki-engine", "6.2.0"]])
     (tmp_path / "pyproject.toml").write_text(
         '[project]\noptional-dependencies = {dev = ["ruff==0.15.17", "pytest==9.0.3"]}\n', encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("EVIDENCE_WIKI_EXPECTED_PYTHON", __import__("platform").python_version())
-    code = compile(recorded_versions_code(), str(CI_WORKFLOW_PATH), "exec")
     if conflict:
         with pytest.raises(SystemExit, match="more than one version"):
-            exec(code, {})  # noqa: S102 - exercise the checked-in workflow step.
+            run_install_script(0)
         assert not (tmp_path / "recorded-versions.txt").exists()
     else:
-        exec(code, {})  # noqa: S102 - exercise the checked-in workflow step.
+        run_install_script(0)
         assert (tmp_path / "recorded-versions.txt").read_text(encoding="utf-8").splitlines() == [
-            "PyYAML==6.0.3", "llm-wiki-engine==6.2.0", "tzdata==2026.3", "pytest==9.0.3"]
+            "llm-wiki-engine==6.2.0", "pyyaml==6.0.3", "tzdata==2026.3", "pytest==9.0.3"]
+
+
+@pytest.mark.parametrize("damage", [None, "newer", "missing"])
+def test_frozen_reference_job_refuses_an_install_other_than_the_recorded_versions(tmp_path, monkeypatch, damage):
+    import importlib.metadata
+
+    (tmp_path / "recorded-versions.txt").write_text("pyyaml==6.0.3\ntzdata==2026.3\npytest==9.0.3\n", encoding="utf-8")
+    installed = {"pyyaml": "6.0.4" if damage == "newer" else "6.0.3", "tzdata": "2026.3", "pytest": "9.0.3"}
+    if damage == "missing":
+        del installed["tzdata"]
+
+    def version(name):
+        if name not in installed:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return installed[name]
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    if damage:
+        expected = "pyyaml 6.0.4 \\(recorded 6.0.3\\)" if damage == "newer" else "tzdata not installed \\(recorded 2026.3\\)"
+        with pytest.raises(SystemExit, match="recorded dependency versions are not installed: " + expected):
+            run_install_script(1)
+    else:
+        run_install_script(1)
 
 
 def test_local_receipt_verifier_executes_only_default_branch_code_without_candidate_checkout():

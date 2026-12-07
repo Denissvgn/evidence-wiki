@@ -684,9 +684,17 @@ pre-PR gate tests a copy without history. So in every test run:
 The verify command closes that gap: it compares every stored vector with what the
 recorded basis commit does. Hosted CI runs it with full history on each pull request into
 `main` that is not a draft (the `frozen-reference` job, outside `Required CI`), with the
-dependency versions the vector files record installed. That job's result is part of
-reviewing any pull request that touches this directory or a stem that has vectors; a
-local run is the same step. The step is complete only in an environment with every
+dependency versions the vector files record. That job's result is part of reviewing any
+pull request that touches this directory or a stem that has vectors; a local run is the
+same step. The job runs the branch's own harness (`tests/_conformance*.py`) against the
+vector files frozen on `main`, and on a pull request the job definition itself comes from
+the merge commit: a change to the harness or to `.github/workflows/ci.yml` is not judged
+by a copy on `main`, so its reviewer reads it. Only the job's core import guard step runs
+`main`'s copy. A failing guard step prints each failure on its own line; an expected
+failure for a change to the guard's own code does not make the other lines expected.
+Re-running the job after `main` has moved compares the merge commit made when the pull
+request event fired with the newer `main` (verify then says to merge); push again, or
+merge `main`, for a fresh comparison. The step is complete only in an environment with every
 optional distribution of the vector files installed: otherwise the command fails, and the
 opt-out (`--allow-missing-optional`) leaves the vectors that need them unverified (see
 *Verifying*).
@@ -734,11 +742,13 @@ Running it is complete only in an environment where every optional distribution 
 vector files is installed (`llm-wiki-engine` today): in any other the command exits 1
 for each file with vectors that need one. The review step above is satisfied only by a run
 without `--allow-missing-optional`, or by a run that names the opt-out and what it left
-unchecked (see *Vectors that need a distribution*). The hosted job installs each
-distribution in `capture.dependencies` and `capture.optional` at the version the vector
-files record, not the newest one, and fails before verifying when two files record
-different versions of one distribution. A build fact such as PyYAML's C parser is not
-installed that way; the command itself refuses a build that differs.
+unchecked (see *Vectors that need a distribution*). The hosted job installs the project
+with every distribution in `capture.dependencies` and `capture.optional` constrained to
+the version the vector files record, not the newest one. It fails before installing when
+two files record different versions of one distribution (names compared after PEP 503
+normalisation), and before verifying when a recorded distribution is not installed at the
+recorded version. A build fact such as PyYAML's C parser cannot be constrained that way;
+the command itself refuses a build that differs.
 
 It checks vector files, not the stems in the working tree: the tests do that, so a gate
 runs both. It trusts the local `origin/main` and needs that branch's history back to

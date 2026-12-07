@@ -114,10 +114,8 @@ What pins it:
   ``BASELINE_CEILING``, and that the membership matches ``CORE_MEMBER_COUNT`` and ``MEMBERSHIP_DIGEST``.
   An author who edits this module and the baseline together can satisfy them; they make a loosening a
   second, visible edit.
-* The test shards check out one commit without history, so the history tests skip there. The comparison
-  with the default branch runs in a checkout of the branch with full history: in hosted CI on each pull
-  request into main that is not a draft (the ``frozen-reference`` job, outside ``Required CI``), and by
-  hand::
+* Hosted CI checks out one commit without history, so the history tests skip there. The comparison with
+  the default branch is a manual step for a reviewer, in a checkout of the branch with full history::
 
       git show origin/main:tests/test_core_layering.py | .venv/bin/python -I - --verify-against origin/main
 
