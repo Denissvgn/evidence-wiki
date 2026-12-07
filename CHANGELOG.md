@@ -48,8 +48,14 @@
   scripts (`lint.py`, `workspace_status.py`, `query_index.py`,
   `export_answers.py`, `question_claim.py`, `question_resolve.py`,
   `question_status.py`, `normalize_sources.py`, the orchestration controller and the
-  snapshot, temporal and usage readers) treat such a record as they treat a YAML
-  syntax error, where they used to stop with a traceback. Starter scripts change;
+  snapshot, temporal, usage and materialization readers) treat such a record as
+  they treat a YAML syntax error, where they used to stop with a traceback. A
+  snapshot verification of such a record now gives the reason
+  `snapshot_normalized_metadata_invalid` and a temporal replay
+  `temporal_normalized_metadata_invalid`, in place of the general
+  `snapshot_invalid_contract`, `execution_historical_context_invalid` or
+  `temporal_source_invalid`, and a snapshot export leaves that source out instead
+  of stopping. `verify_quotes.py` still stops on such a record. Starter scripts change;
   run `evidence-wiki upgrade` to refresh a workspace. Library API 67.
 - `evidence-wiki upgrade` now removes the starter scripts that no longer ship:
   the `_packet_vendor_services_*.py` validator modules, which the published

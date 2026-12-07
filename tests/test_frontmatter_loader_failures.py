@@ -9,10 +9,12 @@ treats a ``YAMLError``. The tests here run on both script trees: the readers one
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -204,6 +206,39 @@ def test_a_refusal_the_claim_loader_names_is_not_turned_into_an_invalid_value(ta
     module = target.fresh("_snapshot_verifier")
     with pytest.raises(module.SnapshotInvalid, match="snapshot_normalized_alias_unsupported"):
         module.normalized_claims(b"---\nsource_id: x\na: &a 1\nb: *a\n---\n", "x", "revision")
+
+
+ALIAS_PAGE = b"---\nsource_id: x\na: &a 1\nb: *a\n---\n"
+
+
+@PAGE_TARGETS
+def test_snapshot_qualification_keeps_the_reason_the_claim_loader_names(target):
+    module = target.fresh("_snapshot_qualifications")
+    source = {"descriptor": {"evidence_root": None, "normalized_path": "n.md"}}
+    with pytest.raises(module.SnapshotInvalid, match="snapshot_normalized_alias_unsupported"):
+        module.qualify_source(source, {"n.md": ALIAS_PAGE})
+
+
+@PAGE_TARGETS
+def test_temporal_replay_keeps_the_reason_the_claim_loader_names(target):
+    module = target.fresh("_temporal_replay")
+    record = {"descriptor": {"normalized_path": "n.md"}, "files": {"n.md": ALIAS_PAGE}, "source_id": "x"}
+    with pytest.raises(module.SnapshotInvalid, match="snapshot_normalized_alias_unsupported"):
+        module.normalized_document(record, "revision", {})
+
+
+@PAGE_TARGETS
+@BAD
+def test_materialization_refuses_the_bad_normalized_frontmatter(target, value, monkeypatch):
+    """The usage view is replaced by one holding a single eligible revision whose record has the bad value."""
+    module = load(target, "_usage_materialization", value, monkeypatch)
+    revision = "sha256:" + "a" * 64
+    record = {"source_id": "x", "descriptor": {"normalized_path": "n.md"}, "files": {"n.md": page(value).encode()}}
+    view = types.SimpleNamespace(check=lambda *_args, **_kwargs: {"eligible": True, "reasons": []},
+                                 state=types.SimpleNamespace(revisions={revision: record}))
+    monkeypatch.setattr(module, "current_view", lambda *_args, **_kwargs: contextlib.nullcontext(view))
+    with pytest.raises(module.EvidenceInvalid, match="normalized_revision_frontmatter_invalid"):
+        module.materialize(None, {}, revision, None)
 
 
 # --------------------------------------------------------------------------- the scripts, end to end

@@ -18,6 +18,7 @@ from _evidence_usage import current_view
 from _native_fs import os
 from _record_artifacts import artifact_path
 from _usage_gate import normalized_relative
+from _yaml_safe import _LOADER_FAILURES
 
 
 def file_digest(data: bytes) -> str:
@@ -41,7 +42,7 @@ def materialize(root: Path, config: dict[str, Any], revision: str,
             text = data.decode("utf-8")
             pieces = text.split("---", 2)
             frontmatter = yaml.safe_load(pieces[1]) if len(pieces) == 3 and pieces[0] == "" else None
-        except (ValueError, yaml.YAMLError) as exc:
+        except _LOADER_FAILURES as exc:  # UnicodeDecodeError is a ValueError
             raise EvidenceInvalid("normalized_revision_frontmatter_invalid") from exc
         if not isinstance(frontmatter, dict) or frontmatter.get("source_id") != record["source_id"]:
             raise EvidenceInvalid("normalized_revision_source_mismatch")
