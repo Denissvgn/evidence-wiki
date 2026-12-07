@@ -2,8 +2,8 @@
 
 The snapshot exporter and the temporal replay each name the scripts their identity hashes. Code
 that moves into a ``_core_*`` stem leaves the listed stem it came from, so each identity also
-binds every ``_core_*`` stem of its scripts directory. These tests run on a copy of that
-directory, so a stem added there counts as well as the ones that ship.
+binds every ``_core_*`` regular file of its scripts directory. These tests run on a copy of each
+shipped scripts tree, so a stem added there counts as well as the ones that ship.
 """
 
 from __future__ import annotations
@@ -19,32 +19,31 @@ from evidence_wiki import verify_snapshot
 from tests._execution_fixture import authenticate, canonical, identifier
 from tests._script_loader import load_isolated_module
 from tests._snapshot_fixture import SnapshotFixture
+from tests.test_packet_engine_identity import BOUND_SCRIPTS
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "workspace-template/scripts"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TREES = ("workspace-template/scripts", "examples/urban-heat-resilience-workspace/scripts")
+SCRIPTS = REPO_ROOT / TREES[0]
 OWNERS = ("_snapshot_export", "_temporal_replay")
 _LOADS = itertools.count()
 
-#: The scripts each identity bound before it covered the core stems; frozen here, not read from the code.
-PREVIOUS_STEMS = {
-    "_snapshot_export": (
-        "_snapshot_export", "_snapshot_verifier", "_snapshot_qualifications", "_market_evidence", "_evidence_usage",
-        "_host_evidence_store", "_evidence_authority", "_record_artifacts", "_qualified_packet",
-        "_usage_materialization", "_temporal_contract", "_evidence_revision", "_market_simulation", "_packet_engine"),
-    "_temporal_replay": (
-        "evidence_temporal", "_temporal_contract", "_temporal_replay", "_evidence_usage", "_evidence_authority",
-        "_host_evidence_store", "_evidence_revision", "_record_artifacts", "_usage_gate", "_policy_primitives",
-        "_evidence_policies", "_structured_view", "_normalized_contract", "_workspace_module_loader",
-        "query_index", "_snapshot_verifier", "_snapshot_qualifications", "_market_evidence", "_qualified_packet",
-        "_packet_engine"),
+#: The scripts each identity bound before it covered the core stems.
+PREVIOUS_STEMS = {owner: (*BOUND_SCRIPTS[owner], "_packet_engine") for owner in OWNERS}
+#: Stems each identity binds from the change that made it cover the core: ones the operation was traced
+#: executing, or a listed stem imports, that no earlier list named. Frozen here, not read from the code.
+ADDED_STEMS = {
+    "_snapshot_export": ("_yaml_safe", "_usage_gate", "_publication_context", "_workspace_module_loader",
+                         "_script_errors", "evidence_usage", "evidence_snapshots"),
+    "_temporal_replay": ("_yaml_safe", "verify_quotes", "_publication_context", "_html_usability_profile",
+                         "_market_simulation", "_script_errors", "evidence_usage"),
 }
-#: Imported by listed stems; bound by both identities from the change that made them cover the core.
-ADDED_STEMS = ("_yaml_safe",)
 NEW_CORE_STEM = "_core_added_for_identity"
+each_tree = pytest.mark.parametrize("tree", TREES)
 
 
-def scripts_copy(tmp_path: Path) -> Path:
+def scripts_copy(tmp_path: Path, tree: str) -> Path:
     scripts = tmp_path / "scripts"
-    shutil.copytree(SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO_ROOT / tree, scripts, ignore=shutil.ignore_patterns("__pycache__"))
     return scripts
 
 
@@ -67,12 +66,14 @@ def changes_with_one_byte(scripts: Path, stem: str, original: tuple[str, str]) -
     path.write_bytes(raw)
 
 
-def test_the_template_ships_a_core_stem():
-    assert sorted(path.stem for path in SCRIPTS.glob("_core_*.py")) == ["_core_canonical"]
+@each_tree
+def test_each_tree_ships_the_core_stem(tree):
+    assert sorted(path.stem for path in (REPO_ROOT / tree).glob("_core_*.py")) == ["_core_canonical"]
 
 
-def test_a_byte_change_to_any_core_stem_changes_both_identities(tmp_path):
-    scripts = scripts_copy(tmp_path)
+@each_tree
+def test_a_byte_change_to_any_core_stem_changes_both_identities(tmp_path, tree):
+    scripts = scripts_copy(tmp_path, tree)
     shipped = identities(scripts)
     for path in sorted(scripts.glob("_core_*.py")):
         changes_with_one_byte(scripts, path.stem, shipped)
@@ -86,18 +87,29 @@ def test_a_byte_change_to_any_core_stem_changes_both_identities(tmp_path):
     assert identities(scripts) == shipped
 
 
-def test_every_previously_bound_stem_and_each_added_stem_stays_bound_by_its_identity(tmp_path):
-    scripts = scripts_copy(tmp_path)
-    for owner in OWNERS:
-        module = load_isolated_module(f"core_identity_bound_{owner}", scripts / f"{owner}.py")
-        before = module.implementation_identity()
-        for stem in (*PREVIOUS_STEMS[owner], *ADDED_STEMS):
-            path = scripts / f"{stem}.py"
-            raw = path.read_bytes()
-            path.write_bytes(raw + b"\n")
-            assert module.implementation_identity() != before, f"{owner} no longer binds {stem}.py"
-            path.write_bytes(raw)
-        assert module.implementation_identity() == before
+@each_tree
+def test_core_names_that_are_not_regular_files_are_skipped(tmp_path, tree):
+    scripts = scripts_copy(tmp_path, tree)
+    shipped = identities(scripts)
+    (scripts / "_core_directory.py").mkdir()
+    (scripts / "_core_dangling.py").symlink_to(scripts / "_core_missing_target.py")
+    assert identities(scripts) == shipped
+    changes_with_one_byte(scripts, "_core_canonical", shipped)
+
+
+@each_tree
+@pytest.mark.parametrize("owner", OWNERS)
+def test_every_previously_bound_stem_and_each_added_stem_stays_bound_by_its_identity(tmp_path, tree, owner):
+    scripts = scripts_copy(tmp_path, tree)
+    module = load_isolated_module(f"core_identity_bound_{owner}_{next(_LOADS)}", scripts / f"{owner}.py")
+    before = module.implementation_identity()
+    for stem in (*PREVIOUS_STEMS[owner], *ADDED_STEMS[owner]):
+        path = scripts / f"{stem}.py"
+        raw = path.read_bytes()
+        path.write_bytes(raw + b"\n")
+        assert module.implementation_identity() != before, f"{owner} no longer binds {stem}.py"
+        path.write_bytes(raw)
+    assert module.implementation_identity() == before
 
 
 def previous_snapshot_identity() -> str:

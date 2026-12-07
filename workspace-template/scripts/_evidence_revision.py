@@ -38,8 +38,8 @@ MAX_PINNED_DIRECTORIES = 32
 EXCLUDED_ROOTS = frozenset({".git", ".venv", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 _UNPORTABLE_NAME = re.compile(r'[\\:<>"|?*\x00-\x1f]|[. ]\Z')
 
-# The canonical JSON profile lives in _core_canonical. Callers keep importing it from here; binding the
-# names by assignment keeps them definitions of this stem, as the core layering guard expects.
+# The canonical JSON profile lives in _core_canonical. Callers keep importing it from here; the names are
+# bound by assignment so they remain names this stem defines.
 canonical_bytes = _core_canonical.canonical_bytes
 content_id = _core_canonical.content_id
 

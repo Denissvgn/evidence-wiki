@@ -41,11 +41,20 @@
   `_evidence_revision` still provides `canonical_bytes` and `content_id`, and every
   byte they produce is unchanged. The snapshot exporter's implementation identity
   (`manifest.exporter.implementation`) and the temporal replay's `implementation_id`
-  now also bind every `scripts/_core_*.py` stem and `scripts/_yaml_safe.py`, so
-  identities recorded from this release on differ from earlier ones for the same
-  workspace. Snapshots exported earlier still verify and check: the verifier reads
-  the exporter identity as a digest and never compares it with the current code.
-  Starter scripts change; run `evidence-wiki upgrade` to refresh a workspace.
+  now also bind every regular file `scripts/_core_*.py`, `scripts/_yaml_safe.py`,
+  `scripts/_publication_context.py`, `scripts/_script_errors.py` and
+  `scripts/evidence_usage.py`; the snapshot identity also binds
+  `scripts/_usage_gate.py`, `scripts/_workspace_module_loader.py` and
+  `scripts/evidence_snapshots.py`, and the temporal identity `scripts/verify_quotes.py`,
+  `scripts/_html_usability_profile.py` and `scripts/_market_simulation.py`. A byte
+  change in any of them now changes the identity, and identities recorded from this
+  release on differ from earlier ones for the same workspace. Snapshots exported
+  earlier still verify and check: the verifier reads the exporter identity as a
+  digest and never compares it with the current code. A snapshot registered before
+  an upgrade but not yet exported cannot be exported afterwards: the export refuses
+  with `snapshot_registration_binding_mismatch`, because the registration binds the
+  snapshot identifier, which includes the exporter identity; prepare and register it
+  again. Starter scripts change; run `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

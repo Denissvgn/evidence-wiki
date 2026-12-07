@@ -52,9 +52,10 @@ def implementation_identity() -> str:
     stems = ("_snapshot_export", "_snapshot_verifier", "_snapshot_qualifications", "_market_evidence", "_evidence_usage",
              "_host_evidence_store", "_evidence_authority", "_record_artifacts", "_qualified_packet",
              "_usage_materialization", "_temporal_contract", "_evidence_revision", "_market_simulation", "_packet_engine",
-             "_yaml_safe")
+             "_yaml_safe", "_usage_gate", "_publication_context", "_workspace_module_loader", "_script_errors",
+             "evidence_usage", "evidence_snapshots")
     # Every portable core stem, whichever listed stem reaches it, so code moved into the core stays bound.
-    core = tuple(sorted(path.name[:-3] for path in directory.glob("_core_*.py")))
+    core = tuple(sorted(path.name[:-3] for path in directory.glob("_core_*.py") if path.is_file()))
     members: dict[str, Any] = {stem + ".py": binding((directory / (stem + ".py")).read_bytes()) for stem in (*stems, *core)}
     # The validator that would run: the pinned package's recorded files, or why it cannot run here.
     members[ENGINE_DISTRIBUTION] = engine_identity()
