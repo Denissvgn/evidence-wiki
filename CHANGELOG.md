@@ -43,9 +43,14 @@
   `ValueError`, `RecursionError`, `KeyError` or `AttributeError` and stop the
   whole verification run. `validate_record` returns its frontmatter violation for
   such a record, and `evidence_wiki.verification.split_record` returns the
-  `invalid YAML frontmatter` error instead of raising. Starter scripts change in
-  `_normalized_contract.py`; run `evidence-wiki upgrade` to refresh a workspace.
-  Library API 67.
+  `invalid YAML frontmatter` error instead of raising; the loader's wording in the
+  error is cut to 500 characters. The other readers of frontmatter in the starter
+  scripts (`lint.py`, `workspace_status.py`, `query_index.py`,
+  `export_answers.py`, `question_claim.py`, `question_resolve.py`,
+  `question_status.py`, `normalize_sources.py`, the orchestration controller and the
+  snapshot, temporal and usage readers) treat such a record as they treat a YAML
+  syntax error, where they used to stop with a traceback. Starter scripts change;
+  run `evidence-wiki upgrade` to refresh a workspace. Library API 67.
 - `evidence-wiki upgrade` now removes the starter scripts that no longer ship:
   the `_packet_vendor_services_*.py` validator modules, which the published
   `llm-wiki-engine` package replaces (20 files in a workspace created from the

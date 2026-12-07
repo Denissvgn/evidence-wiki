@@ -239,14 +239,26 @@ def test_a_frontmatter_value_the_yaml_loader_cannot_build_is_a_violation_not_an_
     assert front is None and error.startswith("invalid YAML frontmatter: ") and body == BODY
 
 
-@pytest.mark.parametrize("signal", [MemoryError, KeyboardInterrupt])
-def test_a_memory_error_or_an_interrupt_in_the_yaml_loader_is_not_reported_as_a_record_fault(workspace, monkeypatch, signal):
+@pytest.mark.parametrize("signal", [MemoryError, KeyboardInterrupt, NameError])
+def test_an_error_that_is_not_the_loaders_to_make_is_not_reported_as_a_record_fault(workspace, monkeypatch, signal):
+    """A process signal, or a mistake in the code on the load path, must stay visible and not become an invalid record."""
     def fail(_text):
         raise signal()
 
     monkeypatch.setattr(workspace.contract, "safe_load", fail)
     with pytest.raises(signal):
         workspace.contract.split_record("---\na: 1\n---\nbody")
+
+
+def test_the_loaders_wording_in_the_error_is_cut_to_a_fixed_length(workspace):
+    """``!!bool`` followed by a megabyte makes the loader's KeyError quote all of it; the record's violation does not."""
+    workspace.write(text="---\ntype: normalized_source\nflag: !!bool " + "x" * 1_000_000 + "\n---\n" + BODY)
+    _front, _body, error = workspace.contract.split_record(workspace.record.read_text(encoding="utf-8"))
+    assert error.startswith("invalid YAML frontmatter: ") and error.endswith("...")
+    assert len(error) == len("invalid YAML frontmatter: ") + 500 + len("...")
+    found = workspace.check()
+    assert [(item.code, item.field) for item in found] == [(MISSING, "frontmatter")]
+    assert len(found[0].message) < 600 and len(found[0].actual) < 600
 
 
 def test_empty_frontmatter_is_an_empty_mapping_that_fails_the_field_checks(workspace):

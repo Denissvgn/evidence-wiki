@@ -1679,12 +1679,14 @@ not reproduce it. What each does not decide:
   included) longer than the interpreter's limit for integer text (4,300 digits by
   default), an impossible date or timestamp (`2024-02-30`, `2024-01-02 25:00:00`),
   nesting deeper than the parser can follow, and a value with an explicit tag it
-  does not fit (`!!timestamp x`, `!!bool x`). Any exception the loader raises is
-  reported this way, except `MemoryError`, which propagates. The text after the
+  does not fit (`!!timestamp x`, `!!bool x`). What the loader raises is reported
+  this way when it is a `yaml.YAMLError`, `ValueError`, `TypeError`, `KeyError`,
+  `AttributeError`, `IndexError` or `RecursionError`; any other exception,
+  `MemoryError` and `KeyboardInterrupt` among them, propagates. The text after the
   prefix is the loader's own wording, which differs between PyYAML builds and
-  Python versions. Hexadecimal or binary integers are not refused and come back as
-  (possibly very large) ints. Apart from an argument that is not text, the function
-  returns for any string. The workspace's own splitter differs in
+  Python versions, cut to 500 characters and ended with `...` when it is longer.
+  Hexadecimal or binary integers are not refused and come back as (possibly very
+  large) ints. The workspace's own splitter differs in
   more than the form feed: it reads a missing, unterminated or non-mapping
   frontmatter as empty and refuses invalid YAML, where `split_record` reports each
   as an `error`.

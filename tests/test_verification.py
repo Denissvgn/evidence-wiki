@@ -279,6 +279,30 @@ def test_split_record_returns_an_error_for_a_value_the_yaml_loader_cannot_build(
     assert verification.split_record("---\nretrieved: 2024-12-31\n---\nbody")[2] is None
 
 
+def test_split_record_cuts_the_loaders_wording_in_its_error_to_a_fixed_length():
+    error = verification.split_record("---\nflag: !!bool " + "x" * 1_000_000 + "\n---\nbody")[2]
+    assert error.startswith("invalid YAML frontmatter: ") and error.endswith("...")
+    assert len(error) == len("invalid YAML frontmatter: ") + 500 + len("...")
+    short = verification.split_record("---\nflag: !!bool abc\n---\nbody")[2]
+    assert short == "invalid YAML frontmatter: 'abc'"
+
+
+def test_split_record_lets_a_programming_error_in_the_load_path_propagate(monkeypatch):
+    def fail(_text):
+        raise NameError("not_defined")
+
+    real = verification._load_packaged_script
+
+    def load(root, stem):
+        module = real(root, stem)
+        monkeypatch.setattr(module, "safe_load", fail)
+        return module
+
+    monkeypatch.setattr(verification, "_load_packaged_script", load)
+    with pytest.raises(NameError):
+        verification.split_record("---\na: 1\n---\nbody")
+
+
 class Refusal(Exception):
     error_code = "TOOLING_MISSING"
 

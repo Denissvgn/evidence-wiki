@@ -42,6 +42,7 @@ try:
     import yaml  # noqa: F401 -- kept as the environment guard below; the loader is imported from _yaml_safe
 except ImportError as exc:  # pragma: no cover - environment guard
     raise SystemExit("PyYAML is required to read normalized records") from exc
+from _yaml_safe import _LOADER_FAILURES, _failure_text
 from _yaml_safe import safe_load_current as safe_load
 
 # Contract version stamped into records and accepted when reading them. `normalizer`
@@ -202,13 +203,9 @@ def split_record(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
         return None, normalized, "unterminated YAML frontmatter"
     try:
         frontmatter = safe_load("\n".join(lines[1:closing_index]))
-    except MemoryError:
-        raise
-    # PyYAML lets more than YAMLError out: a ValueError (an impossible date or timestamp, a decimal
-    # integer past the interpreter's digit limit), a RecursionError (deep nesting), a KeyError or an
-    # AttributeError (an explicit tag the value does not fit). None of them may stop a verify run.
-    except Exception as exc:
-        return None, "\n".join(lines[closing_index + 1 :]), f"invalid YAML frontmatter: {exc}"
+    # PyYAML lets more than a YAMLError out (see _LOADER_FAILURES); none of it may stop a verify run.
+    except _LOADER_FAILURES as exc:
+        return None, "\n".join(lines[closing_index + 1 :]), f"invalid YAML frontmatter: {_failure_text(exc)}"
     body = "\n".join(lines[closing_index + 1 :])
     if frontmatter is None:
         frontmatter = {}

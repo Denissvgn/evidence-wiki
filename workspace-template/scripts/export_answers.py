@@ -91,6 +91,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 from _handoff_signature import project_handoff_verification
 from _script_errors import ScriptRefusal, emit_refusal, is_refusal, json_mode_requested
 from _workspace_module_loader import load_workspace_module
+from _yaml_safe import _LOADER_FAILURES
 
 
 class ExportRefusal(ScriptRefusal, SystemExit):
@@ -195,7 +196,7 @@ def split_page(text: str) -> tuple[dict[str, Any] | None, str]:
     body = text[body_start + 1 :] if body_start != -1 else ""
     try:
         data = yaml.safe_load(block)
-    except yaml.YAMLError:
+    except _LOADER_FAILURES:
         return None, body
     return (data if isinstance(data, dict) else None), body
 

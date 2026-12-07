@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 try:
-    import yaml
+    import yaml  # noqa: F401 -- environment guard; the loader failures come from _yaml_safe
 except ImportError as exc:  # pragma: no cover - environment guard
     raise SystemExit("PyYAML is required to read question pages") from exc
 
@@ -40,6 +40,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 from _script_errors import handle_system_exit, json_mode_requested
+from _yaml_safe import _LOADER_FAILURES
 from _yaml_safe import safe_load_current as safe_load
 
 
@@ -118,7 +119,7 @@ def frontmatter_from_text(text: str) -> dict[str, Any] | None:
     # integer conversion guard raises plain ValueError for an enormous numeric
     # scalar. An unreadable legacy page is skipped just like malformed YAML; it
     # must not crash question listing or a later intake dedupe scan.
-    except (yaml.YAMLError, RecursionError, ValueError):
+    except _LOADER_FAILURES:
         return None
     return data if isinstance(data, dict) else None
 

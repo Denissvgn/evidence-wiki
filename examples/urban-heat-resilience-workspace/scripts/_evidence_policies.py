@@ -29,6 +29,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 from _packet_engine import INSTALL_REMEDIATION as PACKET_VALIDATOR_REMEDIATION
 from _packet_engine import UNAVAILABLE_REASONS as PACKET_VALIDATOR_UNAVAILABLE
 from _workspace_module_loader import load_workspace_module
+from _yaml_safe import _LOADER_FAILURES
 from _yaml_safe import safe_load_current as safe_load
 
 _QUALIFIED_PACKET_CACHE = {}
@@ -405,7 +406,7 @@ def read_frontmatter(path: Path, *, strict_encoding: bool = False) -> dict[str, 
         return {}
     try:
         frontmatter = safe_load("\n".join(lines[1:closing])) or {}
-    except yaml.YAMLError:
+    except _LOADER_FAILURES:
         return {}
     return frontmatter if isinstance(frontmatter, dict) else {}
 

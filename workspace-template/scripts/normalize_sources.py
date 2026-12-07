@@ -272,6 +272,7 @@ from _structured_view import content_hash as structured_view_content_hash
 from _usage_gate import require_host_intake
 from _workspace_locks import LockUnavailableError, workspace_lock
 from _workspace_module_loader import load_workspace_module
+from _yaml_safe import _LOADER_FAILURES
 from source_failure_taxonomy import unusable_evidence_reasons as delivery_unusable_evidence_reasons
 from source_inventory import (
     _bounded_bytes,
@@ -572,7 +573,7 @@ def read_output_frontmatter(path: Path) -> dict[str, Any]:
         return {}
     try:
         frontmatter = yaml.safe_load("\n".join(lines[1:closing_index])) or {}
-    except yaml.YAMLError:
+    except _LOADER_FAILURES:
         return {}
     return frontmatter if isinstance(frontmatter, dict) else {}
 
