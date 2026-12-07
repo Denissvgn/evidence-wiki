@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import collections
+import datetime
+import json
 import pickle
 import subprocess
 import sys
@@ -51,6 +54,13 @@ def test_quote_is_keyword_only():
         verification.quote_match("a", "a")
 
 
+def test_location_hint_is_keyword_only_and_required():
+    with pytest.raises(TypeError):
+        verification.resolve_location_hint({}, "x", None)
+    with pytest.raises(TypeError):
+        verification.resolve_location_hint({}, "x")
+
+
 def test_resolve_location_hint_selects_title_page_and_section():
     text = "# Intro\nwords\n## Part\ninside\n# Next\nafter"
     selected, found = verification.resolve_location_hint({"title": "T"}, text, location_hint="Part")
@@ -60,8 +70,40 @@ def test_resolve_location_hint_selects_title_page_and_section():
     assert verification.resolve_location_hint({}, text, location_hint=None) == (
         text, {"type": None, "label": None, "status": "not_requested"})
     assert verification.resolve_location_hint({}, text, location_hint="Missing")[1]["status"] == "not_found"
-    paged = "x <!-- page: 1 -->a<!-- page: 2 -->b"
-    assert verification.resolve_location_hint({}, paged, location_hint="page 9")[1]["type"] in {"page", "section"}
+    paged = "x\n<!-- page: 1 -->\na\n<!-- page: 2 -->\nb"
+    assert verification.resolve_location_hint({}, paged, location_hint="page 2") == (
+        "\nb", {"type": "page", "label": "page 2", "status": "matched"})
+    assert verification.resolve_location_hint({}, paged, location_hint="p. 1")[0] == "\na\n"
+    assert verification.resolve_location_hint({}, paged, location_hint="page 9") == (
+        None, {"type": "page", "label": "page 9", "status": "not_found"})
+    twice = "<!-- page: 1 -->\na\nPage 1\nb"
+    assert verification.resolve_location_hint({}, twice, location_hint="page 1") == (
+        None, {"type": "page", "label": "page 1", "status": "ambiguous"})
+
+
+def test_a_title_hint_names_the_title_and_selects_the_frontmatter_title():
+    text = "# Intro\nbody"
+    for hint in ("title", "Normalized  Title", "DOCUMENT TITLE"):
+        assert verification.resolve_location_hint({"title": "My Title"}, text, location_hint=hint) == (
+            "My Title", {"type": "title", "label": "normalized title", "status": "matched"})
+    # The hint is not the title's words, and a title that is not text is not found.
+    assert verification.resolve_location_hint({"title": "My Title"}, text, location_hint="My Title") == (
+        None, {"type": "section", "label": "My Title", "status": "not_found"})
+    for title in ({}, {"title": "  "}, {"title": 5}):
+        assert verification.resolve_location_hint(title, text, location_hint="title") == (
+            None, {"type": "title", "label": "normalized title", "status": "not_found"})
+
+
+def test_a_section_hint_matches_by_substring_in_both_directions():
+    text = "# Counterpart\nzz\n# Other\nyy"
+    for hint in ("part", "the Counterpart section"):
+        assert verification.resolve_location_hint({}, text, location_hint=hint) == (
+            "# Counterpart\nzz\n", {"type": "section", "label": "Counterpart", "status": "matched"})
+    assert verification.resolve_location_hint({}, "# Part A\nx\n# Part B\ny", location_hint="part") == (
+        None, {"type": "section", "label": "part", "status": "ambiguous"})
+    for hint in (None, ""):
+        assert verification.resolve_location_hint({}, text, location_hint=hint) == (
+            text, {"type": None, "label": None, "status": "not_requested"})
 
 
 def test_a_heading_after_a_form_feed_is_not_found_in_a_split_body():
@@ -81,6 +123,37 @@ def test_pointers_resolve_to_a_plain_dict_and_the_leading_slash_is_optional():
     assert missing["ok"] is False and missing["result"] and missing["detail"]
 
 
+def test_the_value_is_the_object_in_the_document_not_a_copy():
+    class Mapping(dict):
+        def __init__(self, label):
+            super().__init__(label=label)
+            self.label = label
+
+    document = {"a": [1, {"b": 2}], "counter": collections.Counter("aab"), "sub": Mapping("x")}
+    assert verification.resolve_pointer(document, "/a")["value"] is document["a"]
+    assert verification.resolve_pointer(document, "/a/1")["value"] is document["a"][1]
+    counted = verification.resolve_pointer(document, "/counter")["value"]
+    assert counted is document["counter"] and type(counted) is collections.Counter and counted["a"] == 2
+    kept = verification.resolve_pointer(document, "/sub")["value"]
+    assert kept is document["sub"] and type(kept) is Mapping and kept.label == "x"
+
+
+def test_a_deeply_nested_or_self_referencing_document_resolves():
+    deep = inner = []
+    for _ in range(3000):
+        child = []
+        inner.append(child)
+        inner = child
+    document = {"a": deep}
+    assert verification.resolve_pointer(document, "/a")["value"] is deep
+    reached = verification.resolve_pointer(document, "/a" + "/0" * 2999)
+    assert reached["ok"] is True and reached["value"] is not deep and reached["value"] == [[]]
+    loop = {}
+    loop["me"] = loop
+    found = verification.resolve_pointer(loop, "/me/me")
+    assert found["ok"] is True and found["value"] is loop
+
+
 def test_scalars_compare_by_equality_and_a_non_scalar_is_just_false():
     assert verification.anchor_value_matches("It’s", expected="it's")
     assert verification.anchor_value_matches(23.99, expected="23.990")
@@ -89,6 +162,20 @@ def test_scalars_compare_by_equality_and_a_non_scalar_is_just_false():
     assert not verification.anchor_value_matches("1", expected={"price": 1})
     with pytest.raises(TypeError):
         verification.anchor_value_matches("a", "a")
+
+
+def test_scalar_comparison_follows_the_type_of_the_value():
+    # Text folds as a normalised quote does; line-break hyphens are not joined.
+    assert not verification.anchor_value_matches("exten-\nded", expected="extended")
+    assert verification.quote_match("exten-\nded", quote="extended")["match_type"] == "normalized_dehyphenated"
+    assert verification.anchor_value_matches(" A  b ", expected="a B")
+    # A number compares as a decimal, a text value as text.
+    assert verification.anchor_value_matches(23.99, expected="23.990")
+    assert not verification.anchor_value_matches("23.990", expected=23.99)
+    assert not verification.anchor_value_matches("1.0", expected=1)
+    # Booleans and null by their JSON spelling, never as numbers.
+    assert verification.anchor_value_matches(True, expected="TRUE") and verification.anchor_value_matches(None, expected="null")
+    assert not verification.anchor_value_matches(True, expected=1) and not verification.anchor_value_matches(1, expected=True)
 
 
 def test_split_record_returns_frontmatter_body_and_the_reason_for_a_refusal():
@@ -129,10 +216,57 @@ def assert_plain(value):
         assert type(value) in (str, int, float, bool, type(None)), type(value)
 
 
-def test_every_result_is_built_from_plain_builtins_and_pickles():
+def test_every_result_for_plain_inputs_is_built_from_plain_builtins_and_pickles():
     for value in results():
         assert_plain(value)
         assert pickle.loads(pickle.dumps(value)) == value  # noqa: S301 - our own bytes
+
+
+def test_resolve_pointer_returns_a_value_that_cannot_be_pickled_as_it_is():
+    function = lambda: None  # noqa: E731
+    result = verification.resolve_pointer({"a": [function]}, "/a/0")
+    assert result["ok"] is True and result["value"] is function
+
+
+def test_split_record_frontmatter_is_what_yaml_safe_loading_produces():
+    frontmatter, body, error = verification.split_record(textwrap.dedent("""\
+        ---
+        day: 2024-01-02
+        moment: 2024-01-02 10:00:00
+        blob: !!binary aGk=
+        tags: !!set {a, b}
+        ordered: !!omap [a: 1]
+        1: one
+        null: nothing
+        2024-01-03: dated key
+        ---
+        text"""))
+    assert error is None and body == "text"
+    assert type(frontmatter["day"]) is datetime.date and frontmatter["day"] == datetime.date(2024, 1, 2)
+    assert type(frontmatter["moment"]) is datetime.datetime
+    assert frontmatter["blob"] == b"hi" and frontmatter["tags"] == {"a", "b"} and frontmatter["ordered"] == [("a", 1)]
+    assert {1, None, datetime.date(2024, 1, 3)} <= set(frontmatter)
+    with pytest.raises(TypeError):
+        json.dumps(frontmatter["day"])
+
+
+def test_split_record_aliases_share_objects_and_can_make_a_structure_that_contains_itself():
+    frontmatter, _, error = verification.split_record("---\nfirst: &x [1]\nsecond: *x\nloop: &y [*y]\n---\n")
+    assert error is None
+    assert frontmatter["first"] is frontmatter["second"]
+    assert frontmatter["loop"][0] is frontmatter["loop"]
+    with pytest.raises(ValueError, match="Circular reference"):
+        json.dumps(frontmatter)
+
+
+def test_split_record_raises_a_plain_value_error_for_some_malformed_values():
+    digits = sys.get_int_max_str_digits()
+    if not digits:
+        pytest.skip("the interpreter does not limit integer text")
+    for text in ("---\nretrieved: 2024-13-45\n---\nbody", f"---\nn: {'1' * (digits + 1)}\n---\nbody"):
+        with pytest.raises(ValueError) as raised:
+            verification.split_record(text)
+        assert type(raised.value) is ValueError and not isinstance(raised.value, errors.EvidenceWikiError)
 
 
 class Refusal(Exception):

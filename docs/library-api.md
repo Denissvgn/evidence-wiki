@@ -1611,8 +1611,14 @@ verification opens no workspace and requires explicit independent trust bytes.
 
 **`evidence_wiki.verification`** — building blocks for checking quotes, locations
 and records without a workspace. Each runs one function of the packaged workspace
-scripts on the values it is given, reads no file and returns plain data
-(dicts, lists, tuples, strings, numbers, booleans and `None`):
+scripts on the values it is given and reads no file the caller names (the first
+call reads the package's own script files). Results are plain data (dicts, lists,
+tuples, strings, numbers, booleans and `None`) with exceptions that carry what
+the input holds: the selected text of `resolve_location_hint` is the caller's own
+object when it is the title or the whole body (a `str` subclass comes back as that
+subclass), the `value` of `resolve_pointer` is the object found in the document,
+not a copy, and the frontmatter values of `split_record` are what YAML safe
+loading produces:
 
 | Operation | Signature |
 | --- | --- |
@@ -1629,21 +1635,54 @@ not reproduce it. What each does not decide:
   one occurrence inside the claimed location, as the workspace's verdict does, and
   it does not reject an empty quote (`quote_match("abc", quote="")` is `exact`
   with a count of 4).
-- `resolve_location_hint` selects the title, a page or a section of a body. The
-  workspace splits records with a different splitter than `split_record`: a
-  heading after a form feed is found by the workspace and not in a body that
-  `split_record` returned.
+- `resolve_location_hint` selects the title, a page or a section of a body.
+  `location_hint` is required: pass `None` or `""` to select the whole body. A
+  title hint is one that folds, as `quote_match` folds, to `title`, `normalized
+  title` or `document title`; it does not match the title's own words, and the
+  selected text is `frontmatter["title"]`, not text of the body. A page hint is
+  `page N` or `p. N` and selects what follows a marker line (`<!-- page: N -->`,
+  `Page N`, `p. N`) up to the next marker. Any other hint names a section: it
+  matches a heading whose folded text equals, contains or is contained in the
+  folded hint, so `part` selects `# Counterpart`; several matching headings are
+  `ambiguous`. Page numbers are compared as digit text, so `page 03` does not match
+  `Page 3`. The workspace splits records with a different splitter than
+  `split_record`: with empty or missing frontmatter it uses the whole text,
+  delimiters included, as the body, and its line splitting drops a trailing newline
+  and breaks on characters other than the form feed (`\v`, `\x1c`, U+2028 and
+  others), so a heading after one of them is found by the workspace and not in a
+  body that `split_record` returned.
 - `resolve_pointer` walks a pointer through any object; the leading `/` is
   optional. `ok`, `pointer`, `value`, `result` and `detail` are the contract
   (`value` only when `ok`; `result` and `detail` say why it is not); other keys
-  may appear and should be ignored. The workspace's anchor verdict also binds the
-  structured view to its record by hash, which this does not.
+  may appear, may change and should be ignored. `value` is the object found in the
+  document, not a copy: changing it changes the document, and a subclass or a
+  self-referencing structure comes back as it is. The workspace's anchor verdict
+  also binds the structured view to its record by hash, which this does not.
 - `anchor_value_matches` compares a scalar with an expected value: equality, never
-  containment; text after the folding `quote_match` applies, numbers as decimals,
-  booleans and null by their JSON spelling. It cannot tell a target that is not a
-  scalar from a mismatch; both are `False`.
+  containment. The rule follows the type of `value`. Text is folded the way
+  `quote_match` folds for a `normalized` match, without joining line-break
+  hyphens, so `("exten-\nded", expected="extended")` is `False` although
+  `quote_match` finds that quote as `normalized_dehyphenated`. A number
+  (`int` or `float`) is compared with `expected` as decimals:
+  `(23.99, expected="23.990")` is `True`, `("23.990", expected=23.99)` is `False`.
+  A boolean or `None` needs an `expected` that reads as `true`, `false` or `null`
+  (`True` or `"TRUE"`; `(True, expected=1)` is `False`). It cannot tell a target
+  that is not a scalar from a mismatch; both are `False`.
 - `split_record` returns `(frontmatter, body, error)` and normalises line endings
-  to `\n` first. It does not validate the record.
+  to `\n` first. It does not validate the record. The frontmatter is what YAML safe
+  loading produces, unconverted, so it is not always JSON data: values may be
+  `datetime.date` (`d: 2024-01-02`), `datetime.datetime`, `bytes` (`!!binary`),
+  `set` (`!!set`) or, for `!!omap`, a list of tuples; keys may be integers, floats,
+  booleans, `None` or dates; and a YAML alias can make a structure that contains itself. Some
+  malformed frontmatter values raise a plain `ValueError` from the YAML loader
+  instead of returning an `invalid YAML frontmatter` error: a decimal integer
+  (underscores included) longer than the interpreter's limit for integer text (4,300
+  digits by default), or an impossible date or timestamp (`2024-02-30`,
+  `2024-01-02 25:00:00`); hexadecimal or binary integers do not raise and come back
+  as (possibly very large) ints. The workspace's own splitter differs in
+  more than the form feed: it reads a missing, unterminated or non-mapping
+  frontmatter as empty and refuses invalid YAML, where `split_record` reports each
+  as an `error`.
 
 Contract strings. `match_type` is `exact`, `normalized`, `normalized_dehyphenated`
 or `None`: open, so it may gain values, and no value is renamed. The location
@@ -1656,11 +1695,14 @@ parser's text).
 
 Verdicts are in the results. A refusal that carries an error envelope, or a script
 exit, arrives as [`EvidenceWikiError`](#errors); the exception raised for an
-argument of the wrong type is unspecified. Matching folds text with the
+argument of the wrong type is unspecified, and `split_record` can raise a plain
+`ValueError` for some malformed frontmatter values. Matching folds text with the
 interpreter's Unicode tables, so normalised results are fixed per Python minor
 version. Each call revalidates the packaged scripts on disk: roughly half a
 millisecond per call, and tens of milliseconds per call under an active host
-selection, where the script tree is hashed again. Under an active host selection
+selection, where the script tree is hashed again. The process-wide lock that
+serializes script loading is held while the packaged scripts load, which includes a
+one-time lazy load inside the first text comparison of `anchor_value_matches`. Under an active host selection
 each function needs a grant named for it, such as `verification.quote_match`; no
 path is scoped.
 

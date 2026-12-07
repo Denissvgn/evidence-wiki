@@ -7,7 +7,7 @@ from typing import Any
 
 from ._onboarding_operations import rows as onboarding_rows
 
-OPERATION_MATRIX_VERSION = "45"
+OPERATION_MATRIX_VERSION = "46"
 
 # API name, shell entry point, filesystem effects, locking, subprocess boundary.
 _ROWS = (
@@ -170,11 +170,11 @@ _ROWS = (
     ("assessments.plan_refresh", "evidence-wiki assessments plan-refresh", "none", "shared host state lock; bounded dependency scan and resume cursor", "none"),
     ("assessments.apply_refresh", "evidence-wiki assessments apply-refresh", "monotone host assessment invalidation and reevaluation records", "exclusive host state lock; signed command, expected checkpoint and recomputed plan", "none"),
     ("verify_snapshot", "evidence-wiki snapshot verify", "none", "no workspace; explicit independent trust bytes", "none"),
-    ("verification.quote_match", None, "none", "none; no file or workspace is read", "none"),
-    ("verification.resolve_location_hint", None, "none", "none; no file or workspace is read", "none"),
-    ("verification.resolve_pointer", None, "none", "none; no file or workspace is read", "none"),
-    ("verification.anchor_value_matches", None, "none", "none; no file or workspace is read", "none"),
-    ("verification.split_record", None, "none", "none; no file or workspace is read", "none"),
+    ("verification.quote_match", None, "none", "process-wide script-load lock, held while the packaged scripts load (including a one-time lazy load inside the first text comparison of anchor_value_matches); no workspace is opened and no caller-directed file is read", "none"),
+    ("verification.resolve_location_hint", None, "none", "process-wide script-load lock, held while the packaged scripts load (including a one-time lazy load inside the first text comparison of anchor_value_matches); no workspace is opened and no caller-directed file is read", "none"),
+    ("verification.resolve_pointer", None, "none", "process-wide script-load lock, held while the packaged scripts load (including a one-time lazy load inside the first text comparison of anchor_value_matches); no workspace is opened and no caller-directed file is read", "none"),
+    ("verification.anchor_value_matches", None, "none", "process-wide script-load lock, held while the packaged scripts load (including a one-time lazy load inside the first text comparison of anchor_value_matches); no workspace is opened and no caller-directed file is read", "none"),
+    ("verification.split_record", None, "none", "process-wide script-load lock, held while the packaged scripts load (including a one-time lazy load inside the first text comparison of anchor_value_matches); no workspace is opened and no caller-directed file is read", "none"),
     ("questions.claim", "scripts/question_claim.py claim", "question claim and activity log", "per-question lock; separate log append lock", "none"),
     ("questions.release", "scripts/question_claim.py release", "question claim and activity log", "per-question lock; separate log append lock", "none"),
     ("questions.answer", "scripts/question_resolve.py answer", "question resolution and activity log", "per-question lock; separate log append lock", "none"),
