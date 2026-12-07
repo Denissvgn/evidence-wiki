@@ -16,8 +16,9 @@ ill-formed one, records of the current mode, and a clock passed as an argument; 
 that need authenticated receipts or historical inputs are declared unreached.
 
 Generation records that name a qualified context packet are handed to the installed
-validator, which begins by scanning ``sys.path``; vectors use contexts that are not packets
-and refuse before that call. A value case names no value; capture stores what the basis
+validator; the vectors that do so need the ``llm-wiki-engine`` distribution (``needs``) and
+use the packets of ``tests/fixtures/qualified-context-packets``. The others use contexts that
+are not packets and refuse before that call. A value case names no value; capture stores what the basis
 returns. A refusal case names the class reference and message it expects and, as ``guard``,
 the expression or statement of the stem the exception comes from. Comments say why an input
 was chosen.
@@ -31,6 +32,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 
+from tests import _packet_inputs as packets
 from tests._conformance_cases import Cases
 
 CASES = Cases("_execution_evidence")
@@ -622,13 +624,66 @@ R("market-simulation-with-another-schema", {"parameters": {"market_simulation": 
   "simulation_schema_unsupported", G_SIMULATION)
 V("market-simulation-null-is-not-asked", {"parameters": {"market_simulation": None}})
 
-# What follows in the qualification of a context packet runs the installed validator.
-PACKET_REASON = "effectful: the installed validator, whose first step scans sys.path and reads the file system, is called for a context packet"
-CASES.unreached('try:\n                    validated = validate_context_packet(files[path])\n                except PacketValidatorUnavailable:\n                    raise\n                except (ValueError, TypeError) as exc:\n                    raise EvidenceInvalid("execution_context_packet_invalid") from exc', PACKET_REASON)
-CASES.unreached('qualified = validated.packet.to_payload()', PACKET_REASON)
-CASES.unreached('omitted = []', PACKET_REASON)
-CASES.unreached('if "content" in qualified["response"]:\n                    del qualified["response"]["content"]\n                    omitted.append("/response/content")', PACKET_REASON)
-CASES.unreached('qualifications[path] = {"packet_id": validated.packet_id, "native_validation": validated.to_payload(),\n                                        "qualifications": qualified, "omitted_fields": omitted,\n                                        "original": file_binding(files[path]), "authority": "not_established"}', PACKET_REASON)
+# A context packet is qualified by the installed validator, which these vectors need (``needs``). The one line they cannot
+# reach hands on a validator that is not usable; the installation they run against is.
+CASES.unreached(("raise", 22), "effectful: re-raises a validator that is not usable, which only another installation of the engine can cause")
+
+ENGINE = "llm-wiki-engine"
+PACKET_GUARD = "validate_context_packet(files[path])"
+PACKET_INVALID = "execution_context_packet_invalid"
+
+
+def packet_world(*packets_):
+    """A world of the base artifacts and packets, each ``(path, role, bytes)``, and the edits that make the packets the inputs."""
+    members, files = world()
+    for path, role, data in packets_:
+        members = {**members, path: {"path": path, **binding(data), "role": role}}
+        files = {**files, path: data}
+    inputs = [{"source_id": f"src:{path}", "revision_id": D1, "artifact": {"path": path, "content_hash": h(data)}} for path, _role, data in packets_]
+    workspace = {"scope": "declared-input-artifacts", "content_hash": closure_id({path: data for path, _role, data in packets_})}
+    return {"inputs": inputs, "workspace": workspace}, (members, files)
+
+
+def PV(slug, *packets_, needs=ENGINE):
+    edits, world_ = packet_world(*packets_)
+    payload = gen(edits)
+    members, files = trimmed(payload, world_)
+    CASES.value("validate_generation", slug, args=[payload, members, files], needs=needs)
+
+
+def PR(slug, *packets_):
+    edits, world_ = packet_world(*packets_)
+    payload = gen(edits)
+    members, files = trimmed(payload, world_)
+    CASES.refusal("validate_generation", slug, args=[payload, members, files], raises=INVALID, message=PACKET_INVALID, guard=PACKET_GUARD,
+                  beyond=BEYOND, needs=ENGINE)
+
+
+def pk(name):
+    return packets.packet(name)
+
+
+V1, V2, V2MD = "v1-json-without-knowledge", "v2-json-without-knowledge", "v2-markdown-without-knowledge"
+PV("packet-v1", ("context.bin", "context-packet", pk(V1)))
+PV("packet-v2", ("context.bin", "context-packet", pk(V2)))
+# A markdown response carries its text as content, which the qualification leaves out and names.
+PV("packet-v2-with-markdown-content", ("context.bin", "context-packet", pk(V2MD)))
+# A context artifact that is a packet is qualified like one that declares the packet role.
+PV("context-role-packet-in-a-json-file", ("context.json", "context", pk(V1)))
+# A packet in the input role is not looked at by the validator, so this vector does not need the engine.
+PV("packet-in-the-input-role-is-not-qualified", ("second.txt", "input", pk(V1)), needs=None)
+PV("two-packets-qualified-in-path-order", ("b.json", "context-packet", pk(V2)), ("a.json", "context-packet", pk(V1)))
+PV("packet-and-a-context-that-is-not-a-packet", ("context.bin", "context-packet", pk(V1)), ("notes.md", "context", FILES["notes.md"]))
+PR("packet-with-an-identifier-in-capitals", ("context.bin", "context-packet", pk("v1-uppercase-packet-id")))
+PR("packet-from-another-generator", ("context.bin", "context-packet", pk("v1-other-generator")))
+PR("packet-whose-identifier-is-not-its-digest", ("context.json", "context", pk("v2-packet-id-mismatch")))
+PR("packet-with-a-contradicting-delivery", ("context.bin", "context-packet", pk("v2-delivery-truncation-mismatch")))
+PR("packet-with-a-path-policy-receipt-that-differs", ("context.bin", "context-packet", pk("v1-path-policy-receipt-mismatch")))
+PR("packet-of-an-unsupported-schema", ("context.bin", "context-packet", canon({"schema_version": "llm-wiki-qualified-context-packet/v9"})))
+PR("packet-written-with-indentation", ("context.bin", "context-packet", json.dumps(packets.document(V1), sort_keys=True, indent=2).encode() + b"\n"))
+# The first path in sorted order that is refused decides; a packet after it is not looked at.
+PR("invalid-packet-before-a-valid-one", ("a.json", "context-packet", pk("v1-uppercase-packet-id")), ("b.json", "context-packet", pk(V2)))
+PR("invalid-packet-after-a-valid-one", ("a.json", "context-packet", pk(V1)), ("b.json", "context-packet", pk("v1-uppercase-packet-id")))
 
 # ----------------------------------------------------------------------------- a recomputed market simulation
 # A record that asks for the profile carries its plan, prices and result, and the validator recomputes the result.

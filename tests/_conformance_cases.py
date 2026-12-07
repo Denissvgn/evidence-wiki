@@ -132,10 +132,21 @@ class Case:
     setup: tuple[tuple[str, int | None, str], ...] = ()
     backstops: tuple[tuple[str, int | None], ...] = ()
     beyond: str | None = None
+    needs: tuple[str, ...] = ()
 
     @property
     def id(self) -> str:
         return f"{self.target}:{self.slug}"
+
+
+def needed(needs: str | tuple | list | None, where: str) -> tuple[str, ...]:
+    """The distributions a case cannot run without, as the sorted names a vector records."""
+    if needs is not None and type(needs) not in (str, list, tuple):
+        raise ValueError(f"{where}: needs= is the name of a distribution, or a list of names")
+    names = (needs,) if type(needs) is str else tuple(needs or ())
+    if not all(type(name) is str and name == name.strip() and name for name in names):
+        raise ValueError(f"{where}: needs= is the name of a distribution, or a list of names")
+    return tuple(sorted(set(names)))
 
 
 def site(fragment: Any, where: str) -> tuple[str, int | None]:
@@ -200,13 +211,16 @@ class Cases:
         self.cases.append(case)
 
     def value(self, target: str, slug: str, *, args: tuple | list = (), kwargs: dict | None = None,
-              receiver: Receiver | None = None) -> None:
+              receiver: Receiver | None = None, needs: str | tuple | list | None = None) -> None:
+        """``needs`` names a distribution this case cannot run without; see *Vectors that need a distribution*."""
         kind = "method" if "." in target else "call"
-        self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver))
+        self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver,
+                       needs=needed(needs, f"{target}:{slug}")))
 
     def refusal(self, target: str, slug: str, *, raises: str, message: str, guard: str | tuple | list,
                 backstop: str | tuple | list = (), setup: tuple | list = (), beyond: str | None = None,
-                args: tuple | list = (), kwargs: dict | None = None, receiver: Receiver | None = None) -> None:
+                args: tuple | list = (), kwargs: dict | None = None, receiver: Receiver | None = None,
+                needs: str | tuple | list | None = None) -> None:
         """``guard`` is the fragment that refuses this input, or a list when several run and refuse together.
 
         ``backstop`` names, in the order they would run, checks that do not run in this
@@ -242,7 +256,7 @@ class Cases:
                                                                                       + len(backstops)):
             raise ValueError(f"{where}: the same fragment is named twice among guard=, backstop= and setup=")
         self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver, raises, message, guards,
-                       tuple(prepared), backstops, beyond))
+                       tuple(prepared), backstops, beyond, needed(needs, where)))
 
     def constant(self, target: str) -> None:
         self._add(Case("constant", target, "value", (), {}, None))
@@ -324,7 +338,8 @@ def case_vector(case: Case, module: ModuleType) -> dict:
     return {"id": case.id, "kind": case.kind, "target": case.target, "receiver": receiver,
             "args": args, "kwargs": kwargs, "guards": [list(guard) for guard in case.guards],
             "backstops": [list(guard) for guard in case.backstops], "beyond": case.beyond,
-            "setup": [list(entry) for entry in case.setup], "expect": None}
+            "setup": [list(entry) for entry in case.setup], "expect": None,
+            **({"needs": list(case.needs)} if case.needs else {})}
 
 
 def intent_problems(case: Case, outcome: dict) -> list[str]:

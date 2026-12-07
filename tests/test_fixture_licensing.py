@@ -112,3 +112,25 @@ def test_project_authored_primitives_are_mit_without_relicensing_dependencies() 
     assert "source code, documentation, templates, and examples" in normalized_notices
     assert "dependencies retain their own copyright and license terms" in normalized_notices
     assert "do not relicense those projects" in normalized_notices
+
+
+def records_missing_from_notices(records: list[dict], notices: str) -> list[str]:
+    """The stable ids of third-party records that the notices file does not name."""
+    return [record["stable_id"] for record in records
+            if record["classification"] == "redistributable_third_party" and f"`{record['stable_id']}`" not in notices]
+
+
+def test_every_third_party_fixture_is_named_in_the_notices() -> None:
+    records = load_catalog()["fixtures"]
+    notices = NOTICES_PATH.read_text(encoding="utf-8")
+    third_party = [record["stable_id"] for record in records if record["classification"] == "redistributable_third_party"]
+    assert third_party
+    assert records_missing_from_notices(records, notices) == []
+    # The check is not vacuous: each record fails it when its mention is taken out, and the others do not.
+    for stable_id in third_party:
+        assert records_missing_from_notices(records, notices.replace(f"`{stable_id}`", "")) == [stable_id]
+    # The notices say where its licence is, and that licence file is there.
+    for record in records:
+        if record["classification"] == "redistributable_third_party":
+            assert record["license_url"] in notices or (REPO_ROOT / record["license_url"]).name in notices, record["stable_id"]
+            assert (REPO_ROOT / record["license_url"]).is_file()

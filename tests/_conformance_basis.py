@@ -507,7 +507,7 @@ def guard_removal_problems(document: dict, scripts: Path, *, after: str | None =
                         "names source that cannot be wrapped in a call"]
             waiting = after is not None
             for vector in document["vectors"]:
-                if waiting or not vector["guards"]:
+                if waiting or not vector["guards"] or not conformance.runnable(vector):
                     waiting = waiting and vector["id"] != after
                     continue
                 report({"vector": vector["id"]})
@@ -647,12 +647,19 @@ def executed(module: ModuleType, vectors: list[dict]) -> tuple[set[int], set[tup
 
 
 def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unreached: list[tuple], source: str,
-                    fresh: Callable[[], ModuleType]) -> tuple[dict, list[str]]:
+                    fresh: Callable[[], ModuleType], runnable: Callable[[dict], bool] | None = None,
+                    optional: list[int] | None = None) -> tuple[dict, list[str]]:
     """The ``coverage`` header for these vectors, and what keeps it from being complete.
 
     ``fresh`` loads the stem anew. The vectors are traced in file order on that load and
     on no other, so a line that fills a module-level cache on first use is executed the
     same way wherever the record is made or checked.
+
+    A vector may need a distribution (``needs``). Where every vector is run (``runnable``
+    is None) the header names, as ``optional``, the lines that only those vectors execute:
+    a second trace of the others tells. Where ``runnable`` leaves some out, ``optional``
+    is the header's own list, those lines may stay unexecuted and are counted as executed,
+    and the lines the vectors that do run execute are checked as they always are.
     """
     index = SourceIndex(source)
     statements, callables = statement_lines(index, excluded), called_lines(index, excluded)
@@ -660,13 +667,31 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
     skipped = [name for name, reason in excluded.items()
                if reason.partition(": ")[0] in conformance.UNEXECUTED_EXCLUSIONS]
-    hit, calls = executed(fresh(), document_vectors)
-    uncalled = {line for line, key in callables.items() if key not in calls}
-    ran = {line for line, node in statements.items()
-           if any(item in hit for item in range(line, _header_end(node) + 1))}
     required = set(statements) | set(callables)
-    done = (ran | set(callables)) - uncalled
+
+    def reached(vectors: list[dict]) -> tuple[set[int], set[int]]:
+        """The lines these vectors execute on a fresh load, and the callables among them that are never called."""
+        hit, calls = executed(fresh(), vectors)
+        uncalled = {line for line, key in callables.items() if key not in calls}
+        ran = {line for line, node in statements.items()
+               if any(item in hit for item in range(line, _header_end(node) + 1))}
+        return (ran | set(callables)) - uncalled, uncalled
+
+    runs = document_vectors if runnable is None else [vector for vector in document_vectors if runnable(vector)]
+    done, uncalled = reached(runs)
+    needing = any(vector.get("needs") for vector in document_vectors)
     problems, declared, entries = [], set(), []
+    if runnable is None:
+        optional = sorted((done - reached([vector for vector in document_vectors if not vector.get("needs")])[0])
+                          & required) if needing else []
+    else:
+        optional = sorted(optional or [])
+        if optional and not any(vector.get("needs") for vector in runs) and set(optional) & done:
+            problems.append(f"coverage.optional lists lines {sorted(set(optional) & done)} that the vectors without "
+                            "needs execute; capture again")
+        if not set(optional) <= required:
+            problems.append(f"coverage.optional lists lines {sorted(set(optional) - required)} that are not "
+                            "statement lines the vectors must execute; capture again")
     spans, whole = _unexecuted_ranges(index, excluded), []
     for text, occurrence, reason in unreached:
         try:
@@ -718,7 +743,7 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
         elif not any(re.search(rf"\b{re.escape(name)}\b", reason) for name in users):
             problems.append(f"unreached {text!r}: an 'excluded:' reason names a function that uses "
                             f"{definition.name}, and none of {users} is named")
-    missed = sorted(required - done - declared)
+    missed = sorted(required - done - declared - set(optional))
     if missed:
         shown = [f"line {line}: {index.lines[line - 1].strip()[:100]}"
                  + (f" ({callables[line][1]} is defined but never called)" if line in uncalled else "")
@@ -727,14 +752,23 @@ def coverage_record(document_vectors: list[dict], excluded: dict[str, str], unre
         problems.append(f"{len(missed)} of {len(required)} statement lines are executed by no vector; add vectors "
                         f"that run them (a line no input can reach is declared with CASES.unreached): "
                         + "; ".join(shown) + more)
-    return {"statements": len(required), "executed": len(done & required), "unreached": entries}, problems
+    record = {"statements": len(required), "executed": len((done | set(optional)) & required), "unreached": entries}
+    return {**record, **({"optional": optional} if optional else {})}, problems
 
 
-def coverage_problems(document: dict, source: str, fresh: Callable[[], ModuleType]) -> list[str]:
-    """Does the stored ``coverage`` header describe these vectors run against a fresh load of ``source``?"""
+def coverage_problems(document: dict, source: str, fresh: Callable[[], ModuleType],
+                      runnable: Callable[[dict], bool] | None = None) -> list[str]:
+    """Does the stored ``coverage`` header describe these vectors run against a fresh load of ``source``?
+
+    With ``runnable``, vectors it rejects are not run (a distribution they need is not installed):
+    the lines only they execute are the header's ``optional`` ones, taken on trust here and checked
+    wherever every vector runs.
+    """
     unreached = [(entry["text"], entry["occurrence"], entry["reason"]) for entry in document["coverage"]["unreached"]]
+    everything = runnable is None or all(map(runnable, document["vectors"]))
     record, problems = coverage_record(document["vectors"], document["surface"]["excluded"], unreached, source,
-                                       fresh)
+                                       fresh, None if everything else runnable,
+                                       document["coverage"].get("optional"))
     if not problems and conformance.canonical(record) != conformance.canonical(document["coverage"]):
         problems.append(f"coverage header {conformance.canonical(document['coverage'])[:200]} is not what the "
                         f"vectors execute: {conformance.canonical(record)[:200]}")

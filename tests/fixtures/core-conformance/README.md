@@ -412,6 +412,74 @@ vectors*, then `: ` and the reason.
 - Results built from a set or a dict, or chosen among equal candidates: a vector with
   several members, so their order and the choice are seen.
 
+## Vectors that need a distribution
+
+Most vectors run wherever the project's own tests run. A few call into an installed
+distribution that not every interpreter has: the packet validator of `llm-wiki-engine`,
+which hosted CI installs and a development `.venv` may not. Such a vector says so:
+
+```python
+CASES.value("engine_identity", "installed-engine", needs="llm-wiki-engine")
+CASES.refusal("validate_context_packet", "...", ..., needs="llm-wiki-engine")
+```
+
+`needs=` is a distribution name, or a list of them. What it changes:
+
+- **The file.** Each such vector carries `"needs": [...]`; the header has `capture.optional`
+  (`[distribution, version]`, like `capture.dependencies`) and `coverage.optional` (the
+  statement lines that only these vectors execute). A file whose vectors need nothing has
+  none of the three keys, and a file keeps every existing line byte for byte when one is
+  added. `capture.dependencies` is what the vectors *without* `needs` import: that is what
+  a test run needs wherever the distribution is missing.
+- **The tests.** The vectors of one function that need a distribution form a group of their
+  own, `test_vectors[<tree>/<stem>/<function> (needs <distribution>)]`. Where the
+  distribution is not installed that group is skipped, saying why, and every other group
+  of the file runs and passes as before. A different version of it is read as a different
+  version of any dependency (see *What a test run checks*). The executed-lines check runs
+  only the vectors that can run, takes `coverage.optional` as the lines that may stay
+  unexecuted, and still fails when any other line is unexecuted, when a declared-unreached
+  line runs, and when a line named optional is executed by a vector without `needs`.
+- **The run.** Each such vector runs with the distribution's modules not yet imported, and
+  the process gets the modules it had back afterwards. A distribution that keeps state in
+  its modules, or that the stem marks (the packet validator binds its files to the package
+  module on first import), would otherwise give a vector a different outcome, or a
+  different set of executed lines, depending on which test ran before it.
+- **Capture.** Capture runs where the distribution is installed and refuses otherwise. It
+  replays the vectors without `needs` first, in both orders; that gives
+  `capture.dependencies`. Then it replays all of them; the distributions that only the
+  vectors with `needs` bring in must be exactly the ones the cases name, which become
+  `capture.optional`. A vector with `needs` may read that distribution (its files as the
+  installed metadata lists them, and the directories of `sys.path` as the import system
+  looks through them to find it) and nothing else: reading only (opening a file for reading,
+  looking at a path, listing a directory), never a write, removal or rename, and a RECORD
+  entry that leaves the distribution (`..`, an absolute path) is not part of it. Any other
+  outside read is refused as before. Capture also refuses a vector that declares `needs` and
+  whose call imports nothing from that distribution. The distribution's own functions that read outside state are covered by such
+  vectors instead of being excluded as `effectful`, and what only a damaged installation
+  reaches (a missing, zipped, edited or other-version distribution) is declared unreached
+  as `effectful`, because the harness runs vectors against the installation it has.
+- **Guards.** A refusal with `needs` is checked like any other where it runs.
+- **Verify.** `--verify-against` and `--check-guards` fail (exit 1) when any vector of a file
+  needs a distribution that is not installed in that interpreter, naming the stem, how
+  many vectors were not run, the distribution, and that `coverage.optional` was not
+  checked either: a file that was only partly run is not verified. Run them in an
+  environment that has every optional distribution of the project (no automated gate runs it yet; hosted CI installs the dependencies, so one that did would). Without
+  one, `--allow-missing-optional` prints the same text as a `note:` per stem, runs and
+  checks everything else, exits 0 and says `partly verified` on stdout instead of
+  `verified`. What that leaves unchecked: every vector that needs the distribution (a
+  changed expected value passes), the guards of its refusals, and `coverage.optional`
+  (taken on trust; only a line that the other vectors run, or that is not a statement, is
+  found). It is for working locally, never for the review step.
+
+Qualified-context packets that cases use as inputs are read, by name, from
+`tests/fixtures/qualified-context-packets/packets.json` through `tests/_packet_inputs.py`:
+conformance documents of the validator itself, with their origin and licence in
+`fixture-provenance.yml`. A case edits a copy and writes it with `packets.encode`.
+
+Use `needs=` for a vector that calls an installed distribution whose behaviour the vector
+freezes, never to make an unavailable vector pass: if the distribution is missing the vector
+is not run, and nothing else answers for it.
+
 ## Values that can be recorded
 
 Outcomes are compared as canonical JSON text, so `1`, `1.0` and `True` differ, as do
@@ -576,6 +644,7 @@ the name as `unencodable: ...`.
 | `test_vectors_on_the_default_branch_are_unchanged` | a vector line at the tip of `origin/main` changed or vanished here without a ledger entry that names it. Skipped, with the reason, when git or `origin/main` is not available. |
 | `test_function_list_matches_stem` | see the function-list rules |
 | `test_guards_and_executed_lines_match_the_basis` | while a target's stem is byte-for-byte the basis: a guard does not name one whole expression or statement, or the vectors do not execute the lines the header says. Skipped once the stem differs from the basis. |
+| `test_vectors` (needs) | the same, for the vectors of one function that declare `needs`: skipped, with the reason, where the distribution is not installed |
 | `test_vectors` | one test for each tree, stem and function (`test_vectors[workspace-template/_computation_expression/decimal_text]`). It runs every vector the file has for that function, each exactly as it would run alone, and does not stop at the first that fails: the message names every vector whose observed outcome differs, can no longer be recorded or could not be run, as `tree/stem/vector id`, with the differing paths |
 
 **Running one function or one vector.** Select a function's test with `-k`, and narrow
@@ -614,7 +683,9 @@ gate tests a copy without history. So in every automated gate today:
 The verify command closes that gap: it compares every stored vector with what the
 recorded basis commit does. Until a gate with history runs it, running it is a required
 step of reviewing any pull request that touches this directory or a stem that has
-vectors.
+vectors. The step is complete only in an environment with every optional distribution of
+the vector files installed: otherwise the command fails, and the opt-out
+(`--allow-missing-optional`) leaves the vectors that need them unverified (see *Verifying*).
 
 ## Vectors already on the default branch
 
@@ -654,6 +725,12 @@ before builds were recorded is told to capture again, which changes its capture 
 and no vector); that every stored vector is what
 the basis does; and every capture check again (cases, function list, executed lines,
 guards, hash seeds). On a branch behind `origin/main` it exits 1 and says to merge.
+
+Running it is complete only in an environment where every optional distribution of the
+vector files is installed (`llm-wiki-engine` today): in any other the command exits 1
+for each file with vectors that need one. The review step above is satisfied only by a run
+without `--allow-missing-optional`, or by a run that names the opt-out and what it left
+unchecked (see *Vectors that need a distribution*).
 
 It checks vector files, not the stems in the working tree: the tests do that, so a gate
 runs both. It trusts the local `origin/main` and needs that branch's history back to
@@ -703,14 +780,35 @@ and the arguments, all by value. It does not see:
   iteration over `os.environ`, when code of the scripts directory is on the stack and
   no module is being imported or executed. Only that counts as an import: a loader
   asked for a file's bytes (`pkgutil.get_data`, a loader's `get_data`) is seen like
-  any other read. It lets every path inside the scripts directory through, and a
+  any other read. It lets every path inside the scripts directory through for reading (a write, removal or rename there is refused like any outside effect), and a
   `stat` of the directories above it (a loader resolving the directory's own path),
-  and every path inside the installed `tzdata` package (a read of the system's zone
+  and every path inside the installed `tzdata` package, for reading only (a read of the system's zone
   directories, or of a zone file anywhere else, is refused like any outside read),
+  and, for a vector that declares `needs`, a read of any file of that distribution (never a write,
+  removal or rename) and every look at or listing of a `sys.path` directory (so a vector with
+  `needs` can list a directory that is not its distribution's, but cannot read a file in it),
   and it does not see what an extension module does without an audit event, `stat`
   results taken from a directory entry, `len(os.environ)`, the top-level code of a
   module or sibling that the call imports or loads, or reads through a file object
   handed in as an argument. It runs at capture and verify, not in the tests.
+
+- **Executed, but not frozen, in a vector that needs a distribution.** Each such vector runs
+  with the distribution's modules freshly imported, so what only shows across calls or
+  across imports is run by the vectors and seen by none of them. In `_packet_engine`:
+  the `setattr` that binds the verified files to the engine package on its first import,
+  the `_check_loaded` and `_check_bound` calls after the import, and the comparison of each
+  file's RECORD digest and size (a vector sees the same result whether the comparison is
+  there or not, because the installation is intact). They count as executed lines
+  (`coverage.optional`), but breaking them turns no vector red; `tests/test_packet_engine_identity.py`
+  covers them with a damaged copy of the installation. The same holds for every line a vector
+  runs only to reach its result: the executed-lines check says a line ran, never that the
+  outcome depends on it.
+- **The two `needs` vectors of `_snapshot_verifier`** run the real snapshot qualifier on a run
+  that holds a packet and freeze one thing: that the qualifier's result is not the manifest's
+  recorded (empty) qualification, so the snapshot is refused as
+  `snapshot_packet_qualifications_mismatch`. No value derived by the engine is frozen there,
+  and a different qualification would give the same refusal. What the engine derives from a
+  packet is frozen where a vector returns it, in `_execution_evidence`.
 
 Mutants that differ only there are equivalent for these vectors. The mechanical checks
 have limits of their own: executed lines are counted per line, so a one-line
@@ -733,6 +831,17 @@ what needs the basis source (guards, executed lines, imports); `_conformance_cap
 git, capture and verify. `tests/test_conformance_harness.py` drives all of it with the
 sample stem under `tests/fixtures/conformance-harness/`.
 
+**Needs.** `conformance.vector_needs`, `installed`, `missing_needs` and `runnable` say
+whether a vector can run here; `fresh_distributions` is the context manager each vector
+with `needs` runs under (`IMPORTED_BY_NEEDS` tells the replay what it imported, since its
+modules are taken out again); `VectorGroup` carries `needs`, and `Suite.vector_checks`
+groups by function and needs. `basis.coverage_record(..., runnable, optional)` is the one
+place the optional lines are worked out and checked. `capture.replay_modules` returns the
+modules of the vectors without `needs` and of all of them; `capture.Tripwire` lets a vector
+with `needs` read the files of that distribution and look at, and list, the directories of
+`sys.path`. The self-tests are the `needs` section at the end of
+`tests/test_conformance_harness.py`.
+
 **Targets.** `TARGETS` in `tests/_conformance.py` lists what the vectors run against;
 adding a script tree is one `ScriptTree(name, dir)` line. A tree's stem is loaded
 once per process for all its vectors, and for them alone: never the module object that
@@ -753,14 +862,18 @@ from one interpreter build to the next, and what a file is refused for does not.
 header has `format`, `format_version`, `stem`, `module`, `capture` (`commit`, `tree`,
 `python`, `implementation`, `pinned`, `dependencies` (`[distribution, version]`, or
 `[distribution, version, {fact: value}]` for a distribution in `BUILD_FACTS`), `source`,
-`source_sha256`), `coverage`
-(`statements`, `executed`, `unreached`), `surface`, `ledger` and `vectors`. A vector has
+`source_sha256`, and `optional` when some vector declares `needs`: the same list shape,
+for the distributions only those vectors import), `coverage`
+(`statements`, `executed`, `unreached`, and `optional`: the sorted statement lines only the
+vectors with `needs` execute), `surface`, `ledger` and `vectors`. A vector has
 `id`, `kind` (`call`, `method`, `constant`), `target`, `receiver`, `args`, `kwargs`
 (`[[name, value], ...]` in call order), `guards` and `backstops` (`[[fragment,
 occurrence], ...]`), `beyond` (`null` or `"effectful: ..."`), `setup` (`[[fragment,
 occurrence, reason], ...]`) and `expect`: `{"value": ...}` or `{"refusal": ...}`, plus `receiver_changes`,
 `args_after` and `kwargs_after` only when the call changed them, and `receiver_args_after`
-and `receiver_kwargs_after` only when making the receiver changed its arguments. A refusal has `class`,
+and `receiver_kwargs_after` only when making the receiver changed its arguments. `needs` (the sorted names of
+the distributions the vector cannot run without) is there only on a vector that declares
+it, and every name in it is in `capture.optional`. A refusal has `class`,
 `mro`, `args`, `message`, `attributes`, `notes`, `cause`, `context` and
 `suppress_context`. A class reference is `builtins.X`, `stem.X` (exposed by the stem
 under its own name), `stem-private.<qualname>` or `<module>.<qualname>`, with module

@@ -22,6 +22,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from tests import _packet_inputs as packets
 from tests._conformance_cases import Cases, obj
 
 CASES = Cases("_qualified_packet")
@@ -434,6 +435,18 @@ two = {"a/b.json": b"[1]", "c.md": b"# x", "d.txt": b""}
 accept("three-nested-members", manifest(files=[entry("a/b.json", two["a/b.json"]), entry("c.md", two["c.md"]), entry("d.txt", two["d.txt"]),
                                                entry("packet.json", PACKET)]), **two)
 accept("members-declared-in-any-order", manifest(files=[entry("d.txt", b""), entry("packet.json", PACKET)]), **{"d.txt": b""})
+# Deliveries of the packets the validator itself publishes as conformance documents: the delivery's checks go by the bytes,
+# and a packet that the validator refuses is delivered as well as one it accepts.
+for slug, name in (("a-v1-packet", "v1-json-without-knowledge"), ("a-v2-packet", "v2-json-without-knowledge"),
+                   ("a-v2-packet-with-markdown-content", "v2-markdown-without-knowledge"), ("a-packet-the-validator-refuses", "v1-uppercase-packet-id")):
+    data = packets.packet(name)
+    accept(f"delivery-of-{slug}", manifest(files=[entry("packet.json", data)]), **{"packet.json": data})
+data = packets.packet("v1-json-without-knowledge")
+refuse("packet-changed-by-one-byte-after-it-was-summed", CHECKSUM, 'item.get("sha256") != hashlib.sha256(files[path]).hexdigest()',
+       manifest(files=[entry("packet.json", data)]), **{"packet.json": data[:-2] + b" \n"})
+refuse("packet-with-a-lf-added-after-it-was-summed", CHECKSUM, 'item["size_bytes"] != len(files[path])',
+       manifest(files=[entry("packet.json", data)]), backstop='item.get("sha256") != hashlib.sha256(files[path]).hexdigest()',
+       **{"packet.json": data + b"\n"})
 CASES.value("validate_delivery", "packet-is-a-nested-member", args=[
     {MANIFEST: render(manifest(files=[entry("a/p.json", b"{}")], packet_path="a/p.json")), "a/p.json": b"{}"}, SOURCE])
 CASES.value("validate_delivery", "member-with-non-ascii-bytes", args=[
