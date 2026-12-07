@@ -406,7 +406,7 @@ def test_draft_pull_requests_run_no_hosted_job_and_every_mergeable_head_runs_one
     jobs = workflow["jobs"]
     fallback = {"compatibility", "test", "build", "installed-wheel", "installed-sdist", "installed", "package"}
     local_mode = {"linux-native", "local-evidence"}
-    assert set(jobs) == fallback | local_mode | {"required"}
+    assert set(jobs) == fallback | local_mode | {"required", "frozen-reference"}
     context = {"github.event_name": event, "github.event.pull_request.draft": draft, "vars.LOCAL_CI_ENABLED": local}
     running = {name for name, job in jobs.items() if job_runs(job["if"], context)}
     if draft:
@@ -415,7 +415,72 @@ def test_draft_pull_requests_run_no_hosted_job_and_every_mergeable_head_runs_one
         expected = local_mode | {"required"}
     else:
         expected = fallback | {"required"}
+    # The frozen-copy comparison runs in either mode; on a push the reference is the pushed commit.
+    if not draft and event != "push":
+        expected |= {"frozen-reference"}
     assert running == expected
+
+
+def frozen_reference_job() -> dict:
+    return load_workflow(CI_WORKFLOW_PATH)["jobs"]["frozen-reference"]
+
+
+def test_frozen_reference_job_runs_both_comparisons_with_history_outside_the_required_policy():
+    workflow = load_workflow(CI_WORKFLOW_PATH)
+    job = workflow["jobs"]["frozen-reference"]
+    assert "frozen-reference" not in workflow["jobs"]["required"]["needs"]
+    assert "needs" not in job and "permissions" not in job and workflow["permissions"] == {"contents": "read"}
+    assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 15
+    assert not job.get("continue-on-error", False) and "strategy" not in job
+    steps = job["steps"]
+    checkout = steps[0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert "base_ref" in steps[1]["env"]["BASE_REF"] and "origin/main" in steps[1]["run"]
+    assert all(step["if"] for step in steps[2:])
+    runs = [step.get("run", "") for step in steps]
+    assert ("git show origin/main:tests/test_core_layering.py | .venv/bin/python -I - --verify-against origin/main"
+            in runs)
+    conformance = next(step for step in steps if "tests._conformance_capture" in step.get("run", ""))
+    assert conformance["run"] == ".venv/bin/python -m tests._conformance_capture --all --verify-against origin/main"
+    assert "steps.install.outcome == 'success'" in conformance["if"]
+    text = "\n".join(runs)
+    assert "--allow-missing-optional" not in text
+    assert "-m pytest" not in text and "tools/run_test_groups.py" not in text
+
+
+def recorded_versions_code() -> str:
+    install = next(step for step in frozen_reference_job()["steps"] if step.get("id") == "install")
+    return install["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+
+
+def write_vector_capture(directory: Path, name: str, dependencies: list, optional: list | None = None) -> None:
+    capture = {"dependencies": dependencies} | ({"optional": optional} if optional is not None else {})
+    (directory / name).write_text(json.dumps({"capture": capture}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_frozen_reference_job_pins_the_versions_the_vector_files_record(tmp_path, monkeypatch, conflict):
+    vectors = tmp_path / "tests/fixtures/core-conformance"
+    vectors.mkdir(parents=True)
+    write_vector_capture(vectors, "_a.json", [["PyYAML", "6.0.3", {"with_libyaml": True}]])
+    write_vector_capture(vectors, "_b.json", [["PyYAML", "6.0.4" if conflict else "6.0.3", {"with_libyaml": True}],
+                                              ["tzdata", "2026.3"]], [["llm-wiki-engine", "6.2.0"]])
+    write_vector_capture(vectors, "_c.json", [])
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\noptional-dependencies = {dev = ["ruff==0.15.17", "pytest==9.0.3"]}\n', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("EVIDENCE_WIKI_EXPECTED_PYTHON", __import__("platform").python_version())
+    code = compile(recorded_versions_code(), str(CI_WORKFLOW_PATH), "exec")
+    if conflict:
+        with pytest.raises(SystemExit, match="more than one version"):
+            exec(code, {})  # noqa: S102 - exercise the checked-in workflow step.
+        assert not (tmp_path / "recorded-versions.txt").exists()
+    else:
+        exec(code, {})  # noqa: S102 - exercise the checked-in workflow step.
+        assert (tmp_path / "recorded-versions.txt").read_text(encoding="utf-8").splitlines() == [
+            "PyYAML==6.0.3", "llm-wiki-engine==6.2.0", "tzdata==2026.3", "pytest==9.0.3"]
 
 
 def test_local_receipt_verifier_executes_only_default_branch_code_without_candidate_checkout():

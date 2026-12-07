@@ -118,6 +118,13 @@ draft branch on hosted runners anyway, dispatch the CI workflow on that branch.
 A re-run shard overwrites only its own successful manifest and stores its
 diagnostics under the attempt number.
 
+Two checks compare a pull request with copies on `main` that the branch cannot
+rewrite: the core import guard and the conformance vectors. The
+`frozen-reference` job runs both with full history on each pull request into
+`main` that is not a draft, in either CI mode, and on dispatch. It is not part
+of `Required CI`: a change to the guard's own code fails its comparison by
+design, and the owner merges such a change after reading the failure.
+
 A complete selective native review runs for hours, so it stays out of the
 grouped suite. Run it separately with a recipe measured on the current
 candidate:

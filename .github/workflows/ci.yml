@@ -318,6 +318,84 @@ jobs:
           .venv/bin/python tools/check_local_ci_status.py --repo "$GITHUB_REPOSITORY" \
             --commit "$LOCAL_COMMIT" --base "$LOCAL_BASE" --native-peer native-peer/summary.json --output local-verification
 
+  # The core import guard and the conformance vectors judge a branch against copies on
+  # `origin/main` that its author cannot rewrite, so they need full history. On a push to
+  # main the reference is the pushed commit itself, so they run only for a pull request
+  # and on dispatch. Any change to the guard's own code fails the guard's comparison by
+  # design and the owner merges after reading it, so this job stays out of `required`.
+  frozen-reference:
+    name: Compare with the default branch's frozen copies
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EVIDENCE_WIKI_EXPECTED_PYTHON: "3.14.7"
+    steps:
+      - name: Check out repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require main as the reference
+        id: reference
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$BASE_REF" != main ]; then
+            echo "::notice title=Frozen copies not compared::This pull request targets $BASE_REF. Both checks compare with origin/main, so they run on the first push after it targets main."
+            echo "compare=false" >> "$GITHUB_OUTPUT"
+          else
+            git rev-parse --verify origin/main
+            echo "compare=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.reference.outputs.compare == 'true'
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14.7"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Verifying refuses dependency versions other than those the vector files record,
+      # so the pins come from those files; pytest is the guard's only other import.
+      - name: Install the recorded dependency versions
+        id: install
+        if: steps.reference.outputs.compare == 'true'
+        shell: bash
+        run: |
+          python -m venv .venv
+          .venv/bin/python - <<'PY'
+          import json, os, pathlib, platform, tomllib
+          assert platform.python_version() == os.environ["EVIDENCE_WIKI_EXPECTED_PYTHON"], platform.python_version()
+          recorded = {}
+          for path in sorted(pathlib.Path("tests/fixtures/core-conformance").glob("*.json")):
+              capture = json.loads(path.read_text(encoding="utf-8"))["capture"]
+              for name, version, *_ in capture["dependencies"] + capture.get("optional", []):
+                  recorded.setdefault(name, set()).add(version)
+          if any(len(versions) > 1 for versions in recorded.values()):
+              raise SystemExit(f"the vector files record more than one version of a distribution: {recorded}")
+          dev = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]["dev"]
+          pins = [f"{name}=={version}" for name, (version,) in sorted(recorded.items())]
+          pins += [entry for entry in dev if entry.startswith("pytest==")]
+          pathlib.Path(os.environ["RUNNER_TEMP"], "recorded-versions.txt").write_text("\n".join(pins) + "\n", encoding="utf-8")
+          print("\n".join(pins))
+          PY
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install --constraint "$RUNNER_TEMP/recorded-versions.txt" --editable . pytest
+
+      - name: Compare the core import guard with its copy on main
+        if: steps.reference.outputs.compare == 'true'
+        shell: bash
+        run: git show origin/main:tests/test_core_layering.py | .venv/bin/python -I - --verify-against origin/main
+
+      - name: Verify the conformance vectors against main
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash
+        run: .venv/bin/python -m tests._conformance_capture --all --verify-against origin/main
+
   required:
     name: Required CI
     if: ${{ always() && !github.event.pull_request.draft }}
