@@ -463,7 +463,8 @@ CASES.refusal("validate_context_packet", "...", ..., needs="llm-wiki-engine")
   needs a distribution that is not installed in that interpreter, naming the stem, how
   many vectors were not run, the distribution, and that `coverage.optional` was not
   checked either: a file that was only partly run is not verified. Run them in an
-  environment that has every optional distribution of the project (no automated gate runs it yet; hosted CI installs the dependencies, so one that did would). Without
+  environment that has every optional distribution of the project (the hosted CI job
+  that runs `--verify-against` installs the project's dependencies). Without
   one, `--allow-missing-optional` prints the same text as a `note:` per stem, runs and
   checks everything else, exits 0 and says `partly verified` on stdout instead of
   `verified`. What that leaves unchecked: every vector that needs the distribution (a
@@ -668,12 +669,12 @@ vector your branch left exactly as it was when the branch was cut is read as
 never fail these tests; they are skipped with a message that names them and says to
 merge `origin/main`. What your branch itself changed in a frozen vector still fails.
 
-### What no automated run protects yet
+### What the test runs do not protect
 
-The history test needs `origin/main`. Hosted CI checks out a single commit: on a pull
-request `origin/main` is absent and the test is skipped; on a push to `main` it is the
-checked-out commit itself, so the comparison is with the same file. The local pre-PR
-gate tests a copy without history. So in every automated gate today:
+The history test needs `origin/main`. The hosted test shards check out a single commit:
+on a pull request `origin/main` is absent and the test is skipped; on a push to `main`
+it is the checked-out commit itself, so the comparison is with the same file. The local
+pre-PR gate tests a copy without history. So in every test run:
 
 - a refusal's class and message are still held, by the cases cross-check;
 - what the stem does today is still held, by `test_vectors`;
@@ -681,11 +682,22 @@ gate tests a copy without history. So in every automated gate today:
   in both trees and to the vector file. Such a change is green.
 
 The verify command closes that gap: it compares every stored vector with what the
-recorded basis commit does. Until a gate with history runs it, running it is a required
-step of reviewing any pull request that touches this directory or a stem that has
-vectors. The step is complete only in an environment with every optional distribution of
-the vector files installed: otherwise the command fails, and the opt-out
-(`--allow-missing-optional`) leaves the vectors that need them unverified (see *Verifying*).
+recorded basis commit does. Hosted CI runs it with full history on each pull request into
+`main` that is not a draft (the `frozen-reference` job, outside `Required CI`), with the
+dependency versions the vector files record. That job's result is part of reviewing any
+pull request that touches this directory or a stem that has vectors; a local run is the
+same step. The job runs the branch's own harness (`tests/_conformance*.py`) against the
+vector files frozen on `main`, and on a pull request the job definition itself comes from
+the merge commit: a change to the harness or to `.github/workflows/ci.yml` is not judged
+by a copy on `main`, so its reviewer reads it. Only the job's core import guard step runs
+`main`'s copy. A failing guard step prints each failure on its own line; an expected
+failure for a change to the guard's own code does not make the other lines expected.
+Re-running the job after `main` has moved compares the merge commit made when the pull
+request event fired with the newer `main` (verify then says to merge); push again, or
+merge `main`, for a fresh comparison. The step is complete only in an environment with every
+optional distribution of the vector files installed: otherwise the command fails, and the
+opt-out (`--allow-missing-optional`) leaves the vectors that need them unverified (see
+*Verifying*).
 
 ## Vectors already on the default branch
 
@@ -730,7 +742,13 @@ Running it is complete only in an environment where every optional distribution 
 vector files is installed (`llm-wiki-engine` today): in any other the command exits 1
 for each file with vectors that need one. The review step above is satisfied only by a run
 without `--allow-missing-optional`, or by a run that names the opt-out and what it left
-unchecked (see *Vectors that need a distribution*).
+unchecked (see *Vectors that need a distribution*). The hosted job installs the project
+with every distribution in `capture.dependencies` and `capture.optional` constrained to
+the version the vector files record, not the newest one. It fails before installing when
+two files record different versions of one distribution (names compared after PEP 503
+normalisation), and before verifying when a recorded distribution is not installed at the
+recorded version. A build fact such as PyYAML's C parser cannot be constrained that way;
+the command itself refuses a build that differs.
 
 It checks vector files, not the stems in the working tree: the tests do that, so a gate
 runs both. It trusts the local `origin/main` and needs that branch's history back to
