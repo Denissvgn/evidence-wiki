@@ -259,14 +259,22 @@ def test_split_record_aliases_share_objects_and_can_make_a_structure_that_contai
         json.dumps(frontmatter)
 
 
-def test_split_record_raises_a_plain_value_error_for_some_malformed_values():
+def test_split_record_returns_an_error_for_a_value_the_yaml_loader_cannot_build():
     digits = sys.get_int_max_str_digits()
-    if not digits:
-        pytest.skip("the interpreter does not limit integer text")
-    for text in ("---\nretrieved: 2024-13-45\n---\nbody", f"---\nn: {'1' * (digits + 1)}\n---\nbody"):
-        with pytest.raises(ValueError) as raised:
-            verification.split_record(text)
-        assert type(raised.value) is ValueError and not isinstance(raised.value, errors.EvidenceWikiError)
+    texts = [
+        "---\nretrieved: 2024-13-45\n---\nbody",
+        "---\nretrieved: 2024-02-30\n---\nbody",
+        "---\nretrieved: 2024-01-02 25:00:00\n---\nbody",
+        # The portable parser reads a tab in a comment; it follows nesting with the interpreter's own stack.
+        "---\ndeep: " + "[" * 2_000 + "]" * 2_000 + " # \t\n---\nbody",
+    ]
+    if digits:
+        texts += [f"---\nn: {'1' * (digits + 1)}\n---\nbody", f"---\nn: {'1_' * (digits + 1)}1\n---\nbody"]
+    for text in texts:
+        frontmatter, body, error = verification.split_record(text)
+        assert frontmatter is None and body == "body"
+        assert error.startswith("invalid YAML frontmatter: ") and len(error) > len("invalid YAML frontmatter: ")
+    assert verification.split_record("---\nretrieved: 2024-12-31\n---\nbody")[2] is None
 
 
 class Refusal(Exception):

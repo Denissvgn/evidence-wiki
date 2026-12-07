@@ -202,7 +202,9 @@ def split_record(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
         return None, normalized, "unterminated YAML frontmatter"
     try:
         frontmatter = safe_load("\n".join(lines[1:closing_index]))
-    except yaml.YAMLError as exc:
+    # PyYAML also lets a plain ValueError out (an impossible date or timestamp, a decimal
+    # integer past the interpreter's digit limit) and a RecursionError (deep nesting).
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
         return None, "\n".join(lines[closing_index + 1 :]), f"invalid YAML frontmatter: {exc}"
     body = "\n".join(lines[closing_index + 1 :])
     if frontmatter is None:

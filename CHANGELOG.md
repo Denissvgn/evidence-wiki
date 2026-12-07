@@ -25,7 +25,7 @@
   title or the whole body, the pointer `value`, which is the object found in the
   document and is not copied, and the frontmatter that `split_record` returns,
   which holds what YAML safe loading produces. They are parts of a check, not the
-  workspace's verdict. Library API 66, operation matrix 46.
+  workspace's verdict. Library API 67, operation matrix 46.
 
 - Add an explicit 48-hour execution profile and RunPolicy v4 for larger total
   run budgets.
@@ -35,6 +35,16 @@
 
 ### Changed
 
+- A normalized record whose frontmatter holds a value the YAML loader cannot build
+  (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
+  integer longer than the interpreter's limit for integer text, or nesting deeper
+  than the parser can follow) is now reported as invalid YAML frontmatter, where
+  the splitter used to raise a plain `ValueError` or `RecursionError` and stop the
+  whole verification run. `validate_record` returns its frontmatter violation for
+  such a record, and `evidence_wiki.verification.split_record` returns the
+  `invalid YAML frontmatter` error instead of raising. Starter scripts change in
+  `_normalized_contract.py`; run `evidence-wiki upgrade` to refresh a workspace.
+  Library API 67.
 - `evidence-wiki upgrade` now removes the starter scripts that no longer ship:
   the `_packet_vendor_services_*.py` validator modules, which the published
   `llm-wiki-engine` package replaces (20 files in a workspace created from the

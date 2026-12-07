@@ -1673,13 +1673,17 @@ not reproduce it. What each does not decide:
   loading produces, unconverted, so it is not always JSON data: values may be
   `datetime.date` (`d: 2024-01-02`), `datetime.datetime`, `bytes` (`!!binary`),
   `set` (`!!set`) or, for `!!omap`, a list of tuples; keys may be integers, floats,
-  booleans, `None` or dates; and a YAML alias can make a structure that contains itself. Some
-  malformed frontmatter values raise a plain `ValueError` from the YAML loader
-  instead of returning an `invalid YAML frontmatter` error: a decimal integer
-  (underscores included) longer than the interpreter's limit for integer text (4,300
-  digits by default), or an impossible date or timestamp (`2024-02-30`,
-  `2024-01-02 25:00:00`); hexadecimal or binary integers do not raise and come back
-  as (possibly very large) ints. The workspace's own splitter differs in
+  booleans, `None` or dates; and a YAML alias can make a structure that contains itself.
+  Frontmatter values the YAML loader cannot build are returned as an
+  `invalid YAML frontmatter` error, not raised: a decimal integer (underscores
+  included) longer than the interpreter's limit for integer text (4,300 digits by
+  default), an impossible date or timestamp (`2024-02-30`, `2024-01-02 25:00:00`),
+  and nesting deeper than the parser can follow. The text after the prefix is the
+  loader's own wording, which differs between PyYAML builds and Python versions.
+  Hexadecimal or binary integers are not refused and come back as (possibly very
+  large) ints. A value with an explicit tag it does not fit (`!!timestamp x`,
+  `!!bool x`) still raises the loader's own built-in exception, which is
+  unspecified. The workspace's own splitter differs in
   more than the form feed: it reads a missing, unterminated or non-mapping
   frontmatter as empty and refuses invalid YAML, where `split_record` reports each
   as an `error`.
@@ -1695,8 +1699,7 @@ parser's text).
 
 Verdicts are in the results. A refusal that carries an error envelope, or a script
 exit, arrives as [`EvidenceWikiError`](#errors); the exception raised for an
-argument of the wrong type is unspecified, and `split_record` can raise a plain
-`ValueError` for some malformed frontmatter values. Matching folds text with the
+argument of the wrong type is unspecified. Matching folds text with the
 interpreter's Unicode tables, so normalised results are fixed per Python minor
 version. Each call revalidates the packaged scripts on disk: roughly half a
 millisecond per call, and tens of milliseconds per call under an active host

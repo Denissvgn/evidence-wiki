@@ -27,8 +27,6 @@ function runs.
 Verdicts are in the results. A refusal that carries an error envelope, or a
 script exit, arrives as :class:`evidence_wiki.errors.EvidenceWikiError`. The
 exception raised for an argument of the wrong type is unspecified.
-:func:`split_record` also raises a plain :class:`ValueError` for some malformed
-frontmatter values.
 
 Matching folds text with the interpreter's Unicode tables, so normalised
 results are fixed per Python minor version.
@@ -192,12 +190,16 @@ def split_record(text: str) -> tuple[dict[str, _Any] | None, str, str | None]:
     floats, booleans, ``None``, dates or other hashable scalars; and a YAML alias
     can make a structure that contains itself. Shared aliases are the same object.
 
-    Some malformed frontmatter values raise a plain :class:`ValueError` from the
-    YAML loader instead of returning an ``invalid YAML frontmatter`` error: a
-    decimal integer (underscores included) longer than the interpreter's limit
-    for integer text (4,300 digits by default), or an impossible date or
-    timestamp (``2024-02-30``, ``2024-01-02 25:00:00``). Hexadecimal or binary
-    integers do not raise; they come back as ints, possibly very large.
+    Frontmatter values the YAML loader cannot build are reported as an
+    ``invalid YAML frontmatter`` error, not raised: a decimal integer
+    (underscores included) longer than the interpreter's limit for integer text
+    (4,300 digits by default), an impossible date or timestamp (``2024-02-30``,
+    ``2024-01-02 25:00:00``), and nesting deeper than the parser can follow. The
+    text after the prefix is the loader's own wording, which differs between
+    PyYAML builds and Python versions. Hexadecimal or binary integers are not
+    refused; they come back as ints, possibly very large. A value with an explicit
+    tag it does not fit (``!!timestamp x``, ``!!bool x``) still raises the loader's
+    own built-in exception, which is unspecified.
 
     Does not validate the record; for that the workspace checks the sections,
     the format version and the manifest as well. The workspace's own splitter
