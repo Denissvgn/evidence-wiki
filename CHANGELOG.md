@@ -61,8 +61,9 @@
   `scripts/_strict_contract.py` to the new starter script `scripts/_core_shapes.py`.
   The old scripts still provide every moved name, bound to the same objects, so
   refusal classes, reasons and results are unchanged. The review dependency
-  contract now imports its shape documents directly instead of loading them on
-  first use. Both implementation identities bind the two new scripts, and the
+  contract now imports its shape documents directly and still parses them only on
+  first use, and the strict contract shares one copy of the review dependency
+  contract with shape validation. Both implementation identities bind the two new scripts, and the
   scripts that now import them changed, so identities differ again from earlier
   ones, with the same consequences as above: earlier snapshots still verify, and a
   snapshot registered but not yet exported before an upgrade must be prepared and

@@ -8,6 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import _core_shapes
+import _review_dependency_contract
 from _evidence_authority import bounded_list, digest, exact_object, timestamp
 from _evidence_revision import canonical_bytes, content_id
 from _record_artifacts import artifact_path, json_document
@@ -25,7 +26,6 @@ POLICY_SCHEMA_V2 = "evidence-strict-policy/v2"
 REVIEW_SCHEMA_V3 = "evidence-strict-review/v3"
 RESULT_SCHEMA_V3 = "evidence-strict-result/v3"
 SELECTIVE_MODE = "claim_dependencies_v1"
-_DEPENDENCY_CACHE = {}
 _COMPUTATION_CACHE = {}
 _VALIDATION_SHAPES = None
 MAX_BYTES = 1_048_576
@@ -58,7 +58,9 @@ def identifier(value):
 
 
 def dependency_contract():
-    return load_workspace_module(Path(__file__).resolve().parent, "_review_dependency_contract", cache=_DEPENDENCY_CACHE)
+    # The same load the core shape validation dispatches to, so both share one
+    # copy of the contract, its parsed shape documents and its schema cache.
+    return _review_dependency_contract
 
 
 def document(value, schema):

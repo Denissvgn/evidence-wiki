@@ -41,18 +41,34 @@ MECHANICAL_REASONS = frozenset({
 })
 
 
+_SHAPE_LOCK = Lock()
+
+
 class _ShapeDocuments:
     """The closed shape documents, one object per load of this module.
 
+    ``DOCUMENTS`` is parsed on first use and then kept, so a load that never
+    validates a dependency-bound document never holds the parsed documents.
     Schema cache keys hold this object and compare it by identity, so a new
     load of the contract never reuses an older load's cached successes.
     """
 
-    def __init__(self, documents):
-        self.DOCUMENTS = documents
+    def __init__(self):
+        self._documents = None
+
+    @property
+    def DOCUMENTS(self):
+        with _SHAPE_LOCK:
+            if self._documents is None:
+                self._documents = _review_dependency_shapes.documents()
+            return self._documents
+
+    @DOCUMENTS.setter
+    def DOCUMENTS(self, documents):
+        self._documents = documents
 
 
-_SHAPES = _ShapeDocuments(_review_dependency_shapes.DOCUMENTS)
+_SHAPES = _ShapeDocuments()
 
 
 def _require(condition, reason="review_dependency_contract_invalid"):

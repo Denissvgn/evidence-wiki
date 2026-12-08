@@ -84,13 +84,33 @@ def test_the_dependency_contract_keeps_one_hashable_shape_object_per_load(tree):
     second = fresh(tree, "_review_dependency_contract")
     shapes = first._shapes()
     assert shapes is first._shapes()
-    assert shapes.DOCUMENTS is first._review_dependency_shapes.DOCUMENTS
+    assert shapes.DOCUMENTS is shapes.DOCUMENTS
+    assert shapes.DOCUMENTS == first._review_dependency_shapes.documents()
     assert {shapes: True}[shapes]
     assert second._shapes() is not shapes
     assert second._shapes() != shapes
     key = first._schema_memo_key(b"{}", {"type": "object"})
     assert key is not None and {key: True}[key]
     assert first._schema_memo_key(b"{}", {"type": "object"}) != second._schema_memo_key(b"{}", {"type": "object"})
+
+
+@each_tree
+@pytest.mark.parametrize("stem", ["_strict_contract", "_computation_contract", "_core_shapes"])
+def test_loading_a_stem_does_not_parse_the_shape_documents(tree, stem):
+    # Every load of these stems loads the contract; the parsed documents (about 1 MiB)
+    # must wait for a dependency-bound validation, as they did before the contract was core.
+    module = fresh(tree, stem)
+    contract = module.validate_shape.__globals__["_review_dependency_contract"]
+    assert contract._shapes()._documents is None
+    contract.schema_documents()
+    assert contract._shapes()._documents is not None
+
+
+@each_tree
+def test_the_strict_contract_and_shape_dispatch_share_one_contract(tree):
+    strict = fresh(tree, "_strict_contract")
+    assert strict.dependency_contract() is strict._core_shapes._review_dependency_contract
+    assert strict.dependency_contract() is strict.dependency_contract()
 
 
 @each_tree
