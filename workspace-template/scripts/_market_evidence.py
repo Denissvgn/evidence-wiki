@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from _evidence_authority import EvidenceInvalid, bounded_list, digest, exact_object, name, timestamp
+from _core_bounds import EvidenceInvalid, bounded_list, digest, exact_object, name, timestamp
 from _normalized_contract import safe_source_id
 from _record_artifacts import capture_artifacts, closure_identity, file_binding, json_document, validate_members
 from _workspace_module_loader import load_workspace_module

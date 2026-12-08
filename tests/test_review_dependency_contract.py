@@ -2,10 +2,12 @@
 
 import json
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from evidence_wiki.pack_discovery import owner
+from tests._script_loader import load_isolated_module_uncached
 
 
 @pytest.fixture
@@ -149,9 +151,10 @@ def test_repeated_policy_validation_reuses_the_bound_schema_generation(contract,
         return original(raw, *args, **kwargs)
 
     monkeypatch.setattr(json, "loads", observed)
-    contract._SHAPE_CACHE.clear()
+    # A new load of the contract binds a new generation of the shape documents, parsed once.
+    fresh = load_isolated_module_uncached("contract_shape_generation", Path(contract.__file__))
     for _ in range(5):
-        assert contract.validate("evidence-strict-policy/v2", policy) == policy
+        assert fresh.validate("evidence-strict-policy/v2", policy) == policy
     assert len(parsed) == 1
 
 

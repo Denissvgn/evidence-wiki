@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from _evidence_authority import EvidenceInvalid, digest
+from _core_bounds import EvidenceInvalid, digest
 from _evidence_revision import observation, read_observed_file
 from _evidence_usage import CLAIM_KEYS, UsageView, configured, current_view
 from _publication_context import captured_config, captured_view

@@ -12,16 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from _evidence_authority import (
-    EvidenceInvalid,
-    bounded_list,
-    digest,
-    exact_object,
-    load_trust,
-    name,
-    timestamp,
-    verify_attestation,
-)
+from _core_bounds import EvidenceInvalid, bounded_list, digest, exact_object, name, timestamp
+from _evidence_authority import load_trust, verify_attestation
 from _evidence_revision import content_id
 from _market_simulation import inspect as inspect_market_simulation
 from _normalized_contract import safe_source_id
