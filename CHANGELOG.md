@@ -27,6 +27,17 @@
   which holds what YAML safe loading produces. They are parts of a check, not the
   workspace's verdict. Library API 67, operation matrix 46.
 
+- Add `verification.verify_quote` and `verification.verify_anchor` to
+  `evidence_wiki.verification`: the verdict the workspace gives one quote entry
+  (`verified`, `quote_ambiguous`, `quote_not_at_anchor`, `quote_not_found` or
+  `anchor_not_found`) from a record's frontmatter and body and a location hint, and the
+  verdict it gives one anchor entry (`verified`, `anchor_pointer_not_found`,
+  `anchor_target_not_scalar` or `anchor_value_mismatch`) from a parsed structured view,
+  a pointer and an expected value. Each returns plain data with a message and a
+  remediation. Neither reads a record or binds a structured view to its record by
+  hash, and `verify_quote` does not refuse an empty quote. Library API 68, operation
+  matrix 47.
+
 - Add an explicit 48-hour execution profile and RunPolicy v4 for larger total
   run budgets.
 
@@ -91,6 +102,22 @@
   identities differ again from earlier ones, with the same consequences as above:
   earlier snapshots still verify, and a snapshot registered but not yet exported
   before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
+- Quote text folding and the page, section and title anchors (`normalize_quote_text`,
+  `quote_match`, `page_anchor`, `section_anchor`, `resolve_anchor` and the result
+  strings they reach) move from `scripts/verify_quotes.py` to the new starter script
+  `scripts/_core_quotes.py`, and the anchor equality check (`expected_matches`) moves
+  from `scripts/_structured_view.py` to `scripts/_core_structured.py`. The old scripts
+  still provide every moved name, bound to the same objects. The verdict on one quote
+  and the verdict on one anchor whose structured view has loaded are now each written
+  once, in `_core_quotes.verify_quote` and `_core_structured.verify_anchor`; the
+  per-entry checks call them, and reports, reasons, remediation text and key order are
+  unchanged. `_structured_view` no longer loads `verify_quotes` to fold text.
+  Reading records and sidecars, the command line and the platform refusal stay in the
+  old scripts. Both implementation identities bind the new script through the `_core_*`
+  files, so identities differ again from earlier ones, with the same consequences as
+  above: earlier snapshots still verify, and a snapshot registered but not yet
+  exported before an upgrade must be prepared and registered again. Run
   `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal

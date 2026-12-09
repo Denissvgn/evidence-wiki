@@ -204,7 +204,7 @@ BASIS_COMMIT = "a5882a9a082e80f4224c25d64338d6d58f02107a"
 #: The reference the in-suite history test compares with. It must be a remote-tracking ref.
 DEFAULT_REF = "origin/main"
 #: The baseline never holds more entries than this. Lower it when entries are deleted.
-BASELINE_CEILING = 44
+BASELINE_CEILING = 40
 #: First 16 hex digits of SHA-256 over each entry's fields joined by U+001F.
 FROZEN_ENTRY_DIGESTS = frozenset({
     "017afe671f39d8b5", "0abe7114e9644ef9", "0b4d1299815cca80", "0e56ffdb7e145556", "113e4d41bf95a113", "1395d98510c1fa95",

@@ -1610,9 +1610,9 @@ canonical bundle, offline verification, and current-use contracts. Offline
 verification opens no workspace and requires explicit independent trust bytes.
 
 **`evidence_wiki.verification`** — building blocks for checking quotes, locations
-and records without a workspace. Each runs one function of the packaged workspace
-scripts on the values it is given and reads no file the caller names (the first
-call reads the package's own script files). Results are plain data (dicts, lists,
+and records without a workspace, and the verdict on one quote or one anchor. Each
+runs one function of the packaged workspace scripts on the values it is given and
+reads no file the caller names (the first call reads the package's own script files). Results are plain data (dicts, lists,
 tuples, strings, numbers, booleans and `None`) with exceptions that carry what
 the input holds: the selected text of `resolve_location_hint` is the caller's own
 object when it is the title or the whole body (a `str` subclass comes back as that
@@ -1627,9 +1627,13 @@ loading produces:
 | `verification.resolve_pointer` | `resolve_pointer(document, pointer: str) -> dict` |
 | `verification.anchor_value_matches` | `anchor_value_matches(value, *, expected) -> bool` |
 | `verification.split_record` | `split_record(text: str) -> tuple[dict \| None, str, str \| None]` |
+| `verification.verify_quote` | `verify_quote(frontmatter: dict, body: str, *, quote: str, location_hint: str \| None) -> dict` |
+| `verification.verify_anchor` | `verify_anchor(document, pointer: str, *, expected) -> dict` |
 
-They are parts of a check, not the workspace's verdict, and composing them does
-not reproduce it. What each does not decide:
+The first five are parts of a check, not the workspace's verdict, and composing
+them does not reproduce it. `verify_quote` and `verify_anchor` are that verdict for
+one quote or one anchor once the record text or the parsed structured view is in
+hand. What each does not decide:
 
 - `quote_match` finds a quote in a text and counts it. It does not require exactly
   one occurrence inside the claimed location, as the workspace's verdict does, and
@@ -1691,6 +1695,30 @@ not reproduce it. What each does not decide:
   frontmatter as empty and refuses invalid YAML, where `split_record` reports each
   as an `error`.
 
+- `verify_quote` decides whether a quote verifies in a body at a location hint. It
+  selects the part the hint names as `resolve_location_hint` does and counts the
+  quote inside that part and inside the whole body as `quote_match` does. It returns
+  `result`, which is `verified` (one occurrence inside the part), `quote_ambiguous`
+  (several), `quote_not_at_anchor` (none inside it, some elsewhere in the body),
+  `quote_not_found` (none in the body) or `anchor_not_found` (the hint selected no
+  part or more than one); the set is open, so it may gain values and no value is
+  renamed. It also returns `anchor` (the location description), `match_type` and
+  `occurrence_count` (inside the part), `global_occurrence_count` (in the whole
+  body), and `message` and `remediation` sentences whose wording may change. The
+  quote is taken as given: an empty quote is not refused, and verifies only when the
+  selected part is empty. It does not read the record, which the workspace splits
+  with its own splitter, and it never answers `source_not_normalized`.
+- `verify_anchor` decides whether a pointer reaches a scalar in a parsed structured
+  view that equals an expected value: `resolve_pointer` walks the pointer and
+  `anchor_value_matches` compares, by equality and never containment. It returns
+  `result` (`verified`, `anchor_pointer_not_found`, `anchor_target_not_scalar` or
+  `anchor_value_mismatch`, reporting the first failure; the set is open), `pointer`
+  (the normalized pointer walked), `resolved` (the canonical text of the scalar
+  reached, `None` when none was), and `message` and `remediation` sentences whose
+  wording may change. It does not bind the document to a record: the workspace
+  answers `structured_view_missing` or `structured_view_corrupt` when its sidecar
+  does not hash to the digest the record declares, and this never does.
+
 Contract strings. `match_type` is `exact`, `normalized`, `normalized_dehyphenated`
 or `None`: open, so it may gain values, and no value is renamed. The location
 description is `{type, label, status}`: `status` is `not_requested`, `matched`,
@@ -1707,8 +1735,7 @@ interpreter's Unicode tables, so normalised results are fixed per Python minor
 version. Each call revalidates the packaged scripts on disk: roughly half a
 millisecond per call, and tens of milliseconds per call under an active host
 selection, where the script tree is hashed again. The process-wide lock that
-serializes script loading is held while the packaged scripts load, which includes a
-one-time lazy load inside the first text comparison of `anchor_value_matches`. Under an active host selection
+serializes script loading is held while the packaged scripts load. Under an active host selection
 each function needs a grant named for it, such as `verification.quote_match`; no
 path is scoped.
 
