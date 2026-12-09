@@ -20,10 +20,11 @@ content_hash}`` frontmatter block. Resolving there rather than against the raw p
 keeps pointers facet-shaped instead of provider-payload-shaped, and keeps this module
 format-free: it always reads exactly one JSON object, whatever the source kind was.
 
-Three deterministic steps decide an anchor, and this module owns all three and nothing
+Three deterministic steps decide an anchor, and this module provides all three and nothing
 else: load the sidecar under its hash binding, resolve an RFC 6901 pointer to one value,
 and compare that value with ``expected`` by canonical **equality** — never containment,
-which is the weakness anchors exist to remove.
+which is the weakness anchors exist to remove. Loading the sidecar is this module's own;
+the pointer walk and the scalar helpers run from the core script ``_core_structured``.
 
 Failures are returned as typed results rather than raised. Each maps to one stable
 per-entry ``result`` in the verifier's report, because a bad anchor is a finding about
