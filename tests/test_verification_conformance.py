@@ -213,6 +213,10 @@ def test_every_public_function_runs_vectors():
     assert all(group.vectors for group in GROUPS)
 
 
+def test_functions_awaiting_vectors_are_public():
+    assert UNVECTORED <= set(verification.__all__)
+
+
 def test_the_target_is_the_public_module_itself():
     assert identity_problems(public_functions()) == []
     script = load_packaged_script(shared_assets_root(), "verify_quotes")
