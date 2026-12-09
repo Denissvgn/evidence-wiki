@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import yaml
-from _evidence_authority import EvidenceInvalid
+from _core_bounds import EvidenceInvalid
 from _market_evidence import validate_captured
 from _market_evidence import validate_closure as validate_market
 from _packet_engine import UNAVAILABLE_REASONS, PacketValidatorUnavailable, validate_context_packet

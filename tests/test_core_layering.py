@@ -204,7 +204,7 @@ BASIS_COMMIT = "a5882a9a082e80f4224c25d64338d6d58f02107a"
 #: The reference the in-suite history test compares with. It must be a remote-tracking ref.
 DEFAULT_REF = "origin/main"
 #: The baseline never holds more entries than this. Lower it when entries are deleted.
-BASELINE_CEILING = 78
+BASELINE_CEILING = 44
 #: First 16 hex digits of SHA-256 over each entry's fields joined by U+001F.
 FROZEN_ENTRY_DIGESTS = frozenset({
     "017afe671f39d8b5", "0abe7114e9644ef9", "0b4d1299815cca80", "0e56ffdb7e145556", "113e4d41bf95a113", "1395d98510c1fa95",
@@ -222,8 +222,8 @@ FROZEN_ENTRY_DIGESTS = frozenset({
     "f1124c88f2107385", "f27c75e0378a71de", "f6e62b61023051e0", "f8f33c9de5633b57", "fa8f6cb1d6bc52f7", "fc108549f9d4d1c6",
 })
 #: How many stems and names the core membership lists, and a digest of the list.
-CORE_MEMBER_COUNT = 75
-MEMBERSHIP_DIGEST = "788571ea8846606f"
+CORE_MEMBER_COUNT = 77
+MEMBERSHIP_DIGEST = "bf92045b3c1f9ccd"
 
 # ---------------------------------------------------------------------------------------
 # Membership of the verification core
@@ -249,6 +249,8 @@ WHOLE_CORE_STEMS = (
     "_market_simulation",
     "_request_kinds",
     "_request_scope",
+    "_review_dependency_contract",
+    "_review_dependency_shapes",
     "_snapshot_qualifications",
     "_snapshot_verifier",
     "_yaml_safe",

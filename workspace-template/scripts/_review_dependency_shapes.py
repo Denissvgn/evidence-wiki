@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""Closed shapes for dependency-bound review and publication."""
+"""Closed shapes for dependency-bound review and publication.
+
+The documents stay JSON text until a caller asks for them, so loading this
+module costs only the text; each call to ``documents()`` parses a new copy.
+"""
 
 import json
 
-DOCUMENTS = json.loads(
+
+def documents():
+    return json.loads(SOURCE)
+
+
+SOURCE = (
     '{"evidence-strict-policy/v2":{"$id":"urn:evidence-strict-policy:v2","$schema":"h'
     'ttps://json-schema.org/draft/2020-12/schema","additionalProperties":false,"prope'
     'rties":{"assurance":{"enum":["artifact_checked","host_enforced"]},"claims_path":'

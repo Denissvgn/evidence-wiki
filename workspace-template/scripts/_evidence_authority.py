@@ -12,10 +12,11 @@ import hashlib
 import hmac
 import re
 import stat
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import _core_bounds
 from _evidence_revision import canonical_bytes, content_id, observation
 from _host_context import authority_path, controller_allowed
 from _native_fs import os
@@ -26,14 +27,19 @@ TRUST_SCHEMA = "evidence-trust-policy/v1"
 AUTH_SCHEMA = "evidence-authentication/v1"
 TRUST_ENV = "EVIDENCE_WIKI_AUTHORITY_FILE"
 MAX_TRUST_BYTES = 1024 * 1024
-DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$")
 ROLES = frozenset({"generator", "evaluator", "usage", "scrubber", "assessment", "availability", "revocation", "human-review"})
 _STRICT_CACHE = {}
 
-
-class EvidenceInvalid(ValueError):
-    """A bounded, content-free reason that an evidence contract cannot be used."""
+# The bounded checks live in the portable core; they are bound by assignment so
+# they remain names this stem defines for its callers.
+EvidenceInvalid = _core_bounds.EvidenceInvalid
+DIGEST_RE = _core_bounds.DIGEST_RE
+NAME_RE = _core_bounds.NAME_RE
+timestamp = _core_bounds.timestamp
+name = _core_bounds.name
+digest = _core_bounds.digest
+exact_object = _core_bounds.exact_object
+bounded_list = _core_bounds.bounded_list
 
 
 def observed_execution(*, operation: str, basis: dict[str, Any], result: dict[str, Any],
@@ -53,42 +59,6 @@ def observed_execution(*, operation: str, basis: dict[str, Any], result: dict[st
     if len(canonical_bytes(value)) > 65000:
         raise EvidenceInvalid("execution_observation_bound")
     return {**value, "observation_id": content_id(value["schema_version"], value)}
-
-
-def timestamp(value: Any) -> datetime:
-    if not isinstance(value, str) or len(value) > 40 or not re.fullmatch(
-        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})", value
-    ):
-        raise EvidenceInvalid("timestamp_requires_explicit_timezone")
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise EvidenceInvalid("invalid_timestamp") from exc
-    return parsed.astimezone(timezone.utc)
-
-
-def name(value: Any) -> str:
-    if not isinstance(value, str) or NAME_RE.fullmatch(value) is None:
-        raise EvidenceInvalid("invalid_identity")
-    return value
-
-
-def digest(value: Any) -> str:
-    if not isinstance(value, str) or DIGEST_RE.fullmatch(value) is None:
-        raise EvidenceInvalid("invalid_digest")
-    return value
-
-
-def exact_object(value: Any, required: set[str], optional: set[str] = frozenset()) -> dict[str, Any]:
-    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - optional:
-        raise EvidenceInvalid("invalid_object_fields")
-    return value
-
-
-def bounded_list(value: Any, *, maximum: int = 256, minimum: int = 0) -> list[Any]:
-    if not isinstance(value, list) or not minimum <= len(value) <= maximum:
-        raise EvidenceInvalid("invalid_list_bound")
-    return value
 
 
 def read_host_policy(project_root: Path) -> bytes:

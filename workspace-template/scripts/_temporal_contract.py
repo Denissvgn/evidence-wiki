@@ -7,7 +7,8 @@ import hashlib
 from datetime import datetime
 from typing import Any
 
-from _evidence_authority import EvidenceInvalid, bounded_list, digest, exact_object, name, timestamp, verify_attestation
+from _core_bounds import EvidenceInvalid, bounded_list, digest, exact_object, name, timestamp
+from _evidence_authority import verify_attestation
 from _record_artifacts import artifact_path
 
 SOURCE_SCHEMA = "evidence-temporal-source/v1"

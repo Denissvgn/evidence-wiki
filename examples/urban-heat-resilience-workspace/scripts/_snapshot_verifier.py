@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import yaml
-from _evidence_authority import EvidenceInvalid
+from _core_bounds import EvidenceInvalid
 from _market_evidence import qualify_cutoff as qualify_market_cutoff
 from _market_evidence import validate_closure as validate_market
 from _market_simulation import inspect as inspect_market_simulation

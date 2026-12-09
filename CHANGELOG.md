@@ -55,6 +55,19 @@
   with `snapshot_registration_binding_mismatch`, because the registration binds the
   snapshot identifier, which includes the exporter identity; prepare and register it
   again. Starter scripts change; run `evidence-wiki upgrade` to refresh a workspace.
+- The bounded identity, digest, timestamp, object and list checks and the
+  `EvidenceInvalid` refusal move from `scripts/_evidence_authority.py` to the new
+  starter script `scripts/_core_bounds.py`, and closed shape validation moves from
+  `scripts/_strict_contract.py` to the new starter script `scripts/_core_shapes.py`.
+  The old scripts still provide every moved name, bound to the same objects, so
+  refusal classes, reasons and results are unchanged. The review dependency
+  contract now imports its shape documents directly and still parses them only on
+  first use, and the strict contract shares one copy of the review dependency
+  contract with shape validation. Both implementation identities bind the two new scripts, and the
+  scripts that now import them changed, so identities differ again from earlier
+  ones, with the same consequences as above: earlier snapshots still verify, and a
+  snapshot registered but not yet exported before an upgrade must be prepared and
+  registered again. Run `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

@@ -24,8 +24,8 @@ from _computation_expression import (
     references,
     require,
 )
-from _evidence_revision import canonical_bytes, content_id
-from _strict_contract import validate_shape
+from _core_canonical import canonical_bytes, content_id
+from _core_shapes import validate_shape
 from _yaml_safe import compose_current
 
 SCHEMA = "evidence-computation-definition/v1"

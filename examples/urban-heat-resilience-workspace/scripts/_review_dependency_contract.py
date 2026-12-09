@@ -11,11 +11,10 @@ from collections import OrderedDict
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date, datetime
-from pathlib import Path
 from threading import Lock
 
-from _evidence_revision import canonical_bytes, content_id
-from _workspace_module_loader import load_workspace_module
+import _review_dependency_shapes
+from _core_canonical import canonical_bytes, content_id
 
 MAX_BYTES = 1_048_576
 MAX_NODES = 65_536
@@ -28,7 +27,6 @@ _CHILD_ROOTS = ContextVar("dependency_schema_child_roots", default=None)
 _SCHEMA_DOCUMENTS = ContextVar("dependency_schema_documents", default=None)
 _NODE_DISPATCH = ContextVar("dependency_schema_node_dispatch", default=None)
 _NATIVE_NODE_FINGERPRINT = "3c6732f2d9e122d9b82c528e3fed89fcb56a5a89476a71c19a428355f5027b9e"
-_SHAPE_CACHE = {}
 _SCHEMA_SUCCESSES = OrderedDict()
 _SCHEMA_CACHE_LIMIT = 64
 _SCHEMA_CACHE_KEY_BYTES = 24 * MAX_BYTES
@@ -43,13 +41,43 @@ MECHANICAL_REASONS = frozenset({
 })
 
 
+_SHAPE_LOCK = Lock()
+
+
+class _ShapeDocuments:
+    """The closed shape documents, one object per load of this module.
+
+    ``DOCUMENTS`` is parsed on first use and then kept, so a load that never
+    validates a dependency-bound document never holds the parsed documents.
+    Schema cache keys hold this object and compare it by identity, so a new
+    load of the contract never reuses an older load's cached successes.
+    """
+
+    def __init__(self):
+        self._documents = None
+
+    @property
+    def DOCUMENTS(self):
+        with _SHAPE_LOCK:
+            if self._documents is None:
+                self._documents = _review_dependency_shapes.documents()
+            return self._documents
+
+    @DOCUMENTS.setter
+    def DOCUMENTS(self, documents):
+        self._documents = documents
+
+
+_SHAPES = _ShapeDocuments()
+
+
 def _require(condition, reason="review_dependency_contract_invalid"):
     if not condition:
         raise ValueError(reason)
 
 
 def _shapes():
-    return load_workspace_module(Path(__file__).resolve().parent, "_review_dependency_shapes", cache=_SHAPE_CACHE)
+    return _SHAPES
 
 
 def schema_documents():
