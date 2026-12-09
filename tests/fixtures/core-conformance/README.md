@@ -199,7 +199,59 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
   has changed the vector file since your branch was cut (merge it, then capture).
 
 Once a stem's code has moved elsewhere and the stem re-exports it, its vectors are still
-captured from the last commit on the default branch before the move.
+captured from the last commit on the default branch before the move, until they move with
+the code (next section).
+
+## Vectors of code that moved into a core stem
+
+Guards, guard removal and executed lines belong to one source file, so a stem whose code
+moved into a `_core_*` stem cannot capture that code's vectors again. The vectors move with
+the code:
+
+- the core stem's cases file holds the moved cases unchanged: the same ids, inputs, guards,
+  backstops, setup lines and messages, and the helpers they need copied beside them. It
+  covers the rest of the core stem's surface like any other cases file;
+- the old stem deletes those cases, lists each moved name as `defined-in: <core stem>`, and
+  retires each moved vector with `CASES.retire(id, "moved to <core stem> with the code it
+  covers")`. A vector that cannot move unchanged (its input is a class only the old stem
+  has) is retired with a reason that does not start with `moved to`;
+- a vector the old stem keeps whose guard named a line that moved, or whose guard's
+  occurrence number changed because text moved out, is restated. Its new guard is the old
+  stem's own expression on the refusal's path, the call into the core code or the call of
+  the function that makes it, chosen so that removing it turns the vector red; where a
+  second call refuses identically once the first is gone, that call is its backstop. The
+  reason starts with `guards changed when code moved to <core stem>: ` and ends with
+  `; guards were <JSON>`, the guards the line held, as stored, and, if the backstops changed
+  too, `; backstops were <JSON>`;
+- a moved vector whose guarded line itself changed in the move records its old guards the
+  same way at the end of its retire reason;
+- both stems are captured at the tip of `origin/main`. Every other line of the old stem
+  comes out byte for byte as it was.
+
+`tests/test_conformance_moved_vectors.py` reads two kinds of ledger entry. A retire entry is
+a move when its reason starts with `moved to <core stem> with the code it covers`, where the
+core stem is `_core_` followed by lowercase letters, digits and underscores, and that text is
+the whole reason or is followed by `; `. A restate entry is a restated guard when its reason
+starts with `guards changed when code moved to <core stem>: `. In either, `; guards were `
+and, directly after its JSON, `; backstops were ` record the replaced line's fields; nothing
+may follow them. For each such entry the check takes the current line (from the core stem's
+file for a move, from the stem's own for a restatement), puts back exactly the recorded
+guards and backstops and nothing else, and fails unless the result hashes to the entry's
+`previous_sha256`. A move that records nothing must be the retired line byte for byte; a
+restatement must record what it replaced.
+
+An entry is checked only while its line is the current one. Once the file that holds the
+vector now has a later ledger entry for the same id (for a move, any restate or retire of
+that id in the core stem's file; for a restatement, a restate or retire of that id after it
+in the same file), that later entry answers for the line and the earlier one is skipped.
+
+So that no moved vector escapes the check, a retire entry is held to the move format when
+its vector moved: its stem excludes the vector's target (the id before the first `:`) as
+`defined-in: <core stem>`, where the core stem starts with `_core_`, and that core stem's
+vector file holds the id. The reason must then be a move in the format above that names that
+same core stem. A vector withdrawn without moving (its id is in no such file) keeps a reason
+of its own, and an id that only coincides with one of a core file's, in a stem that does not
+exclude its target as defined in that core stem, is not a move and is not held to the format.
 
 ## Refusals and guards
 
