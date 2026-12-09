@@ -79,6 +79,19 @@
   as above: earlier snapshots still verify, and a snapshot registered but not yet
   exported before an upgrade must be prepared and registered again. Run
   `evidence-wiki upgrade` to refresh a workspace.
+- The RFC 6901 pointer walk, its failure kinds and the scalar rendering and decimal
+  reading helpers (`resolve_pointer`, `PointerResolution`, `normalize_pointer`,
+  `canonical_scalar`, `parse_decimal` and the names they reach) move from
+  `scripts/_structured_view.py` to the new starter script
+  `scripts/_core_structured.py`. The old script still provides every moved name,
+  bound to the same objects, so anchor results, details and refusals are unchanged;
+  reading the structured view from disk, anchor resolution and the equality check
+  that folds text through `verify_quotes` stay in the old script. Both
+  implementation identities bind the new script through the `_core_*` files, so
+  identities differ again from earlier ones, with the same consequences as above:
+  earlier snapshots still verify, and a snapshot registered but not yet exported
+  before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

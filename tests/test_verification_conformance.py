@@ -82,8 +82,13 @@ class PublicModule:
         for name, provided in self.exposed[stem].items():
             setattr(shim, name, ADAPTERS[name](provided, script))
         for name, value in vars(script).items():
-            # Dataclasses the encoder names by identity, such as ``PointerResolution``: the script's own.
-            if isinstance(value, type) and value.__module__ == script.__name__ and not hasattr(shim, name):
+            # Dataclasses the encoder names by identity, such as ``PointerResolution``: the script's own,
+            # or one defined by a core script the script binds.
+            own = isinstance(value, type) and (
+                value.__module__ == script.__name__
+                or (value.__module__.startswith("_core_") and isinstance(vars(script).get(value.__module__), ModuleType))
+            )
+            if own and not hasattr(shim, name):
                 setattr(shim, name, value)
         return shim
 
