@@ -1794,13 +1794,31 @@ def test_vectors_run_under_the_pinned_digit_and_recursion_limits(tmp_path):
     assert conformance.PINNED == {"int_max_str_digits": 4300, "recursion_limit": 1000}
 
 
-OWNER_STEM = "def helper(value):\n    return value\n\n\nclass Tool:\n    def use(self):\n        return 1\n"
+OWNER_STEM = """from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+def helper(value):
+    return value
+
+
+class Tool:
+    def use(self):
+        return 1
+
+
+@dataclass(frozen=True)
+class Record:
+    status: str
+"""
 USER_STEM = '''import runpy
 from pathlib import Path
 
 _owner = runpy.run_path(str(Path(__file__).with_name("_owner_stem.py")))
 helper = _owner["helper"]
 Tool = _owner["Tool"]
+Record = _owner["Record"]
 
 
 def own(value):
@@ -1817,12 +1835,16 @@ def test_a_name_passed_on_from_a_sibling_is_excluded_as_defined_there_and_that_i
     module = conformance.ScriptTree("user", tmp_path).load("_user_stem")
     assert conformance.defining_stem(module.helper, module) == "_owner_stem"
     assert conformance.defining_stem(module.Tool, module) == "_owner_stem"
+    # A dataclass's methods are built from strings or come from dataclasses itself, and with postponed
+    # annotations none of them is in the file that defines it.
+    assert conformance.defining_stem(module.Record, module) == "_owner_stem"
     assert conformance.defining_stem(module.own, module) == "_user_stem"
     assert conformance.defining_stem(len, module) is None
 
     def problems(**excluded):
         cases = cases_api.Cases("_user_stem")
         for name, reason in {"helper": "defined-in: _owner_stem", "Tool": "defined-in: _owner_stem",
+                             "Record": "defined-in: _owner_stem",
                              "alias": "covered-through: own is the same function", **excluded}.items():
             cases.exclude(name, reason)
         cases.value("own", "one", args=[1])
