@@ -1,9 +1,11 @@
 """Building blocks for checking quotes, locations and records without a workspace.
 
-Five functions, each running one function of the packaged workspace scripts on
+Seven functions, each running one function of the packaged workspace scripts on
 the values it is given. None opens a workspace or reads a file the caller names.
-They are parts of a check, not the check: each docstring says what it does not
-decide.
+Five are parts of a check, not the check: each docstring says what it does not
+decide. :func:`verify_quote` and :func:`verify_anchor` give the verdict on one
+quote or one anchor that the workspace gives for a grounding entry, once the
+record text or the parsed structured view is in hand.
 
 Results are dicts, lists, tuples, strings, numbers, booleans and ``None``, with
 exceptions that carry what the input holds: the selected text that
@@ -20,9 +22,7 @@ package's own script files. That costs roughly half a millisecond per call, and
 tens of milliseconds per call under an active host selection, where the script
 tree is hashed again; a host checking thousands of quotes should expect it. The
 process-wide lock that serializes script loading is held while the packaged
-scripts load, which includes a one-time lazy load inside the first text
-comparison of :func:`anchor_value_matches`; it is not held while the rest of a
-function runs.
+scripts load; it is not held while the rest of a function runs.
 
 Verdicts are in the results. A refusal that carries an error envelope, or a
 script exit, arrives as :class:`evidence_wiki.errors.EvidenceWikiError`. The
@@ -48,6 +48,8 @@ __all__ = [
     "resolve_location_hint",
     "resolve_pointer",
     "split_record",
+    "verify_anchor",
+    "verify_quote",
 ]
 
 
@@ -212,3 +214,85 @@ def split_record(text: str) -> tuple[dict[str, _Any] | None, str, str | None]:
     each as an ``error``.
     """
     return _call("_normalized_contract", "split_record", text)
+
+
+def verify_quote(
+    frontmatter: dict[str, _Any],
+    body: str,
+    *,
+    quote: str,
+    location_hint: str | None,
+) -> dict[str, _Any]:
+    """Decide whether ``quote`` verifies in ``body`` at ``location_hint``, and say why not.
+
+    The check the workspace applies to a quote entry once it holds the record's
+    frontmatter and body: :func:`resolve_location_hint` selects the part the hint
+    names (``location_hint`` is required; ``None`` or ``""`` selects the whole
+    body), and :func:`quote_match` finds the quote inside it and, separately,
+    inside the whole body. Only ``frontmatter["title"]`` is read, and only for a
+    title hint.
+
+    Returns a dict. Its contract is:
+
+    * ``result``: ``"verified"`` (exactly one occurrence inside the selected
+      part), ``"quote_ambiguous"`` (several inside it), ``"quote_not_at_anchor"``
+      (none inside it, some elsewhere in the body), ``"quote_not_found"`` (none
+      in the body) or ``"anchor_not_found"`` (the hint selected no part, or more
+      than one; ``occurrence_count`` is then ``0`` and ``match_type`` is the
+      whole-body match). The set of ``result`` values is open: it may gain
+      values and no value will be renamed;
+    * ``anchor``: the description :func:`resolve_location_hint` returns;
+    * ``match_type`` and ``occurrence_count``: the match inside the selected part,
+      as :func:`quote_match` reports it;
+    * ``global_occurrence_count``: the number of occurrences in the whole body
+      for the first kind of match that finds any, which may differ from
+      ``occurrence_count`` in kind;
+    * ``message`` and ``remediation``: sentences for a person. Their wording may
+      change; switch on ``result``.
+
+    The quote is taken as given: it is not stripped and an empty one is not
+    refused. An empty quote matches everywhere, so it verifies only when the
+    selected part is empty and is ``"quote_ambiguous"`` otherwise; a caller that
+    must not accept one refuses it first, as the workspace does when it reads a
+    grounding entry.
+
+    Does not read the record. The workspace reads it, splits it with a different
+    splitter than :func:`split_record` (see :func:`resolve_location_hint`) and
+    answers ``source_not_normalized`` when no record exists.
+    """
+    return _call("_core_quotes", "verify_quote", frontmatter, body, quote, location_hint)
+
+
+def verify_anchor(document: _Any, pointer: str, *, expected: _Any) -> dict[str, _Any]:
+    """Decide whether ``pointer`` reaches a scalar in ``document`` that equals ``expected``.
+
+    The check the workspace applies to an anchor entry once it holds the parsed
+    structured view: :func:`resolve_pointer` walks the pointer, and
+    :func:`anchor_value_matches` compares what it reached with ``expected``.
+    Equality, never containment: the cited field must equal the value, which is
+    what separates an anchor from a quote. Nothing is read and ``document`` is
+    not changed.
+
+    Returns a dict. Its contract is:
+
+    * ``result``: ``"verified"``, ``"anchor_pointer_not_found"`` (the pointer is
+      invalid or names nothing), ``"anchor_target_not_scalar"`` (it reaches an
+      object or an array) or ``"anchor_value_mismatch"`` (it reaches a scalar
+      that does not equal ``expected``, or ``expected`` is itself an object or an
+      array, which no scalar can equal). The first failure is reported. The set
+      of ``result`` values is open: it may gain values and no value will be
+      renamed;
+    * ``pointer``: the normalized pointer that was walked, as
+      :func:`resolve_pointer` reports it;
+    * ``resolved``: the canonical text of the scalar reached (``"23.99"``,
+      ``"true"``, ``"null"``), or ``None`` when none was reached;
+    * ``message`` and ``remediation``: sentences for a person. Their wording may
+      change; switch on ``result``.
+
+    Does not bind ``document`` to a record. The workspace first checks that its
+    structured view sidecar hashes to the digest the record declares, and answers
+    ``structured_view_missing`` or ``structured_view_corrupt`` when it does not;
+    a document that arrives here has not been checked against anything, and this
+    never returns either of those.
+    """
+    return _call("_core_structured", "verify_anchor", document, pointer, expected)

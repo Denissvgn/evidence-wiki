@@ -36,7 +36,6 @@ import argparse
 import json
 import re
 import sys
-import unicodedata
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,17 +52,14 @@ SCHEMA_VERSION = "1.0"
 EXIT_OK = 0
 EXIT_NOT_VERIFIED = 1
 EXIT_INVALID = 2
-RESULT_VERIFIED = "verified"
-RESULT_QUOTE_NOT_FOUND = "quote_not_found"
 RESULT_SOURCE_NOT_NORMALIZED = "source_not_normalized"
-RESULT_QUOTE_AMBIGUOUS = "quote_ambiguous"
-RESULT_ANCHOR_NOT_FOUND = "anchor_not_found"
-RESULT_QUOTE_NOT_AT_ANCHOR = "quote_not_at_anchor"
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import _core_quotes
+import _core_structured
 from _script_errors import ScriptRefusal, emit_refusal, is_refusal, json_mode_requested
 from _workspace_module_loader import load_workspace_module
 from _yaml_safe import safe_load_current
@@ -77,8 +73,15 @@ def load_sibling_module(stem: str) -> ModuleType:
     return _SIBLING_CACHE[stem]
 
 
-# `_structured_view` owns anchor resolution, and loads this module lazily from inside one
-# function precisely so the binding can be made here at import time. Its per-entry result
+# The per-entry result strings of the quote check live in the portable core and are bound
+# here by assignment, so each stays a name this module defines for its callers.
+RESULT_VERIFIED = _core_quotes.RESULT_VERIFIED
+RESULT_QUOTE_NOT_FOUND = _core_quotes.RESULT_QUOTE_NOT_FOUND
+RESULT_QUOTE_AMBIGUOUS = _core_quotes.RESULT_QUOTE_AMBIGUOUS
+RESULT_ANCHOR_NOT_FOUND = _core_quotes.RESULT_ANCHOR_NOT_FOUND
+RESULT_QUOTE_NOT_AT_ANCHOR = _core_quotes.RESULT_QUOTE_NOT_AT_ANCHOR
+
+# `_structured_view` owns the sidecar and the anchor result strings. Its per-entry result
 # strings are aliased rather than restated: they are machine-readable API that hosts switch
 # on, and a second copy of an API string is a second place for it to drift.
 _structured_view = load_sibling_module("_structured_view")
@@ -113,18 +116,11 @@ ANCHOR_REMEDIATION = {
         "Re-normalize the cited source so its sidecar bytes and the record's "
         "structured_view.content_hash agree, then rerun grounding verification."
     ),
-    RESULT_ANCHOR_POINTER_NOT_FOUND: (
-        "Correct the pointer to name a field the record's structured view actually carries; "
-        "do not point at a field the evidence would have to grow."
-    ),
-    RESULT_ANCHOR_TARGET_NOT_SCALAR: (
-        "Extend the pointer to the single field being claimed; an anchor cites one scalar "
-        "value, never a subtree that merely contains it."
-    ),
-    RESULT_ANCHOR_VALUE_MISMATCH: (
-        "Correct the expected value to what the cited field states, or anchor the claim to "
-        "the field that carries it; never restate a value the evidence does not."
-    ),
+    # The failures a loaded view can show are advised in the core, which writes them for
+    # `verify_anchor` as well; they are read from there so the two never differ.
+    RESULT_ANCHOR_POINTER_NOT_FOUND: _core_structured.ANCHOR_VERDICT_REMEDIATION[RESULT_ANCHOR_POINTER_NOT_FOUND],
+    RESULT_ANCHOR_TARGET_NOT_SCALAR: _core_structured.ANCHOR_VERDICT_REMEDIATION[RESULT_ANCHOR_TARGET_NOT_SCALAR],
+    RESULT_ANCHOR_VALUE_MISMATCH: _core_structured.ANCHOR_VERDICT_REMEDIATION[RESULT_ANCHOR_VALUE_MISMATCH],
 }
 # `_structured_view`'s result strings are documented as added to over time, so this table
 # is read with a default rather than indexed: a result it has not learned yet must degrade
@@ -270,123 +266,13 @@ def structured_view_path(project_root: Path, config: dict[str, Any], source_id: 
     return path, f"{normalized_rel}/{path.name}"
 
 
-_QUOTE_NORMALIZATION_TRANSLATION = str.maketrans(
-    {
-        "‘": "'",  # left single quotation mark
-        "’": "'",  # right single quotation mark / apostrophe
-        "‚": "'",  # single low-9 quotation mark
-        "‛": "'",  # single high-reversed-9 quotation mark
-        "“": '"',  # left double quotation mark
-        "”": '"',  # right double quotation mark
-        "„": '"',  # double low-9 quotation mark
-        "‟": '"',  # double high-reversed-9 quotation mark
-        "­": "",  # soft hyphen
-        "‐": "-",  # hyphen
-        "‑": "-",  # non-breaking hyphen
-        "‒": "-",  # figure dash
-        "–": "-",  # en dash
-        "—": "-",  # em dash
-    }
-)
-_LINE_BREAK_HYPHEN_RE = re.compile(r"-[ \t]*\n[ \t]*")
-_PAGE_ANCHOR_RE = re.compile(
-    r"(?im)^[ \t]*(?:<!--[ \t]*)?(?:page|p\.)[ \t]*[:#-]?[ \t]*(\d+)(?:[ \t]*-->)?[ \t]*$"
-)
-_HEADING_RE = re.compile(r"(?m)^(#{1,6})[ \t]+(.+?)[ \t]*$")
-
-
-def normalize_quote_text(value: str, *, dehyphenate_line_breaks: bool = False) -> str:
-    """Normalize whitespace, case, and common PDF/Unicode extraction artifacts.
-
-    NFKC folds compatibility variants (ligatures, full-width forms); curly
-    quotes/apostrophes, dashes, and the soft hyphen are mapped to plain ASCII.
-    Callers evaluate both retained-hyphen and dehyphenated line-break variants so
-    legitimate compound words and extraction-wrapped words remain distinguishable.
-    """
-    text = unicodedata.normalize("NFKC", value)
-    text = text.translate(_QUOTE_NORMALIZATION_TRANSLATION)
-    text = _LINE_BREAK_HYPHEN_RE.sub("" if dehyphenate_line_breaks else "-", text)
-    return " ".join(text.split()).casefold()
-
-
-def quote_match(text: str, quote: str) -> dict[str, Any]:
-    exact_count = text.count(quote)
-    if exact_count:
-        return {"match_type": "exact", "occurrence_count": exact_count}
-    for match_type, dehyphenate in (
-        ("normalized", False),
-        ("normalized_dehyphenated", True),
-    ):
-        normalized_text = normalize_quote_text(text, dehyphenate_line_breaks=dehyphenate)
-        normalized_quote = normalize_quote_text(quote, dehyphenate_line_breaks=dehyphenate)
-        count = normalized_text.count(normalized_quote) if normalized_quote else 0
-        if count:
-            return {"match_type": match_type, "occurrence_count": count}
-    return {"match_type": None, "occurrence_count": 0}
-
-
-def page_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]] | None:
-    requested = re.fullmatch(r"(?:page|p\.)[ \t]*[:#-]?[ \t]*(\d+)", location_hint.strip(), re.IGNORECASE)
-    if requested is None:
-        return None
-    page_number = requested.group(1)
-    markers = list(_PAGE_ANCHOR_RE.finditer(body))
-    matching = [(index, marker) for index, marker in enumerate(markers) if marker.group(1) == page_number]
-    if len(matching) != 1:
-        status = "not_found" if not matching else "ambiguous"
-        return None, {"type": "page", "label": f"page {page_number}", "status": status}
-    index, marker = matching[0]
-    end = markers[index + 1].start() if index + 1 < len(markers) else len(body)
-    return body[marker.end() : end], {"type": "page", "label": f"page {page_number}", "status": "matched"}
-
-
-def section_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]]:
-    hint = normalize_quote_text(location_hint)
-    headings = list(_HEADING_RE.finditer(body))
-    matching = [
-        (index, heading)
-        for index, heading in enumerate(headings)
-        if hint
-        and (
-            normalize_quote_text(heading.group(2)) == hint
-            or hint in normalize_quote_text(heading.group(2))
-            or normalize_quote_text(heading.group(2)) in hint
-        )
-    ]
-    if len(matching) != 1:
-        status = "not_found" if not matching else "ambiguous"
-        return None, {"type": "section", "label": location_hint, "status": status}
-    index, heading = matching[0]
-    level = len(heading.group(1))
-    end = len(body)
-    for next_heading in headings[index + 1 :]:
-        if len(next_heading.group(1)) <= level:
-            end = next_heading.start()
-            break
-    return body[heading.start() : end], {
-        "type": "section",
-        "label": heading.group(2).strip(),
-        "status": "matched",
-    }
-
-
-def resolve_anchor(
-    frontmatter: dict[str, Any],
-    body: str,
-    location_hint: str | None,
-) -> tuple[str | None, dict[str, Any]]:
-    if not location_hint:
-        return body, {"type": None, "label": None, "status": "not_requested"}
-    normalized_hint = normalize_quote_text(location_hint)
-    if normalized_hint in {"title", "normalized title", "document title"}:
-        title = frontmatter.get("title")
-        if isinstance(title, str) and title.strip():
-            return title, {"type": "title", "label": "normalized title", "status": "matched"}
-        return None, {"type": "title", "label": "normalized title", "status": "not_found"}
-    page = page_anchor(body, location_hint)
-    if page is not None:
-        return page
-    return section_anchor(body, location_hint)
+# Quote folding and location anchors live in the portable core; each name is bound by
+# assignment so it remains a name this module defines for its callers.
+normalize_quote_text = _core_quotes.normalize_quote_text
+quote_match = _core_quotes.quote_match
+page_anchor = _core_quotes.page_anchor
+section_anchor = _core_quotes.section_anchor
+resolve_anchor = _core_quotes.resolve_anchor
 
 
 def _grounding_invalid(slug: str, index: int, message: str, **details: Any) -> VerifyQuotesError:
@@ -638,10 +524,11 @@ def verify_anchor_entry(
     """Verify one anchor entry: the cited field holds exactly the value the claim states.
 
     The record must exist first — an anchor against an unnormalized source is the same
-    finding as a quote against one, and reuses the same result — and then the whole
-    anchor verdict is `_structured_view`'s: load the sidecar under the record's hash
-    binding, resolve the pointer, compare by canonical equality. Containment is never
-    consulted, which is exactly what distinguishes this path from the quote path.
+    finding as a quote against one, and reuses the same result — and then the anchor
+    verdict is reached in two steps: `_structured_view` loads the sidecar under the
+    record's hash binding, and the core's `verify_anchor` resolves the pointer and
+    compares by canonical equality. Containment is never consulted, which is exactly
+    what distinguishes this path from the quote path.
     """
     source_id = entry["source_id"]
     anchor = entry["anchor"]
@@ -669,25 +556,33 @@ def verify_anchor_entry(
         return result
     cache = cache or EvidenceCache()
     frontmatter, _ = cache.record(record_path)
-    # `_structured_view.resolve_anchor` is the sidecar/pointer/equality verdict, unrelated
-    # to this module's `resolve_anchor`, which locates a quote's page or section anchor.
     # The sidecar is bound once per source and handed in; the verdict is unchanged by that.
-    resolution = _structured_view.resolve_anchor(
-        frontmatter,
-        sidecar,
-        anchor["pointer"],
-        anchor["expected"],
-        loaded=cache.sidecar(frontmatter, sidecar),
-    )
-    result["pointer"] = resolution.pointer  # the pointer the resolver actually walked
-    result["resolved"] = resolution.resolved
-    result["message"] = resolution.detail
-    if resolution.ok:
-        result["result"] = RESULT_VERIFIED
-        result["remediation"] = "No remediation required."
-        return result
-    result["result"] = resolution.result
-    result["remediation"] = ANCHOR_REMEDIATION.get(resolution.result, ANCHOR_REMEDIATION_FALLBACK)
+    # A view that loaded is judged by the core's `verify_anchor`. One that did not is the
+    # earliest failure `_structured_view.resolve_anchor` reports, which is unrelated to this
+    # module's `resolve_anchor`, which locates a quote's page or section anchor.
+    loaded = cache.sidecar(frontmatter, sidecar)
+    if loaded.ok:
+        verdict = _core_structured.verify_anchor(loaded.document, anchor["pointer"], anchor["expected"])
+    else:
+        resolution = _structured_view.resolve_anchor(
+            frontmatter,
+            sidecar,
+            anchor["pointer"],
+            anchor["expected"],
+            loaded=loaded,
+        )
+        verdict = {
+            "result": resolution.result,
+            "pointer": resolution.pointer,
+            "resolved": resolution.resolved,
+            "message": resolution.detail,
+            "remediation": ANCHOR_REMEDIATION.get(resolution.result, ANCHOR_REMEDIATION_FALLBACK),
+        }
+    result["pointer"] = verdict["pointer"]  # the pointer the resolver actually walked
+    result["resolved"] = verdict["resolved"]
+    result["message"] = verdict["message"]
+    result["result"] = verdict["result"]
+    result["remediation"] = verdict["remediation"]
     return result
 
 
@@ -718,35 +613,8 @@ def verify_entry(
         result["remediation"] = "Normalize the cited source, then rerun quote verification."
         return result
     frontmatter, body = cache.record(record_path)
-    anchor_text, anchor = resolve_anchor(frontmatter, body, entry.get("location_hint"))
-    result["anchor"] = anchor
-    global_match = quote_match(body, entry["quote"])
-    result["global_occurrence_count"] = global_match["occurrence_count"]
-    if anchor_text is None:
-        result["result"] = RESULT_ANCHOR_NOT_FOUND
-        result["match_type"] = global_match["match_type"]
-        result["occurrence_count"] = 0
-        result["message"] = "The requested page/section anchor was not uniquely resolved in the normalized record."
-        result["remediation"] = "Correct the location_hint to a retained page marker, section heading, or normalized title."
-        return result
-    scoped_match = quote_match(anchor_text, entry["quote"])
-    result.update(scoped_match)
-    if scoped_match["occurrence_count"] == 1:
-        result["result"] = RESULT_VERIFIED
-        result["message"] = "Quote maps to one retained occurrence at the requested anchor."
-        result["remediation"] = "No remediation required."
-    elif scoped_match["occurrence_count"] > 1:
-        result["result"] = RESULT_QUOTE_AMBIGUOUS
-        result["message"] = "Quote occurs more than once within the selected evidence scope."
-        result["remediation"] = "Add a more specific page/section anchor or lengthen the quote without changing its meaning."
-    elif global_match["occurrence_count"]:
-        result["result"] = RESULT_QUOTE_NOT_AT_ANCHOR
-        result["message"] = "Quote exists in the normalized record but not at the requested anchor."
-        result["remediation"] = "Correct the location_hint or quote so both identify the same retained evidence span."
-    else:
-        result["result"] = RESULT_QUOTE_NOT_FOUND
-        result["message"] = "Quote was not found in the normalized record after whitespace/case normalization."
-        result["remediation"] = "Use a verbatim retained quote or correct the cited source; do not paraphrase inside quote fields."
+    # The verdict's keys are added in the order the report has always carried them.
+    result.update(_core_quotes.verify_quote(frontmatter, body, entry["quote"], entry.get("location_hint")))
     return result
 
 
