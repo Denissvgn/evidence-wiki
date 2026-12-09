@@ -68,7 +68,7 @@ def changes_with_one_byte(scripts: Path, stem: str, original: tuple[str, str]) -
 
 @each_tree
 def test_each_tree_ships_the_core_stem(tree):
-    assert sorted(path.stem for path in (REPO_ROOT / tree).glob("_core_*.py")) == ["_core_bounds", "_core_canonical", "_core_shapes", "_core_signatures"]
+    assert sorted(path.stem for path in (REPO_ROOT / tree).glob("_core_*.py")) == ["_core_bounds", "_core_canonical", "_core_shapes", "_core_signatures", "_core_structured"]
 
 
 @each_tree

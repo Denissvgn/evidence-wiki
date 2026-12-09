@@ -208,7 +208,11 @@ TARGETS: tuple[ScriptTree, ...] = (
 
 #: Module names a refusal's classes may move between without changing their recorded
 #: identity: ``{"new.module": "old_module"}``. Empty until a stem's helpers move.
-MODULE_ALIASES: dict[str, str] = {"_core_bounds": "_evidence_authority", "_core_signatures": "_handoff_signature"}
+MODULE_ALIASES: dict[str, str] = {
+    "_core_bounds": "_evidence_authority",
+    "_core_signatures": "_handoff_signature",
+    "_core_structured": "_structured_view",
+}
 
 
 class VectorFormatError(ValueError):
