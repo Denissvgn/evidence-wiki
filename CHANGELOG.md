@@ -68,6 +68,17 @@
   ones, with the same consequences as above: earlier snapshots still verify, and a
   snapshot registered but not yet exported before an upgrade must be prepared and
   registered again. Run `evidence-wiki upgrade` to refresh a workspace.
+- Handoff signing and verification (the signature format, the signed payload,
+  `sign_handoff`, `verify_handoff_signature` and the result they return) move from
+  `scripts/_handoff_signature.py` to the new starter script
+  `scripts/_core_signatures.py`. The old script still provides every moved name,
+  bound to the same objects, so signatures, statuses and refusals are unchanged;
+  reading the secret from the environment or the project directory stays in the old
+  script. Both implementation identities bind the new script through the `_core_*`
+  files, so identities differ again from earlier ones, with the same consequences
+  as above: earlier snapshots still verify, and a snapshot registered but not yet
+  exported before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

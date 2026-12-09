@@ -3,32 +3,29 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
 import os
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-HANDOFF_FIELDS = ("task_id", "requested_by", "chain_run_id")
+import _core_signatures
+
 ENV_SECRET_NAME = "EVIDENCE_WIKI_HANDOFF_SECRET"  # noqa: S105 - environment variable name, not a secret
 SIDECAR_SECRET_NAME = ".research-handoff-secret"  # noqa: S105 - sidecar filename, not a secret
-SIGNATURE_PREFIX = "hmac-sha256:"
-HANDOFF_SIGNATURE_INVALID = "HANDOFF_SIGNATURE_INVALID"
 
-STATUS_VERIFIED = "verified"
-STATUS_INVALID = "invalid"
-STATUS_UNSIGNED = "unsigned"
-STATUS_UNCONFIGURED = "unconfigured"
-
-
-@dataclass(frozen=True)
-class HandoffSignatureVerification:
-    status: str
-    error_code: str | None = None
-    message: str | None = None
-    details: dict[str, Any] | None = None
+# The signing and verification code lives in the portable core; each name is bound
+# by assignment so it remains a name this stem defines for its callers.
+HANDOFF_FIELDS = _core_signatures.HANDOFF_FIELDS
+SIGNATURE_PREFIX = _core_signatures.SIGNATURE_PREFIX
+HANDOFF_SIGNATURE_INVALID = _core_signatures.HANDOFF_SIGNATURE_INVALID
+STATUS_VERIFIED = _core_signatures.STATUS_VERIFIED
+STATUS_INVALID = _core_signatures.STATUS_INVALID
+STATUS_UNSIGNED = _core_signatures.STATUS_UNSIGNED
+STATUS_UNCONFIGURED = _core_signatures.STATUS_UNCONFIGURED
+HandoffSignatureVerification = _core_signatures.HandoffSignatureVerification
+canonical_handoff_payload = _core_signatures.canonical_handoff_payload
+sign_handoff = _core_signatures.sign_handoff
+signature_details = _core_signatures.signature_details
+verify_handoff_signature = _core_signatures.verify_handoff_signature
 
 
 def handoff_secret(project_root: Path) -> str | None:
@@ -43,63 +40,6 @@ def handoff_secret(project_root: Path) -> str | None:
         return None
     stripped = sidecar.read_text(encoding="utf-8").strip()
     return stripped or None
-
-
-def canonical_handoff_payload(handoff: dict[str, Any]) -> bytes:
-    """Return the deterministic byte payload covered by the HMAC."""
-    values = {field: handoff.get(field, "") if isinstance(handoff.get(field), str) else "" for field in HANDOFF_FIELDS}
-    return json.dumps(values, ensure_ascii=True, separators=(",", ":"), sort_keys=False).encode("utf-8")
-
-
-def sign_handoff(handoff: dict[str, Any], secret: str) -> str:
-    digest = hmac.new(secret.encode("utf-8"), canonical_handoff_payload(handoff), hashlib.sha256).hexdigest()
-    return f"{SIGNATURE_PREFIX}{digest}"
-
-
-def signature_details(status: str, *, signature_present: bool, configured: bool) -> dict[str, Any]:
-    return {
-        "handoff_signature_status": status,
-        "handoff_signature_configured": configured,
-        "handoff_signature_present": signature_present,
-    }
-
-
-def verify_handoff_signature(
-    handoff: dict[str, Any] | None,
-    signature: str | None,
-    secret: str | None,
-) -> HandoffSignatureVerification:
-    if not handoff:
-        return HandoffSignatureVerification(
-            STATUS_UNCONFIGURED,
-            details=signature_details(STATUS_UNCONFIGURED, signature_present=bool(signature), configured=bool(secret)),
-        )
-    if secret is None:
-        return HandoffSignatureVerification(
-            STATUS_UNCONFIGURED,
-            details=signature_details(STATUS_UNCONFIGURED, signature_present=bool(signature), configured=False),
-        )
-    if not signature:
-        return HandoffSignatureVerification(
-            STATUS_UNSIGNED,
-            error_code=HANDOFF_SIGNATURE_INVALID,
-            message="Handoff signature verification failed.",
-            details=signature_details(STATUS_UNSIGNED, signature_present=False, configured=True),
-        )
-
-    expected = sign_handoff(handoff, secret)
-    status = STATUS_VERIFIED if hmac.compare_digest(signature, expected) else STATUS_INVALID
-    if status == STATUS_VERIFIED:
-        return HandoffSignatureVerification(
-            status,
-            details=signature_details(status, signature_present=True, configured=True),
-        )
-    return HandoffSignatureVerification(
-        status,
-        error_code=HANDOFF_SIGNATURE_INVALID,
-        message="Handoff signature verification failed.",
-        details=signature_details(status, signature_present=True, configured=True),
-    )
 
 
 def project_handoff_verification(project_root: Path, project: dict[str, Any]) -> HandoffSignatureVerification:
