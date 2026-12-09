@@ -6,11 +6,9 @@ refusal vectors, and the sibling script that owns the dependency contracts is lo
 the code does.
 
 * ``text`` and ``identifier`` are the two text rules every field goes through.
-* ``validate_shape`` is the generic checker. It keeps its own rules, which are not those of JSON
-  Schema (``uniqueItems`` and ``$ref`` are ignored, an integer bound is checked only for an ``int``,
-  a pattern is searched and not matched), so every keyword it reads has vectors at its limit and one
-  past it. A schema whose ``schema_version`` constant names one of nine dependency contracts is
-  handed to the sibling contract script, which refuses or accepts it in its own words.
+* ``validate_shape``, the generic checker, is defined in ``_core_shapes`` and only passed on here;
+  its vectors are in that stem's file, and the ledger below retires them here. A refusal the
+  checker raises for one of this stem's readers names the reader's call of it as its guard.
 * ``document`` is the one reader of every version: the tree bounds, the shape, the canonical bytes
   and the byte bound. ``policy_document``, ``claims_document`` and ``review_document`` add the
   rules a shape cannot state: safe paths, text that is not only white space, premises that exist,
@@ -45,587 +43,24 @@ for name in ("POLICY_SCHEMA", "CLAIMS_SCHEMA", "REVIEW_SCHEMA", "RESULT_SCHEMA",
              "MAX_CLAIMS", "CHECKS", "QUALIFICATIONS", "FIELDS"):
     CASES.constant(name)
 
-# ----------------------------------------------------------------------------- guards
-PROPERTIES_GET = ('schema.get("properties", {})', 1)
-VERSION_GET = 'schema.get("properties", {}).get("schema_version", {})'
-CONST_GET = 'schema.get("properties", {}).get("schema_version", {}).get("const")'
-DISPATCH_SET = ('name in {POLICY_SCHEMA_V2, REVIEW_SCHEMA_V3, RESULT_SCHEMA_V3,\n'
-                '            "evidence-strict-publication/v3", "evidence-strict-review-status/v2",\n'
-                '            "research-dependency-review-material/v1", "evidence-review-dependency-basis/v1",\n'
-                '            "evidence-review-producer-manifest/v1", "evidence-review-producer-inventory/v1"}')
-DISPATCH = "dependency_contract().validate(name, value)"
-ANY_OF = 'schema["anyOf"]'
-NO_CHOICE = 'require(False, "strict_schema_shape_invalid")'
-TYPE_OPERAND = 'type(value) is kinds[schema["type"]]'
-KINDS_LOOKUP = 'kinds[schema["type"]]'
-CONST_TYPE = 'type(value) is type(schema["const"])'
-CONST_VALUE = 'value == schema["const"]'
-ENUM = 'value in schema["enum"]'
-REQUIRED = 'set(schema.get("required", [])) <= value.keys()'
-UNKNOWN = "not value.keys() - properties.keys()"
-OBJECT_BOUND = 'schema.get("minProperties", 0) <= len(value) <= schema.get("maxProperties", 128)'
-ARRAY_BOUND = 'schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 4096)'
-STRING_BOUND = 'schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", 65536)'
-PATTERN = 're.search(schema["pattern"], value) is not None'
-PATTERN_CALL = 're.search(schema["pattern"], value)'
-INTEGER_BOUND = 'schema.get("minimum", value) <= value <= schema.get("maximum", value)'
-ITEMS = 'schema.get("items", {})'
-TYPE_REASON = "strict_schema_type_invalid"
-CONST_REASON = "strict_schema_constant_invalid"
+# ----------------------------------------------------------------------------- shapes and reasons
+# validate_shape is _core_shapes's now. A refusal it raises in document names document's call of it as the guard;
+# one it raises for policy_document, claims_document or review_document names that reader's call of document.
+DOC_SHAPE = ("validate_shape(value, _validation_shapes()[schema])", 1)
+# The same check again once the document has been read back: it refuses what the first one would.
+DOC_SHAPE_AGAIN = ("validate_shape(value, _validation_shapes()[schema])", 2)
+# Each reader's own call of document, the first occurrence being its definition.
+POLICY_READ = ("document(value, schema)", 2)
+CLAIMS_READ = ("document(value, schema)", 3)
+REVIEW_READ = ("document(value, schema)", 5)
 ENUM_REASON = "strict_schema_enum_invalid"
 MISSING_REASON = "strict_schema_field_missing"
 UNKNOWN_REASON = "strict_schema_unknown_field"
-OBJECT_REASON = "strict_schema_object_bound"
-ARRAY_REASON = "strict_schema_array_bound"
 STRING_REASON = "strict_schema_string_bound"
 PATTERN_REASON = "strict_schema_pattern_invalid"
 INTEGER_REASON = "strict_schema_integer_bound"
-SHAPE_REASON = "strict_schema_shape_invalid"
-
-
-def ok(slug, value, schema):
-    CASES.value("validate_shape", slug, args=[value, schema])
-
-
-def no(slug, value, schema, reason, guard, **kw):
-    CASES.refusal("validate_shape", slug, args=[value, schema], raises=INVALID, message=reason, guard=guard, **kw)
-
-
-# ----------------------------------------------------------------------------- an empty schema
-# Nothing is asked of a value of a kind the checker does not walk.
-for slug, item in (("none", None), ("true", True), ("zero", 0), ("float", 1.5), ("nan", float("nan")), ("bytes", b"\x00\xff"), ("tuple", (1, 2)), ("set", {1, 2})):
-    ok(f"empty-schema-takes-{slug}", item, {})
-ok("empty-schema-takes-empty-string", "", {})
-ok("empty-schema-takes-text", "text\r\nwith\nline\rendings\tand é\U0001f600", {})
-ok("empty-schema-takes-empty-list", [], {})
-ok("empty-schema-takes-empty-dict", {}, {})
-ok("empty-schema-takes-nested", {"a": [1, {"b": [None, "x"]}], "c": {"d": {}}}, {})
-ok("schema-with-unknown-keywords-is-inert", {"a": 1}, {"uniqueItems": True, "$ref": "#/nowhere", "format": "date", "x": 1})
-ok("schema-key-order-is-not-significant", {"a": 1}, {"required": ["a"], "type": "object"})
-
-# ----------------------------------------------------------------------------- schema_version constant lookup
-ok("properties-without-schema-version", {"a": 1}, {"properties": {"a": {"type": "integer"}}})
-ok("schema-version-without-a-constant", {"schema_version": "x"}, {"properties": {"schema_version": {"type": "string"}}})
-ok("schema-version-with-an-enum-is-no-dispatch", {"schema_version": "a"}, {"properties": {"schema_version": {"enum": ["a", "b"]}}})
-ok("schema-version-constant-of-an-unknown-contract", {"schema_version": "x/v1"},
-   {"properties": {"schema_version": {"const": "x/v1"}}})
-ok("schema-version-constant-set-is-looked-up-as-a-frozenset", {"schema_version": {"a"}}, {"properties": {"schema_version": {"const": {"a"}}}})
-ok("schema-version-constant-is-none", {"schema_version": None}, {"properties": {"schema_version": {"const": None}}})
-ok("schema-version-constant-of-a-contract-that-is-not-dispatched", {"schema_version": "evidence-review-producer/v1"},
-   {"properties": {"schema_version": {"const": "evidence-review-producer/v1"}}})
-for slug, schema in (("list", [1]), ("none", None), ("text", "properties"), ("int", 1), ("tuple", ()),
-                     ("set", {"a"}), ("bytes", b"x")):
-    CASES.refusal("validate_shape", f"schema-is-{slug}", args=[{}, schema], raises="builtins.AttributeError",
-                  message=f"'{type(schema).__name__}' object has no attribute 'get'" if schema is not None
-                  else "'NoneType' object has no attribute 'get'", guard=PROPERTIES_GET)
-for slug, props in (("none", None), ("list", ["schema_version"]), ("text", "schema_version"), ("int", 1)):
-    CASES.refusal("validate_shape", f"properties-is-{slug}", args=[{}, {"properties": props}], raises="builtins.AttributeError",
-                  message=f"'{type(props).__name__}' object has no attribute 'get'" if props is not None
-                  else "'NoneType' object has no attribute 'get'", guard=VERSION_GET)
-for slug, version in (("none", None), ("list", ["const"]), ("text", "const"), ("int", 1), ("true", True)):
-    CASES.refusal("validate_shape", f"schema-version-is-{slug}", args=[{}, {"properties": {"schema_version": version}}],
-                  raises="builtins.AttributeError",
-                  message=f"'{type(version).__name__}' object has no attribute 'get'" if version is not None
-                  else "'NoneType' object has no attribute 'get'", guard=CONST_GET)
-# The constant is looked up in a set of names, so a constant that cannot be hashed is refused there.
-for slug, const in (("list", ["evidence-strict-policy/v2"]), ("dict", {"a": 1}), ("bytearray", bytearray(b"a"))):
-    CASES.refusal("validate_shape", f"schema-version-constant-{slug}-cannot-be-hashed", args=[{}, {"properties": {"schema_version": {"const": const}}}],
-                  raises="builtins.TypeError", message=f"cannot use '{type(const).__name__}' as a set element (unhashable type: '{type(const).__name__}')",
-                  guard=DISPATCH_SET)
-
-# ----------------------------------------------------------------------------- the nine dependency contracts
-DEPENDENCY_NAMES = ("evidence-strict-policy/v2", "evidence-strict-review/v3", "evidence-strict-result/v3",
-                    "evidence-strict-publication/v3", "evidence-strict-review-status/v2",
-                    "research-dependency-review-material/v1", "evidence-review-dependency-basis/v1",
-                    "evidence-review-producer-manifest/v1", "evidence-review-producer-inventory/v1")
 INVENTORY = {"schema_version": "evidence-review-producer-inventory/v1", "paths": ["scripts/a.py"]}
-for number, version in enumerate(DEPENDENCY_NAMES):
-    # An empty value is refused by the sibling contract; the same stub schema with a name that is not dispatched accepts it.
-    CASES.refusal("validate_shape", f"dispatch-{number}-{version.split('/')[0][9:][:30]}-{version.split('/')[1]}",
-                  args=[{}, {"properties": {"schema_version": {"const": version}}}], raises="builtins.ValueError",
-                  message="review_dependency_contract_invalid", guard=DISPATCH)
-ok("dispatch-valid-inventory", INVENTORY, {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}})
-ok("dispatch-valid-inventory-ignores-the-rest-of-the-schema", INVENTORY,
-   {"type": "string", "properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}, "anyOf": [], "enum": []})
-CASES.refusal("validate_shape", "dispatch-inventory-unsorted-paths", args=[{**INVENTORY, "paths": ["b", "a"]},
-              {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}}], raises="builtins.ValueError",
-              message="review_dependency_members_invalid", guard=DISPATCH)
-CASES.refusal("validate_shape", "dispatch-inventory-extra-field", args=[{**INVENTORY, "extra": 1},
-              {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}}], raises="builtins.ValueError",
-              message="review_dependency_contract_invalid", guard=DISPATCH)
-CASES.refusal("validate_shape", "dispatch-inventory-absolute-path", args=[{**INVENTORY, "paths": ["/etc/passwd"]},
-              {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}}], raises="builtins.ValueError",
-              message="review_dependency_member_path_invalid", guard=DISPATCH)
-CASES.refusal("validate_shape", "dispatch-value-is-not-a-dict", args=[[1], {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}}],
-              raises="builtins.ValueError", message="review_dependency_contract_invalid", guard=DISPATCH)
-CASES.refusal("validate_shape", "dispatch-value-none", args=[None, {"properties": {"schema_version": {"const": "evidence-strict-policy/v2"}}}],
-              raises="builtins.ValueError", message="review_dependency_contract_invalid", guard=DISPATCH)
-# Not dispatched: a contract of the same family that the generic checker walks like any other schema.
-ok("producer-document-through-the-generic-walk", {"schema_version": "evidence-review-producer/v1", "manifest_id": "sha256:" + "a" * 64},
-   {"type": "object", "additionalProperties": False, "required": ["schema_version", "manifest_id"],
-    "properties": {"schema_version": {"const": "evidence-review-producer/v1"},
-                   "manifest_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "minLength": 71, "maxLength": 71}}})
-no("producer-document-with-a-short-digest", {"schema_version": "evidence-review-producer/v1", "manifest_id": "sha256:" + "a" * 63},
-   {"type": "object", "additionalProperties": False, "required": ["schema_version", "manifest_id"],
-    "properties": {"schema_version": {"const": "evidence-review-producer/v1"},
-                   "manifest_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "minLength": 71, "maxLength": 71}}},
-   STRING_REASON, STRING_BOUND)
-
-# ----------------------------------------------------------------------------- anyOf
-ok("any-of-first-choice-matches", "a", {"anyOf": [{"type": "string"}, {"type": "integer"}]})
-ok("any-of-second-choice-matches", 5, {"anyOf": [{"type": "string"}, {"type": "integer"}]})
-ok("any-of-null-choice", None, {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]})
-ok("any-of-empty-schema-choice", 5, {"anyOf": [{"type": "string"}, {}]})
-ok("any-of-nested", 5, {"anyOf": [{"anyOf": [{"type": "string"}, {"anyOf": [{"type": "boolean"}, {"type": "integer"}]}]}]})
-ok("any-of-ignores-the-keywords-beside-it", 5, {"type": "string", "anyOf": [{"type": "integer"}]})
-ok("any-of-choice-by-bound", "ab", {"anyOf": [{"type": "string", "maxLength": 1}, {"type": "string", "minLength": 2}]})
-ok("any-of-first-match-wins-over-a-failing-later-choice", 1, {"anyOf": [{}, {"type": "string"}]})
-ok("any-of-choice-that-dispatches", INVENTORY, {"anyOf": [{"type": "string"}, {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}}]})
-ok("any-of-choice-after-a-dispatch-refusal", {}, {"anyOf": [{"properties": {"schema_version": {"const": "evidence-strict-policy/v2"}}}, {}]})
-ok("any-of-choice-after-a-bound-refusal", "x" * 10, {"anyOf": [{"type": "string", "maxLength": 3}, {"type": "string", "maxLength": 10}]})
-no("any-of-no-choice-matches", 1.5, {"anyOf": [{"type": "string"}, {"type": "integer"}]}, SHAPE_REASON, NO_CHOICE)
-no("any-of-empty", 1, {"anyOf": []}, SHAPE_REASON, NO_CHOICE)
-no("any-of-bool-is-not-an-integer", True, {"anyOf": [{"type": "integer"}, {"type": "string"}]}, SHAPE_REASON, NO_CHOICE)
-no("any-of-every-choice-has-a-different-reason", {"a": 1}, {"anyOf": [{"type": "string"}, {"const": 1}, {"enum": [2]}, {"required": ["b"]},
-                                                                    {"additionalProperties": False}, {"maxProperties": 0}]}, SHAPE_REASON, NO_CHOICE)
-no("any-of-dispatch-refusals-are-skipped", {}, {"anyOf": [{"properties": {"schema_version": {"const": "evidence-strict-policy/v2"}}},
-                                                             {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}}]},
-   SHAPE_REASON, NO_CHOICE)
-no("any-of-in-a-property", {"a": 1.5}, {"properties": {"a": {"anyOf": [{"type": "string"}, {"type": "integer"}]}}}, SHAPE_REASON, NO_CHOICE)
-# Only a refusal is skipped: a choice that is not a schema, or an input the checker cannot handle, escapes.
-CASES.refusal("validate_shape", "any-of-choice-is-none", args=[1, {"anyOf": [None]}], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard=PROPERTIES_GET)
-CASES.refusal("validate_shape", "any-of-choice-has-an-unknown-type", args=[1, {"anyOf": [{"type": "number"}]}],
-              raises="builtins.KeyError", message="'number'", guard=KINDS_LOOKUP)
-CASES.refusal("validate_shape", "any-of-is-a-dict-so-its-keys-are-the-choices", args=[1, {"anyOf": {"type": "integer"}}],
-              raises="builtins.AttributeError", message="'str' object has no attribute 'get'", guard=PROPERTIES_GET)
-CASES.refusal("validate_shape", "any-of-is-an-int", args=[1, {"anyOf": 5}], raises="builtins.TypeError",
-              message="'int' object is not iterable", guard=ANY_OF)
-CASES.refusal("validate_shape", "any-of-choice-needs-an-unknown-type-after-an-earlier-refusal", args=[1, {"anyOf": [{"type": "string"}, {"type": "float"}]}],
-              raises="builtins.KeyError", message="'float'", guard=KINDS_LOOKUP)
-
-# ----------------------------------------------------------------------------- type
-KINDS = {"object": {"a": 1}, "array": [1], "string": "a", "integer": 1, "boolean": True, "null": None}
-SAMPLES = (("dict", {"a": 1}), ("list", [1]), ("tuple", (1,)), ("string", "a"), ("int", 1), ("true", True), ("float", 1.0), ("none", None),
-           ("bytes", b"a"))
-for kind, example in KINDS.items():
-    for slug, item in SAMPLES:
-        schema = {"type": kind}
-        if type(item) is type(example) or (kind == "object" and type(item) is dict) or (kind == "array" and type(item) is list) \
-                or (kind == "string" and type(item) is str) or (kind == "integer" and type(item) is int) \
-                or (kind == "boolean" and type(item) is bool) or (kind == "null" and item is None):
-            ok(f"type-{kind}-accepts-{slug}", item, schema)
-        elif slug not in ("tuple", "bytes") and (slug != "float" or kind == "integer"):
-            no(f"type-{kind}-refuses-{slug}", item, schema, TYPE_REASON, TYPE_OPERAND)
-no("type-array-refuses-a-set", {1}, {"type": "array"}, TYPE_REASON, TYPE_OPERAND)
-no("type-object-refuses-a-list-of-pairs", [("a", 1)], {"type": "object"}, TYPE_REASON, TYPE_OPERAND)
-ok("type-object-accepts-non-text-keys", {1: "a", (2, 3): "b", None: "c"}, {"type": "object"})
-ok("type-integer-accepts-a-huge-integer", 10**40, {"type": "integer"})
-ok("type-integer-accepts-a-negative-integer", -(10**30), {"type": "integer"})
-no("type-checked-before-the-constant", "x", {"type": "integer", "const": "x"}, TYPE_REASON, TYPE_OPERAND)
-no("type-checked-before-the-enum", "x", {"type": "integer", "enum": ["x"]}, TYPE_REASON, TYPE_OPERAND)
-no("type-checked-before-the-constant-when-both-differ", "x", {"type": "integer", "const": "y"}, TYPE_REASON, TYPE_OPERAND)
-no("type-checked-before-the-enum-when-both-differ", "x", {"type": "integer", "enum": ["y"]}, TYPE_REASON, TYPE_OPERAND)
-no("type-checked-before-the-bounds", "x" * 10, {"type": "integer", "maxLength": 1}, TYPE_REASON, TYPE_OPERAND)
-for slug, kind in (("number", "number"), ("float", "float"), ("empty", ""), ("uppercase", "String"), ("any", "any"),
-                   ("trailing-space", "string "), ("none", None), ("true", True), ("int", 1)):
-    CASES.refusal("validate_shape", f"type-name-is-{slug}", args=["a", {"type": kind}], raises="builtins.KeyError",
-                  message=repr(kind), guard=KINDS_LOOKUP)
-for slug, kind in (("list", ["string"]), ("dict", {"a": 1}), ("set", {"string"})):
-    CASES.refusal("validate_shape", f"type-name-is-a-{slug}-that-cannot-be-hashed", args=["a", {"type": kind}],
-                  raises="builtins.TypeError", message=f"cannot use '{type(kind).__name__}' as a dict key (unhashable type: '{type(kind).__name__}')",
-                  guard=KINDS_LOOKUP)
-ok("type-is-looked-up-only-when-present", "a", {"minLength": 1})
-
-# ----------------------------------------------------------------------------- const
-for slug, item, const in (("text", "a", "a"), ("empty-text", "", ""), ("int", 1, 1), 
-                          ("float", 1.5, 1.5), ("true", True, True), ("false", False, False), ("none", None, None),
-                          ("list", [1, 2], [1, 2]), ("dict", {"a": 1}, {"a": 1}),
-                          ("dict-in-other-order", {"a": 1, "b": 2}, {"b": 2, "a": 1}), ("bytes", b"a", b"a"), ("decimal", Decimal("1.0"), Decimal("1.0")),
-                          ("lone-surrogate", "\ud800", "\ud800"), ("set", {1, 2}, {2, 1})):
-    ok(f"const-equal-{slug}", item, {"const": const})
-# A container is compared by equality only, so the kinds inside it are not distinguished.
-ok("const-list-of-int-accepts-a-list-of-bool", [True], {"const": [1]})
-ok("const-list-of-bool-accepts-a-list-of-int", [1, 0], {"const": [True, False]})
-ok("const-list-accepts-a-list-of-float", [1.0], {"const": [1]})
-ok("const-dict-accepts-a-dict-of-bool", {"a": True}, {"const": {"a": 1}})
-ok("const-negative-zero-float-accepts-zero-float", -0.0, {"const": 0.0})
-ok("const-tuple-accepts-only-a-tuple", (1,), {"const": (1,)})
-for slug, item, const in (("true-for-one", True, 1), ("one-for-true", 1, True), ("false-for-zero", False, 0), ("zero-for-false", 0, False),
-                          ("float-for-int", 1.0, 1), ("decimal-for-int", Decimal("1"), 1), ("int-for-decimal", 1, Decimal("1")), ("set-for-frozenset", {1}, frozenset({1})),
-                          ("bytearray-for-bytes", bytearray(b"a"), b"a")):
-    no(f"const-type-differs-{slug}", item, {"const": const}, CONST_REASON, CONST_TYPE)
-# The types differ and the values differ too: the type check refuses first, and the value check would refuse the same way.
-for slug, item, const in (("text-for-int", "1", 1), ("int-for-text", 1, "1"), ("none-for-false", None, False), ("false-for-none", False, None),
-                          ("dict-for-list", {}, []), ("list-for-tuple", [1], (1,))):
-    no(f"const-type-and-value-differ-{slug}", item, {"const": const}, CONST_REASON, CONST_TYPE, backstop=CONST_VALUE)
-for slug, item, const in (("text", "a", "b"), 
-                          ("int", 1, 2), ("true-and-false", True, False), ("float-nan", float("nan"), float("nan")),
-                          ("list-length", [1], [1, 2]), ("dict-value", {"a": 1}, {"a": 2}), ("bytes", b"a", b"b"), ("set", {1}, {2})):
-    no(f"const-value-differs-{slug}", item, {"const": const}, CONST_REASON, CONST_VALUE)
-ok("const-checked-before-the-enum", "a", {"const": "a", "enum": ["a"]})
-no("const-refused-though-the-enum-accepts", "a", {"const": "b", "enum": ["a"]}, CONST_REASON, CONST_VALUE)
-no("const-checked-before-the-enum-when-both-differ", "a", {"const": "b", "enum": ["c"]}, CONST_REASON, CONST_VALUE)
-no("const-checked-before-the-object-rules", {"a": 1}, {"const": {"a": 2}, "required": ["b"], "maxProperties": 0}, CONST_REASON, CONST_VALUE)
-no("const-refused-though-the-bounds-accept", "a", {"const": "b", "maxLength": 5}, CONST_REASON, CONST_VALUE)
-ok("const-in-a-property", {"a": "x"}, {"properties": {"a": {"const": "x"}}})
-no("const-in-a-property-differs", {"a": "y"}, {"properties": {"a": {"const": "x"}}}, CONST_REASON, CONST_VALUE)
-no("const-in-an-item-differs", ["x", "y"], {"items": {"const": "x"}}, CONST_REASON, CONST_VALUE)
-
-# ----------------------------------------------------------------------------- enum
-for slug, item, options in (("text", "a", ["a", "b"]), 
-                            ("none", None, ["a", None]), ("list", [1], [[1], [2]]), ("dict", {"a": 1}, [{"a": 1}]),
-                            ("bytes", b"a", [b"a"]), ("decimal", Decimal("1"), [Decimal("1")]),
-                            ("lone-surrogate", "\ud800", ["\ud800"])):
-    ok(f"enum-has-{slug}", item, {"enum": options})
-# Membership is by equality, so the kind of the value is not distinguished.
-ok("enum-true-matches-one", True, {"enum": [1]})
-ok("enum-one-matches-true", 1, {"enum": [True]})
-ok("enum-false-matches-zero", False, {"enum": [0]})
-ok("enum-float-matches-int", 1.0, {"enum": [1]})
-ok("enum-int-matches-float", 2, {"enum": [2.0]})
-ok("enum-decimal-matches-int", Decimal("3"), {"enum": [3]})
-ok("enum-negative-zero-matches-zero", -0.0, {"enum": [0]})
-ok("enum-text-is-searched-as-a-substring", "ab", {"enum": "xaby"})
-ok("enum-text-matches-empty-text", "", {"enum": "abc"})
-ok("enum-tuple-of-options", "b", {"enum": ("a", "b")})
-ok("enum-list-matches-tuple-no", [1], {"enum": [[1]]})
-for slug, item, options in (("text", "c", ["a", "b"]), ("empty-options", "a", []), ("case", "A", ["a"]), 
-                            ("tuple-for-list-option", (1,), [[1]]),
-                            ("nan", float("nan"), [float("nan")]),
-                            ("text-for-a-substring-enum", "xz", "xaby")):
-    no(f"enum-lacks-{slug}", item, {"enum": options}, ENUM_REASON, ENUM)
-CASES.refusal("validate_shape", "enum-is-an-int", args=["a", {"enum": 5}], raises="builtins.TypeError",
-              message="argument of type 'int' is not a container or iterable", guard=ENUM)
-CASES.refusal("validate_shape", "enum-is-none", args=["a", {"enum": None}], raises="builtins.TypeError",
-              message="argument of type 'NoneType' is not a container or iterable", guard=ENUM)
-CASES.refusal("validate_shape", "enum-is-true", args=["a", {"enum": True}], raises="builtins.TypeError",
-              message="argument of type 'bool' is not a container or iterable", guard=ENUM)
-CASES.refusal("validate_shape", "enum-is-text-and-value-is-not", args=[1, {"enum": "abc"}], raises="builtins.TypeError",
-              message="'in <string>' requires string as left operand, not int", guard=ENUM)
-ok("enum-in-a-property", {"a": "x"}, {"properties": {"a": {"enum": ["x", "y"]}}})
-no("enum-in-a-property-lacks", {"a": "z"}, {"properties": {"a": {"enum": ["x", "y"]}}}, ENUM_REASON, ENUM)
-no("enum-in-an-item-lacks", ["x", "z"], {"items": {"enum": ["x"]}}, ENUM_REASON, ENUM)
-no("enum-in-a-nullable-property", {"a": None}, {"properties": {"a": {"enum": ["x"]}}}, ENUM_REASON, ENUM)
-ok("enum-and-type-both-hold", "a", {"type": "string", "enum": ["a"]})
-no("enum-refuses-after-the-type-holds", "b", {"type": "string", "enum": ["a"]}, ENUM_REASON, ENUM)
-no("enum-checked-before-the-object-rules", {"a": 1}, {"enum": [{"a": 2}], "required": ["a"], "maxProperties": 5}, ENUM_REASON, ENUM)
-no("enum-checked-before-the-string-rules", "abc", {"enum": ["xyz"], "maxLength": 1}, ENUM_REASON, ENUM)
-
-# ----------------------------------------------------------------------------- objects: required fields
-ok("required-all-present", {"a": 1, "b": 2}, {"required": ["a", "b"]})
-ok("required-subset-of-the-keys", {"a": 1, "b": 2, "c": 3}, {"required": ["b"]})
-ok("required-empty-list", {}, {"required": []})
-ok("required-absent", {"a": 1}, {})
-ok("required-as-a-set", {"a": 1, "b": 2}, {"required": {"a", "b"}})
-ok("required-as-text-is-its-characters", {"a": 1, "b": 2}, {"required": "ab"})
-ok("required-name-that-is-not-text", {1: "a"}, {"required": [1]})
-ok("required-many-fields", {f"k{number}": number for number in range(128)}, {"required": [f"k{number}" for number in range(128)]})
-no("required-one-missing", {"a": 1}, {"required": ["a", "b"]}, MISSING_REASON, REQUIRED)
-no("required-other-key-present", {"b": 1}, {"required": ["a"]}, MISSING_REASON, REQUIRED)
-no("required-case-differs", {"A": 1}, {"required": ["a"]}, MISSING_REASON, REQUIRED)
-no("required-text-key-for-an-int-name", {"1": "a"}, {"required": [1]}, MISSING_REASON, REQUIRED)
-no("required-last-of-many-missing", {f"k{number}": number for number in range(127)}, {"required": [f"k{number}" for number in range(128)]},
-   MISSING_REASON, REQUIRED)
-no("required-checked-before-the-unknown-fields", {"x": 1}, {"required": ["a"], "additionalProperties": False}, MISSING_REASON, REQUIRED)
-no("required-checked-before-the-bounds", {}, {"required": ["a"], "minProperties": 5}, MISSING_REASON, REQUIRED)
-no("required-checked-before-the-property-schemas", {"a": "x"}, {"required": ["a", "b"], "properties": {"a": {"type": "integer"}}},
-   MISSING_REASON, REQUIRED)
-CASES.refusal("validate_shape", "required-is-none", args=[{"a": 1}, {"required": None}], raises="builtins.TypeError",
-              message="'NoneType' object is not iterable", guard=REQUIRED)
-CASES.refusal("validate_shape", "required-holds-a-list", args=[{"a": 1}, {"required": [["a"]]}], raises="builtins.TypeError",
-              message="cannot use 'list' as a set element (unhashable type: 'list')", guard=REQUIRED)
-# ----------------------------------------------------------------------------- objects: properties and unknown fields
-PROPS = {"properties": {"a": {"type": "integer"}, "b": {"type": "string"}}}
-ok("properties-all-valid", {"a": 1, "b": "x"}, PROPS)
-ok("properties-some-absent", {"b": "x"}, PROPS)
-ok("properties-none-present", {}, PROPS)
-ok("properties-unknown-key-is-free-by-default", {"a": 1, "z": [1, {"y": None}]}, PROPS)
-ok("properties-closed-and-known", {"a": 1, "b": "x"}, {**PROPS, "additionalProperties": False})
-ok("properties-closed-and-empty", {}, {**PROPS, "additionalProperties": False})
-ok("properties-open-explicitly", {"z": 1}, {**PROPS, "additionalProperties": True})
-ok("properties-additional-is-zero-so-not-closed", {"z": 1}, {**PROPS, "additionalProperties": 0})
-ok("properties-additional-is-none-so-not-closed", {"z": 1}, {**PROPS, "additionalProperties": None})
-ok("properties-additional-is-a-list-so-not-walked", {"z": 1}, {**PROPS, "additionalProperties": [{"type": "string"}]})
-ok("properties-additional-is-an-empty-dict", {"z": 1, "y": "a"}, {**PROPS, "additionalProperties": {}})
-ok("properties-additional-schema-for-unknown-keys", {"a": 1, "z": 2, "y": 3}, {**PROPS, "additionalProperties": {"type": "integer"}})
-ok("properties-additional-schema-is-not-used-for-known-keys", {"a": "text-not-an-integer-would-fail-additional"},
-   {"properties": {"a": {"type": "string"}}, "additionalProperties": {"type": "integer"}})
-ok("properties-additional-schema-on-an-empty-object", {}, {"additionalProperties": {"type": "integer"}})
-ok("properties-additional-schema-for-hashed-values", {"x": "sha256:" + "a" * 64, "y": "sha256:" + "0" * 64},
-   {"additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "minLength": 71, "maxLength": 71}})
-ok("properties-non-text-keys-are-unknown-keys", {1: "a", None: "b", (1, 2): "c"}, {"properties": {"a": {}}})
-ok("properties-property-schema-is-checked-only-for-present-keys", {"b": "x"}, {"properties": {"a": {"type": "integer"}, "b": {"type": "string"}}})
-ok("properties-bool-key-is-the-int-key", {True: "a"}, {"properties": {1: {"type": "string"}}})
-ok("properties-nested-object", {"a": {"b": {"c": 1}}}, {"properties": {"a": {"type": "object", "properties": {"b": {"type": "object", "properties": {"c": {"type": "integer"}}}}}}})
-no("properties-wrong-type", {"a": "x"}, PROPS, TYPE_REASON, TYPE_OPERAND)
-no("properties-first-key-in-value-order-decides", {"b": "x", "a": "y"}, {"properties": {"a": {"enum": ["z"]}, "b": {"type": "integer"}}},
-   TYPE_REASON, TYPE_OPERAND)
-no("properties-first-key-in-value-order-decides-reversed", {"a": "y", "b": "x"}, {"properties": {"a": {"enum": ["z"]}, "b": {"type": "integer"}}},
-   ENUM_REASON, ENUM)
-no("properties-unknown-key-in-a-closed-object", {"a": 1, "z": 2}, {**PROPS, "additionalProperties": False}, UNKNOWN_REASON, UNKNOWN)
-no("properties-case-differs-in-a-closed-object", {"A": 1}, {**PROPS, "additionalProperties": False}, UNKNOWN_REASON, UNKNOWN)
-no("properties-non-text-key-in-a-closed-object", {"a": 1, 2: 3}, {**PROPS, "additionalProperties": False}, UNKNOWN_REASON, UNKNOWN)
-no("properties-any-key-in-a-closed-object-without-properties", {"a": 1}, {"additionalProperties": False}, UNKNOWN_REASON, UNKNOWN)
-no("properties-unknown-key-refused-before-known-keys-are-walked", {"a": "x", "z": 1}, {**PROPS, "additionalProperties": False},
-   UNKNOWN_REASON, UNKNOWN)
-no("properties-additional-schema-refuses-an-unknown-key", {"a": 1, "z": "x"}, {**PROPS, "additionalProperties": {"type": "integer"}},
-   TYPE_REASON, TYPE_OPERAND)
-no("properties-additional-schema-refuses-a-short-digest", {"x": "sha256:" + "a" * 63},
-   {"additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "minLength": 71, "maxLength": 71}},
-   STRING_REASON, STRING_BOUND)
-no("properties-additional-schema-refuses-a-key-after-valid-ones", {"x": 1, "y": 2, "z": "3"}, {"additionalProperties": {"type": "integer"}},
-   TYPE_REASON, TYPE_OPERAND)
-no("properties-nested-wrong-type", {"a": {"b": {"c": "x"}}},
-   {"properties": {"a": {"type": "object", "properties": {"b": {"type": "object", "properties": {"c": {"type": "integer"}}}}}}},
-   TYPE_REASON, TYPE_OPERAND)
-no("properties-nested-missing-field", {"a": {"b": {}}},
-   {"properties": {"a": {"properties": {"b": {"required": ["c"]}}}}}, MISSING_REASON, REQUIRED)
-no("properties-missing-is-refused-before-an-unknown-key-is", {"z": 1}, {"required": ["a"], "additionalProperties": False}, MISSING_REASON, REQUIRED)
-CASES.refusal("validate_shape", "properties-property-schema-is-an-int", args=[{"a": 1}, {"properties": {"a": 1}}],
-              raises="builtins.AttributeError", message="'int' object has no attribute 'get'", guard=PROPERTIES_GET)
-CASES.refusal("validate_shape", "properties-property-schema-is-none", args=[{"a": 1}, {"properties": {"a": None}}],
-              raises="builtins.AttributeError", message="'NoneType' object has no attribute 'get'", guard=PROPERTIES_GET)
-# ----------------------------------------------------------------------------- objects: size
-ok("object-at-the-default-maximum", {f"k{number}": number for number in range(128)}, {})
-no("object-one-over-the-default-maximum", {f"k{number}": number for number in range(129)}, {}, OBJECT_REASON, OBJECT_BOUND)
-ok("object-at-a-small-maximum", {"a": 1, "b": 2}, {"maxProperties": 2})
-no("object-one-over-a-small-maximum", {"a": 1, "b": 2, "c": 3}, {"maxProperties": 2}, OBJECT_REASON, OBJECT_BOUND)
-no("object-below-a-small-minimum", {"a": 1}, {"minProperties": 2}, OBJECT_REASON, OBJECT_BOUND)
-no("object-empty-below-a-minimum-of-one", {}, {"minProperties": 1}, OBJECT_REASON, OBJECT_BOUND)
-ok("object-at-a-small-minimum", {"a": 1, "b": 2}, {"minProperties": 2})
-ok("object-at-the-minimum-and-the-maximum", {"a": 1}, {"minProperties": 1, "maxProperties": 1})
-no("object-minimum-above-maximum", {"a": 1, "b": 2}, {"minProperties": 3, "maxProperties": 1}, OBJECT_REASON, OBJECT_BOUND)
-no("object-negative-maximum", {}, {"maxProperties": -1}, OBJECT_REASON, OBJECT_BOUND)
-ok("object-float-bounds", {"a": 1, "b": 2}, {"minProperties": 1.5, "maxProperties": 2.5})
-no("object-float-maximum-below-the-size", {"a": 1, "b": 2}, {"maxProperties": 1.5}, OBJECT_REASON, OBJECT_BOUND)
-no("object-nan-maximum", {"a": 1}, {"maxProperties": float("nan")}, OBJECT_REASON, OBJECT_BOUND)
-no("object-bound-checked-before-the-property-schemas", {"a": "x", "b": "y"}, {"maxProperties": 1, "properties": {"a": {"type": "integer"}}},
-   OBJECT_REASON, OBJECT_BOUND)
-no("object-bound-checked-after-the-unknown-fields", {"a": 1, "z": 2}, {"maxProperties": 1, "properties": {"a": {}}, "additionalProperties": False},
-   UNKNOWN_REASON, UNKNOWN)
-CASES.refusal("validate_shape", "object-maximum-is-text", args=[{"a": 1}, {"maxProperties": "5"}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'str'", guard=OBJECT_BOUND)
-CASES.refusal("validate_shape", "object-maximum-is-none", args=[{"a": 1}, {"maxProperties": None}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'NoneType'", guard=OBJECT_BOUND)
-CASES.refusal("validate_shape", "object-minimum-is-text", args=[{"a": 1}, {"minProperties": "0"}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'str' and 'int'", guard=OBJECT_BOUND)
-CASES.refusal("validate_shape", "object-minimum-is-none", args=[{}, {"minProperties": None}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'NoneType' and 'int'", guard=OBJECT_BOUND)
-
-# ----------------------------------------------------------------------------- arrays
-ok("array-empty", [], {"type": "array"})
-ok("array-at-the-default-maximum", list(range(4096)), {})
-no("array-one-over-the-default-maximum", list(range(4097)), {}, ARRAY_REASON, ARRAY_BOUND)
-ok("array-at-a-small-maximum", [1, 2, 3], {"maxItems": 3})
-no("array-one-over-a-small-maximum", [1, 2, 3, 4], {"maxItems": 3}, ARRAY_REASON, ARRAY_BOUND)
-ok("array-at-a-small-minimum", [1, 2], {"minItems": 2})
-no("array-one-below-a-small-minimum", [1], {"minItems": 2}, ARRAY_REASON, ARRAY_BOUND)
-ok("array-at-the-minimum-and-the-maximum", [1, 2], {"minItems": 2, "maxItems": 2})
-no("array-minimum-above-maximum", [1, 2], {"minItems": 3, "maxItems": 1}, ARRAY_REASON, ARRAY_BOUND)
-no("array-negative-maximum", [], {"maxItems": -1}, ARRAY_REASON, ARRAY_BOUND)
-ok("array-float-bounds", [1, 2], {"minItems": 1.5, "maxItems": 2.5})
-no("array-float-maximum-below-the-size", [1, 2], {"maxItems": 1.5}, ARRAY_REASON, ARRAY_BOUND)
-no("array-nan-maximum", [1], {"maxItems": float("nan")}, ARRAY_REASON, ARRAY_BOUND)
-ok("array-a-tuple-is-not-walked-so-it-has-no-bound", (1, 2, 3), {"maxItems": 1})
-ok("array-unique-items-is-ignored", [1, 1, 1], {"uniqueItems": True})
-no("array-bound-checked-before-the-items", ["x", "y"], {"maxItems": 1, "items": {"type": "integer"}}, ARRAY_REASON, ARRAY_BOUND)
-no("array-nested-bound", [[1, 2, 3]], {"items": {"maxItems": 2}}, ARRAY_REASON, ARRAY_BOUND)
-CASES.refusal("validate_shape", "array-maximum-is-text", args=[[1], {"maxItems": "5"}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'str'", guard=ARRAY_BOUND)
-CASES.refusal("validate_shape", "array-maximum-is-none", args=[[1], {"maxItems": None}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'NoneType'", guard=ARRAY_BOUND)
-CASES.refusal("validate_shape", "array-minimum-is-text", args=[[1], {"minItems": "0"}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'str' and 'int'", guard=ARRAY_BOUND)
-ok("items-all-valid", [1, 2, 3], {"items": {"type": "integer"}})
-ok("items-empty-array-needs-no-valid-item", [], {"items": {"type": "integer"}})
-ok("items-any-schema-by-default", [1, "a", None], {"items": {}})
-ok("items-nested-arrays", [[1], [2, 3], []], {"items": {"type": "array", "items": {"type": "integer"}}})
-ok("items-objects", [{"a": 1}, {"a": 2}], {"items": {"type": "object", "required": ["a"], "additionalProperties": False, "properties": {"a": {"type": "integer"}}}})
-ok("items-dependency-contract-per-item", [INVENTORY, INVENTORY], {"items": {"properties": {"schema_version": {"const": "evidence-review-producer-inventory/v1"}}}})
-ok("items-with-an-any-of", [1, "a"], {"items": {"anyOf": [{"type": "integer"}, {"type": "string"}]}})
-no("items-wrong-type", [1, "2", 3], {"items": {"type": "integer"}}, TYPE_REASON, TYPE_OPERAND)
-no("items-first-bad-item-decides", ["a", 1.5], {"items": {"type": "integer"}}, TYPE_REASON, TYPE_OPERAND)
-no("items-first-bad-item-decides-with-another-reason", [{"a": "x"}, {}], {"items": {"required": ["a"], "properties": {"a": {"enum": ["y"]}}}},
-   ENUM_REASON, ENUM)
-no("items-missing-field-in-the-second-item", [{"a": 1}, {}], {"items": {"required": ["a"]}}, MISSING_REASON, REQUIRED)
-no("items-null-item", [1, None], {"items": {"type": "integer"}}, TYPE_REASON, TYPE_OPERAND)
-no("items-nested-wrong-type", [[1], [2, "x"]], {"items": {"type": "array", "items": {"type": "integer"}}}, TYPE_REASON, TYPE_OPERAND)
-no("items-bool-for-integer", [1, True], {"items": {"type": "integer"}}, TYPE_REASON, TYPE_OPERAND)
-CASES.refusal("validate_shape", "items-schema-is-none", args=[[1], {"items": None}], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard=PROPERTIES_GET)
-CASES.refusal("validate_shape", "items-schema-is-a-list", args=[[1], {"items": [{"type": "integer"}]}], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard=PROPERTIES_GET)
-ok("items-schema-is-not-read-for-an-empty-array", [], {"items": None})
-
-# ----------------------------------------------------------------------------- strings
-ok("string-empty", "", {"type": "string"})
-ok("string-at-the-default-maximum", "x" * 65536, {})
-no("string-one-over-the-default-maximum", "x" * 65537, {}, STRING_REASON, STRING_BOUND)
-ok("string-at-a-small-maximum", "abc", {"maxLength": 3})
-no("string-one-over-a-small-maximum", "abcd", {"maxLength": 3}, STRING_REASON, STRING_BOUND)
-ok("string-length-counts-code-points-not-bytes", "ééé", {"maxLength": 3})
-no("string-length-counts-each-astral-character-once", "\U0001f600\U0001f600\U0001f600", {"maxLength": 2}, STRING_REASON, STRING_BOUND)
-ok("string-length-counts-combining-marks-separately", "é", {"maxLength": 2})
-no("string-length-counts-combining-marks-separately-over", "é", {"maxLength": 1}, STRING_REASON, STRING_BOUND)
-ok("string-length-counts-a-crlf-as-two", "\r\n", {"maxLength": 2})
-no("string-length-counts-a-crlf-as-two-over", "\r\n", {"maxLength": 1}, STRING_REASON, STRING_BOUND)
-ok("string-length-counts-a-lone-surrogate-once", "\ud800", {"maxLength": 1})
-no("string-length-counts-a-lone-surrogate-once-over", "\udfff\ud800", {"maxLength": 1}, STRING_REASON, STRING_BOUND)
-ok("string-at-a-small-minimum", "ab", {"minLength": 2})
-no("string-one-below-a-small-minimum", "a", {"minLength": 2}, STRING_REASON, STRING_BOUND)
-no("string-minimum-above-maximum", "ab", {"minLength": 3, "maxLength": 1}, STRING_REASON, STRING_BOUND)
-no("string-negative-maximum", "", {"maxLength": -1}, STRING_REASON, STRING_BOUND)
-ok("string-float-bounds", "ab", {"minLength": 1.5, "maxLength": 2.5})
-no("string-nan-maximum", "a", {"maxLength": float("nan")}, STRING_REASON, STRING_BOUND)
-no("string-digest-one-short", "sha256:" + "a" * 63, {"minLength": 71, "maxLength": 71}, STRING_REASON, STRING_BOUND)
-ok("string-bounds-are-not-read-for-a-number", 12345, {"maxLength": 1})
-ok("string-bounds-are-not-read-for-bytes", b"abcdef", {"maxLength": 1})
-CASES.refusal("validate_shape", "string-maximum-is-text", args=["a", {"maxLength": "5"}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'str'", guard=STRING_BOUND)
-CASES.refusal("validate_shape", "string-maximum-is-none", args=["a", {"maxLength": None}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'NoneType'", guard=STRING_BOUND)
-CASES.refusal("validate_shape", "string-minimum-is-none", args=["a", {"minLength": None}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'NoneType' and 'int'", guard=STRING_BOUND)
-# A pattern is searched for, not matched in full.
-ok("pattern-unanchored-matches-inside", "xxabcxx", {"pattern": "abc"})
-ok("pattern-anchored-both-ends", "abc", {"pattern": "^abc$"})
-ok("pattern-empty-pattern-matches-anything", "anything", {"pattern": ""})
-ok("pattern-anchored-dollar-accepts-a-trailing-lf", "abc\n", {"pattern": "^abc$"})
-ok("pattern-strict-end-accepts-no-trailing-lf", "abc", {"pattern": "^[a-z]+$(?![\\s\\S])"})
-ok("pattern-capital-z-accepts-no-trailing-lf", "abc", {"pattern": "^[a-z]+\\Z"})
-ok("pattern-lookahead-for-the-identity-shape", "ab.c-d_1", {"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"})
-ok("pattern-inline-flag", "ABC", {"pattern": "(?i)^abc$"})
-ok("pattern-multiline-flag-matches-the-second-line", "x\nabc", {"pattern": "(?m)^abc$"})
-ok("pattern-dot-does-not-cross-a-line", "a\nb", {"pattern": "a.?\\n"})
-ok("pattern-unicode-digit-class-matches-arabic-indic-digits", "٢٣", {"pattern": "^\\d+$"})
-ok("pattern-ascii-flag-digit-class", "23", {"pattern": "(?a)^\\d+$"})
-ok("pattern-word-class-accepts-non-ascii-letters", "é", {"pattern": "^\\w$"})
-ok("pattern-lone-surrogate-text", "a\ud800b", {"pattern": "a.b"})
-ok("pattern-is-not-read-for-a-number", 5, {"pattern": "^x$"})
-no("pattern-literal-does-not-occur", "abd", {"pattern": "abc"}, PATTERN_REASON, PATTERN)
-no("pattern-anchored-both-ends-differs", "xabc", {"pattern": "^abc$"}, PATTERN_REASON, PATTERN)
-no("pattern-empty-text-for-a-plus", "", {"pattern": "^a+$"}, PATTERN_REASON, PATTERN)
-no("pattern-strict-end-refuses-a-trailing-lf", "abc\n", {"pattern": "^[a-z]+$(?![\\s\\S])"}, PATTERN_REASON, PATTERN)
-no("pattern-capital-z-refuses-a-trailing-lf", "abc\n", {"pattern": "^[a-z]+\\Z"}, PATTERN_REASON, PATTERN)
-no("pattern-trailing-cr-is-not-a-line-end", "abc\r", {"pattern": "^[a-z]+$"}, PATTERN_REASON, PATTERN)
-no("pattern-digest-uppercase", "sha256:" + "A" * 64, {"pattern": "^sha256:[0-9a-f]{64}$"}, PATTERN_REASON, PATTERN)
-no("pattern-ascii-flag-refuses-arabic-indic-digits", "٢", {"pattern": "(?a)^\\d+$"}, PATTERN_REASON, PATTERN)
-no("pattern-identity-leading-dot", ".a", {"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"}, PATTERN_REASON, PATTERN)
-no("pattern-identity-embedded-space", "a b", {"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"}, PATTERN_REASON, PATTERN)
-no("pattern-checked-after-the-length", "abcd", {"pattern": "^zzz$", "maxLength": 3}, STRING_REASON, STRING_BOUND)
-no("pattern-checked-after-the-enum", "abc", {"pattern": "^abc$", "enum": ["x"]}, ENUM_REASON, ENUM)
-no("pattern-in-a-property", {"a": "x"}, {"properties": {"a": {"pattern": "^y$"}}}, PATTERN_REASON, PATTERN)
-CASES.refusal("validate_shape", "pattern-does-not-compile", args=["a", {"pattern": "["}], raises="re.PatternError",
-              message="unterminated character set at position 0", guard=PATTERN_CALL)
-CASES.refusal("validate_shape", "pattern-has-a-bad-repeat", args=["a", {"pattern": "*"}], raises="re.PatternError",
-              message="nothing to repeat at position 0", guard=PATTERN_CALL)
-CASES.refusal("validate_shape", "pattern-has-an-unknown-escape", args=["a", {"pattern": "\\q"}], raises="re.PatternError",
-              message="bad escape \\q at position 0", guard=PATTERN_CALL)
-CASES.refusal("validate_shape", "pattern-has-an-unbalanced-group", args=["a", {"pattern": "(a"}], raises="re.PatternError",
-              message="missing ), unterminated subpattern at position 0", guard=PATTERN_CALL)
-CASES.refusal("validate_shape", "pattern-is-an-int", args=["a", {"pattern": 5}], raises="builtins.TypeError",
-              message="first argument must be string or compiled pattern", guard=PATTERN_CALL)
-CASES.refusal("validate_shape", "pattern-is-none", args=["a", {"pattern": None}], raises="builtins.TypeError",
-              message="first argument must be string or compiled pattern", guard=PATTERN_CALL)
-# ----------------------------------------------------------------------------- integers
-ok("integer-at-the-minimum", 5, {"minimum": 5})
-no("integer-one-below-the-minimum", 4, {"minimum": 5}, INTEGER_REASON, INTEGER_BOUND)
-ok("integer-at-the-maximum", 5, {"maximum": 5})
-no("integer-one-above-the-maximum", 6, {"maximum": 5}, INTEGER_REASON, INTEGER_BOUND)
-ok("integer-at-the-minimum-and-the-maximum", 5, {"minimum": 5, "maximum": 5})
-no("integer-minimum-above-maximum", 3, {"minimum": 5, "maximum": 1}, INTEGER_REASON, INTEGER_BOUND)
-ok("integer-without-bounds", 10**30, {})
-ok("integer-huge-within-huge-bounds", 10**40, {"minimum": 10**40, "maximum": 10**40})
-no("integer-huge-above-huge-bounds", 10**40 + 1, {"minimum": 10**40, "maximum": 10**40}, INTEGER_REASON, INTEGER_BOUND)
-ok("integer-float-bounds", 2, {"minimum": 1.5, "maximum": 2.5})
-no("integer-below-a-float-minimum", 1, {"minimum": 1.5}, INTEGER_REASON, INTEGER_BOUND)
-no("integer-above-a-float-maximum", 3, {"maximum": 2.5}, INTEGER_REASON, INTEGER_BOUND)
-no("integer-nan-minimum", 1, {"minimum": float("nan")}, INTEGER_REASON, INTEGER_BOUND)
-ok("integer-infinite-bounds", 5, {"minimum": float("-inf"), "maximum": float("inf")})
-no("integer-above-an-infinite-negative-maximum", 5, {"maximum": float("-inf")}, INTEGER_REASON, INTEGER_BOUND)
-# Only an int is held to the bounds: a bool or a float is neither walked as an integer nor refused.
-ok("bounds-are-not-read-for-true", True, {"minimum": 5})
-ok("bounds-are-not-read-for-false", False, {"maximum": -5})
-ok("bounds-are-not-read-for-a-float-below", 0.5, {"minimum": 5})
-ok("bounds-are-not-read-for-a-float-above", 50.5, {"maximum": 5})
-ok("bounds-are-not-read-for-nan", float("nan"), {"minimum": 5, "maximum": 1})
-ok("bounds-are-not-read-for-a-decimal", Decimal("50"), {"maximum": 5})
-ok("bounds-are-not-read-for-none", None, {"minimum": 5})
-ok("bounds-are-not-read-for-text", "50", {"maximum": 5})
-ok("bounds-are-not-read-for-bytes", b"50", {"maximum": 5})
-ok("bounds-that-are-not-numbers-are-not-read-for-a-float", 1.5, {"minimum": "a", "maximum": None})
-ok("bounds-that-are-not-numbers-are-not-read-for-text", "x", {"minimum": "a", "maximum": None})
-ok("bounds-that-are-not-numbers-are-not-read-for-a-bool", True, {"minimum": "a"})
-CASES.refusal("validate_shape", "integer-minimum-is-text", args=[5, {"minimum": "1"}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'str' and 'int'", guard=INTEGER_BOUND)
-CASES.refusal("validate_shape", "integer-maximum-is-text", args=[5, {"maximum": "9"}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'str'", guard=INTEGER_BOUND)
-CASES.refusal("validate_shape", "integer-maximum-is-none", args=[5, {"maximum": None}], raises="builtins.TypeError",
-              message="'<=' not supported between instances of 'int' and 'NoneType'", guard=INTEGER_BOUND)
-no("integer-in-an-item-over", [1, 2, 10], {"items": {"type": "integer", "maximum": 5}}, INTEGER_REASON, INTEGER_BOUND)
-no("integer-checked-after-the-enum", 3, {"enum": [4], "minimum": 1}, ENUM_REASON, ENUM)
-no("integer-checked-after-the-constant", 3, {"const": 4, "minimum": 1}, CONST_REASON, CONST_VALUE)
-
-# ----------------------------------------------------------------------------- nesting
-def chain(depth, leaf):
-    """A schema nested ``depth`` objects deep, ending in ``leaf``."""
-    result = leaf
-    for _ in range(depth):
-        result = {"type": "object", "required": ["k"], "properties": {"k": result}, "additionalProperties": False}
-    return result
-
-
-def nest(depth, leaf):
-    result = leaf
-    for _ in range(depth):
-        result = {"k": result}
-    return result
-
-
-def lists(depth, leaf):
-    schema, value = {"type": "integer"}, leaf
-    for _ in range(depth):
-        schema, value = {"type": "array", "items": schema, "maxItems": 1}, [value]
-    return value, schema
-
-
-ok("nested-objects-twenty-deep", nest(20, 1), chain(20, {"type": "integer"}))
-no("nested-objects-twenty-deep-missing-field", nest(19, {}), chain(20, {"type": "integer"}), MISSING_REASON, REQUIRED)
-no("nested-objects-twenty-deep-unknown-field", nest(19, {"k": 1, "z": 1}), chain(20, {"type": "integer"}), UNKNOWN_REASON, UNKNOWN)
-for depth in (50,):
-    value, schema = lists(depth, 5)
-    ok(f"nested-arrays-{depth}-deep", value, schema)
-value, schema = lists(30, "x")
-no("nested-arrays-thirty-deep-bad-leaf", value, schema, TYPE_REASON, TYPE_OPERAND)
-value, schema = lists(30, 5)
-value[0] = [value[0][0], 7]
-no("nested-arrays-thirty-deep-over-a-bound", value, schema, ARRAY_REASON, ARRAY_BOUND)
-ok("nested-any-of-in-an-object-in-an-array", [{"a": 5}], {"items": {"properties": {"a": {"anyOf": [{"type": "string"}, {"type": "integer"}]}}}})
-
-# ----------------------------------------------------------------------------- a closed document, as the stem uses the checker
-def obj(**fields):
-    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
-
-
-def string(maximum=4096):
-    return {"type": "string", "minLength": 1, "maxLength": maximum}
-
-
-def array(item, maximum=100, minimum=0):
-    return {"type": "array", "items": item, "minItems": minimum, "maxItems": maximum}
-
-
-IDENT = {**string(128), "pattern": r"^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\s\S])"}
-HASHED = {**string(71), "minLength": 71, "pattern": r"^sha256:[0-9a-f]{64}$"}
 CHECK_NAMES = ("support", "source_suitability", "scope", "time", "units", "counterevidence")
-POLICY_SHAPE = obj(schema_version={"const": "evidence-strict-policy/v1"}, policy_id=IDENT, revision=IDENT,
-                   assurance={"enum": ["artifact_checked", "host_enforced"]}, claims_path=string(1024),
-                   instructions={"type": "object", "minProperties": 1, "maxProperties": 16, "additionalProperties": HASHED},
-                   rubric=obj(id=IDENT, revision=IDENT, criteria=obj(**dict.fromkeys(CHECK_NAMES, string()))),
-                   human_review={"type": "boolean"},
-                   max_source_age_seconds={"type": "integer", "minimum": 1, "maximum": 31536000},
-                   max_review_age_seconds={"type": "integer", "minimum": 1, "maximum": 31536000})
 POLICY = {"schema_version": "evidence-strict-policy/v1", "policy_id": "p", "revision": "r", "assurance": "host_enforced",
           "claims_path": "c.md", "instructions": {"a.md": "sha256:" + "1" * 64},
           "rubric": {"id": "r", "revision": "1", "criteria": dict.fromkeys(CHECK_NAMES, "x")},
@@ -640,15 +75,8 @@ def without(key):
     return {name: item for name, item in POLICY.items() if name != key}
 
 
-ok("policy-shape-accepts-a-policy", POLICY, POLICY_SHAPE)
-no("policy-shape-lacks-a-field", without("revision"), POLICY_SHAPE, MISSING_REASON, REQUIRED)
-no("policy-shape-has-an-extra-field", changed(extra=1), POLICY_SHAPE, UNKNOWN_REASON, UNKNOWN)
-no("policy-shape-first-bad-field-in-document-order", {**POLICY, "policy_id": "", "revision": 5}, POLICY_SHAPE, STRING_REASON, STRING_BOUND)
-no("policy-shape-first-bad-field-in-document-order-reversed", {"revision": 5, **{k: v for k, v in POLICY.items() if k != "revision"}, "policy_id": ""},
-   POLICY_SHAPE, TYPE_REASON, TYPE_OPERAND)
-no("policy-shape-not-an-object", [POLICY], POLICY_SHAPE, TYPE_REASON, TYPE_OPERAND)
 # ----------------------------------------------------------------------------- text
-TEXT_SHAPE = ("isinstance(value, str)", 1)
+TEXT_SHAPE = "isinstance(value, str)"
 TEXT_LENGTH = "0 < len(value) <= maximum"
 TEXT_BLANK = "bool(value.strip())"
 TEXT_SURROGATE = "not any(0xD800 <= ord(char) <= 0xDFFF for char in value)"
@@ -791,21 +219,21 @@ CASES.value("validate_document_shape", "producer-from-the-complete-set", args=[P
 CASES.value("validate_document_shape", "inventory-from-the-complete-set-through-the-sibling-contract", args=[INVENTORY])
 CASES.value("validate_document_shape", "keyword-argument", kwargs={"value": POLICY})
 CASES.refusal("validate_document_shape", "policy-lacks-a-field", args=[without("revision")], raises=INVALID, message=MISSING_REASON,
-              guard=REQUIRED)
-CASES.refusal("validate_document_shape", "policy-has-an-extra-field", args=[changed(extra=1)], raises=INVALID, message=UNKNOWN_REASON, guard=UNKNOWN)
+              guard=SHAPE_CALL)
+CASES.refusal("validate_document_shape", "policy-has-an-extra-field", args=[changed(extra=1)], raises=INVALID, message=UNKNOWN_REASON, guard=SHAPE_CALL)
 CASES.refusal("validate_document_shape", "policy-has-a-bad-identifier", args=[changed(policy_id="a\n")], raises=INVALID, message=PATTERN_REASON,
-              guard=PATTERN)
+              guard=SHAPE_CALL)
 CASES.refusal("validate_document_shape", "policy-age-over-the-bound", args=[changed(max_source_age_seconds=31536001)], raises=INVALID,
-              message=INTEGER_REASON, guard=INTEGER_BOUND)
-CASES.refusal("validate_document_shape", "policy-assurance-unknown", args=[changed(assurance="x")], raises=INVALID, message=ENUM_REASON, guard=ENUM)
+              message=INTEGER_REASON, guard=SHAPE_CALL)
+CASES.refusal("validate_document_shape", "policy-assurance-unknown", args=[changed(assurance="x")], raises=INVALID, message=ENUM_REASON, guard=SHAPE_CALL)
 CASES.refusal("validate_document_shape", "producer-digest-short", args=[{**PRODUCER, "manifest_id": "sha256:" + "a" * 63}], raises=INVALID,
-              message=STRING_REASON, guard=STRING_BOUND)
+              message=STRING_REASON, guard=SHAPE_CALL)
 CASES.refusal("validate_document_shape", "producer-extra-field", args=[{**PRODUCER, "extra": 1}], raises=INVALID, message=UNKNOWN_REASON,
-              guard=UNKNOWN)
+              guard=SHAPE_CALL)
 CASES.refusal("validate_document_shape", "inventory-unsorted-paths", args=[{**INVENTORY, "paths": ["b", "a"]}], raises="builtins.ValueError",
-              message="review_dependency_members_invalid", guard=DISPATCH)
+              message="review_dependency_members_invalid", guard=SHAPE_CALL)
 CASES.refusal("validate_document_shape", "inventory-empty-paths", args=[{**INVENTORY, "paths": []}], raises="builtins.ValueError",
-              message="review_dependency_contract_invalid", guard=DISPATCH)
+              message="review_dependency_contract_invalid", guard=SHAPE_CALL)
 CASES.refusal("validate_document_shape", "unknown-version", args=[{"schema_version": "nope/v1"}], raises="builtins.KeyError",
               message="'nope/v1'", guard=SCHEMA_LOOKUP)
 CASES.refusal("validate_document_shape", "version-differs-in-case", args=[{**PRODUCER, "schema_version": "Evidence-Review-Producer/v1"}],
@@ -1355,7 +783,7 @@ doc_no("review-status-has-a-shape-but-no-field-list", STATUS, "evidence-strict-r
 doc_no("machine-review-policy-has-a-shape-but-no-field-list", MACHINE, "evidence-machine-review-policy/v1",
        "'evidence-machine-review-policy/v1'", DOC_FIELDS, raises="builtins.KeyError")
 doc_no("review-status-is-held-to-its-shape-first", {**STATUS, "authorized": True}, "evidence-strict-review-status/v1",
-       "strict_schema_constant_invalid", CONST_VALUE)
+       "strict_schema_constant_invalid", DOC_SHAPE)
 
 # The tree walk. Depth counts the value as 1; a leaf inside n containers is at depth n + 1.
 for depth in (15,):
@@ -1369,11 +797,11 @@ doc_no("items-one-over-the-bound-counting-keys", flat_object(65537), "x", TREE, 
 # Object size: 128 for every schema but the second review version, 4096 for that one.
 passes_the_tree("object-with-128-keys", keys(128))
 doc_no("object-with-129-keys-in-a-first-version-review", keys(129), REVIEW_V1_ID, TREE_OBJECT, DOC_OBJECT)
-doc_no("object-with-129-keys-in-a-second-version-review", keys(129), REVIEW_V2_ID, "strict_schema_field_missing", REQUIRED)
-doc_no("object-with-4096-keys-in-a-second-version-review", keys(4096), REVIEW_V2_ID, "strict_schema_field_missing", REQUIRED)
+doc_no("object-with-129-keys-in-a-second-version-review", keys(129), REVIEW_V2_ID, "strict_schema_field_missing", DOC_SHAPE)
+doc_no("object-with-4096-keys-in-a-second-version-review", keys(4096), REVIEW_V2_ID, "strict_schema_field_missing", DOC_SHAPE)
 doc_no("object-with-4097-keys-in-a-second-version-review", keys(4097), REVIEW_V2_ID, TREE_OBJECT, DOC_OBJECT)
 doc_no("object-with-129-keys-inside-a-second-version-review", put(make_review(2), "snapshot", "metadata", keys(129)), REVIEW_V2_ID,
-       "strict_schema_object_bound", OBJECT_BOUND)
+       "strict_schema_object_bound", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
 doc_no("object-with-a-key-that-is-not-text", {1: "a"}, "x", TREE_OBJECT, DOC_KEYS)
 # Array size is 4096 everywhere; a tuple is not an array and is not counted.
 passes_the_tree("array-with-4096-items", [0] * 4096)
@@ -1387,22 +815,22 @@ BIG = make_review(2)
 doc_no("document-one-byte-over-the-byte-bound", padded(BIG, MAX_BYTES + 1), REVIEW_V2_ID, BYTES, DOC_BYTES)
 
 # Past the tree walk the value is held to its schema; each kind of refusal of the shape checker reaches the reader.
-doc_no("policy-lacks-a-field", without("revision"), POLICY_V1_ID, "strict_schema_field_missing", REQUIRED)
-doc_no("policy-has-an-extra-field", changed(extra=1), POLICY_V1_ID, "strict_schema_unknown_field", UNKNOWN)
+doc_no("policy-lacks-a-field", without("revision"), POLICY_V1_ID, "strict_schema_field_missing", DOC_SHAPE)
+doc_no("policy-has-an-extra-field", changed(extra=1), POLICY_V1_ID, "strict_schema_unknown_field", DOC_SHAPE)
 doc_no("policy-has-another-version", changed(schema_version="evidence-strict-policy/v9"), POLICY_V1_ID, "strict_schema_constant_invalid",
-       CONST_VALUE)
-doc_no("policy-is-a-list", [POLICY], POLICY_V1_ID, "strict_schema_type_invalid", TYPE_OPERAND)
-doc_no("policy-field-has-the-wrong-type", changed(human_review=1), POLICY_V1_ID, "strict_schema_type_invalid", TYPE_OPERAND)
-doc_no("policy-assurance-is-unknown", changed(assurance="none"), POLICY_V1_ID, "strict_schema_enum_invalid", ENUM)
-doc_no("policy-identifier-is-too-long", changed(policy_id="a" * 129), POLICY_V1_ID, "strict_schema_string_bound", STRING_BOUND)
+       DOC_SHAPE)
+doc_no("policy-is-a-list", [POLICY], POLICY_V1_ID, "strict_schema_type_invalid", DOC_SHAPE)
+doc_no("policy-field-has-the-wrong-type", changed(human_review=1), POLICY_V1_ID, "strict_schema_type_invalid", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
+doc_no("policy-assurance-is-unknown", changed(assurance="none"), POLICY_V1_ID, "strict_schema_enum_invalid", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
+doc_no("policy-identifier-is-too-long", changed(policy_id="a" * 129), POLICY_V1_ID, "strict_schema_string_bound", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
 doc_no("claims-evidence-quote-is-neither-text-nor-none", make_claims(make_claim(evidence=[make_evidence(quote=5)])), CLAIMS_V1_ID,
-       "strict_schema_shape_invalid", NO_CHOICE)
-doc_no("claims-have-no-question", make_claims(questions=[]), CLAIMS_V1_ID, "strict_schema_array_bound", ARRAY_BOUND)
-doc_no("claims-version-1-carry-a-version-2-field", make_claims(make_claim(calculations=[])), CLAIMS_V1_ID, "strict_schema_unknown_field", UNKNOWN)
-doc_no("claims-version-2-lack-the-calculations", make_claims(make_claim(), v2=True), CLAIMS_V2_ID, "strict_schema_field_missing", REQUIRED)
+       "strict_schema_shape_invalid", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
+doc_no("claims-have-no-question", make_claims(questions=[]), CLAIMS_V1_ID, "strict_schema_array_bound", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
+doc_no("claims-version-1-carry-a-version-2-field", make_claims(make_claim(calculations=[])), CLAIMS_V1_ID, "strict_schema_unknown_field", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
+doc_no("claims-version-2-lack-the-calculations", make_claims(make_claim(), v2=True), CLAIMS_V2_ID, "strict_schema_field_missing", DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
 doc_no("review-version-2-lacks-the-computation", drop(make_review(2), "snapshot", "computation"), REVIEW_V2_ID, "strict_schema_field_missing",
-       "set(schema.get(\"required\", [])) <= value.keys()")
-doc_no("review-version-1-given-the-version-2-name", make_review(1), REVIEW_V2_ID, "strict_schema_constant_invalid", CONST_VALUE)
+       DOC_SHAPE, backstop=DOC_SHAPE_AGAIN)
+doc_no("review-version-1-given-the-version-2-name", make_review(1), REVIEW_V2_ID, "strict_schema_constant_invalid", DOC_SHAPE)
 
 # A lone surrogate cannot be encoded: the tree walk, which measures the bytes of every string, meets it first.
 # Not-a-number is met later, when the canonical bytes are made.
@@ -1422,7 +850,7 @@ REVIEW3 = make_review3()
 doc_no("review-version-3-has-an-extra-field", {**REVIEW3, "extra": 1}, REVIEW_V3_ID, CONTRACT, DOC_DEPENDENCY, raises="builtins.ValueError")
 doc_no("review-version-3-is-none", None, REVIEW_V3_ID, CONTRACT, DOC_DEPENDENCY, raises="builtins.ValueError")
 # The shape is checked before the canonical bytes are made: a document that fails both is refused for its shape.
-doc_no("shape-is-seen-before-the-canonical-bytes", put(NAN_REVIEW, "rationale", ""), REVIEW_V1_ID, "strict_schema_string_bound", STRING_BOUND)
+doc_no("shape-is-seen-before-the-canonical-bytes", put(NAN_REVIEW, "rationale", ""), REVIEW_V1_ID, "strict_schema_string_bound", DOC_SHAPE)
 
 # ----------------------------------------------------------------------------- policy_document
 POLICY_SCHEMA_REQUIRE = "schema in {POLICY_SCHEMA, POLICY_SCHEMA_V2}"
@@ -1502,38 +930,38 @@ for slug, blank in (("tab", "\t"), ("no-break-space", "\xa0"), ("ideographic-spa
     pol_no(f"criterion-of-{slug}-only", changed(rubric=criteria(support=blank)), "strict_text_invalid", POLICY_CRITERION)
 pol_no("criterion-blank-version-2", v2(changed(rubric=criteria(time=" "))), "strict_text_invalid", POLICY_CRITERION)
 # What the shape or the dependency contract refuse is refused before the reader's own rules apply.
-pol_no("lacks-a-field", without("claims_path"), "strict_schema_field_missing", REQUIRED)
-pol_no("has-an-extra-field", changed(extra=1), "strict_schema_unknown_field", UNKNOWN)
-pol_no("policy-identifier-over-128", changed(policy_id="a" * 129), "strict_schema_string_bound", STRING_BOUND)
-pol_no("policy-identifier-empty", changed(policy_id=""), "strict_schema_string_bound", STRING_BOUND)
-pol_no("policy-identifier-starts-with-a-dot", changed(policy_id=".a"), "strict_schema_pattern_invalid", PATTERN)
-pol_no("policy-identifier-ends-in-a-line-feed", changed(policy_id="a\n"), "strict_schema_pattern_invalid", PATTERN)
-pol_no("claims-path-empty", changed(claims_path=""), "strict_schema_string_bound", STRING_BOUND)
-pol_no("claims-path-over-1024", changed(claims_path="c" * 1025), "strict_schema_string_bound", STRING_BOUND)
-pol_no("claims-path-is-not-text", changed(claims_path=5), "strict_schema_type_invalid", TYPE_OPERAND)
-pol_no("assurance-is-unknown", changed(assurance="none"), "strict_schema_enum_invalid", ENUM)
-pol_no("no-instructions", changed(instructions={}), "strict_schema_object_bound", OBJECT_BOUND)
-pol_no("seventeen-instructions", changed(instructions={f"i{number}.md": "sha256:" + "f" * 64 for number in range(17)}), "strict_schema_object_bound", OBJECT_BOUND)
-pol_no("instructions-is-a-list", changed(instructions=[]), "strict_schema_type_invalid", TYPE_OPERAND)
-pol_no("instruction-digest-too-short", changed(instructions={"a.md": "sha256:" + "1" * 63}), "strict_schema_string_bound", STRING_BOUND)
-pol_no("instruction-digest-in-capitals", changed(instructions={"a.md": "sha256:" + "A" * 64}), "strict_schema_pattern_invalid", PATTERN)
+pol_no("lacks-a-field", without("claims_path"), "strict_schema_field_missing", POLICY_READ)
+pol_no("has-an-extra-field", changed(extra=1), "strict_schema_unknown_field", POLICY_READ)
+pol_no("policy-identifier-over-128", changed(policy_id="a" * 129), "strict_schema_string_bound", POLICY_READ)
+pol_no("policy-identifier-empty", changed(policy_id=""), "strict_schema_string_bound", POLICY_READ)
+pol_no("policy-identifier-starts-with-a-dot", changed(policy_id=".a"), "strict_schema_pattern_invalid", POLICY_READ)
+pol_no("policy-identifier-ends-in-a-line-feed", changed(policy_id="a\n"), "strict_schema_pattern_invalid", POLICY_READ)
+pol_no("claims-path-empty", changed(claims_path=""), "strict_schema_string_bound", POLICY_READ)
+pol_no("claims-path-over-1024", changed(claims_path="c" * 1025), "strict_schema_string_bound", POLICY_READ)
+pol_no("claims-path-is-not-text", changed(claims_path=5), "strict_schema_type_invalid", POLICY_READ)
+pol_no("assurance-is-unknown", changed(assurance="none"), "strict_schema_enum_invalid", POLICY_READ)
+pol_no("no-instructions", changed(instructions={}), "strict_schema_object_bound", POLICY_READ)
+pol_no("seventeen-instructions", changed(instructions={f"i{number}.md": "sha256:" + "f" * 64 for number in range(17)}), "strict_schema_object_bound", POLICY_READ)
+pol_no("instructions-is-a-list", changed(instructions=[]), "strict_schema_type_invalid", POLICY_READ)
+pol_no("instruction-digest-too-short", changed(instructions={"a.md": "sha256:" + "1" * 63}), "strict_schema_string_bound", POLICY_READ)
+pol_no("instruction-digest-in-capitals", changed(instructions={"a.md": "sha256:" + "A" * 64}), "strict_schema_pattern_invalid", POLICY_READ)
 pol_no("rubric-lacks-a-criterion", changed(rubric={"id": "r", "revision": "1", "criteria": {name: "t" for name in CHECK_NAMES[:-1]}}),
-       "strict_schema_field_missing", REQUIRED)
+       "strict_schema_field_missing", POLICY_READ)
 pol_no("rubric-has-an-extra-criterion", changed(rubric={"id": "r", "revision": "1", "criteria": {**{name: "t" for name in CHECK_NAMES}, "x": "t"}}),
-       "strict_schema_unknown_field", UNKNOWN)
-pol_no("rubric-lacks-its-identifier", changed(rubric={"revision": "1", "criteria": criteria()["criteria"]}), "strict_schema_field_missing", REQUIRED)
-pol_no("criterion-empty", changed(rubric=criteria(scope="")), "strict_schema_string_bound", STRING_BOUND)
-pol_no("criterion-over-4096", changed(rubric=criteria(scope="s" * 4097)), "strict_schema_string_bound", STRING_BOUND)
-pol_no("criterion-is-not-text", changed(rubric=criteria(scope=None)), "strict_schema_type_invalid", TYPE_OPERAND)
-pol_no("human-review-is-an-int", changed(human_review=1), "strict_schema_type_invalid", TYPE_OPERAND)
-pol_no("source-age-is-zero", changed(max_source_age_seconds=0), "strict_schema_integer_bound", INTEGER_BOUND)
-pol_no("source-age-is-one-over-a-year", changed(max_source_age_seconds=31536001), "strict_schema_integer_bound", INTEGER_BOUND)
-pol_no("source-age-is-a-float", changed(max_source_age_seconds=1.0), "strict_schema_type_invalid", TYPE_OPERAND)
-pol_no("review-age-is-one-over-a-year", changed(max_review_age_seconds=31536001), "strict_schema_integer_bound", INTEGER_BOUND)
-pol_no("review-age-is-true", changed(max_review_age_seconds=True), "strict_schema_type_invalid", TYPE_OPERAND)
+       "strict_schema_unknown_field", POLICY_READ)
+pol_no("rubric-lacks-its-identifier", changed(rubric={"revision": "1", "criteria": criteria()["criteria"]}), "strict_schema_field_missing", POLICY_READ)
+pol_no("criterion-empty", changed(rubric=criteria(scope="")), "strict_schema_string_bound", POLICY_READ)
+pol_no("criterion-over-4096", changed(rubric=criteria(scope="s" * 4097)), "strict_schema_string_bound", POLICY_READ)
+pol_no("criterion-is-not-text", changed(rubric=criteria(scope=None)), "strict_schema_type_invalid", POLICY_READ)
+pol_no("human-review-is-an-int", changed(human_review=1), "strict_schema_type_invalid", POLICY_READ)
+pol_no("source-age-is-zero", changed(max_source_age_seconds=0), "strict_schema_integer_bound", POLICY_READ)
+pol_no("source-age-is-one-over-a-year", changed(max_source_age_seconds=31536001), "strict_schema_integer_bound", POLICY_READ)
+pol_no("source-age-is-a-float", changed(max_source_age_seconds=1.0), "strict_schema_type_invalid", POLICY_READ)
+pol_no("review-age-is-one-over-a-year", changed(max_review_age_seconds=31536001), "strict_schema_integer_bound", POLICY_READ)
+pol_no("review-age-is-true", changed(max_review_age_seconds=True), "strict_schema_type_invalid", POLICY_READ)
 pol_no("version-2-lacks-the-basis-mode", drop(v2(POLICY), "review_basis_mode"), CONTRACT, DOC_DEPENDENCY, raises="builtins.ValueError")
 pol_no("version-2-has-another-basis-mode", {**v2(POLICY), "review_basis_mode": "other"}, CONTRACT, DOC_DEPENDENCY, raises="builtins.ValueError")
-pol_no("version-1-has-a-basis-mode", {**POLICY, "review_basis_mode": "claim_dependencies_v1"}, "strict_schema_unknown_field", UNKNOWN)
+pol_no("version-1-has-a-basis-mode", {**POLICY, "review_basis_mode": "claim_dependencies_v1"}, "strict_schema_unknown_field", POLICY_READ)
 pol_no("version-2-has-no-instructions", v2(changed(instructions={})), CONTRACT, DOC_DEPENDENCY, raises="builtins.ValueError")
 pol_no("version-2-age-is-over-a-year", v2(changed(max_review_age_seconds=31536001)), CONTRACT, DOC_DEPENDENCY, raises="builtins.ValueError")
 pol_no("version-2-identifier-over-128", v2(changed(policy_id="a" * 129)), CONTRACT, DOC_DEPENDENCY, raises="builtins.ValueError")
@@ -1679,7 +1107,7 @@ for qualification in ("attributed", "contested"):
     cla_no(f"{name}-claim-with-a-derivation", make_claims(make_claim(qualification=qualification, derivation="d")), "strict_unexpected_derivation",
            CLAIMS_NO_DERIVATION)
 cla_no("claim-with-a-blank-derivation-that-is-not-an-inference", make_claims(make_claim(derivation=" ")), "strict_unexpected_derivation", CLAIMS_NO_DERIVATION)
-cla_no("claim-with-an-empty-derivation-that-is-not-an-inference", make_claims(make_claim(derivation="")), "strict_schema_shape_invalid", NO_CHOICE)
+cla_no("claim-with-an-empty-derivation-that-is-not-an-inference", make_claims(make_claim(derivation="")), "strict_schema_shape_invalid", CLAIMS_READ)
 cla_no("premise-defined-later", make_claims(make_claim(id="c1", qualification="inference", premises=["c2"], derivation="d"), make_claim(id="c2")),
        "strict_premise_missing_or_cyclic", CLAIMS_RESOLVED)
 cla_no("premise-is-the-claim-itself", make_claims(make_claim(qualification="inference", premises=["c1"], derivation="d")),
@@ -1707,13 +1135,13 @@ for slug, stamp, message in (("without-a-zone", "2026-01-01T00:00:00", "timestam
 cla_no("evidence-with-neither-quote-nor-anchor", make_claims(make_claim(evidence=[make_evidence(quote=None)])), "strict_grounding_form_invalid", CLAIMS_GROUNDING)
 cla_no("evidence-with-both-quote-and-anchor", make_claims(make_claim(evidence=[make_evidence(anchor={"pointer": "/a", "expected": "1"})])),
        "strict_grounding_form_invalid", CLAIMS_GROUNDING)
-cla_no("evidence-with-an-empty-quote-and-no-anchor", make_claims(make_claim(evidence=[make_evidence(quote="")])), "strict_schema_shape_invalid", NO_CHOICE)
+cla_no("evidence-with-an-empty-quote-and-no-anchor", make_claims(make_claim(evidence=[make_evidence(quote="")])), "strict_schema_shape_invalid", CLAIMS_READ)
 cla_no("evidence-quote-is-blank", make_claims(make_claim(evidence=[make_evidence(quote="   ")])), "strict_text_invalid", CLAIMS_QUOTE)
 cla_no("evidence-hint-is-blank", make_claims(make_claim(evidence=[make_evidence(location_hint=" ")])), "strict_text_invalid", CLAIMS_HINT)
 cla_no("evidence-anchored-with-a-hint", make_claims(make_claim(evidence=[make_anchored(location_hint="page 3")])), "strict_anchor_location_invalid",
        CLAIMS_ANCHOR_HINT)
 cla_no("evidence-anchored-with-an-empty-hint", make_claims(make_claim(evidence=[make_anchored(location_hint="")])), "strict_schema_shape_invalid",
-       NO_CHOICE)
+       CLAIMS_READ)
 cla_no("evidence-anchor-pointer-is-blank", make_claims(make_claim(evidence=[make_anchored(anchor={"pointer": "  ", "expected": "1"})])),
        "strict_text_invalid", CLAIMS_POINTER)
 cla_no("evidence-anchor-expected-is-blank", make_claims(make_claim(evidence=[make_anchored(anchor={"pointer": "/a", "expected": "  "})])),
@@ -1737,40 +1165,40 @@ cla_no("calculation-unit-is-blank", make_claims(make_claim(True), inference(True
 cla_no("second-calculation-is-blank", make_claims(make_claim(True), inference(True, calculations=[make_calculation(), make_calculation(unit="\n")]), v2=True),
        "strict_text_invalid", CLAIMS_UNIT)
 # What the shape refuses is refused before the reader's own rules apply.
-cla_no("lacks-the-questions", drop(make_claims(), "questions"), "strict_schema_field_missing", REQUIRED)
-cla_no("has-an-extra-field", {**make_claims(), "extra": 1}, "strict_schema_unknown_field", UNKNOWN)
-cla_no("no-question", make_claims(questions=[]), "strict_schema_array_bound", ARRAY_BOUND)
+cla_no("lacks-the-questions", drop(make_claims(), "questions"), "strict_schema_field_missing", CLAIMS_READ)
+cla_no("has-an-extra-field", {**make_claims(), "extra": 1}, "strict_schema_unknown_field", CLAIMS_READ)
+cla_no("no-question", make_claims(questions=[]), "strict_schema_array_bound", CLAIMS_READ)
 cla_no("hundred-and-one-questions", make_claims(questions=[{"slug": f"q{number}", "original_id": "o", "question": "Q"} for number in range(101)]),
-       "strict_schema_array_bound", ARRAY_BOUND)
-cla_no("hundred-and-one-claims", make_claims(*[make_claim(id=f"c{number}") for number in range(101)]), "strict_schema_array_bound", ARRAY_BOUND)
-cla_no("question-slug-is-not-an-identifier", make_claims(questions=[{**QUESTION, "slug": "a b"}]), "strict_schema_pattern_invalid", PATTERN)
-cla_no("question-text-is-empty", make_claims(questions=[{**QUESTION, "question": ""}]), "strict_schema_string_bound", STRING_BOUND)
-cla_no("claim-id-is-empty", make_claims(make_claim(id="")), "strict_schema_string_bound", STRING_BOUND)
-cla_no("claim-qualification-is-unknown", make_claims(make_claim(qualification="probable")), "strict_schema_enum_invalid", ENUM)
-cla_no("claim-text-is-empty", make_claims(make_claim(text="")), "strict_schema_string_bound", STRING_BOUND)
-cla_no("claim-derivation-is-a-number", make_claims(make_claim(derivation=5)), "strict_schema_shape_invalid", NO_CHOICE)
-cla_no("claim-limitations-are-seventeen", make_claims(make_claim(limitations=["a"] * 17)), "strict_schema_array_bound", ARRAY_BOUND)
-cla_no("claim-premises-are-thirty-three", make_claims(make_claim(premises=[f"p{number}" for number in range(33)])), "strict_schema_array_bound", ARRAY_BOUND)
-cla_no("claim-evidence-is-seventeen", make_claims(make_claim(evidence=[make_evidence()] * 17)), "strict_schema_array_bound", ARRAY_BOUND)
-cla_no("evidence-capture-is-unknown", make_claims(make_claim(evidence=[make_evidence(capture="full")])), "strict_schema_enum_invalid", ENUM)
-cla_no("evidence-digest-is-short", make_claims(make_claim(evidence=[make_evidence(record_sha256="sha256:" + "1" * 63)])), "strict_schema_string_bound", STRING_BOUND)
+       "strict_schema_array_bound", CLAIMS_READ)
+cla_no("hundred-and-one-claims", make_claims(*[make_claim(id=f"c{number}") for number in range(101)]), "strict_schema_array_bound", CLAIMS_READ)
+cla_no("question-slug-is-not-an-identifier", make_claims(questions=[{**QUESTION, "slug": "a b"}]), "strict_schema_pattern_invalid", CLAIMS_READ)
+cla_no("question-text-is-empty", make_claims(questions=[{**QUESTION, "question": ""}]), "strict_schema_string_bound", CLAIMS_READ)
+cla_no("claim-id-is-empty", make_claims(make_claim(id="")), "strict_schema_string_bound", CLAIMS_READ)
+cla_no("claim-qualification-is-unknown", make_claims(make_claim(qualification="probable")), "strict_schema_enum_invalid", CLAIMS_READ)
+cla_no("claim-text-is-empty", make_claims(make_claim(text="")), "strict_schema_string_bound", CLAIMS_READ)
+cla_no("claim-derivation-is-a-number", make_claims(make_claim(derivation=5)), "strict_schema_shape_invalid", CLAIMS_READ)
+cla_no("claim-limitations-are-seventeen", make_claims(make_claim(limitations=["a"] * 17)), "strict_schema_array_bound", CLAIMS_READ)
+cla_no("claim-premises-are-thirty-three", make_claims(make_claim(premises=[f"p{number}" for number in range(33)])), "strict_schema_array_bound", CLAIMS_READ)
+cla_no("claim-evidence-is-seventeen", make_claims(make_claim(evidence=[make_evidence()] * 17)), "strict_schema_array_bound", CLAIMS_READ)
+cla_no("evidence-capture-is-unknown", make_claims(make_claim(evidence=[make_evidence(capture="full")])), "strict_schema_enum_invalid", CLAIMS_READ)
+cla_no("evidence-digest-is-short", make_claims(make_claim(evidence=[make_evidence(record_sha256="sha256:" + "1" * 63)])), "strict_schema_string_bound", CLAIMS_READ)
 cla_no("evidence-digest-is-in-capitals", make_claims(make_claim(evidence=[make_evidence(record_sha256="sha256:" + "A" * 64)])),
-       "strict_schema_pattern_invalid", PATTERN)
-cla_no("evidence-source-over-256", make_claims(make_claim(evidence=[make_evidence(source_id="s" * 257)])), "strict_schema_string_bound", STRING_BOUND)
+       "strict_schema_pattern_invalid", CLAIMS_READ)
+cla_no("evidence-source-over-256", make_claims(make_claim(evidence=[make_evidence(source_id="s" * 257)])), "strict_schema_string_bound", CLAIMS_READ)
 cla_no("evidence-time-over-40-characters", make_claims(make_claim(evidence=[make_evidence(observed_at="2026-01-01T00:00:00.123456+00:00" + "0" * 9)])),
-       "strict_schema_string_bound", STRING_BOUND)
-cla_no("evidence-quote-is-a-number", make_claims(make_claim(evidence=[make_evidence(quote=5)])), "strict_schema_shape_invalid", NO_CHOICE)
-cla_no("evidence-lacks-the-anchor", make_claims(make_claim(evidence=[drop(make_evidence(), "anchor")])), "strict_schema_field_missing", REQUIRED)
-cla_no("version-2-lacks-the-calculations", make_claims(make_claim(), v2=True), "strict_schema_field_missing", REQUIRED)
-cla_no("version-1-has-calculations", make_claims(make_claim(calculations=[])), "strict_schema_unknown_field", UNKNOWN)
+       "strict_schema_string_bound", CLAIMS_READ)
+cla_no("evidence-quote-is-a-number", make_claims(make_claim(evidence=[make_evidence(quote=5)])), "strict_schema_shape_invalid", CLAIMS_READ)
+cla_no("evidence-lacks-the-anchor", make_claims(make_claim(evidence=[drop(make_evidence(), "anchor")])), "strict_schema_field_missing", CLAIMS_READ)
+cla_no("version-2-lacks-the-calculations", make_claims(make_claim(), v2=True), "strict_schema_field_missing", CLAIMS_READ)
+cla_no("version-1-has-calculations", make_claims(make_claim(calculations=[])), "strict_schema_unknown_field", CLAIMS_READ)
 cla_no("calculations-are-seventeen", make_claims(make_claim(True), inference(True, calculations=[make_calculation()] * 17), v2=True),
-       "strict_schema_array_bound", ARRAY_BOUND)
+       "strict_schema_array_bound", CLAIMS_READ)
 cla_no("calculation-pointer-is-not-a-pointer", make_claims(make_claim(True), inference(True, calculations=[make_calculation(pointer="/x")]), v2=True),
-       "strict_schema_pattern_invalid", PATTERN)
+       "strict_schema_pattern_invalid", CLAIMS_READ)
 cla_no("calculation-form-is-unknown", make_claims(make_claim(True), inference(True, calculations=[make_calculation(form="raw")]), v2=True),
-       "strict_schema_enum_invalid", ENUM)
+       "strict_schema_enum_invalid", CLAIMS_READ)
 cla_no("calculation-rounded-is-an-int", make_claims(make_claim(True), inference(True, calculations=[make_calculation(rounded=0)]), v2=True),
-       "strict_schema_type_invalid", TYPE_OPERAND)
+       "strict_schema_type_invalid", CLAIMS_READ)
 cla_no("claim-holds-a-lone-surrogate", make_claims(make_claim(text="a\ud800")), interpreter_message("a\ud800"), DOC_ENCODE, raises="builtins.UnicodeEncodeError")
 cla_no("question-holds-a-lone-surrogate", make_claims(questions=[{**QUESTION, "question": "\udfff"}]), interpreter_message("\udfff"), DOC_ENCODE,
        raises="builtins.UnicodeEncodeError")
@@ -1865,31 +1293,31 @@ rev_no("snapshot-policy-claims-path-is-absolute", review_of(1, "snapshot", "poli
 rev_no("snapshot-policy-instruction-path-is-unsafe", review_of(1, "snapshot", "policy", changed(instructions={"../a.md": H})), UNSAFE_PATH,
        POLICY_INSTRUCTION_PATH)
 rev_no("snapshot-policy-criterion-is-blank", review_of(1, "snapshot", "policy", changed(rubric=criteria(units="  "))), "strict_text_invalid", POLICY_CRITERION)
-rev_no("snapshot-policy-is-version-2-in-a-version-1-review", review_of(1, "snapshot", "policy", POLICY_V2), "strict_schema_unknown_field", UNKNOWN)
+rev_no("snapshot-policy-is-version-2-in-a-version-1-review", review_of(1, "snapshot", "policy", POLICY_V2), "strict_schema_unknown_field", REVIEW_READ)
 # What the shape refuses is refused before the reader's own rules apply.
-rev_no("lacks-the-generator", drop(make_review(1), "generator"), "strict_schema_field_missing", REQUIRED)
-rev_no("has-an-extra-field", {**make_review(1), "extra": 1}, "strict_schema_unknown_field", UNKNOWN)
-rev_no("version-1-snapshot-has-a-computation", review_of(1, "snapshot", "computation", None), "strict_schema_unknown_field", UNKNOWN)
-rev_no("version-2-snapshot-lacks-the-computation", drop(make_review(2), "snapshot", "computation"), "strict_schema_field_missing", REQUIRED)
-rev_no("version-2-computation-is-not-a-result", review_of(2, "snapshot", "computation", {"status": "passed"}), "strict_schema_shape_invalid", NO_CHOICE)
-rev_no("version-2-claim-lacks-the-calculations", review_of(2, "snapshot", "claim", make_claim()), "strict_schema_field_missing", REQUIRED)
-rev_no("basis-is-short", review_of(1, "basis_id", "sha256:" + "1" * 63), "strict_schema_string_bound", STRING_BOUND)
-rev_no("claim-id-is-not-an-identifier", review_of(1, "claim_id", "a b"), "strict_schema_pattern_invalid", PATTERN)
-rev_no("verdict-is-unknown", review_of(1, "verdicts", {**make_review(1)["verdicts"], "scope": "maybe"}), "strict_schema_enum_invalid", ENUM)
-rev_no("verdict-is-missing", review_of(1, "verdicts", drop(make_review(1)["verdicts"], "time")), "strict_schema_field_missing", REQUIRED)
-rev_no("rationale-is-empty", review_of(1, "rationale", ""), "strict_schema_string_bound", STRING_BOUND)
-rev_no("reviewed-time-over-40-characters", review_of(1, "reviewed_at", "2026-01-01T00:00:00.123456+00:00" + "0" * 9), "strict_schema_string_bound", STRING_BOUND)
+rev_no("lacks-the-generator", drop(make_review(1), "generator"), "strict_schema_field_missing", REVIEW_READ)
+rev_no("has-an-extra-field", {**make_review(1), "extra": 1}, "strict_schema_unknown_field", REVIEW_READ)
+rev_no("version-1-snapshot-has-a-computation", review_of(1, "snapshot", "computation", None), "strict_schema_unknown_field", REVIEW_READ)
+rev_no("version-2-snapshot-lacks-the-computation", drop(make_review(2), "snapshot", "computation"), "strict_schema_field_missing", REVIEW_READ)
+rev_no("version-2-computation-is-not-a-result", review_of(2, "snapshot", "computation", {"status": "passed"}), "strict_schema_shape_invalid", REVIEW_READ)
+rev_no("version-2-claim-lacks-the-calculations", review_of(2, "snapshot", "claim", make_claim()), "strict_schema_field_missing", REVIEW_READ)
+rev_no("basis-is-short", review_of(1, "basis_id", "sha256:" + "1" * 63), "strict_schema_string_bound", REVIEW_READ)
+rev_no("claim-id-is-not-an-identifier", review_of(1, "claim_id", "a b"), "strict_schema_pattern_invalid", REVIEW_READ)
+rev_no("verdict-is-unknown", review_of(1, "verdicts", {**make_review(1)["verdicts"], "scope": "maybe"}), "strict_schema_enum_invalid", REVIEW_READ)
+rev_no("verdict-is-missing", review_of(1, "verdicts", drop(make_review(1)["verdicts"], "time")), "strict_schema_field_missing", REVIEW_READ)
+rev_no("rationale-is-empty", review_of(1, "rationale", ""), "strict_schema_string_bound", REVIEW_READ)
+rev_no("reviewed-time-over-40-characters", review_of(1, "reviewed_at", "2026-01-01T00:00:00.123456+00:00" + "0" * 9), "strict_schema_string_bound", REVIEW_READ)
 rev_no("authentication-role-is-not-the-generator", review_of(1, "generator", "authentication", {**AUTHENTICATION, "role": "evaluator"}),
-       "strict_schema_constant_invalid", CONST_VALUE)
+       "strict_schema_constant_invalid", REVIEW_READ)
 rev_no("authentication-signature-is-short", review_of(1, "generator", "authentication", {**AUTHENTICATION, "signature": "0" * 63}),
-       "strict_schema_string_bound", STRING_BOUND)
+       "strict_schema_string_bound", REVIEW_READ)
 rev_no("authentication-principal-over-256", review_of(1, "generator", "authentication", {**AUTHENTICATION, "principal": "p" * 257}),
-       "strict_schema_string_bound", STRING_BOUND)
+       "strict_schema_string_bound", REVIEW_READ)
 rev_no("generator-payload-names-another-version", review_of(1, "generator", "payload", "schema_version", "evidence-strict-authorship/v2"),
-       "strict_schema_constant_invalid", CONST_VALUE)
-rev_no("observation-reasons-over-32", review_of(1, "observation", "reasons", [f"r{number}" for number in range(33)]), "strict_schema_array_bound", ARRAY_BOUND)
-rev_no("snapshot-metadata-is-a-list", review_of(1, "snapshot", "metadata", []), "strict_schema_type_invalid", TYPE_OPERAND)
-rev_no("snapshot-claim-has-an-unknown-qualification", review_of(1, "snapshot", "claim", make_claim(qualification="probable")), "strict_schema_enum_invalid", ENUM)
+       "strict_schema_constant_invalid", REVIEW_READ)
+rev_no("observation-reasons-over-32", review_of(1, "observation", "reasons", [f"r{number}" for number in range(33)]), "strict_schema_array_bound", REVIEW_READ)
+rev_no("snapshot-metadata-is-a-list", review_of(1, "snapshot", "metadata", []), "strict_schema_type_invalid", REVIEW_READ)
+rev_no("snapshot-claim-has-an-unknown-qualification", review_of(1, "snapshot", "claim", make_claim(qualification="probable")), "strict_schema_enum_invalid", REVIEW_READ)
 rev_no("snapshot-holds-a-lone-surrogate", review_of(1, "snapshot", "metadata", {"a": "\ud800"}), interpreter_message("\ud800"), DOC_ENCODE,
        raises="builtins.UnicodeEncodeError")
 # Version 3 is read by the dependency contract, in its own words, and then by the policy reader.
@@ -1906,4 +1334,644 @@ rev_no("version-3-snapshot-policy-claims-path-is-absolute", put(REVIEW3, "snapsh
 
 
 # ----------------------------------------------------------------------------- names without vectors
+CASES.exclude("validate_shape", "defined-in: _core_shapes")
 CASES.exclude("dependency_contract", "unencodable: returns the module object of a sibling script, which has no encoding")
+
+# ----------------------------------------------------------------------------- ledger
+# validate_shape moved to _core_shapes. Its vectors went with it, under the same ids.
+MOVED = "moved to _core_shapes with the code it covers"
+for vector_id in (
+    'validate_shape:empty-schema-takes-none',
+    'validate_shape:empty-schema-takes-true',
+    'validate_shape:empty-schema-takes-zero',
+    'validate_shape:empty-schema-takes-float',
+    'validate_shape:empty-schema-takes-nan',
+    'validate_shape:empty-schema-takes-bytes',
+    'validate_shape:empty-schema-takes-tuple',
+    'validate_shape:empty-schema-takes-set',
+    'validate_shape:empty-schema-takes-empty-string',
+    'validate_shape:empty-schema-takes-text',
+    'validate_shape:empty-schema-takes-empty-list',
+    'validate_shape:empty-schema-takes-empty-dict',
+    'validate_shape:empty-schema-takes-nested',
+    'validate_shape:schema-with-unknown-keywords-is-inert',
+    'validate_shape:schema-key-order-is-not-significant',
+    'validate_shape:properties-without-schema-version',
+    'validate_shape:schema-version-without-a-constant',
+    'validate_shape:schema-version-with-an-enum-is-no-dispatch',
+    'validate_shape:schema-version-constant-of-an-unknown-contract',
+    'validate_shape:schema-version-constant-set-is-looked-up-as-a-frozenset',
+    'validate_shape:schema-version-constant-is-none',
+    'validate_shape:schema-version-constant-of-a-contract-that-is-not-dispatched',
+    'validate_shape:schema-is-list',
+    'validate_shape:schema-is-none',
+    'validate_shape:schema-is-text',
+    'validate_shape:schema-is-int',
+    'validate_shape:schema-is-tuple',
+    'validate_shape:schema-is-set',
+    'validate_shape:schema-is-bytes',
+    'validate_shape:properties-is-none',
+    'validate_shape:properties-is-list',
+    'validate_shape:properties-is-text',
+    'validate_shape:properties-is-int',
+    'validate_shape:schema-version-is-none',
+    'validate_shape:schema-version-is-list',
+    'validate_shape:schema-version-is-text',
+    'validate_shape:schema-version-is-int',
+    'validate_shape:schema-version-is-true',
+    'validate_shape:schema-version-constant-list-cannot-be-hashed',
+    'validate_shape:schema-version-constant-dict-cannot-be-hashed',
+    'validate_shape:schema-version-constant-bytearray-cannot-be-hashed',
+    'validate_shape:dispatch-valid-inventory',
+    'validate_shape:dispatch-valid-inventory-ignores-the-rest-of-the-schema',
+    'validate_shape:producer-document-through-the-generic-walk',
+    'validate_shape:producer-document-with-a-short-digest',
+    'validate_shape:any-of-first-choice-matches',
+    'validate_shape:any-of-second-choice-matches',
+    'validate_shape:any-of-null-choice',
+    'validate_shape:any-of-empty-schema-choice',
+    'validate_shape:any-of-nested',
+    'validate_shape:any-of-ignores-the-keywords-beside-it',
+    'validate_shape:any-of-choice-by-bound',
+    'validate_shape:any-of-first-match-wins-over-a-failing-later-choice',
+    'validate_shape:any-of-choice-that-dispatches',
+    'validate_shape:any-of-choice-after-a-dispatch-refusal',
+    'validate_shape:any-of-choice-after-a-bound-refusal',
+    'validate_shape:any-of-no-choice-matches',
+    'validate_shape:any-of-empty',
+    'validate_shape:any-of-bool-is-not-an-integer',
+    'validate_shape:any-of-every-choice-has-a-different-reason',
+    'validate_shape:any-of-dispatch-refusals-are-skipped',
+    'validate_shape:any-of-in-a-property',
+    'validate_shape:any-of-choice-is-none',
+    'validate_shape:any-of-choice-has-an-unknown-type',
+    'validate_shape:any-of-is-a-dict-so-its-keys-are-the-choices',
+    'validate_shape:any-of-is-an-int',
+    'validate_shape:any-of-choice-needs-an-unknown-type-after-an-earlier-refusal',
+    'validate_shape:type-object-accepts-dict',
+    'validate_shape:type-object-refuses-list',
+    'validate_shape:type-object-refuses-string',
+    'validate_shape:type-object-refuses-int',
+    'validate_shape:type-object-refuses-true',
+    'validate_shape:type-object-refuses-none',
+    'validate_shape:type-array-refuses-dict',
+    'validate_shape:type-array-accepts-list',
+    'validate_shape:type-array-refuses-string',
+    'validate_shape:type-array-refuses-int',
+    'validate_shape:type-array-refuses-true',
+    'validate_shape:type-array-refuses-none',
+    'validate_shape:type-string-refuses-dict',
+    'validate_shape:type-string-refuses-list',
+    'validate_shape:type-string-accepts-string',
+    'validate_shape:type-string-refuses-int',
+    'validate_shape:type-string-refuses-true',
+    'validate_shape:type-string-refuses-none',
+    'validate_shape:type-integer-refuses-dict',
+    'validate_shape:type-integer-refuses-list',
+    'validate_shape:type-integer-refuses-string',
+    'validate_shape:type-integer-accepts-int',
+    'validate_shape:type-integer-refuses-true',
+    'validate_shape:type-integer-refuses-float',
+    'validate_shape:type-integer-refuses-none',
+    'validate_shape:type-boolean-refuses-dict',
+    'validate_shape:type-boolean-refuses-list',
+    'validate_shape:type-boolean-refuses-string',
+    'validate_shape:type-boolean-refuses-int',
+    'validate_shape:type-boolean-accepts-true',
+    'validate_shape:type-boolean-refuses-none',
+    'validate_shape:type-null-refuses-dict',
+    'validate_shape:type-null-refuses-list',
+    'validate_shape:type-null-refuses-string',
+    'validate_shape:type-null-refuses-int',
+    'validate_shape:type-null-refuses-true',
+    'validate_shape:type-null-accepts-none',
+    'validate_shape:type-array-refuses-a-set',
+    'validate_shape:type-object-refuses-a-list-of-pairs',
+    'validate_shape:type-object-accepts-non-text-keys',
+    'validate_shape:type-integer-accepts-a-huge-integer',
+    'validate_shape:type-integer-accepts-a-negative-integer',
+    'validate_shape:type-checked-before-the-constant',
+    'validate_shape:type-checked-before-the-enum',
+    'validate_shape:type-checked-before-the-constant-when-both-differ',
+    'validate_shape:type-checked-before-the-enum-when-both-differ',
+    'validate_shape:type-checked-before-the-bounds',
+    'validate_shape:type-name-is-number',
+    'validate_shape:type-name-is-float',
+    'validate_shape:type-name-is-empty',
+    'validate_shape:type-name-is-uppercase',
+    'validate_shape:type-name-is-any',
+    'validate_shape:type-name-is-trailing-space',
+    'validate_shape:type-name-is-none',
+    'validate_shape:type-name-is-true',
+    'validate_shape:type-name-is-int',
+    'validate_shape:type-name-is-a-list-that-cannot-be-hashed',
+    'validate_shape:type-name-is-a-dict-that-cannot-be-hashed',
+    'validate_shape:type-name-is-a-set-that-cannot-be-hashed',
+    'validate_shape:type-is-looked-up-only-when-present',
+    'validate_shape:const-equal-text',
+    'validate_shape:const-equal-empty-text',
+    'validate_shape:const-equal-int',
+    'validate_shape:const-equal-float',
+    'validate_shape:const-equal-true',
+    'validate_shape:const-equal-false',
+    'validate_shape:const-equal-none',
+    'validate_shape:const-equal-list',
+    'validate_shape:const-equal-dict',
+    'validate_shape:const-equal-dict-in-other-order',
+    'validate_shape:const-equal-bytes',
+    'validate_shape:const-equal-decimal',
+    'validate_shape:const-equal-lone-surrogate',
+    'validate_shape:const-equal-set',
+    'validate_shape:const-list-of-int-accepts-a-list-of-bool',
+    'validate_shape:const-list-of-bool-accepts-a-list-of-int',
+    'validate_shape:const-list-accepts-a-list-of-float',
+    'validate_shape:const-dict-accepts-a-dict-of-bool',
+    'validate_shape:const-negative-zero-float-accepts-zero-float',
+    'validate_shape:const-tuple-accepts-only-a-tuple',
+    'validate_shape:const-type-differs-true-for-one',
+    'validate_shape:const-type-differs-one-for-true',
+    'validate_shape:const-type-differs-false-for-zero',
+    'validate_shape:const-type-differs-zero-for-false',
+    'validate_shape:const-type-differs-float-for-int',
+    'validate_shape:const-type-differs-decimal-for-int',
+    'validate_shape:const-type-differs-int-for-decimal',
+    'validate_shape:const-type-differs-set-for-frozenset',
+    'validate_shape:const-type-differs-bytearray-for-bytes',
+    'validate_shape:const-type-and-value-differ-text-for-int',
+    'validate_shape:const-type-and-value-differ-int-for-text',
+    'validate_shape:const-type-and-value-differ-none-for-false',
+    'validate_shape:const-type-and-value-differ-false-for-none',
+    'validate_shape:const-type-and-value-differ-dict-for-list',
+    'validate_shape:const-type-and-value-differ-list-for-tuple',
+    'validate_shape:const-value-differs-text',
+    'validate_shape:const-value-differs-int',
+    'validate_shape:const-value-differs-true-and-false',
+    'validate_shape:const-value-differs-float-nan',
+    'validate_shape:const-value-differs-list-length',
+    'validate_shape:const-value-differs-dict-value',
+    'validate_shape:const-value-differs-bytes',
+    'validate_shape:const-value-differs-set',
+    'validate_shape:const-checked-before-the-enum',
+    'validate_shape:const-refused-though-the-enum-accepts',
+    'validate_shape:const-checked-before-the-enum-when-both-differ',
+    'validate_shape:const-checked-before-the-object-rules',
+    'validate_shape:const-refused-though-the-bounds-accept',
+    'validate_shape:const-in-a-property',
+    'validate_shape:const-in-a-property-differs',
+    'validate_shape:const-in-an-item-differs',
+    'validate_shape:enum-has-text',
+    'validate_shape:enum-has-none',
+    'validate_shape:enum-has-list',
+    'validate_shape:enum-has-dict',
+    'validate_shape:enum-has-bytes',
+    'validate_shape:enum-has-decimal',
+    'validate_shape:enum-has-lone-surrogate',
+    'validate_shape:enum-true-matches-one',
+    'validate_shape:enum-one-matches-true',
+    'validate_shape:enum-false-matches-zero',
+    'validate_shape:enum-float-matches-int',
+    'validate_shape:enum-int-matches-float',
+    'validate_shape:enum-decimal-matches-int',
+    'validate_shape:enum-negative-zero-matches-zero',
+    'validate_shape:enum-text-is-searched-as-a-substring',
+    'validate_shape:enum-text-matches-empty-text',
+    'validate_shape:enum-tuple-of-options',
+    'validate_shape:enum-list-matches-tuple-no',
+    'validate_shape:enum-lacks-text',
+    'validate_shape:enum-lacks-empty-options',
+    'validate_shape:enum-lacks-case',
+    'validate_shape:enum-lacks-tuple-for-list-option',
+    'validate_shape:enum-lacks-nan',
+    'validate_shape:enum-lacks-text-for-a-substring-enum',
+    'validate_shape:enum-is-an-int',
+    'validate_shape:enum-is-none',
+    'validate_shape:enum-is-true',
+    'validate_shape:enum-is-text-and-value-is-not',
+    'validate_shape:enum-in-a-property',
+    'validate_shape:enum-in-a-property-lacks',
+    'validate_shape:enum-in-an-item-lacks',
+    'validate_shape:enum-in-a-nullable-property',
+    'validate_shape:enum-and-type-both-hold',
+    'validate_shape:enum-refuses-after-the-type-holds',
+    'validate_shape:enum-checked-before-the-object-rules',
+    'validate_shape:enum-checked-before-the-string-rules',
+    'validate_shape:required-all-present',
+    'validate_shape:required-subset-of-the-keys',
+    'validate_shape:required-empty-list',
+    'validate_shape:required-absent',
+    'validate_shape:required-as-a-set',
+    'validate_shape:required-as-text-is-its-characters',
+    'validate_shape:required-name-that-is-not-text',
+    'validate_shape:required-many-fields',
+    'validate_shape:required-one-missing',
+    'validate_shape:required-other-key-present',
+    'validate_shape:required-case-differs',
+    'validate_shape:required-text-key-for-an-int-name',
+    'validate_shape:required-last-of-many-missing',
+    'validate_shape:required-checked-before-the-unknown-fields',
+    'validate_shape:required-checked-before-the-bounds',
+    'validate_shape:required-checked-before-the-property-schemas',
+    'validate_shape:required-is-none',
+    'validate_shape:required-holds-a-list',
+    'validate_shape:properties-all-valid',
+    'validate_shape:properties-some-absent',
+    'validate_shape:properties-none-present',
+    'validate_shape:properties-unknown-key-is-free-by-default',
+    'validate_shape:properties-closed-and-known',
+    'validate_shape:properties-closed-and-empty',
+    'validate_shape:properties-open-explicitly',
+    'validate_shape:properties-additional-is-zero-so-not-closed',
+    'validate_shape:properties-additional-is-none-so-not-closed',
+    'validate_shape:properties-additional-is-a-list-so-not-walked',
+    'validate_shape:properties-additional-is-an-empty-dict',
+    'validate_shape:properties-additional-schema-for-unknown-keys',
+    'validate_shape:properties-additional-schema-is-not-used-for-known-keys',
+    'validate_shape:properties-additional-schema-on-an-empty-object',
+    'validate_shape:properties-additional-schema-for-hashed-values',
+    'validate_shape:properties-non-text-keys-are-unknown-keys',
+    'validate_shape:properties-property-schema-is-checked-only-for-present-keys',
+    'validate_shape:properties-bool-key-is-the-int-key',
+    'validate_shape:properties-nested-object',
+    'validate_shape:properties-wrong-type',
+    'validate_shape:properties-first-key-in-value-order-decides',
+    'validate_shape:properties-first-key-in-value-order-decides-reversed',
+    'validate_shape:properties-unknown-key-in-a-closed-object',
+    'validate_shape:properties-case-differs-in-a-closed-object',
+    'validate_shape:properties-non-text-key-in-a-closed-object',
+    'validate_shape:properties-any-key-in-a-closed-object-without-properties',
+    'validate_shape:properties-unknown-key-refused-before-known-keys-are-walked',
+    'validate_shape:properties-additional-schema-refuses-an-unknown-key',
+    'validate_shape:properties-additional-schema-refuses-a-short-digest',
+    'validate_shape:properties-additional-schema-refuses-a-key-after-valid-ones',
+    'validate_shape:properties-nested-wrong-type',
+    'validate_shape:properties-nested-missing-field',
+    'validate_shape:properties-missing-is-refused-before-an-unknown-key-is',
+    'validate_shape:properties-property-schema-is-an-int',
+    'validate_shape:properties-property-schema-is-none',
+    'validate_shape:object-at-the-default-maximum',
+    'validate_shape:object-one-over-the-default-maximum',
+    'validate_shape:object-at-a-small-maximum',
+    'validate_shape:object-one-over-a-small-maximum',
+    'validate_shape:object-below-a-small-minimum',
+    'validate_shape:object-empty-below-a-minimum-of-one',
+    'validate_shape:object-at-a-small-minimum',
+    'validate_shape:object-at-the-minimum-and-the-maximum',
+    'validate_shape:object-minimum-above-maximum',
+    'validate_shape:object-negative-maximum',
+    'validate_shape:object-float-bounds',
+    'validate_shape:object-float-maximum-below-the-size',
+    'validate_shape:object-nan-maximum',
+    'validate_shape:object-bound-checked-before-the-property-schemas',
+    'validate_shape:object-bound-checked-after-the-unknown-fields',
+    'validate_shape:object-maximum-is-text',
+    'validate_shape:object-maximum-is-none',
+    'validate_shape:object-minimum-is-text',
+    'validate_shape:object-minimum-is-none',
+    'validate_shape:array-empty',
+    'validate_shape:array-at-the-default-maximum',
+    'validate_shape:array-one-over-the-default-maximum',
+    'validate_shape:array-at-a-small-maximum',
+    'validate_shape:array-one-over-a-small-maximum',
+    'validate_shape:array-at-a-small-minimum',
+    'validate_shape:array-one-below-a-small-minimum',
+    'validate_shape:array-at-the-minimum-and-the-maximum',
+    'validate_shape:array-minimum-above-maximum',
+    'validate_shape:array-negative-maximum',
+    'validate_shape:array-float-bounds',
+    'validate_shape:array-float-maximum-below-the-size',
+    'validate_shape:array-nan-maximum',
+    'validate_shape:array-a-tuple-is-not-walked-so-it-has-no-bound',
+    'validate_shape:array-unique-items-is-ignored',
+    'validate_shape:array-bound-checked-before-the-items',
+    'validate_shape:array-nested-bound',
+    'validate_shape:array-maximum-is-text',
+    'validate_shape:array-maximum-is-none',
+    'validate_shape:array-minimum-is-text',
+    'validate_shape:items-all-valid',
+    'validate_shape:items-empty-array-needs-no-valid-item',
+    'validate_shape:items-any-schema-by-default',
+    'validate_shape:items-nested-arrays',
+    'validate_shape:items-objects',
+    'validate_shape:items-dependency-contract-per-item',
+    'validate_shape:items-with-an-any-of',
+    'validate_shape:items-wrong-type',
+    'validate_shape:items-first-bad-item-decides',
+    'validate_shape:items-first-bad-item-decides-with-another-reason',
+    'validate_shape:items-missing-field-in-the-second-item',
+    'validate_shape:items-null-item',
+    'validate_shape:items-nested-wrong-type',
+    'validate_shape:items-bool-for-integer',
+    'validate_shape:items-schema-is-none',
+    'validate_shape:items-schema-is-a-list',
+    'validate_shape:items-schema-is-not-read-for-an-empty-array',
+    'validate_shape:string-empty',
+    'validate_shape:string-at-the-default-maximum',
+    'validate_shape:string-one-over-the-default-maximum',
+    'validate_shape:string-at-a-small-maximum',
+    'validate_shape:string-one-over-a-small-maximum',
+    'validate_shape:string-length-counts-code-points-not-bytes',
+    'validate_shape:string-length-counts-each-astral-character-once',
+    'validate_shape:string-length-counts-combining-marks-separately',
+    'validate_shape:string-length-counts-combining-marks-separately-over',
+    'validate_shape:string-length-counts-a-crlf-as-two',
+    'validate_shape:string-length-counts-a-crlf-as-two-over',
+    'validate_shape:string-length-counts-a-lone-surrogate-once',
+    'validate_shape:string-length-counts-a-lone-surrogate-once-over',
+    'validate_shape:string-at-a-small-minimum',
+    'validate_shape:string-one-below-a-small-minimum',
+    'validate_shape:string-minimum-above-maximum',
+    'validate_shape:string-negative-maximum',
+    'validate_shape:string-float-bounds',
+    'validate_shape:string-nan-maximum',
+    'validate_shape:string-digest-one-short',
+    'validate_shape:string-bounds-are-not-read-for-a-number',
+    'validate_shape:string-bounds-are-not-read-for-bytes',
+    'validate_shape:string-maximum-is-text',
+    'validate_shape:string-maximum-is-none',
+    'validate_shape:string-minimum-is-none',
+    'validate_shape:pattern-unanchored-matches-inside',
+    'validate_shape:pattern-anchored-both-ends',
+    'validate_shape:pattern-empty-pattern-matches-anything',
+    'validate_shape:pattern-anchored-dollar-accepts-a-trailing-lf',
+    'validate_shape:pattern-strict-end-accepts-no-trailing-lf',
+    'validate_shape:pattern-capital-z-accepts-no-trailing-lf',
+    'validate_shape:pattern-lookahead-for-the-identity-shape',
+    'validate_shape:pattern-inline-flag',
+    'validate_shape:pattern-multiline-flag-matches-the-second-line',
+    'validate_shape:pattern-dot-does-not-cross-a-line',
+    'validate_shape:pattern-unicode-digit-class-matches-arabic-indic-digits',
+    'validate_shape:pattern-ascii-flag-digit-class',
+    'validate_shape:pattern-word-class-accepts-non-ascii-letters',
+    'validate_shape:pattern-lone-surrogate-text',
+    'validate_shape:pattern-is-not-read-for-a-number',
+    'validate_shape:pattern-literal-does-not-occur',
+    'validate_shape:pattern-anchored-both-ends-differs',
+    'validate_shape:pattern-empty-text-for-a-plus',
+    'validate_shape:pattern-strict-end-refuses-a-trailing-lf',
+    'validate_shape:pattern-capital-z-refuses-a-trailing-lf',
+    'validate_shape:pattern-trailing-cr-is-not-a-line-end',
+    'validate_shape:pattern-digest-uppercase',
+    'validate_shape:pattern-ascii-flag-refuses-arabic-indic-digits',
+    'validate_shape:pattern-identity-leading-dot',
+    'validate_shape:pattern-identity-embedded-space',
+    'validate_shape:pattern-checked-after-the-length',
+    'validate_shape:pattern-checked-after-the-enum',
+    'validate_shape:pattern-in-a-property',
+    'validate_shape:pattern-does-not-compile',
+    'validate_shape:pattern-has-a-bad-repeat',
+    'validate_shape:pattern-has-an-unknown-escape',
+    'validate_shape:pattern-has-an-unbalanced-group',
+    'validate_shape:pattern-is-an-int',
+    'validate_shape:pattern-is-none',
+    'validate_shape:integer-at-the-minimum',
+    'validate_shape:integer-one-below-the-minimum',
+    'validate_shape:integer-at-the-maximum',
+    'validate_shape:integer-one-above-the-maximum',
+    'validate_shape:integer-at-the-minimum-and-the-maximum',
+    'validate_shape:integer-minimum-above-maximum',
+    'validate_shape:integer-without-bounds',
+    'validate_shape:integer-huge-within-huge-bounds',
+    'validate_shape:integer-huge-above-huge-bounds',
+    'validate_shape:integer-float-bounds',
+    'validate_shape:integer-below-a-float-minimum',
+    'validate_shape:integer-above-a-float-maximum',
+    'validate_shape:integer-nan-minimum',
+    'validate_shape:integer-infinite-bounds',
+    'validate_shape:integer-above-an-infinite-negative-maximum',
+    'validate_shape:bounds-are-not-read-for-true',
+    'validate_shape:bounds-are-not-read-for-false',
+    'validate_shape:bounds-are-not-read-for-a-float-below',
+    'validate_shape:bounds-are-not-read-for-a-float-above',
+    'validate_shape:bounds-are-not-read-for-nan',
+    'validate_shape:bounds-are-not-read-for-a-decimal',
+    'validate_shape:bounds-are-not-read-for-none',
+    'validate_shape:bounds-are-not-read-for-text',
+    'validate_shape:bounds-are-not-read-for-bytes',
+    'validate_shape:bounds-that-are-not-numbers-are-not-read-for-a-float',
+    'validate_shape:bounds-that-are-not-numbers-are-not-read-for-text',
+    'validate_shape:bounds-that-are-not-numbers-are-not-read-for-a-bool',
+    'validate_shape:integer-minimum-is-text',
+    'validate_shape:integer-maximum-is-text',
+    'validate_shape:integer-maximum-is-none',
+    'validate_shape:integer-in-an-item-over',
+    'validate_shape:integer-checked-after-the-enum',
+    'validate_shape:integer-checked-after-the-constant',
+    'validate_shape:nested-objects-twenty-deep',
+    'validate_shape:nested-objects-twenty-deep-missing-field',
+    'validate_shape:nested-objects-twenty-deep-unknown-field',
+    'validate_shape:nested-arrays-50-deep',
+    'validate_shape:nested-arrays-thirty-deep-bad-leaf',
+    'validate_shape:nested-arrays-thirty-deep-over-a-bound',
+    'validate_shape:nested-any-of-in-an-object-in-an-array',
+    'validate_shape:policy-shape-accepts-a-policy',
+    'validate_shape:policy-shape-lacks-a-field',
+    'validate_shape:policy-shape-has-an-extra-field',
+    'validate_shape:policy-shape-first-bad-field-in-document-order',
+    'validate_shape:policy-shape-first-bad-field-in-document-order-reversed',
+    'validate_shape:policy-shape-not-an-object',
+):
+    CASES.retire(vector_id, MOVED)
+# When the dispatch moved, its call became _review_dependency_contract.validate(name, value), so these vectors name
+# that line in _core_shapes. Each reason records the guard its line here named.
+DISPATCHED = [["dependency_contract().validate(name, value)", None]]
+for vector_id in (
+    'validate_shape:dispatch-0-strict-policy-v2',
+    'validate_shape:dispatch-1-strict-review-v3',
+    'validate_shape:dispatch-2-strict-result-v3',
+    'validate_shape:dispatch-3-strict-publication-v3',
+    'validate_shape:dispatch-4-strict-review-status-v2',
+    'validate_shape:dispatch-5-dependency-review-material-v1',
+    'validate_shape:dispatch-6-review-dependency-basis-v1',
+    'validate_shape:dispatch-7-review-producer-manifest-v1',
+    'validate_shape:dispatch-8-review-producer-inventory-v1',
+    'validate_shape:dispatch-inventory-unsorted-paths',
+    'validate_shape:dispatch-inventory-extra-field',
+    'validate_shape:dispatch-inventory-absolute-path',
+    'validate_shape:dispatch-value-is-not-a-dict',
+    'validate_shape:dispatch-value-none',
+):
+    CASES.retire(vector_id, f"{MOVED}; the guarded line changed in the move; guards were {json.dumps(DISPATCHED)}")
+
+
+# document checks the shape twice, before and after reading the document back. With the checks inside validate_shape
+# both were removed at once; with the first call removed the second refuses identically, so it is named as a backstop.
+BACKSTOP_ADDED = {
+    "document:object-with-129-keys-inside-a-second-version-review", "document:policy-field-has-the-wrong-type",
+    "document:policy-assurance-is-unknown", "document:policy-identifier-is-too-long",
+    "document:claims-evidence-quote-is-neither-text-nor-none", "document:claims-have-no-question",
+    "document:claims-version-1-carry-a-version-2-field", "document:claims-version-2-lack-the-calculations",
+    "document:review-version-2-lacks-the-computation",
+}
+
+
+def restate_moved_guards(why, table):
+    """Restate vectors whose guard changed only because validate_shape moved; each reason records the old guard."""
+    for (text, occurrence), vector_ids in table:
+        for vector_id in vector_ids:
+            backstops = "; backstops were []" if vector_id in BACKSTOP_ADDED else ""
+            CASES.restate(vector_id, f"guards changed when code moved to _core_shapes: {why}; "
+                                     f"guards were {json.dumps([[text, occurrence]])}{backstops}")
+
+
+# A refusal that the shape checker raises for a reader named the checker's line, which is in _core_shapes now.
+restate_moved_guards("the guard named a line that moved, and now names this stem's own expression on the refusal's path", (
+    (('set(schema.get("required", [])) <= value.keys()', None), (
+        'validate_document_shape:policy-lacks-a-field',
+        'document:object-with-129-keys-in-a-second-version-review',
+        'document:object-with-4096-keys-in-a-second-version-review',
+        'document:policy-lacks-a-field',
+        'document:claims-version-2-lack-the-calculations',
+        'document:review-version-2-lacks-the-computation',
+        'policy_document:lacks-a-field',
+        'policy_document:rubric-lacks-a-criterion',
+        'policy_document:rubric-lacks-its-identifier',
+        'claims_document:lacks-the-questions',
+        'claims_document:evidence-lacks-the-anchor',
+        'claims_document:version-2-lacks-the-calculations',
+        'review_document:lacks-the-generator',
+        'review_document:version-2-snapshot-lacks-the-computation',
+        'review_document:version-2-claim-lacks-the-calculations',
+        'review_document:verdict-is-missing',
+    )),
+    (('not value.keys() - properties.keys()', None), (
+        'validate_document_shape:policy-has-an-extra-field',
+        'validate_document_shape:producer-extra-field',
+        'document:policy-has-an-extra-field',
+        'document:claims-version-1-carry-a-version-2-field',
+        'policy_document:has-an-extra-field',
+        'policy_document:rubric-has-an-extra-criterion',
+        'policy_document:version-1-has-a-basis-mode',
+        'claims_document:has-an-extra-field',
+        'claims_document:version-1-has-calculations',
+        'review_document:snapshot-policy-is-version-2-in-a-version-1-review',
+        'review_document:has-an-extra-field',
+        'review_document:version-1-snapshot-has-a-computation',
+    )),
+    (('re.search(schema["pattern"], value) is not None', None), (
+        'validate_document_shape:policy-has-a-bad-identifier',
+        'policy_document:policy-identifier-starts-with-a-dot',
+        'policy_document:policy-identifier-ends-in-a-line-feed',
+        'policy_document:instruction-digest-in-capitals',
+        'claims_document:question-slug-is-not-an-identifier',
+        'claims_document:evidence-digest-is-in-capitals',
+        'claims_document:calculation-pointer-is-not-a-pointer',
+        'review_document:claim-id-is-not-an-identifier',
+    )),
+    (('schema.get("minimum", value) <= value <= schema.get("maximum", value)', None), (
+        'validate_document_shape:policy-age-over-the-bound',
+        'policy_document:source-age-is-zero',
+        'policy_document:source-age-is-one-over-a-year',
+        'policy_document:review-age-is-one-over-a-year',
+    )),
+    (('value in schema["enum"]', None), (
+        'validate_document_shape:policy-assurance-unknown',
+        'document:policy-assurance-is-unknown',
+        'policy_document:assurance-is-unknown',
+        'claims_document:claim-qualification-is-unknown',
+        'claims_document:evidence-capture-is-unknown',
+        'claims_document:calculation-form-is-unknown',
+        'review_document:verdict-is-unknown',
+        'review_document:snapshot-claim-has-an-unknown-qualification',
+    )),
+    (('schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", 65536)', None), (
+        'validate_document_shape:producer-digest-short',
+        'document:policy-identifier-is-too-long',
+        'document:shape-is-seen-before-the-canonical-bytes',
+        'policy_document:policy-identifier-over-128',
+        'policy_document:policy-identifier-empty',
+        'policy_document:claims-path-empty',
+        'policy_document:claims-path-over-1024',
+        'policy_document:instruction-digest-too-short',
+        'policy_document:criterion-empty',
+        'policy_document:criterion-over-4096',
+        'claims_document:question-text-is-empty',
+        'claims_document:claim-id-is-empty',
+        'claims_document:claim-text-is-empty',
+        'claims_document:evidence-digest-is-short',
+        'claims_document:evidence-source-over-256',
+        'claims_document:evidence-time-over-40-characters',
+        'review_document:basis-is-short',
+        'review_document:rationale-is-empty',
+        'review_document:reviewed-time-over-40-characters',
+        'review_document:authentication-signature-is-short',
+        'review_document:authentication-principal-over-256',
+    )),
+    (('dependency_contract().validate(name, value)', None), (
+        'validate_document_shape:inventory-unsorted-paths',
+        'validate_document_shape:inventory-empty-paths',
+    )),
+    (('value == schema["const"]', None), (
+        'document:review-status-is-held-to-its-shape-first',
+        'document:policy-has-another-version',
+        'document:review-version-1-given-the-version-2-name',
+        'review_document:authentication-role-is-not-the-generator',
+        'review_document:generator-payload-names-another-version',
+    )),
+    (('schema.get("minProperties", 0) <= len(value) <= schema.get("maxProperties", 128)', None), (
+        'document:object-with-129-keys-inside-a-second-version-review',
+        'policy_document:no-instructions',
+        'policy_document:seventeen-instructions',
+    )),
+    (('type(value) is kinds[schema["type"]]', None), (
+        'document:policy-is-a-list',
+        'document:policy-field-has-the-wrong-type',
+        'policy_document:claims-path-is-not-text',
+        'policy_document:instructions-is-a-list',
+        'policy_document:criterion-is-not-text',
+        'policy_document:human-review-is-an-int',
+        'policy_document:source-age-is-a-float',
+        'policy_document:review-age-is-true',
+        'claims_document:calculation-rounded-is-an-int',
+        'review_document:snapshot-metadata-is-a-list',
+    )),
+    (('require(False, "strict_schema_shape_invalid")', None), (
+        'document:claims-evidence-quote-is-neither-text-nor-none',
+        'claims_document:claim-with-an-empty-derivation-that-is-not-an-inference',
+        'claims_document:evidence-with-an-empty-quote-and-no-anchor',
+        'claims_document:evidence-anchored-with-an-empty-hint',
+        'claims_document:claim-derivation-is-a-number',
+        'claims_document:evidence-quote-is-a-number',
+        'review_document:version-2-computation-is-not-a-result',
+    )),
+    (('schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", 4096)', None), (
+        'document:claims-have-no-question',
+        'claims_document:no-question',
+        'claims_document:hundred-and-one-questions',
+        'claims_document:hundred-and-one-claims',
+        'claims_document:claim-limitations-are-seventeen',
+        'claims_document:claim-premises-are-thirty-three',
+        'claims_document:claim-evidence-is-seventeen',
+        'claims_document:calculations-are-seventeen',
+        'review_document:observation-reasons-over-32',
+    )),
+))
+# The text guard occurred once more in validate_shape; with that gone it occurs once and has no occurrence number.
+restate_moved_guards("the guard's text no longer occurs twice in the stem, so its occurrence number falls away", (
+    (('isinstance(value, str)', 1), (
+        'text:not-text-none',
+        'text:not-text-int',
+        'text:not-text-zero',
+        'text:not-text-true',
+        'text:not-text-float',
+        'text:not-text-bytes',
+        'text:not-text-bytearray',
+        'text:not-text-list',
+        'text:not-text-tuple',
+        'text:not-text-dict',
+        'text:not-text-set',
+        'text:not-text-decimal',
+        'text:not-text-path',
+        'text:not-text-datetime',
+        'text:not-text-empty-list',
+        'identifier:not-text-none',
+        'identifier:not-text-int',
+        'identifier:not-text-true',
+        'identifier:not-text-bytes',
+        'identifier:not-text-list',
+        'identifier:not-text-tuple',
+        'identifier:not-text-dict',
+        'identifier:not-text-float',
+        'identifier:not-text-decimal',
+        'identifier:not-text-path',
+    )),
+))
