@@ -228,13 +228,27 @@ the code:
 - both stems are captured at the tip of `origin/main`. Every other line of the old stem
   comes out byte for byte as it was.
 
-`tests/test_conformance_moved_vectors.py` reads every retire entry whose reason starts with
-`moved to _core_` and every restate entry whose reason starts with `guards changed when code
-moved to _core_`. It takes the current line (from the core stem's file for a retirement,
-from the stem's own for a restatement), puts back exactly the guards and backstops the reason
-records, and nothing else, and fails unless the result hashes to the entry's
-`previous_sha256`. A retirement that records nothing must be the retired line byte for byte;
-a restatement must record what it replaced.
+`tests/test_conformance_moved_vectors.py` reads two kinds of ledger entry. A retire entry is
+a move when its reason starts with `moved to <core stem> with the code it covers`, where the
+core stem is `_core_` followed by lowercase letters, digits and underscores, and that text is
+the whole reason or is followed by `; `. A restate entry is a restated guard when its reason
+starts with `guards changed when code moved to <core stem>: `. In either, `; guards were `
+and, directly after its JSON, `; backstops were ` record the replaced line's fields; nothing
+may follow them. For each such entry the check takes the current line (from the core stem's
+file for a move, from the stem's own for a restatement), puts back exactly the recorded
+guards and backstops and nothing else, and fails unless the result hashes to the entry's
+`previous_sha256`. A move that records nothing must be the retired line byte for byte; a
+restatement must record what it replaced.
+
+An entry is checked only while its line is the current one. Once the file that holds the
+vector now has a later ledger entry for the same id (for a move, any restate or retire of
+that id in the core stem's file; for a restatement, a restate or retire of that id after it
+in the same file), that later entry answers for the line and the earlier one is skipped.
+
+So that no moved vector escapes the check, every retire entry of a stem that is not a
+`_core_*` stem, for an id that some `_core_*` vector file holds, must be a move in the format
+above that names a core stem whose file holds the id. A vector withdrawn without moving keeps
+a different reason only as long as no core stem holds its id.
 
 ## Refusals and guards
 

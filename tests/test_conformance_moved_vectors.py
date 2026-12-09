@@ -3,8 +3,9 @@
 Guards, guard removal and executed lines are tied to one source file, so a stem whose code
 moved into a ``_core_*`` stem cannot capture that code's vectors again. They move with the
 code: the core stem's file holds each one under the same id, and the old stem retires it with
-the reason ``moved to <core stem> ...``. A vector the old stem keeps, whose guard named a line
-that moved, is restated with the reason ``guards changed when code moved to <core stem>: ...``.
+a reason that starts ``moved to <core stem> with the code it covers``, followed by nothing or by
+``; ``. A vector the old stem keeps, whose guard named a line that moved, is restated with a
+reason that starts ``guards changed when code moved to <core stem>: ``.
 
 The ledger keeps the sha256 of the line each entry replaced. A reason may record what the
 move changed in the line, as JSON after ``; guards were `` and, if the backstops changed too,
@@ -12,6 +13,15 @@ after ``; backstops were ``. The replaced line is then rebuilt from the current 
 back exactly those fields, and must hash to the recorded sha256. A moved vector whose reason
 records nothing must be the retired line byte for byte, and a restatement must record what
 changed.
+
+An entry is compared only while the line it accounts for is the current one: once the file
+that holds the vector now has a later ledger entry for the same id (the core stem restates or
+retires a moved vector, or the old stem restates or retires a restated one again), that later
+entry answers for the line, and the earlier one is not checked any further.
+
+A retire entry of a stem that is not a core stem, for an id that a core stem's vector file
+holds, must use the moved format and name a core stem that holds the id, so a moved vector
+cannot leave its old stem under a reason this check does not read.
 """
 
 from __future__ import annotations
@@ -23,7 +33,7 @@ from pathlib import Path
 from tests import _conformance as conformance
 
 #: The reason of a retire entry for a vector that moved with its code, naming the core stem it moved to.
-MOVED = re.compile(r"moved to (_core_[a-z0-9_]+) ")
+MOVED = re.compile(r"moved to (_core_[a-z0-9_]+) with the code it covers(?:; |\Z)")
 #: The reason of a restate entry for a vector whose guard named code that moved into a core stem.
 RESTATED = re.compile(r"guards changed when code moved to (_core_[a-z0-9_]+): ")
 GUARDS, BACKSTOPS = "; guards were ", "; backstops were "
@@ -67,32 +77,69 @@ def rebuilt(line: str, fields: dict[str, list]) -> str:
     return conformance.canonical(vector)
 
 
-def ledger_entries(vector_dir: Path) -> list[tuple[str, dict, str]]:
-    """Every entry the move of code into a core stem accounts for: (stem, entry, the vector file holding the line now)."""
-    entries = []
+def vector_files(vector_dir: Path) -> dict[str, tuple[list[dict], dict[str, str]]]:
+    """Each vector file's ledger and vector lines, by stem."""
+    files = {}
     for path in sorted(vector_dir.glob("*.json")):
-        for entry in conformance.ledger_of(path.read_bytes()):
+        raw = path.read_bytes()
+        files[path.stem] = (conformance.ledger_of(raw), conformance.vector_lines(raw))
+    return files
+
+
+def ledger_entries(files: dict[str, tuple[list[dict], dict[str, str]]]) -> list[tuple[str, dict, str]]:
+    """Every entry a move into a core stem accounts for: (stem, entry, the stem whose file holds the line now).
+
+    An entry is left out once the file that holds the vector has a later entry for the same id.
+    """
+    entries = []
+    for stem, (ledger, _) in files.items():
+        for index, entry in enumerate(ledger):
             moved, restated = MOVED.match(entry["reason"]), RESTATED.match(entry["reason"])
             if entry["action"] == "retire" and moved:
-                entries.append((path.stem, entry, moved.group(1)))
+                holder = moved.group(1)
+                later = files.get(holder, ([], {}))[0]
             elif entry["action"] == "restate" and restated:
-                entries.append((path.stem, entry, path.stem))
+                holder, later = stem, ledger[index + 1:]
+            else:
+                continue
+            if not any(other["id"] == entry["id"] for other in later):
+                entries.append((stem, entry, holder))
     return entries
+
+
+def unread_retirements(files: dict[str, tuple[list[dict], dict[str, str]]]) -> list[str]:
+    """Retire entries of non-core stems for ids a core stem holds, whose reason does not name a core stem holding it."""
+    held: dict[str, set[str]] = {}
+    for stem, (_, lines) in files.items():
+        if stem.startswith("_core_"):
+            for vector_id in lines:
+                held.setdefault(vector_id, set()).add(stem)
+    problems = []
+    for stem, (ledger, _) in files.items():
+        if stem.startswith("_core_"):
+            continue
+        for entry in ledger:
+            if entry["action"] != "retire" or entry["id"] not in held:
+                continue
+            moved = MOVED.match(entry["reason"])
+            if moved is None or moved.group(1) not in held[entry["id"]]:
+                problems.append(f"{stem} retires {entry['id']}, which {', '.join(sorted(held[entry['id']]))} holds, "
+                                f"with a reason that does not start 'moved to <core stem> with the code it covers' "
+                                f"naming a core stem that holds it: {entry['reason']!r}")
+    return problems
 
 
 def moved_problems(vector_dir: Path) -> list[str]:
     """Each entry whose current line, with what its reason records put back, is not the line it replaced."""
-    problems, files = [], {}
-    for stem, entry, holder in ledger_entries(vector_dir):
+    files = vector_files(vector_dir)
+    problems = unread_retirements(files)
+    for stem, entry, holder in ledger_entries(files):
         where = (f"{stem} retires {entry['id']} as moved to {holder}" if entry["action"] == "retire"
                  else f"{stem} restates {entry['id']}")
-        path = vector_dir / f"{holder}.json"
         if holder not in files:
-            files[holder] = conformance.vector_lines(path.read_bytes()) if path.is_file() else None
-        lines = files[holder]
-        if lines is None:
             problems.append(f"{where}, which has no vector file")
             continue
+        lines = files[holder][1]
         if entry["id"] not in lines:
             problems.append(f"{where}, whose vector file has no vector with that id")
             continue
@@ -113,7 +160,7 @@ def moved_problems(vector_dir: Path) -> list[str]:
 
 def test_some_vectors_have_moved():
     # Without this a reason worded otherwise, or a pattern that matches none, would leave the check below empty.
-    accounted = {(stem, entry["action"]) for stem, entry, _ in ledger_entries(conformance.VECTOR_DIR)}
+    accounted = {(stem, entry["action"]) for stem, entry, _ in ledger_entries(vector_files(conformance.VECTOR_DIR))}
     assert accounted >= {("_evidence_revision", "retire"), ("_evidence_authority", "retire"),
                          ("_evidence_authority", "restate"), ("_strict_contract", "retire"),
                          ("_strict_contract", "restate")}
