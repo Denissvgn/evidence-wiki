@@ -215,14 +215,26 @@ the code:
   retires each moved vector with `CASES.retire(id, "moved to <core stem> with the code it
   covers")`. A vector that cannot move unchanged (its input is a class only the old stem
   has) is retired with a reason that does not start with `moved to`;
-- both are captured at the tip of `origin/main`. Every remaining line of the old stem must
-  come out byte for byte as it was; a remaining vector whose guard named a line that moved
-  is a restatement, and the move waits for a decision on it.
+- a vector the old stem keeps whose guard named a line that moved, or whose guard's
+  occurrence number changed because text moved out, is restated. Its new guard is the old
+  stem's own expression on the refusal's path, the call into the core code or the call of
+  the function that makes it, chosen so that removing it turns the vector red; where a
+  second call refuses identically once the first is gone, that call is its backstop. The
+  reason starts with `guards changed when code moved to <core stem>: ` and ends with
+  `; guards were <JSON>`, the guards the line held, as stored, and, if the backstops changed
+  too, `; backstops were <JSON>`;
+- a moved vector whose guarded line itself changed in the move records its old guards the
+  same way at the end of its retire reason;
+- both stems are captured at the tip of `origin/main`. Every other line of the old stem
+  comes out byte for byte as it was.
 
 `tests/test_conformance_moved_vectors.py` reads every retire entry whose reason starts with
-`moved to _core_`, and fails unless that core stem's vector file has a vector with the same
-id whose line hashes to the entry's `previous_sha256`: the moved line is the retired line,
-byte for byte, with nothing mapped between them.
+`moved to _core_` and every restate entry whose reason starts with `guards changed when code
+moved to _core_`. It takes the current line (from the core stem's file for a retirement,
+from the stem's own for a restatement), puts back exactly the guards and backstops the reason
+records, and nothing else, and fails unless the result hashes to the entry's
+`previous_sha256`. A retirement that records nothing must be the retired line byte for byte;
+a restatement must record what it replaced.
 
 ## Refusals and guards
 
