@@ -199,7 +199,30 @@ tests fail while the two differ. Capture writes nothing inside pytest, and nothi
   has changed the vector file since your branch was cut (merge it, then capture).
 
 Once a stem's code has moved elsewhere and the stem re-exports it, its vectors are still
-captured from the last commit on the default branch before the move.
+captured from the last commit on the default branch before the move, until they move with
+the code (next section).
+
+## Vectors of code that moved into a core stem
+
+Guards, guard removal and executed lines belong to one source file, so a stem whose code
+moved into a `_core_*` stem cannot capture that code's vectors again. The vectors move with
+the code:
+
+- the core stem's cases file holds the moved cases unchanged: the same ids, inputs, guards,
+  backstops, setup lines and messages, and the helpers they need copied beside them. It
+  covers the rest of the core stem's surface like any other cases file;
+- the old stem deletes those cases, lists each moved name as `defined-in: <core stem>`, and
+  retires each moved vector with `CASES.retire(id, "moved to <core stem> with the code it
+  covers")`. A vector that cannot move unchanged (its input is a class only the old stem
+  has) is retired with a reason that does not start with `moved to`;
+- both are captured at the tip of `origin/main`. Every remaining line of the old stem must
+  come out byte for byte as it was; a remaining vector whose guard named a line that moved
+  is a restatement, and the move waits for a decision on it.
+
+`tests/test_conformance_moved_vectors.py` reads every retire entry whose reason starts with
+`moved to _core_`, and fails unless that core stem's vector file has a vector with the same
+id whose line hashes to the entry's `previous_sha256`: the moved line is the retired line,
+byte for byte, with nothing mapped between them.
 
 ## Refusals and guards
 
