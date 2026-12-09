@@ -1517,11 +1517,22 @@ def surface_problems(document: dict, source: str | None, module: ModuleType) -> 
 
 
 def defining_stem(value: Any, module: ModuleType) -> str | None:
-    """The sibling script that defines a function or class the stem exposes, or ``None``."""
+    """The sibling script that defines a function or class the stem exposes, or ``None``.
+
+    A class is defined by the module namespace named by its ``__module__`` that holds it under
+    its own name. Its methods may come from elsewhere: a dataclass has methods built from
+    strings and from ``dataclasses`` itself, so they decide only when no namespace does.
+    """
+    here = Path(module.__file__).resolve().parent
+    if isinstance(value, type):
+        homes = [Path(holder["__file__"]) for holder in gc.get_referrers(value)
+                 if type(holder) is dict and holder.get("__name__") == value.__module__
+                 and holder.get(value.__name__) is value and type(holder.get("__file__")) is str]
+        if homes:
+            return homes[0].stem if homes[0].resolve().parent == here else None
     functions = [value] if not isinstance(value, type) else [item for item in vars(value).values() if callable(item)]
     files = [Path(code.co_filename) for code in (getattr(item, "__code__", None) for item in functions)
              if code is not None and code.co_filename.endswith(".py")]
-    here = Path(module.__file__).resolve().parent
     return files[0].stem if files and files[0].resolve().parent == here else None
 
 
