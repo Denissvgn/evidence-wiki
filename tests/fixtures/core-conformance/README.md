@@ -245,10 +245,13 @@ vector now has a later ledger entry for the same id (for a move, any restate or 
 that id in the core stem's file; for a restatement, a restate or retire of that id after it
 in the same file), that later entry answers for the line and the earlier one is skipped.
 
-So that no moved vector escapes the check, every retire entry of a stem that is not a
-`_core_*` stem, for an id that some `_core_*` vector file holds, must be a move in the format
-above that names a core stem whose file holds the id. A vector withdrawn without moving keeps
-a different reason only as long as no core stem holds its id.
+So that no moved vector escapes the check, a retire entry is held to the move format when
+its vector moved: its stem excludes the vector's target (the id before the first `:`) as
+`defined-in: <core stem>`, where the core stem starts with `_core_`, and that core stem's
+vector file holds the id. The reason must then be a move in the format above that names that
+same core stem. A vector withdrawn without moving (its id is in no such file) keeps a reason
+of its own, and an id that only coincides with one of a core file's, in a stem that does not
+exclude its target as defined in that core stem, is not a move and is not held to the format.
 
 ## Refusals and guards
 

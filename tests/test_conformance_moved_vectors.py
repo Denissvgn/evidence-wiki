@@ -19,9 +19,10 @@ that holds the vector now has a later ledger entry for the same id (the core ste
 retires a moved vector, or the old stem restates or retires a restated one again), that later
 entry answers for the line, and the earlier one is not checked any further.
 
-A retire entry of a stem that is not a core stem, for an id that a core stem's vector file
-holds, must use the moved format and name a core stem that holds the id, so a moved vector
-cannot leave its old stem under a reason this check does not read.
+A vector moved when its stem excludes the vector's target as ``defined-in: <core stem>`` and
+that core stem's vector file holds its id. Its retire entry must then use the moved format and
+name that core stem, so a moved vector cannot leave its old stem under a reason this check does
+not read. An id that only coincides with one in a core file is not a move.
 """
 
 from __future__ import annotations
@@ -77,27 +78,32 @@ def rebuilt(line: str, fields: dict[str, list]) -> str:
     return conformance.canonical(vector)
 
 
-def vector_files(vector_dir: Path) -> dict[str, tuple[list[dict], dict[str, str]]]:
-    """Each vector file's ledger and vector lines, by stem."""
+#: Per stem: its ledger, its vector lines by id, and the names its function list excludes, with their reasons.
+Files = dict[str, tuple[list[dict], dict[str, str], dict[str, str]]]
+
+
+def vector_files(vector_dir: Path) -> Files:
+    """Each vector file's ledger, vector lines and exclusions, by stem."""
     files = {}
     for path in sorted(vector_dir.glob("*.json")):
         raw = path.read_bytes()
-        files[path.stem] = (conformance.ledger_of(raw), conformance.vector_lines(raw))
+        files[path.stem] = (conformance.ledger_of(raw), conformance.vector_lines(raw),
+                            json.loads(raw)["surface"]["excluded"])
     return files
 
 
-def ledger_entries(files: dict[str, tuple[list[dict], dict[str, str]]]) -> list[tuple[str, dict, str]]:
+def ledger_entries(files: Files) -> list[tuple[str, dict, str]]:
     """Every entry a move into a core stem accounts for: (stem, entry, the stem whose file holds the line now).
 
     An entry is left out once the file that holds the vector has a later entry for the same id.
     """
     entries = []
-    for stem, (ledger, _) in files.items():
+    for stem, (ledger, _, _) in files.items():
         for index, entry in enumerate(ledger):
             moved, restated = MOVED.match(entry["reason"]), RESTATED.match(entry["reason"])
             if entry["action"] == "retire" and moved:
                 holder = moved.group(1)
-                later = files.get(holder, ([], {}))[0]
+                later = files[holder][0] if holder in files else []
             elif entry["action"] == "restate" and restated:
                 holder, later = stem, ledger[index + 1:]
             else:
@@ -107,25 +113,29 @@ def ledger_entries(files: dict[str, tuple[list[dict], dict[str, str]]]) -> list[
     return entries
 
 
-def unread_retirements(files: dict[str, tuple[list[dict], dict[str, str]]]) -> list[str]:
-    """Retire entries of non-core stems for ids a core stem holds, whose reason does not name a core stem holding it."""
-    held: dict[str, set[str]] = {}
-    for stem, (_, lines) in files.items():
-        if stem.startswith("_core_"):
-            for vector_id in lines:
-                held.setdefault(vector_id, set()).add(stem)
+def unread_retirements(files: Files) -> list[str]:
+    """Retire entries of moved vectors whose reason is not a move to the core stem the name moved to.
+
+    A vector moved when its stem excludes the vector's target as ``defined-in: <core stem>`` and that core
+    stem's file holds the vector's id. Its retire reason must then be a move that names that core stem. An
+    id that only coincides with one of a core file's, in a stem that does not say the name moved there, is
+    no move and is not looked at here.
+    """
     problems = []
-    for stem, (ledger, _) in files.items():
-        if stem.startswith("_core_"):
-            continue
+    for stem, (ledger, _, excluded) in files.items():
         for entry in ledger:
-            if entry["action"] != "retire" or entry["id"] not in held:
+            if entry["action"] != "retire":
+                continue
+            category, _, text = excluded.get(entry["id"].split(":")[0], "").partition(": ")
+            owner = text.split(" ")[0]
+            if category != "defined-in" or not owner.startswith("_core_") or owner == stem \
+                    or entry["id"] not in files.get(owner, ([], {}, {}))[1]:
                 continue
             moved = MOVED.match(entry["reason"])
-            if moved is None or moved.group(1) not in held[entry["id"]]:
-                problems.append(f"{stem} retires {entry['id']}, which {', '.join(sorted(held[entry['id']]))} holds, "
-                                f"with a reason that does not start 'moved to <core stem> with the code it covers' "
-                                f"naming a core stem that holds it: {entry['reason']!r}")
+            if moved is None or moved.group(1) != owner:
+                problems.append(f"{stem} retires {entry['id']}, whose target it excludes as defined-in {owner}, "
+                                f"which holds that id, with a reason that does not start 'moved to {owner} with the "
+                                f"code it covers': {entry['reason']!r}")
     return problems
 
 
