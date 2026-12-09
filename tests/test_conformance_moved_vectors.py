@@ -115,7 +115,8 @@ def test_some_vectors_have_moved():
     # Without this a reason worded otherwise, or a pattern that matches none, would leave the check below empty.
     accounted = {(stem, entry["action"]) for stem, entry, _ in ledger_entries(conformance.VECTOR_DIR)}
     assert accounted >= {("_evidence_revision", "retire"), ("_evidence_authority", "retire"),
-                         ("_evidence_authority", "restate")}
+                         ("_evidence_authority", "restate"), ("_strict_contract", "retire"),
+                         ("_strict_contract", "restate")}
 
 
 def test_each_moved_or_restated_vector_is_the_line_it_replaced():
