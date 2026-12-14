@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RFC 6901 pointer resolution and scalar rendering for structured-view anchors."""
+"""RFC 6901 pointer resolution, scalar rendering and the verdict on one structured-view anchor."""
 
 from __future__ import annotations
 
@@ -8,7 +8,29 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
+import _core_quotes
+
+RESULT_VERIFIED = _core_quotes.RESULT_VERIFIED
 RESULT_ANCHOR_POINTER_NOT_FOUND = "anchor_pointer_not_found"
+RESULT_ANCHOR_TARGET_NOT_SCALAR = "anchor_target_not_scalar"
+RESULT_ANCHOR_VALUE_MISMATCH = "anchor_value_mismatch"
+
+# One remediation for each way an anchor can fail once its structured view is in hand,
+# naming the edit that would fix that entry.
+ANCHOR_VERDICT_REMEDIATION = {
+    RESULT_ANCHOR_POINTER_NOT_FOUND: (
+        "Correct the pointer to name a field the record's structured view actually carries; "
+        "do not point at a field the evidence would have to grow."
+    ),
+    RESULT_ANCHOR_TARGET_NOT_SCALAR: (
+        "Extend the pointer to the single field being claimed; an anchor cites one scalar "
+        "value, never a subtree that merely contains it."
+    ),
+    RESULT_ANCHOR_VALUE_MISMATCH: (
+        "Correct the expected value to what the cited field states, or anchor the claim to "
+        "the field that carries it; never restate a value the evidence does not."
+    ),
+}
 
 # Internal pointer-walk failure kinds.  ``PointerResolution.result`` remains the
 # public anchor result (``RESULT_ANCHOR_POINTER_NOT_FOUND`` among them); these additive
@@ -285,3 +307,121 @@ def parse_decimal(text: Any) -> Decimal | None:
     except InvalidOperation:  # pragma: no cover - the literal gate already excludes these
         return None
     return value if value.is_finite() else None
+
+
+def _normalize_text(value: str) -> str:
+    """Fold a string with the codebase's one deterministic text normalization."""
+    return _core_quotes.normalize_quote_text(value)
+
+
+def _decimal_matches(target: int | float, expected_text: str) -> bool:
+    expected_decimal = parse_decimal(expected_text)
+    if expected_decimal is None:
+        return False
+    try:
+        # `Decimal(str(target))`, never `Decimal(target)`: the float constructor would
+        # compare against 0.1's full binary expansion rather than the 0.1 the record
+        # says and every reader sees.
+        target_decimal = Decimal(str(target))
+    except InvalidOperation:
+        return False
+    if not target_decimal.is_finite():
+        # `json.loads` accepts JavaScript's `NaN`/`Infinity` extensions, so a non-finite
+        # target can reach here from a real file. No expected value equals it.
+        return False
+    return target_decimal == expected_decimal
+
+
+def expected_matches(target: Any, expected: Any) -> bool:
+    """Whether a resolved target equals an anchor's ``expected``, after canonicalization.
+
+    Equality, never containment. The rule is chosen by the *target*'s type, because the
+    target is the evidence and ``expected`` is the assertion about it:
+
+    - string → both sides through the codebase's one text normalization (NFKC, quote and
+      dash folding, whitespace collapse, case folding), so a curly apostrophe in a
+      record does not defeat a plain one in a claim;
+    - number → both sides as ``Decimal``, so ``23.99``, ``"23.99"`` and ``"23.990"``
+      agree while ``"23.99 EUR"`` correctly does not;
+    - boolean / null → ``expected`` must canonicalize to ``true``, ``false`` or ``null``.
+
+    A non-scalar target never matches; callers report it as its own result, since "the
+    pointer cites a subtree" and "the value differs" are different mistakes.
+    """
+    target_canonical = canonical_scalar(target)
+    if target_canonical is None:
+        return False
+    expected_text = canonical_scalar(expected)
+    if expected_text is None:
+        return False
+    if isinstance(target, bool) or target is None:
+        return expected_text.strip().casefold() == target_canonical
+    if isinstance(target, (int, float)):
+        return _decimal_matches(target, expected_text)
+    return _normalize_text(target) == _normalize_text(expected_text)
+
+
+def verify_anchor(document: Any, pointer: str, expected: Any) -> dict[str, Any]:
+    """Decide whether ``pointer`` reaches a scalar in ``document`` that equals ``expected``.
+
+    Pure: ``document`` is a structured view already parsed (a JSON object in a workspace), and
+    nothing is read. Containment is never consulted; the cited field must equal the expected
+    value by canonical equality, which is what separates an anchor from a quote.
+
+    The verdict is ``result`` (``verified`` or one of the ``anchor_*`` strings) with the
+    ``pointer`` that was walked (the normalized form of what was asked), ``resolved`` (the
+    canonical rendering of the scalar reached, ``None`` when none was), ``message`` and
+    ``remediation`` written for a person. It reports the first failure:
+
+    - ``anchor_pointer_not_found``: the pointer is invalid or names nothing;
+    - ``anchor_target_not_scalar``: it reaches an object or an array;
+    - ``anchor_value_mismatch``: it reaches a scalar not equal to ``expected``.
+
+    It does not bind the document to a record: a workspace first checks that the sidecar's
+    bytes hash to the digest the record declares, and a document that arrives here has not been
+    checked against anything.
+    """
+    resolution = resolve_pointer(document, pointer)
+    if not resolution.ok:
+        result = resolution.result
+        resolved = None
+        message = resolution.detail
+    else:
+        target = resolution.value
+        resolved = canonical_scalar(target)
+        if resolved is None:
+            result = RESULT_ANCHOR_TARGET_NOT_SCALAR
+            message = (
+                f"Pointer {resolution.pointer} resolves to a JSON {_json_type_name(target)}; "
+                "an anchor must cite one scalar field, not a subtree."
+            )
+        elif not expected_matches(target, expected):
+            result = RESULT_ANCHOR_VALUE_MISMATCH
+            expected_text = canonical_scalar(expected)
+            if expected_text is None:
+                message = (
+                    f"Pointer {resolution.pointer} resolves to {resolved!r}, but the anchor's expected value "
+                    f"is a JSON {_json_type_name(expected)}, which no scalar field can equal."
+                )
+            else:
+                message = (
+                    f"Pointer {resolution.pointer} resolves to {resolved!r}, "
+                    f"which is not equal to the expected {expected_text!r}."
+                )
+        else:
+            result = RESULT_VERIFIED
+            message = (
+                f"Pointer {resolution.pointer} resolves to {resolved!r} in the record's structured view, "
+                "equal to the anchor's expected value."
+            )
+    if result == RESULT_VERIFIED:
+        remediation = "No remediation required."
+    else:
+        remediation = ANCHOR_VERDICT_REMEDIATION[result]
+    return {
+        "result": result,
+        "pointer": resolution.pointer,
+        "resolved": resolved,
+        "message": message,
+        "remediation": remediation,
+    }

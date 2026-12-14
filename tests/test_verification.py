@@ -22,7 +22,10 @@ import evidence_wiki  # noqa: E402
 from evidence_wiki import errors, verification  # noqa: E402
 from evidence_wiki.host_context import HostContext  # noqa: E402
 
-FUNCTIONS = ["anchor_value_matches", "quote_match", "resolve_location_hint", "resolve_pointer", "split_record"]
+FUNCTIONS = [
+    "anchor_value_matches", "quote_match", "resolve_location_hint", "resolve_pointer", "split_record",
+    "verify_anchor", "verify_quote",
+]
 
 
 def test_the_module_is_reachable_from_the_package_and_exports_only_its_functions():
@@ -187,6 +190,98 @@ def test_split_record_returns_frontmatter_body_and_the_reason_for_a_refusal():
     assert verification.split_record("---\na: [\n---\n")[2].startswith("invalid YAML frontmatter: ")
 
 
+QUOTE_BODY = "# Overview\nIt fell.\n## Detail\nThe price fell sharply.\n<!-- page: 1 -->\nOne.\n<!-- page: 2 -->\nTwo. It fell.\n"
+VERDICT_KEYS = ["anchor", "global_occurrence_count", "match_type", "occurrence_count", "result", "message", "remediation"]
+
+
+def test_verify_quote_is_keyword_only_where_the_other_functions_are():
+    with pytest.raises(TypeError):
+        verification.verify_quote({}, "x", "x", None)
+    with pytest.raises(TypeError):
+        verification.verify_quote({}, "x", quote="x")
+
+
+def test_verify_quote_gives_the_verdict_and_the_reason():
+    verified = verification.verify_quote({}, QUOTE_BODY, quote="The price fell sharply.", location_hint="Detail")
+    assert list(verified) == VERDICT_KEYS
+    assert verified["result"] == "verified" and verified["remediation"] == "No remediation required."
+    assert verified["anchor"] == {"type": "section", "label": "Detail", "status": "matched"}
+    assert (verified["match_type"], verified["occurrence_count"], verified["global_occurrence_count"]) == ("exact", 1, 1)
+    elsewhere = verification.verify_quote({}, QUOTE_BODY, quote="One.", location_hint="page 2")
+    assert (elsewhere["result"], elsewhere["occurrence_count"], elsewhere["global_occurrence_count"]) == ("quote_not_at_anchor", 0, 1)
+    twice = verification.verify_quote({}, "it fell, it fell", quote="it fell", location_hint=None)
+    assert (twice["result"], twice["occurrence_count"]) == ("quote_ambiguous", 2)
+    absent = verification.verify_quote({}, QUOTE_BODY, quote="rose", location_hint="Detail")
+    assert (absent["result"], absent["match_type"], absent["global_occurrence_count"]) == ("quote_not_found", None, 0)
+    unplaced = verification.verify_quote({}, QUOTE_BODY, quote="It fell.", location_hint="No such heading")
+    assert (unplaced["result"], unplaced["occurrence_count"], unplaced["match_type"]) == ("anchor_not_found", 0, "exact")
+    for verdict in (verified, elsewhere, twice, absent, unplaced):
+        assert verdict["message"] and verdict["remediation"]
+
+
+def test_verify_quote_folds_text_and_reads_the_title_only_for_a_title_hint():
+    folded = verification.verify_quote({}, "The \u201cOf\ufb01ce\u201d opens.", quote='the "office" opens.', location_hint=None)
+    assert (folded["result"], folded["match_type"]) == ("verified", "normalized")
+    joined = verification.verify_quote({}, "exten-\nded text", quote="extended text", location_hint=None)
+    assert (joined["result"], joined["match_type"]) == ("verified", "normalized_dehyphenated")
+    titled = verification.verify_quote({"title": "Price Report"}, "body", quote="price report", location_hint="title")
+    assert (titled["result"], titled["anchor"]["type"]) == ("verified", "title")
+    assert verification.verify_quote({"title": 5}, "body", quote="body", location_hint="title")["result"] == "anchor_not_found"
+
+
+def test_verify_quote_takes_the_quote_as_given_so_an_empty_one_verifies_only_an_empty_scope():
+    assert verification.verify_quote({}, "", quote="", location_hint=None)["result"] == "verified"
+    assert verification.verify_quote({}, "text", quote="", location_hint=None)["result"] == "quote_ambiguous"
+    assert verification.verify_quote({}, "a b", quote=" a b ", location_hint=None)["match_type"] == "normalized"
+
+
+def test_verify_anchor_is_keyword_only_for_expected():
+    with pytest.raises(TypeError):
+        verification.verify_anchor({"a": 1}, "a", "1")
+
+
+def test_verify_anchor_gives_the_verdict_and_the_reason():
+    document = {"price": {"value": 23.99, "unit": "EUR"}, "tags": ["a"]}
+    verified = verification.verify_anchor(document, "price/value", expected="23.990")
+    assert list(verified) == ["result", "pointer", "resolved", "message", "remediation"]
+    assert (verified["result"], verified["pointer"], verified["resolved"]) == ("verified", "/price/value", "23.99")
+    assert verified["remediation"] == "No remediation required."
+    missing = verification.verify_anchor(document, "/price/amount", expected="23.99")
+    assert (missing["result"], missing["resolved"], missing["pointer"]) == ("anchor_pointer_not_found", None, "/price/amount")
+    subtree = verification.verify_anchor(document, "/tags", expected="a")
+    assert (subtree["result"], subtree["resolved"]) == ("anchor_target_not_scalar", None)
+    differs = verification.verify_anchor(document, "/price/unit", expected="USD")
+    assert (differs["result"], differs["resolved"]) == ("anchor_value_mismatch", "EUR")
+    nonscalar = verification.verify_anchor(document, "/price/unit", expected=["EUR"])
+    assert nonscalar["result"] == "anchor_value_mismatch" and "no scalar field can equal" in nonscalar["message"]
+    for verdict in (verified, missing, subtree, differs, nonscalar):
+        assert verdict["message"] and verdict["remediation"]
+
+
+def test_verify_anchor_agrees_with_resolve_pointer_and_anchor_value_matches_and_changes_nothing():
+    document = {"a": {"b": [True, None, "x"]}}
+    snapshot = json.dumps(document)
+    for pointer, expected in [("a/b/0", "TRUE"), ("a/b/1", "null"), ("a/b/2", "X"), ("a/b/2", "y"), ("a/b/9", "x"), ("a", "x")]:
+        walked = verification.resolve_pointer(document, pointer)
+        verdict = verification.verify_anchor(document, pointer, expected=expected)
+        assert verdict["pointer"] == walked["pointer"]
+        if not walked["ok"]:
+            assert (verdict["result"], verdict["message"]) == (walked["result"], walked["detail"])
+        elif verification.anchor_value_matches(walked["value"], expected=expected):
+            assert verdict["result"] == "verified"
+        else:
+            assert verdict["result"] != "verified"
+    assert json.dumps(document) == snapshot
+
+
+def test_verify_anchor_never_reports_a_structured_view_that_it_never_binds():
+    assert not {"structured_view_missing", "structured_view_corrupt"} & {
+        verification.verify_anchor({}, "a", expected="x")["result"],
+        verification.verify_anchor([], "", expected="x")["result"],
+        verification.verify_anchor("text", "", expected="text")["result"],
+    }
+
+
 def results():
     """One result of each function in each outcome, as a caller would meet them."""
     page = "x\n## Part\ninside\n"
@@ -200,6 +295,10 @@ def results():
         verification.anchor_value_matches("a", expected="a"), verification.anchor_value_matches([], expected="a"),
         verification.split_record("---\na: {b: [1, 2.5, x, true, null]}\n---\nbody"),
         verification.split_record("nothing"), verification.split_record("---\na: [\n---\n"),
+        verification.verify_quote({"title": "T"}, QUOTE_BODY, quote="It fell.", location_hint="page 2"),
+        verification.verify_quote({}, QUOTE_BODY, quote="rose", location_hint="nope"),
+        verification.verify_anchor({"a": [1, {"b": None}]}, "/a/1/b", expected="null"),
+        verification.verify_anchor({"a": 1}, "/a", expected="2"), verification.verify_anchor({"a": 1}, "/x", expected="1"),
     ]
 
 
@@ -327,6 +426,8 @@ CALLS = {
     "verification.resolve_pointer": lambda: verification.resolve_pointer({}, ""),
     "verification.anchor_value_matches": lambda: verification.anchor_value_matches("a", expected="a"),
     "verification.split_record": lambda: verification.split_record("x"),
+    "verification.verify_quote": lambda: verification.verify_quote({}, "x", quote="x", location_hint=None),
+    "verification.verify_anchor": lambda: verification.verify_anchor({"a": "x"}, "a", expected="x"),
 }
 
 

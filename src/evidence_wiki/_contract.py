@@ -32,7 +32,7 @@ from .resources import STARTER_DIR, required_asset_manifest
 
 CONTRACT_SCHEMA_VERSION = "1.0"
 
-LIBRARY_API_VERSION = "67"
+LIBRARY_API_VERSION = "68"
 
 DOMAIN_PACK_STATE_SCHEMA_VERSION = "1.0"
 DOMAIN_PACK_REFRESH_SCHEMA_VERSION = "1.0"
@@ -217,6 +217,8 @@ LIBRARY_API_SURFACE = (
     "verification.resolve_pointer",
     "verification.anchor_value_matches",
     "verification.split_record",
+    "verification.verify_quote",
+    "verification.verify_anchor",
     "questions.claim",
     "questions.release",
     "questions.answer",

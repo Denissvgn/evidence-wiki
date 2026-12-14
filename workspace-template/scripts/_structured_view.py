@@ -20,11 +20,11 @@ content_hash}`` frontmatter block. Resolving there rather than against the raw p
 keeps pointers facet-shaped instead of provider-payload-shaped, and keeps this module
 format-free: it always reads exactly one JSON object, whatever the source kind was.
 
-Three deterministic steps decide an anchor, and this module provides all three and nothing
-else: load the sidecar under its hash binding, resolve an RFC 6901 pointer to one value,
-and compare that value with ``expected`` by canonical **equality** — never containment,
-which is the weakness anchors exist to remove. Loading the sidecar is this module's own;
-the pointer walk and the scalar helpers run from the core script ``_core_structured``.
+Three deterministic steps decide an anchor: load the sidecar under its hash binding,
+resolve an RFC 6901 pointer to one value, and compare that value with ``expected`` by
+canonical **equality** — never containment, which is the weakness anchors exist to
+remove. This module owns the first step and asks the portable core for the other two,
+so a caller that already holds the parsed document reaches the same verdict.
 
 Failures are returned as typed results rather than raised. Each maps to one stable
 per-entry ``result`` in the verifier's report, because a bad anchor is a finding about
@@ -36,9 +36,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -53,23 +51,16 @@ from _workspace_module_loader import load_workspace_module
 _normalized_contract = load_workspace_module(_SCRIPT_DIR, "_normalized_contract")
 safe_source_id = _normalized_contract.safe_source_id
 
-# `verify_quotes` imports this module to verify anchor entries, so importing it back at
-# module scope would close an import cycle and break both. It is loaded lazily instead,
-# inside the one function that needs its text normalization; by the time any caller
-# reaches that function `verify_quotes` is fully loaded, so the cycle never forms.
-# Do not lift this to the top of the file.
-_SIBLING_CACHE: dict[str, ModuleType] = {}
-
 # Per-entry verification results. These strings are machine-readable API — hosts switch
 # on them — so they are never renamed, only added to.
 RESULT_STRUCTURED_VIEW_MISSING = "structured_view_missing"
 RESULT_STRUCTURED_VIEW_CORRUPT = "structured_view_corrupt"
-RESULT_ANCHOR_TARGET_NOT_SCALAR = "anchor_target_not_scalar"
-RESULT_ANCHOR_VALUE_MISMATCH = "anchor_value_mismatch"
 
-# Pointer resolution and scalar rendering live in the portable core; each name is bound
-# by assignment so it remains a name this module defines for its callers.
+# Pointer resolution, scalar rendering and the equality check live in the portable core;
+# each name is bound by assignment so it remains a name this module defines for its callers.
 RESULT_ANCHOR_POINTER_NOT_FOUND = _core_structured.RESULT_ANCHOR_POINTER_NOT_FOUND
+RESULT_ANCHOR_TARGET_NOT_SCALAR = _core_structured.RESULT_ANCHOR_TARGET_NOT_SCALAR
+RESULT_ANCHOR_VALUE_MISMATCH = _core_structured.RESULT_ANCHOR_VALUE_MISMATCH
 POINTER_FAILURE_INVALID_POINTER = _core_structured.POINTER_FAILURE_INVALID_POINTER
 POINTER_FAILURE_INVALID_ESCAPE = _core_structured.POINTER_FAILURE_INVALID_ESCAPE
 POINTER_FAILURE_MISSING_MEMBER = _core_structured.POINTER_FAILURE_MISSING_MEMBER
@@ -86,6 +77,7 @@ resolve_pointer = _core_structured.resolve_pointer
 is_scalar = _core_structured.is_scalar
 canonical_scalar = _core_structured.canonical_scalar
 parse_decimal = _core_structured.parse_decimal
+expected_matches = _core_structured.expected_matches
 
 
 ANCHOR_RESULTS = (
@@ -130,20 +122,6 @@ class AnchorResolution:
     detail: str | None = None
     pointer: str | None = None
     resolved: str | None = None
-
-
-def _sibling_module(stem: str) -> ModuleType:
-    if stem not in _SIBLING_CACHE:
-        _SIBLING_CACHE[stem] = load_workspace_module(_SCRIPT_DIR, stem)
-    return _SIBLING_CACHE[stem]
-
-
-def _normalize_text(value: str) -> str:
-    """Fold a string with the codebase's one deterministic text normalization.
-
-    Deferred import on purpose — see the `_SIBLING_CACHE` note at the top of the module.
-    """
-    return _sibling_module("verify_quotes").normalize_quote_text(value)
 
 
 # Same reason as `CONTENT_HASH_RE`: the contract computes the digest a record binds, and
@@ -248,53 +226,6 @@ def load_sidecar(frontmatter: dict[str, Any], path: Path) -> SidecarLoad:
     return SidecarLoad(True, document=document)
 
 
-def _decimal_matches(target: int | float, expected_text: str) -> bool:
-    expected_decimal = parse_decimal(expected_text)
-    if expected_decimal is None:
-        return False
-    try:
-        # `Decimal(str(target))`, never `Decimal(target)`: the float constructor would
-        # compare against 0.1's full binary expansion rather than the 0.1 the record
-        # says and every reader sees.
-        target_decimal = Decimal(str(target))
-    except InvalidOperation:
-        return False
-    if not target_decimal.is_finite():
-        # `json.loads` accepts JavaScript's `NaN`/`Infinity` extensions, so a non-finite
-        # target can reach here from a real file. No expected value equals it.
-        return False
-    return target_decimal == expected_decimal
-
-
-def expected_matches(target: Any, expected: Any) -> bool:
-    """Whether a resolved target equals an anchor's ``expected``, after canonicalization.
-
-    Equality, never containment. The rule is chosen by the *target*'s type, because the
-    target is the evidence and ``expected`` is the assertion about it:
-
-    - string → both sides through the codebase's one text normalization (NFKC, quote and
-      dash folding, whitespace collapse, case folding), so a curly apostrophe in a
-      record does not defeat a plain one in a claim;
-    - number → both sides as ``Decimal``, so ``23.99``, ``"23.99"`` and ``"23.990"``
-      agree while ``"23.99 EUR"`` correctly does not;
-    - boolean / null → ``expected`` must canonicalize to ``true``, ``false`` or ``null``.
-
-    A non-scalar target never matches; callers report it as its own result, since "the
-    pointer cites a subtree" and "the value differs" are different mistakes.
-    """
-    target_canonical = canonical_scalar(target)
-    if target_canonical is None:
-        return False
-    expected_text = canonical_scalar(expected)
-    if expected_text is None:
-        return False
-    if isinstance(target, bool) or target is None:
-        return expected_text.strip().casefold() == target_canonical
-    if isinstance(target, (int, float)):
-        return _decimal_matches(target, expected_text)
-    return _normalize_text(target) == _normalize_text(expected_text)
-
-
 def resolve_anchor(
     frontmatter: dict[str, Any],
     sidecar: Path,
@@ -321,44 +252,14 @@ def resolve_anchor(
         loaded = load_sidecar(frontmatter, sidecar)
     if not loaded.ok:
         return AnchorResolution(False, loaded.result, loaded.detail, normalized_pointer, None)
-    resolution = resolve_pointer(loaded.document, pointer)
-    if not resolution.ok:
-        return AnchorResolution(False, resolution.result, resolution.detail, resolution.pointer, None)
-    target = resolution.value
-    rendered = canonical_scalar(target)
-    if rendered is None:
-        return AnchorResolution(
-            False,
-            RESULT_ANCHOR_TARGET_NOT_SCALAR,
-            f"Pointer {resolution.pointer} resolves to a JSON {_json_type_name(target)}; "
-            "an anchor must cite one scalar field, not a subtree.",
-            resolution.pointer,
-            None,
-        )
-    if not expected_matches(target, expected):
-        expected_text = canonical_scalar(expected)
-        if expected_text is None:
-            detail = (
-                f"Pointer {resolution.pointer} resolves to {rendered!r}, but the anchor's expected value "
-                f"is a JSON {_json_type_name(expected)}, which no scalar field can equal."
-            )
-        else:
-            detail = (
-                f"Pointer {resolution.pointer} resolves to {rendered!r}, "
-                f"which is not equal to the expected {expected_text!r}."
-            )
-        return AnchorResolution(
-            False,
-            RESULT_ANCHOR_VALUE_MISMATCH,
-            detail,
-            resolution.pointer,
-            rendered,
-        )
+    # The verdict on a loaded document is the core's, so a workspace and a caller holding
+    # only the parsed document read the same reasons.
+    verdict = _core_structured.verify_anchor(loaded.document, pointer, expected)
+    ok = verdict["result"] == _core_structured.RESULT_VERIFIED
     return AnchorResolution(
-        True,
-        None,
-        f"Pointer {resolution.pointer} resolves to {rendered!r} in the record's structured view, "
-        "equal to the anchor's expected value.",
-        resolution.pointer,
-        rendered,
+        ok,
+        None if ok else verdict["result"],
+        verdict["message"],
+        verdict["pointer"],
+        verdict["resolved"],
     )
