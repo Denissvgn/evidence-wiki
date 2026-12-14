@@ -19,6 +19,7 @@ _core_bounds.py
 _core_canonical.py
 _core_shapes.py
 _core_signatures.py
+_core_structured.py
 _coverage_revision.py
 _delegation_gate.py
 _docx_capture.py
