@@ -47,6 +47,9 @@ FUNCTIONS = {
     "_normalized_contract": {"split_record": "split_record"},
 }
 
+#: The public functions no stored vector file covers yet. Their own tests call them directly.
+UNVECTORED = frozenset({"verify_anchor", "verify_quote"})
+
 #: script function name -> how the vectors' call maps onto the public function, given it and the script.
 ADAPTERS: dict[str, Callable] = {
     "quote_match": lambda public, script: lambda text, quote: public(text, quote=quote),
@@ -82,8 +85,13 @@ class PublicModule:
         for name, provided in self.exposed[stem].items():
             setattr(shim, name, ADAPTERS[name](provided, script))
         for name, value in vars(script).items():
-            # Dataclasses the encoder names by identity, such as ``PointerResolution``: the script's own.
-            if isinstance(value, type) and value.__module__ == script.__name__ and not hasattr(shim, name):
+            # Dataclasses the encoder names by identity, such as ``PointerResolution``: the script's own,
+            # or one defined by a core script the script binds.
+            own = isinstance(value, type) and (
+                value.__module__ == script.__name__
+                or (value.__module__.startswith("_core_") and isinstance(vars(script).get(value.__module__), ModuleType))
+            )
+            if own and not hasattr(shim, name):
                 setattr(shim, name, value)
         return shim
 
@@ -193,14 +201,20 @@ def test_a_skipped_environment_is_still_run_through_the_public_module(monkeypatc
     for (stem, function), count in run.ran.items():
         by_public[FUNCTIONS[stem][function]] += count
     assert calls == by_public
-    assert sorted(calls) == sorted(verification.__all__)
+    assert sorted(calls) == sorted(set(verification.__all__) - UNVECTORED)
 
 
 def test_every_public_function_runs_vectors():
     covered = {(group.stem, group.function) for group in GROUPS}
     assert covered == {(stem, name) for stem, names in FUNCTIONS.items() for name in names}
-    assert sorted(public for names in FUNCTIONS.values() for public in names.values()) == sorted(verification.__all__)
+    assert sorted(public for names in FUNCTIONS.values() for public in names.values()) == sorted(
+        set(verification.__all__) - UNVECTORED
+    )
     assert all(group.vectors for group in GROUPS)
+
+
+def test_functions_awaiting_vectors_are_public():
+    assert UNVECTORED <= set(verification.__all__)
 
 
 def test_the_target_is_the_public_module_itself():
