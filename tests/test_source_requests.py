@@ -1354,5 +1354,69 @@ class SourceRequestsTests(unittest.TestCase):
             )
 
 
+class CheckedTreeVanishingEntryTests(unittest.TestCase):
+    """An entry removed between listing and inspection is not a path error.
+
+    A concurrent coverage evaluation renames its temporary manifest away while
+    another evaluation's preflight walks the same folder. The hook removes the
+    entry after the walk has listed it but before the walk inspects it, which is
+    the window the concurrent writer hits.
+    """
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.tree = self.root / "coverage"
+        self.tree.mkdir()
+        (self.tree / "alpha.yml").write_text("a: 1\n", encoding="utf-8")
+
+    def walk_removing(self, victim: Path, remove, *, kind=None) -> list[Path]:
+        real = REQUESTS.checked_path
+        removed: list[Path] = []
+
+        def checked_path(project_root, value, **kwargs):
+            if Path(value) == victim and kwargs.get("kind") == kind and not removed:
+                remove(victim)
+                removed.append(victim)
+            return real(project_root, value, **kwargs)
+
+        REQUESTS.checked_path = checked_path
+        try:
+            REQUESTS._checked_tree(self.root, "coverage", "coverage_inputs", bound_bytes=True)
+        finally:
+            REQUESTS.checked_path = real
+        return removed
+
+    def test_file_removed_after_listing_is_skipped(self):
+        victim = self.tree / ".alpha.yml.0123.tmp"
+        victim.write_text("a: 2\n", encoding="utf-8")
+        removed = self.walk_removing(victim, Path.unlink)
+        self.assertEqual([victim], removed, "the hook must remove the file during the walk")
+
+    def test_directory_removed_before_its_listing_is_skipped(self):
+        victim = self.tree / "nested"
+        victim.mkdir()
+        (victim / "beta.yml").write_text("b: 1\n", encoding="utf-8")
+
+        def remove(path: Path) -> None:
+            (path / "beta.yml").unlink()
+            path.rmdir()
+
+        # The directory's own check runs after it was listed and queued and
+        # before it is listed in turn, so its listing finds nothing there.
+        removed = self.walk_removing(victim, remove, kind="directory")
+        self.assertEqual([victim], removed, "the hook must remove the directory during the walk")
+
+    def test_surviving_entries_are_still_bounded(self):
+        victim = self.tree / ".alpha.yml.0123.tmp"
+        victim.write_text("a: 2\n", encoding="utf-8")
+        with (self.tree / "large.yml").open("wb") as handle:
+            handle.truncate(16 * 1024 * 1024 + 1)
+        with self.assertRaises(REQUESTS.ScriptRefusal) as caught:
+            self.walk_removing(victim, Path.unlink)
+        self.assertEqual("WORKSPACE_PATH_REFUSED", caught.exception.error_code)
+
+
 if __name__ == "__main__":
     unittest.main()

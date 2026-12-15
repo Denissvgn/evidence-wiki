@@ -2460,9 +2460,14 @@ def _checked_tree(project_root: Path, value: str | Path, field: str, *, bound_by
     while pending:
         directory = pending.pop()
         checked_path(project_root, directory, field=field, kind="directory")
-        if not directory.exists():
+        # A concurrent writer may remove an entry after it is listed, such as a
+        # renamed-away temporary file. A path that no longer exists cannot be a
+        # link or an escape, so it is skipped rather than reported as an error.
+        try:
+            children = list(directory.iterdir())
+        except FileNotFoundError:
             continue
-        for child in directory.iterdir():
+        for child in children:
             count += 1
             if count > 4096:
                 _path_refused(field)
@@ -2470,7 +2475,10 @@ def _checked_tree(project_root: Path, value: str | Path, field: str, *, bound_by
             if child.is_dir():
                 pending.append(child)
             elif bound_bytes:
-                size = child.stat().st_size
+                try:
+                    size = child.stat().st_size
+                except FileNotFoundError:
+                    continue
                 total += size
                 if size > 16 * 1024 * 1024 or total > 64 * 1024 * 1024:
                     _path_refused(field)

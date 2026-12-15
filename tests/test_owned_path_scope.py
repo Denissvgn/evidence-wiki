@@ -29,6 +29,42 @@ def test_native_component_refusal_preserves_link_classification(tmp_path, monkey
     assert list(tmp_path.iterdir()) == []
 
 
+
+def test_file_replaced_during_lookup_is_a_missing_component_not_an_alias(tmp_path, monkeypatch):
+    """A lookup that returns the old file of a concurrent rename sees it with no names."""
+    from evidence_wiki._script_host import load_packaged_script, shared_assets_root
+
+    helper = load_packaged_script(shared_assets_root(), "_owner_paths")
+    (tmp_path / "alpha.yml").write_text("a: 1\n")
+    original = helper.os.stat
+    replaced = []
+
+    def observe(path, *, dir_fd=None, **kwargs):
+        info = original(path, dir_fd=dir_fd, **kwargs)
+        if path == "alpha.yml" and dir_fd is not None:
+            replaced.append(path)
+            fields = list(info)
+            fields[3] = 0
+            return type(info)(fields)
+        return info
+
+    monkeypatch.setattr(helper.os, "stat", observe)
+    assert helper.checked_path(tmp_path, "alpha.yml", kind="file") == tmp_path.resolve() / "alpha.yml"
+    assert replaced == ["alpha.yml"]
+
+
+def test_hard_linked_file_is_still_refused_as_an_alias(tmp_path):
+    from evidence_wiki._script_host import load_packaged_script, shared_assets_root
+
+    helper = load_packaged_script(shared_assets_root(), "_owner_paths")
+    (tmp_path / "outside.yml").write_text("a: 1\n")
+    (tmp_path / "alpha.yml").hardlink_to(tmp_path / "outside.yml")
+    with pytest.raises(Exception) as refused:
+        helper.checked_path(tmp_path, "alpha.yml", kind="file")
+    assert refused.value.error_code == "WORKSPACE_PATH_REFUSED"
+    assert refused.value.details["reason"] == "workspace_path_alias"
+
+
 @pytest.mark.parametrize("operation", ["request", "coverage"])
 def test_linked_source_directory_refuses_before_public_owner_effect(tmp_path, operation):
     root, outside = tmp_path / "workspace", tmp_path / "outside"
