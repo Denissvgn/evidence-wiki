@@ -56,6 +56,11 @@ def checked_path(project_root: str | Path, value: str | Path, *, field: str = "p
                 _refuse("workspace_path_link", field)
             if not stat.S_ISDIR(observed.st_mode) and not stat.S_ISREG(observed.st_mode):
                 _refuse("workspace_path_special", field)
+            if stat.S_ISREG(observed.st_mode) and observed.st_nlink == 0:
+                # The name was replaced after the lookup returned its old file, which
+                # has no names left (a concurrent atomic rename on macOS): treat it
+                # as a missing component. No names cannot alias anything.
+                break
             if stat.S_ISREG(observed.st_mode) and observed.st_nlink != 1:
                 _refuse("workspace_path_alias", field)
             if index == len(parts) - 1 and (

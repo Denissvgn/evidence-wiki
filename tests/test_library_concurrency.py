@@ -257,17 +257,11 @@ class ConcurrentCallTests(ConcurrencyFixture):
         for index, (kind, value) in enumerate(outcomes):
             with self.subTest(thread=index):
                 self.assertEqual("ok", kind, f"thread {index} raised {value!r}")
-
-        for index in (0, 2):
-            self.assertEqual(
-                blanked(status_baseline, "generated_at"),
-                blanked(outcomes[index][1], "generated_at"),
-            )
-        for index in (1, 3):
-            self.assertEqual(
-                blanked(coverage_baseline, "manifest.updated_at"),
-                blanked(outcomes[index][1], "manifest.updated_at"),
-            )
+                # A failed thread's value is the exception, which has no document to compare.
+                baseline, volatile = (
+                    (status_baseline, "generated_at") if index % 2 == 0 else (coverage_baseline, "manifest.updated_at")
+                )
+                self.assertEqual(blanked(baseline, volatile), blanked(value, volatile))
 
 
 class SharedAssetsRootTests(ConcurrencyFixture):
