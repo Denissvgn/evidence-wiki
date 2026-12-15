@@ -1,14 +1,15 @@
 """Conformance cases for ``_structured_view``: inputs and the intended outcome of each.
 
-Pointer walking, scalar rendering and equality are pure functions of a parsed document
-and a pointer. A value case names no value; capture stores what the basis returns. A
-refusal case names the class reference and message it expects and, as ``guard``, the
-expression the exception comes from. The function that reads a sidecar file is excluded;
-the one that builds its path only computes on the path and is covered. ``resolve_anchor``
-is covered only where it never touches the file system: with a sidecar already loaded
-(``loaded=``) and with a record that declares no structured view, which is refused before
-the sidecar is opened. A call that would read the file is not covered here. Comments say
-why an input was chosen.
+Pointer walking, scalar rendering, equality and the verdict on a loaded document are
+defined in ``_core_structured`` and only passed on here; their vectors are in that stem's
+file, and the ledger below retires them here. A value case names no value; capture stores
+what the basis returns. A refusal case names the class reference and message it expects
+and, as ``guard``, the expression the exception comes from. The function that reads a
+sidecar file is excluded; the one that builds its path only computes on the path and is
+covered. ``resolve_anchor`` is covered only where it never touches the file system: with
+a sidecar already loaded (``loaded=``) and with a record that declares no structured view,
+which is refused before the sidecar is opened. A call that would read the file is not
+covered here. Comments say why an input was chosen.
 """
 
 from decimal import Decimal
@@ -39,19 +40,7 @@ DOC = {
     "empty_array": [],
 }
 TEXT_DIGITS = 4300  # the longest integer that converts to text by default
-
-SEARCH = "_INVALID_ESCAPE_RE.search(token)"
-FULLMATCH = "_ARRAY_INDEX_RE.fullmatch(token)"
-TO_TEXT = "str(value)"
-TO_INDEX = "int(token)"
-
-
-def nested_lists(depth):
-    """``["x"]`` inside ``depth - 1`` further single-entry lists."""
-    result = ["x"]
-    for _ in range(depth - 1):
-        result = [result]
-    return result
+VERDICT = "_core_structured.verify_anchor(loaded.document, pointer, expected)"
 
 
 def loaded(document, **fields):
@@ -61,22 +50,14 @@ def loaded(document, **fields):
 BOUND = {"structured_view": {"path": "sources/normalized/a.structured.json", "content_hash": "sha256:" + "0" * 64}}
 
 # ----------------------------------------------------------------------------- constants
-for name in ("RESULT_STRUCTURED_VIEW_MISSING", "RESULT_STRUCTURED_VIEW_CORRUPT", "RESULT_ANCHOR_POINTER_NOT_FOUND",
-             "RESULT_ANCHOR_TARGET_NOT_SCALAR", "RESULT_ANCHOR_VALUE_MISMATCH", "POINTER_FAILURE_INVALID_POINTER",
-             "POINTER_FAILURE_INVALID_ESCAPE", "POINTER_FAILURE_MISSING_MEMBER", "POINTER_FAILURE_INVALID_INDEX",
-             "POINTER_FAILURE_INDEX_OUT_OF_RANGE", "POINTER_FAILURE_NON_CONTAINER", "ANCHOR_RESULTS",
-             "STRUCTURED_VIEW_FIELD", "SIDECAR_SUFFIX", "CONTENT_HASH_RE", "PointerFailureKind"):
+for name in ("RESULT_STRUCTURED_VIEW_MISSING", "RESULT_STRUCTURED_VIEW_CORRUPT", "ANCHOR_RESULTS", "STRUCTURED_VIEW_FIELD",
+             "SIDECAR_SUFFIX", "CONTENT_HASH_RE"):
     CASES.constant(name)
 
 # ----------------------------------------------------------------------------- dataclasses
 CASES.value("SidecarLoad", "failed", args=[False, "structured_view_missing", "no view"])
 CASES.value("SidecarLoad", "loaded", args=[True], kwargs={"document": {"b": 1, "a": [2]}})
 CASES.value("SidecarLoad", "fields-are-not-checked", args=[None, 5, b"x", [1]])
-CASES.value("PointerResolution", "ok-with-defaults", args=[True, "/a"], kwargs={"value": 1})
-CASES.value("PointerResolution", "every-field", args=[False, "/a/0"], kwargs={
-    "value": None, "result": "anchor_pointer_not_found", "detail": "d", "failure_kind": "invalid_index",
-    "failed_token_index": 1, "container_path": "/a", "container_kind": "array", "traversed_array": True})
-CASES.value("PointerResolution", "value-is-any-type", args=[True, ""], kwargs={"value": {"x": [Decimal("1.0")]}})
 CASES.value("AnchorResolution", "ok-only", args=[True])
 CASES.value("AnchorResolution", "every-field", args=[False, "anchor_value_mismatch", "d", "/p", "'v'"])
 CASES.value("AnchorResolution", "by-keyword", kwargs={"ok": True, "resolved": "1", "pointer": "/a", "detail": "x", "result": None})
@@ -106,341 +87,6 @@ for slug, frontmatter in (("none", None), ("list", [GOOD_BINDING]), ("string", "
                           ("hash-whitespace", {"structured_view": {"path": "p", "content_hash": " "}}),
                           ("path-invisible-is-not-whitespace", {"structured_view": {"path": "​", "content_hash": "​"}})):
     CASES.value("structured_view_binding", f"not-declared-{slug}", args=[frontmatter])
-
-# ----------------------------------------------------------------------------- normalize_pointer
-for slug, pointer in (("empty", ""), ("root-slash", "/"), ("rooted", "/a/b"), ("unrooted", "a/b"), ("single-token", "a"),
-                      ("double-slash", "//"), ("unrooted-empty-token", "a//b"), ("trailing-slash", "a/"),
-                      ("leading-space-is-not-stripped", " /a"), ("tilde", "~0~1"), ("non-ascii", "é/日本"),
-                      ("crlf", "a\r\nb"), ("lf-first", "\n"), ("tab", "\t/a"), ("lone-surrogate", "\ud800"),
-                      ("astral", "\U0001f600/x"), ("digits", "0"), ("dash", "-"), ("dot", "."), ("backslash", "\\a")):
-    CASES.value("normalize_pointer", slug, args=[pointer])
-# Anything that is not text reads as the empty pointer.
-for slug, other in (("none", None), ("int", 5), ("float", 1.5), ("bool", True), ("bytes", b"/a"), ("list", ["a"]),
-                    ("tuple", ("a",)), ("dict", {"a": 1}), ("decimal", Decimal("1"))):
-    CASES.value("normalize_pointer", f"non-text-{slug}", args=[other])
-
-# ----------------------------------------------------------------------------- unescape_token
-for slug, token in (("empty", ""), ("plain", "abc"), ("tilde-zero", "~0"), ("tilde-one", "~1"), ("tilde-zero-one", "~01"),
-                    ("tilde-one-zero", "~10"), ("tilde-one-one", "~11"), ("tilde-zero-zero", "~00"),
-                    ("both", "a~1b~0c"), ("many", "~1~0~1~0"), ("tilde-zero-before-text", "~0abc"),
-                    ("slash-is-kept", "a/b"), ("non-ascii", "é~1日"), ("crlf", "a\r\n~1"), ("tab", "\t~0"),
-                    ("lone-surrogate", "\ud800~1"), ("astral", "\U0001f600~0"), ("long", "~1" * 10_000),
-                    ("double-escape-is-single-pass", "~01~10")):
-    CASES.value("unescape_token", slug, args=[token])
-for slug, token in (("lone-tilde", "~"), ("tilde-two", "~2"), ("trailing-tilde", "a~"), ("tilde-letter", "~a"),
-                    ("tilde-tilde", "~~0"), ("tilde-minus", "~-"), ("tilde-space", "~ "), ("tilde-newline", "~\n"),
-                    ("tilde-fullwidth-zero", "~０"), ("tilde-arabic-zero", "~٠"), ("late-bad-escape", "~0~1~0~"),
-                    ("bad-escape-after-long-prefix", "x" * 10_000 + "~9")):
-    CASES.value("unescape_token", f"invalid-{slug}", args=[token])
-for slug, token, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("list", ["~"], "list")):
-    CASES.refusal("unescape_token", f"not-text-{slug}", args=[token], raises="builtins.TypeError",
-                  message=f"expected string or bytes-like object, got '{kind}'", guard=SEARCH)
-CASES.refusal("unescape_token", "bytes", args=[b"~0"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard=SEARCH)
-
-# ----------------------------------------------------------------------------- is_array_index_token
-for slug, token in (("zero", "0"), ("one", "1"), ("nine", "9"), ("ten", "10"), ("large", "9" * 30), ("zero-then-digits-no", "1" + "0" * 400)):
-    CASES.value("is_array_index_token", f"index-{slug}", args=[token])
-for slug, token in (("empty", ""), ("leading-zero", "01"), ("double-zero", "00"), ("plus", "+1"), ("minus", "-1"),
-                    ("append-token", "-"), ("space-before", " 1"), ("space-after", "1 "), ("trailing-lf", "1\n"),
-                    ("trailing-crlf", "1\r\n"), ("leading-lf", "\n1"), ("tab", "1\t"), ("decimal-point", "1.0"),
-                    ("exponent", "1e2"), ("hex", "0x1"), ("underscore", "1_0"), ("letter", "a"), ("arabic-indic-digit", "١"),
-                    ("fullwidth-digit", "１"), ("superscript", "²"), ("lone-surrogate", "\ud800"), ("astral", "\U0001f600"),
-                    ("tilde", "~0"), ("slash", "1/2"), ("zero-padded-long", "0" * 50 + "1")):
-    CASES.value("is_array_index_token", f"not-index-{slug}", args=[token])
-for slug, token, kind in (("none", None, "NoneType"), ("int", 1, "int"), ("list", ["1"], "list")):
-    CASES.refusal("is_array_index_token", f"not-text-{slug}", args=[token], raises="builtins.TypeError",
-                  message=f"expected string or bytes-like object, got '{kind}'", guard=FULLMATCH)
-CASES.refusal("is_array_index_token", "bytes", args=[b"1"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard=FULLMATCH)
-
-# ----------------------------------------------------------------------------- is_scalar
-for slug, scalar in (("string", "a"), ("empty-string", ""), ("int", 0), ("negative-int", -5), ("huge-int", 10**40),
-                     ("float", 1.5), ("nan", float("nan")), ("infinity", float("inf")), ("negative-zero", -0.0),
-                     ("true", True), ("false", False), ("none", None), ("lone-surrogate", "\ud800")):
-    CASES.value("is_scalar", f"scalar-{slug}", args=[scalar])
-for slug, other in (("list", []), ("list-of-scalars", [1]), ("dict", {}), ("dict-with-keys", {"a": 1}), ("tuple", (1,)),
-                    ("empty-tuple", ()), ("bytes", b"a"), ("bytearray", bytearray(b"a")), ("decimal", Decimal("1")),
-                    ("set", {1}), ("frozenset", frozenset({1}))):
-    CASES.value("is_scalar", f"not-scalar-{slug}", args=[other])
-
-# ----------------------------------------------------------------------------- canonical_scalar
-for slug, scalar in (("true", True), ("false", False), ("none", None), ("zero", 0), ("int", 42), ("negative-int", -7),
-                     ("int-64-bit-max", 2**63 - 1), ("large-int", 10**30), ("float", 1.5), ("integral-float", 1.0),
-                     ("float-tenth", 0.1), ("float-third", 1 / 3), ("negative-zero", -0.0), ("float-zero", 0.0),
-                     ("float-exponent", 1e22), ("float-small-exponent", 1e-7), ("float-largest", 1.7976931348623157e308),
-                     ("float-smallest", 5e-324), ("float-nan", float("nan")), ("float-infinity", float("inf")),
-                     ("float-negative-infinity", float("-inf")), ("float-below-exponent-switch", 9999999999999998.0),
-                     ("float-at-exponent-switch", 1e16), ("string", "abc"), ("empty-string", ""), ("string-spaces", "  a  "),
-                     ("string-lf", "a\nb"), ("string-cr", "a\rb"), ("string-crlf", "a\r\nb"), ("string-tab", "a\tb"),
-                     ("string-non-ascii", "café 日本"), ("string-astral", "\U0001f600"), ("string-lone-surrogate", "\ud800"),
-                     ("string-nul", "\x00"), ("string-looks-like-number", "1.50"), ("string-looks-like-bool", "true"),
-                     ("string-nfd", "é"), ("int-at-text-digit-limit", 10**(TEXT_DIGITS - 1)),
-                     ("negative-int-at-text-digit-limit", -(10**(TEXT_DIGITS - 1)))):
-    CASES.value("canonical_scalar", f"scalar-{slug}", args=[scalar])
-for slug, other in (("list", []), ("list-of-scalars", [1, "a"]), ("dict", {}), ("dict-with-keys", {"a": 1}),
-                    ("tuple", (1,)), ("bytes", b"1"), ("bytearray", bytearray(b"1")), ("decimal", Decimal("1.5")),
-                    ("set", {1}), ("frozenset", frozenset({1}))):
-    CASES.value("canonical_scalar", f"not-scalar-{slug}", args=[other])
-CASES.refusal("canonical_scalar", "int-over-text-digit-limit", args=[10**TEXT_DIGITS], raises="builtins.ValueError",
-              message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() "
-                      "to increase the limit", guard=TO_TEXT)
-CASES.refusal("canonical_scalar", "negative-int-over-text-digit-limit", args=[-(10**TEXT_DIGITS)],
-              raises="builtins.ValueError",
-              message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() "
-                      "to increase the limit", guard=TO_TEXT)
-
-# ----------------------------------------------------------------------------- parse_decimal
-for slug, text in (("integer", "5"), ("zero", "0"), ("signed-plus", "+5"), ("signed-minus", "-5"), ("fraction", "1.50"),
-                   ("trailing-dot", "5."), ("leading-dot", ".5"), ("signed-leading-dot", "-.5"), ("exponent", "1e5"),
-                   ("exponent-capital", "1E5"), ("exponent-plus", "1e+5"), ("exponent-minus", "1e-5"),
-                   ("fraction-and-exponent", "-.5e3"), ("trailing-dot-exponent", "5.e2"), ("negative-zero", "-0"),
-                   ("negative-zero-fraction", "-0.00"), ("leading-zeros", "007"), ("long-integer", "9" * 400),
-                   ("long-fraction", "0." + "1" * 400), ("exponent-at-decimal-limit", "1e999999999"),
-                   ("exponent-beyond-context-limit", "1e1000000000"), ("small-exponent-beyond-context-limit", "1e-1000000000"),
-                   ("zero-with-exponent", "0e5"), ("surrounding-spaces", "  1.5  "), ("surrounding-lf", "\n1.5\n"),
-                   ("surrounding-crlf", "\r\n1.5\r\n"), ("surrounding-tab", "\t1.5\t"), ("surrounding-nbsp", " 1.5 "),
-                   ("surrounding-ideographic-space", "　1.5　"), ("surrounding-line-separator", " 1.5 ")):
-    CASES.value("parse_decimal", f"literal-{slug}", args=[text])
-for slug, text in (("empty", ""), ("spaces-only", "   "), ("nan", "NaN"), ("signaling-nan", "sNaN"), ("infinity", "Infinity"),
-                   ("inf", "inf"), ("negative-infinity", "-Infinity"), ("nan-lowercase", "nan"), ("hex", "0x10"),
-                   ("underscore", "1_000"), ("inner-space", "1 000"), ("two-dots", "1.2.3"), ("lone-dot", "."),
-                   ("lone-sign", "+"), ("sign-then-dot", "-."), ("double-sign", "--1"), ("exponent-without-digits", "1e"),
-                   ("exponent-sign-only", "1e+"), ("exponent-first", "e5"), ("dotted-exponent", "1e5.5"),
-                   ("comma", "1,5"), ("currency-suffix", "23.99 EUR"), ("currency-prefix", "$5"), ("percent", "5%"),
-                   ("arabic-indic-digit", "١"), ("fullwidth-digit", "１"), ("superscript-digit", "²"),
-                   ("fullwidth-sign", "＋1"), ("minus-sign-char", "−1"), ("zero-width-space", "1​"),
-                   ("lone-surrogate", "\ud800"), ("exponent-too-large", "1e999999999999999999999"),
-                   ("exponent-too-small", "1e-999999999999999999999"), ("zero-with-huge-exponent", "0e99999999999999999999"),
-                   ("embedded-lf", "1\n2"), ("embedded-nul", "1\x00"), ("word", "five"), ("leading-zero-hex", "00x1")):
-    CASES.value("parse_decimal", f"not-a-literal-{slug}", args=[text])
-for slug, other in (("none", None), ("int", 5), ("float", 1.5), ("bool", True), ("decimal", Decimal("1")), ("bytes", b"1"),
-                    ("list", ["1"])):
-    CASES.value("parse_decimal", f"non-text-{slug}", args=[other])
-
-# ----------------------------------------------------------------------------- resolve_pointer
-# The empty pointer is the whole document; "/" is the member whose key is empty.
-CASES.value("resolve_pointer", "empty-pointer-is-the-document", args=[DOC, ""])
-CASES.value("resolve_pointer", "empty-pointer-on-scalar-document", args=["text", ""])
-CASES.value("resolve_pointer", "empty-pointer-on-none-document", args=[None, ""])
-CASES.value("resolve_pointer", "empty-pointer-on-list-document", args=[[1, [2]], ""])
-CASES.value("resolve_pointer", "slash-is-the-empty-key", args=[DOC, "/"])
-CASES.value("resolve_pointer", "string-member", args=[DOC, "/supplier_quote/price"])
-CASES.value("resolve_pointer", "unrooted-pointer-is-prefixed", args=[DOC, "supplier_quote/price"])
-CASES.value("resolve_pointer", "number-member", args=[DOC, "/supplier_quote/amount"])
-CASES.value("resolve_pointer", "int-member", args=[DOC, "/supplier_quote/count"])
-CASES.value("resolve_pointer", "bool-member", args=[DOC, "/supplier_quote/ok"])
-CASES.value("resolve_pointer", "none-member-is-a-value", args=[DOC, "/supplier_quote/none"])
-CASES.value("resolve_pointer", "subtree-member", args=[DOC, "/supplier_quote"])
-CASES.value("resolve_pointer", "empty-object-member", args=[DOC, "/empty_object"])
-CASES.value("resolve_pointer", "empty-array-member", args=[DOC, "/empty_array"])
-CASES.value("resolve_pointer", "array-first", args=[DOC, "/list/0"])
-CASES.value("resolve_pointer", "array-last", args=[DOC, "/list/2"])
-CASES.value("resolve_pointer", "array-of-objects", args=[DOC, "/items/1/sku"])
-CASES.value("resolve_pointer", "array-in-array", args=[DOC, "/items/2/1"])
-CASES.value("resolve_pointer", "array-multi-digit-index", args=[[*range(12)], "/11"])
-CASES.value("resolve_pointer", "array-index-ten-is-not-one-then-zero", args=[[*range(12)], "/10"])
-CASES.value("resolve_pointer", "deep-member", args=[DOC, "/nested/a/b/c/0/d"])
-CASES.value("resolve_pointer", "slash-escaped-key", args=[DOC, "/a~1b"])
-CASES.value("resolve_pointer", "tilde-escaped-key", args=[DOC, "/m~0n"])
-CASES.value("resolve_pointer", "escaped-tilde-then-one-is-literal", args=[DOC, "/~01"])
-CASES.value("resolve_pointer", "digit-key-on-object", args=[DOC, "/0"])
-CASES.value("resolve_pointer", "padded-digit-key-on-object", args=[DOC, "/01"])
-CASES.value("resolve_pointer", "dash-key-on-object", args=[DOC, "/-"])
-CASES.value("resolve_pointer", "space-key", args=[DOC, "/ "])
-CASES.value("resolve_pointer", "non-ascii-key", args=[DOC, "/é"])
-CASES.value("resolve_pointer", "lf-key", args=[DOC, "/line\nfeed"])
-CASES.value("resolve_pointer", "crlf-key", args=[DOC, "/crlf\r\n"])
-CASES.value("resolve_pointer", "lone-surrogate-key", args=[DOC, "/\ud800"])
-CASES.value("resolve_pointer", "astral-key", args=[{"\U0001f600": 1}, "/\U0001f600"])
-CASES.value("resolve_pointer", "nested-empty-key", args=[{"": {"": 1}}, "//"])
-CASES.value("resolve_pointer", "trailing-slash-reaches-the-empty-key", args=[{"a": {"": "x"}}, "/a/"])
-CASES.value("resolve_pointer", "traversed-array-then-object", args=[DOC, "/items/0/qty"])
-CASES.value("resolve_pointer", "object-only-path-has-not-traversed-an-array", args=[DOC, "/nested/a"])
-CASES.value("resolve_pointer", "key-case-is-exact", args=[{"Key": 1, "key": 2}, "/key"])
-CASES.value("resolve_pointer", "object-in-array-key-is-a-token", args=[[{"0": "zero"}], "/0/0"])
-CASES.value("resolve_pointer", "list-document", args=[["a", ["b"]], "/1/0"])
-CASES.value("resolve_pointer", "keyword-arguments", kwargs={"obj": DOC, "pointer": "/list/1"})
-CASES.value("resolve_pointer", "depth-64", args=[{"k": {"k": {"k": {"k": {"k": {"k": {"k": {"k": 1}}}}}}}}, "/k/k/k/k/k/k/k/k"])
-CASES.value("resolve_pointer", "deep-array-chain", args=[nested_lists(9), "/0" * 9])
-CASES.value("resolve_pointer", "deep-array-chain-200", args=[nested_lists(200), "/0" * 200])
-CASES.value("resolve_pointer", "deep-array-chain-then-missing-key", args=[nested_lists(30), "/0" * 30 + "/x"])
-CASES.value("resolve_pointer", "wide-object", args=[{f"k{number}": number for number in range(500)}, "/k499"])
-CASES.value("resolve_pointer", "long-key", args=[{"x" * 10_000: 1}, "/" + "x" * 10_000])
-CASES.value("resolve_pointer", "float-value-with-nan", args=[{"n": float("nan")}, "/n"])
-CASES.value("resolve_pointer", "tuple-document-root", args=[(1, 2), ""])
-# Failures, one kind each: the pointer, the container, the token and the detail text are all recorded.
-CASES.value("resolve_pointer", "missing-key-at-root", args=[DOC, "/nope"])
-CASES.value("resolve_pointer", "missing-key-deep", args=[DOC, "/nested/a/x"])
-CASES.value("resolve_pointer", "missing-key-after-array", args=[DOC, "/items/0/nope"])
-CASES.value("resolve_pointer", "missing-key-case-differs", args=[DOC, "/Nested"])
-CASES.value("resolve_pointer", "missing-key-prefix-only", args=[DOC, "/supplier_quote/pri"])
-CASES.value("resolve_pointer", "missing-key-trailing-space", args=[DOC, "/supplier_quote/price "])
-CASES.value("resolve_pointer", "missing-key-non-ascii", args=[DOC, "/é"])
-CASES.value("resolve_pointer", "missing-key-crlf-detail", args=[DOC, "/a\r\nb"])
-CASES.value("resolve_pointer", "missing-key-lone-surrogate-detail", args=[DOC, "/\udfff"])
-CASES.value("resolve_pointer", "missing-key-in-empty-object", args=[DOC, "/empty_object/a"])
-CASES.value("resolve_pointer", "missing-empty-key", args=[{"a": 1}, "/"])
-CASES.value("resolve_pointer", "missing-key-unescaped-in-detail", args=[DOC, "/a~1c"])
-CASES.value("resolve_pointer", "invalid-escape-lone-tilde", args=[DOC, "/a~"])
-CASES.value("resolve_pointer", "invalid-escape-tilde-two", args=[DOC, "/~2"])
-CASES.value("resolve_pointer", "invalid-escape-after-valid-step", args=[DOC, "/nested/a~9"])
-CASES.value("resolve_pointer", "invalid-escape-after-array-step", args=[DOC, "/list/0/~"])
-CASES.value("resolve_pointer", "invalid-escape-checked-before-the-member-lookup", args=[{"~": 1}, "/~"])
-CASES.value("resolve_pointer", "invalid-escape-on-a-scalar-container", args=[DOC, "/supplier_quote/price/~x"])
-CASES.value("resolve_pointer", "invalid-index-leading-zero", args=[DOC, "/list/01"])
-CASES.value("resolve_pointer", "invalid-index-plus", args=[DOC, "/list/+1"])
-CASES.value("resolve_pointer", "invalid-index-minus", args=[DOC, "/list/-1"])
-CASES.value("resolve_pointer", "invalid-index-append-token", args=[DOC, "/list/-"])
-CASES.value("resolve_pointer", "invalid-index-empty", args=[DOC, "/list/"])
-CASES.value("resolve_pointer", "invalid-index-word", args=[DOC, "/list/first"])
-CASES.value("resolve_pointer", "invalid-index-decimal-point", args=[DOC, "/list/1.0"])
-CASES.value("resolve_pointer", "invalid-index-space", args=[DOC, "/list/ 1"])
-CASES.value("resolve_pointer", "invalid-index-trailing-lf", args=[DOC, "/list/1\n"])
-CASES.value("resolve_pointer", "invalid-index-arabic-indic-digit", args=[DOC, "/list/١"])
-CASES.value("resolve_pointer", "invalid-index-on-empty-array", args=[DOC, "/empty_array/x"])
-CASES.value("resolve_pointer", "invalid-index-in-nested-array", args=[DOC, "/items/2/x"])
-CASES.value("resolve_pointer", "invalid-index-escaped-slash", args=[DOC, "/list/1~1"])
-CASES.value("resolve_pointer", "invalid-index-root-array", args=[["a"], "/x"])
-CASES.value("resolve_pointer", "index-at-length", args=[DOC, "/list/3"])
-CASES.value("resolve_pointer", "index-far-beyond-length", args=[DOC, "/list/99"])
-CASES.value("resolve_pointer", "index-into-empty-array", args=[DOC, "/empty_array/0"])
-CASES.value("resolve_pointer", "index-at-length-in-nested-array", args=[DOC, "/items/2/2"])
-CASES.value("resolve_pointer", "index-one-past-a-single-entry", args=[["only"], "/1"])
-CASES.value("resolve_pointer", "index-huge", args=[DOC, "/list/" + "9" * 30])
-CASES.value("resolve_pointer", "index-at-the-text-digit-limit", args=[DOC, "/list/1" + "0" * (TEXT_DIGITS - 1)])
-CASES.refusal("resolve_pointer", "index-over-the-text-digit-limit", args=[DOC, "/list/1" + "0" * TEXT_DIGITS],
-              raises="builtins.ValueError",
-              message="Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use "
-                      "sys.set_int_max_str_digits() to increase the limit", guard=TO_INDEX)
-CASES.value("resolve_pointer", "non-container-string", args=[DOC, "/supplier_quote/price/x"])
-CASES.value("resolve_pointer", "non-container-number", args=[DOC, "/supplier_quote/amount/x"])
-CASES.value("resolve_pointer", "non-container-int", args=[DOC, "/supplier_quote/count/0"])
-CASES.value("resolve_pointer", "non-container-bool", args=[DOC, "/supplier_quote/ok/x"])
-CASES.value("resolve_pointer", "non-container-null", args=[DOC, "/supplier_quote/none/x"])
-CASES.value("resolve_pointer", "non-container-after-array", args=[DOC, "/list/0/x"])
-CASES.value("resolve_pointer", "non-container-document-string", args=["text", "/x"])
-CASES.value("resolve_pointer", "non-container-document-none", args=[None, "/x"])
-CASES.value("resolve_pointer", "non-container-document-int", args=[5, "/0"])
-CASES.value("resolve_pointer", "non-container-tuple", args=[{"t": (1, 2)}, "/t/0"])
-CASES.value("resolve_pointer", "non-container-decimal", args=[{"d": Decimal("1.5")}, "/d/x"])
-CASES.value("resolve_pointer", "non-container-bytes", args=[{"b": b"ab"}, "/b/0"])
-CASES.value("resolve_pointer", "non-container-detail-quotes-the-token", args=[DOC, "/supplier_quote/price/a\r\nb"])
-# A pointer that is not text: the failure names its type and reads as the empty pointer.
-for slug, other in (("none", None), ("int", 5), ("float", 1.5), ("bool", False), ("list", ["a"]), ("dict", {"a": 1}),
-                    ("bytes", b"/a"), ("tuple", ("a",)), ("decimal", Decimal("1"))):
-    CASES.value("resolve_pointer", f"pointer-not-text-{slug}", args=[DOC, other])
-CASES.value("resolve_pointer", "pointer-not-text-names-the-document-kind-array", args=[[1], None])
-CASES.value("resolve_pointer", "pointer-not-text-names-the-document-kind-string", args=["s", 7])
-CASES.value("resolve_pointer", "pointer-not-text-names-the-document-kind-none", args=[None, 7])
-CASES.value("resolve_pointer", "pointer-not-text-names-the-document-kind-number", args=[1.5, 7])
-CASES.value("resolve_pointer", "pointer-not-text-names-the-document-kind-boolean", args=[True, 7])
-CASES.value("resolve_pointer", "pointer-not-text-names-the-document-kind-other", args=[Decimal("1"), 7])
-CASES.value("resolve_pointer", "argument-is-left-alone", args=[{"b": [2, 1], "a": {"d": 1}}, "/b/0"])
-
-# ----------------------------------------------------------------------------- expected_matches
-# Booleans and null: the expected value must spell the same word, case and surrounding space aside.
-for target in (True, False, None):
-    word = {True: "true", False: "false", None: "null"}[target]
-    for slug, expected in (("word", word), ("upper", word.upper()), ("title", word.title()), ("spaces", f"  {word}\t"),
-                           ("crlf", f"\r\n{word}\r\n"), ("nbsp", f" {word} "), ("inner-space", word[:2] + " " + word[2:])):
-        CASES.value("expected_matches", f"{word}-target-expected-{slug}", args=[target, expected])
-CASES.value("expected_matches", "true-target-expected-true-bool", args=[True, True])
-CASES.value("expected_matches", "false-target-expected-false-bool", args=[False, False])
-CASES.value("expected_matches", "none-target-expected-none", args=[None, None])
-CASES.value("expected_matches", "true-target-expected-false-bool", args=[True, False])
-CASES.value("expected_matches", "false-target-expected-true-bool", args=[False, True])
-CASES.value("expected_matches", "true-target-expected-one-int", args=[True, 1])
-CASES.value("expected_matches", "false-target-expected-zero-int", args=[False, 0])
-CASES.value("expected_matches", "true-target-expected-one-float", args=[True, 1.0])
-CASES.value("expected_matches", "none-target-expected-python-none-word", args=[None, "None"])
-CASES.value("expected_matches", "none-target-expected-empty", args=[None, ""])
-CASES.value("expected_matches", "none-target-expected-false", args=[None, False])
-CASES.value("expected_matches", "true-target-expected-yes", args=[True, "yes"])
-CASES.value("expected_matches", "true-target-expected-t", args=[True, "t"])
-CASES.value("expected_matches", "true-target-expected-non-ascii-case", args=[True, "TRUEı"])
-# Case folding is not lower-casing: the long s folds to "s" but lower-cases to itself, so only folding
-# makes "falſe" spell false. No character folds to a letter of "true" or "null" while lower-casing
-# to something else, so the same comparison on true and null has no input of this kind.
-CASES.value("expected_matches", "false-target-expected-long-s", args=[False, "falſe"])
-CASES.value("expected_matches", "false-target-expected-long-s-upper-and-spaces", args=[False, "  FALſE\n"])
-CASES.value("expected_matches", "true-target-expected-long-s-in-false", args=[True, "falſe"])
-CASES.value("expected_matches", "none-target-expected-long-s-in-false", args=[None, "falſe"])
-# Numbers compare as Decimals, so the spelling does not matter and units do.
-for slug, target, expected in (("same-text", 23.99, "23.99"), ("trailing-zero", 23.99, "23.990"), ("float", 23.99, 23.99),
-                               ("units", 23.99, "23.99 EUR"), ("different-value", 23.99, "23.98"),
-                               ("int-text", 3, "3"), ("int-text-fraction-zero", 3, "3.0"), ("int-float", 3, 3.0),
-                               ("int-int", 3, 3), ("int-other-int", 3, 4), ("int-exponent", 100, "1e2"),
-                               ("int-capital-exponent", 100, "1E+2"), ("int-signed", 3, "+3"), ("negative", -3, "-3.0"),
-                               ("negative-vs-positive", -3, "3"), ("zero-negative-zero", 0, "-0"),
-                               ("negative-zero-float", -0.0, "0"), ("zero-float-text", 0.0, "0.00"),
-                               ("tenth", 0.1, "0.1"), ("tenth-as-float", 0.1, 0.1), ("noise-sum", 0.1 + 0.2, "0.3"),
-                               ("noise-sum-exact", 0.1 + 0.2, "0.30000000000000004"), ("third", 1 / 3, "0.3333333333333333"),
-                               ("large-float", 1e22, "1e22"), ("large-float-plain", 1e22, "10000000000000000000000"),
-                               ("small-float", 1e-7, "0.0000001"), ("smallest-float", 5e-324, "5e-324"),
-                               ("surrounding-space", 3, " 3 "), ("surrounding-crlf", 3, "\r\n3\r\n"),
-                               ("leading-dot", 0.5, ".5"), ("trailing-dot", 5, "5."), ("empty-expected", 3, ""),
-                               ("word-expected", 3, "three"), ("hex-expected", 16, "0x10"), ("underscore-expected", 1000, "1_000"),
-                               ("nan-expected", 3, "NaN"), ("infinity-expected", 3, "Infinity"),
-                               ("arabic-digit-expected", 1, "١"), ("fullwidth-digit-expected", 1, "１"),
-                               ("expected-none", 3, None), ("expected-true", 1, True), ("expected-false", 0, False),
-                               ("expected-huge-exponent", 3, "1e999999999999999999999"),
-                               ("int-huge", 10**30, "1" + "0" * 30), ("int-huge-vs-float", 10**30, 1e30),
-                               ("nan-target", float("nan"), "nan"), ("nan-target-expected-nan", float("nan"), float("nan")),
-                               ("nan-target-expected-number", float("nan"), "1"), ("nan-target-expected-zero", float("nan"), 0),
-                               ("infinity-target", float("inf"), "inf"), ("infinity-target-expected-infinity", float("inf"), float("inf")),
-                               ("infinity-target-expected-number", float("inf"), "1e999"),
-                               ("negative-infinity-target", float("-inf"), "-Infinity"),
-                               ("negative-infinity-target-expected-number", float("-inf"), "-1"),
-                               ("int-at-text-digit-limit", 10**(TEXT_DIGITS - 1), "1" + "0" * (TEXT_DIGITS - 1)),
-                               ("huge-exponent-expected-vs-huge-target", 10**30, "1e30"),
-                               ("exponent-beyond-context", 3, "1e1000000000")):
-    CASES.value("expected_matches", f"number-{slug}", args=[target, expected])
-# Text compares after the codebase's own normalization of both sides.
-for slug, target, expected in (("equal", "abc", "abc"), ("case", "ABC", "abc"), ("different", "abc", "abd"), ("empty", "", ""),
-                               ("empty-vs-text", "", "a"), ("units", "23.99 EUR", "23.99 EUR"),
-                               ("units-vs-bare-number", "23.99 EUR", 23.99), ("contained", "abc", "b"), ("container", "b", "abc"),
-                               ("whitespace-collapsed", "a   b", "a b"), ("lf-vs-space", "a\nb", "a b"), ("crlf-vs-space", "a\r\nb", "a b"),
-                               ("tab-vs-space", "a\tb", "a b"), ("cr-vs-space", "a\rb", "a b"),
-                               ("surrounding-whitespace", "  a  ", "a"), ("nbsp", "a b", "a b"),
-                               ("curly-apostrophe", "it’s", "it's"), ("curly-double-quotes", "“q”", '"q"'),
-                               ("en-dash", "a–b", "a-b"), ("em-dash", "a—b", "a-b"),
-                               ("accent", "café", "CAFÉ"), ("decomposed-accent", "café", "café"),
-                               ("accent-dropped", "café", "cafe"), ("sharp-s", "straße", "STRASSE"),
-                               ("ligature", "ﬁle", "file"), ("fullwidth", "ＡＢ", "ab"), ("roman-numeral", "Ⅳ", "iv"),
-                               ("circled-digit", "①", "1"), ("non-ascii-equal", "日本", "日本"),
-                               ("astral-equal", "\U0001f600", "\U0001f600"), ("astral-different", "\U0001f600", "\U0001f601"),
-                               ("turkish-dotless", "I", "ı"), ("lone-surrogate-equal", "\ud800", "\ud800"),
-                               ("lone-surrogate-different", "\ud800", "\udfff"), ("nul", "a\x00b", "a\x00b"),
-                               ("zero-width-space", "a​b", "ab"), ("expected-number-int", "5", 5),
-                               ("expected-number-float", "1.5", 1.5), ("expected-bool-true", "true", True),
-                               ("expected-bool-capital", "True", True), ("expected-none", "null", None),
-                               ("expected-none-word", "None", None), ("expected-bool-vs-text-no", "yes", True),
-                               ("expected-list", "a", ["a"]), ("expected-dict", "a", {"a": 1}), ("expected-bytes", "a", b"a"),
-                               ("expected-decimal", "1", Decimal("1")), ("expected-tuple", "a", ("a",)),
-                               ("repeated-equal", "x" * 64, "x" * 64), ("repeated-differs-at-the-end", "x" * 64, "x" * 63 + "y")):
-    CASES.value("expected_matches", f"text-{slug}", args=[target, expected])
-# A target that is not a scalar never matches, whatever is expected.
-for slug, target in (("list", ["a"]), ("empty-list", []), ("dict", {"a": 1}), ("empty-dict", {}), ("tuple", ("a",)),
-                     ("bytes", b"a"), ("decimal", Decimal("1")), ("set", {1})):
-    CASES.value("expected_matches", f"target-not-scalar-{slug}", args=[target, "a"])
-    CASES.value("expected_matches", f"target-not-scalar-{slug}-and-expected-the-same", args=[target, target])
-# An expected value that is not a scalar never matches either.
-for slug, expected in (("list", ["a"]), ("empty-list", []), ("dict", {"a": 1}), ("tuple", (1,)), ("bytes", b"1"),
-                       ("decimal", Decimal("1")), ("set", {1})):
-    for kind, target in (("string", "a"), ("int", 1), ("bool", True), ("none", None)):
-        CASES.value("expected_matches", f"expected-not-scalar-{slug}-target-{kind}", args=[target, expected])
-CASES.value("expected_matches", "keyword-arguments", kwargs={"target": 3, "expected": "3.0"})
-CASES.refusal("expected_matches", "target-int-over-text-digit-limit", args=[10**TEXT_DIGITS, "1"], raises="builtins.ValueError",
-              message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() "
-                      "to increase the limit", guard=TO_TEXT)
-CASES.refusal("expected_matches", "expected-int-over-text-digit-limit", args=[1, 10**TEXT_DIGITS], raises="builtins.ValueError",
-              message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() "
-                      "to increase the limit", guard=TO_TEXT)
-CASES.refusal("expected_matches", "target-negative-int-over-text-digit-limit", args=[-(10**TEXT_DIGITS), "1"],
-              raises="builtins.ValueError",
-              message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() "
-                      "to increase the limit", guard=TO_TEXT)
 
 # ----------------------------------------------------------------------------- resolve_anchor
 # The sidecar argument is never read when a loaded view is supplied, or when the record declares none.
@@ -508,15 +154,15 @@ CASES.value("resolve_anchor", "explicit-none-loaded-is-unloaded", args=[{}, "unu
 CASES.refusal("resolve_anchor", "target-int-over-text-digit-limit", args=[{}, "unused", "/n", "1"],
               kwargs={"loaded": loaded({"n": 10**TEXT_DIGITS})}, raises="builtins.ValueError",
               message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() "
-                      "to increase the limit", guard=TO_TEXT)
+                      "to increase the limit", guard=VERDICT)
 CASES.refusal("resolve_anchor", "expected-int-over-text-digit-limit", args=[{}, "unused", "/n", 10**TEXT_DIGITS],
               kwargs={"loaded": loaded({"n": 1})}, raises="builtins.ValueError",
               message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() "
-                      "to increase the limit", guard=TO_TEXT)
+                      "to increase the limit", guard=VERDICT)
 CASES.refusal("resolve_anchor", "index-over-text-digit-limit", args=[{}, "unused", "/list/1" + "0" * TEXT_DIGITS, "x"],
               kwargs={"loaded": RESOLVED}, raises="builtins.ValueError",
               message="Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use "
-                      "sys.set_int_max_str_digits() to increase the limit", guard=TO_INDEX)
+                      "sys.set_int_max_str_digits() to increase the limit", guard=VERDICT)
 CASES.value("resolve_anchor", "target-int-at-text-digit-limit", args=[{}, "unused", "/n", "1" + "0" * (TEXT_DIGITS - 1)],
             kwargs={"loaded": loaded({"n": 10**(TEXT_DIGITS - 1)})})
 
@@ -524,8 +170,26 @@ CASES.value("resolve_anchor", "target-int-at-text-digit-limit", args=[{}, "unuse
 CASES.exclude("safe_source_id", "defined-in: _normalized_contract")
 CASES.exclude("content_hash", "defined-in: _normalized_contract")
 CASES.exclude("load_sidecar", "effectful: reads the sidecar file from disk and checks its bytes against the record's digest")
-CASES.unreached(("return False", 2), "unreachable: Decimal(str(target)) cannot fail for the int and float targets that reach it; "
-                "a number's text is always a valid decimal literal, and an integer too long for text is refused earlier")
+
+CASES.exclude("RESULT_ANCHOR_POINTER_NOT_FOUND", "defined-in: _core_structured")
+CASES.exclude("RESULT_ANCHOR_TARGET_NOT_SCALAR", "defined-in: _core_structured")
+CASES.exclude("RESULT_ANCHOR_VALUE_MISMATCH", "defined-in: _core_structured")
+CASES.exclude("POINTER_FAILURE_INVALID_POINTER", "defined-in: _core_structured")
+CASES.exclude("POINTER_FAILURE_INVALID_ESCAPE", "defined-in: _core_structured")
+CASES.exclude("POINTER_FAILURE_MISSING_MEMBER", "defined-in: _core_structured")
+CASES.exclude("POINTER_FAILURE_INVALID_INDEX", "defined-in: _core_structured")
+CASES.exclude("POINTER_FAILURE_INDEX_OUT_OF_RANGE", "defined-in: _core_structured")
+CASES.exclude("POINTER_FAILURE_NON_CONTAINER", "defined-in: _core_structured")
+CASES.exclude("PointerFailureKind", "defined-in: _core_structured")
+CASES.exclude("PointerResolution", "defined-in: _core_structured")
+CASES.exclude("normalize_pointer", "defined-in: _core_structured")
+CASES.exclude("unescape_token", "defined-in: _core_structured")
+CASES.exclude("is_array_index_token", "defined-in: _core_structured")
+CASES.exclude("is_scalar", "defined-in: _core_structured")
+CASES.exclude("canonical_scalar", "defined-in: _core_structured")
+CASES.exclude("parse_decimal", "defined-in: _core_structured")
+CASES.exclude("resolve_pointer", "defined-in: _core_structured")
+CASES.exclude("expected_matches", "defined-in: _core_structured")
 
 # ----------------------------------------------------------------------------- sidecar_path
 # Pure path arithmetic: the root is joined with the filesystem-safe form of the id and the sidecar suffix; no file is opened.
@@ -555,3 +219,590 @@ for slug, source_id, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("p
 # bytes have .lower() but not a str pattern for .replace(): the failure is the sibling's, in its own first lines.
 CASES.refusal("sidecar_path", "source-id-bytes", args=[Path("n"), b"abc"], raises="builtins.TypeError",
               message="a bytes-like object is required, not 'str'", guard=SIDECAR_RETURN)
+
+# ----------------------------------------------------------------------------- ledger
+# Pointer walking, scalar rendering and equality moved to _core_structured. Their vectors went with it, under the same ids.
+MOVED = "moved to _core_structured with the code it covers"
+for vector_id in (
+    "RESULT_ANCHOR_POINTER_NOT_FOUND:value",
+    "RESULT_ANCHOR_TARGET_NOT_SCALAR:value",
+    "RESULT_ANCHOR_VALUE_MISMATCH:value",
+    "POINTER_FAILURE_INVALID_POINTER:value",
+    "POINTER_FAILURE_INVALID_ESCAPE:value",
+    "POINTER_FAILURE_MISSING_MEMBER:value",
+    "POINTER_FAILURE_INVALID_INDEX:value",
+    "POINTER_FAILURE_INDEX_OUT_OF_RANGE:value",
+    "POINTER_FAILURE_NON_CONTAINER:value",
+    "PointerFailureKind:value",
+    "PointerResolution:ok-with-defaults",
+    "PointerResolution:every-field",
+    "PointerResolution:value-is-any-type",
+    "normalize_pointer:empty",
+    "normalize_pointer:root-slash",
+    "normalize_pointer:rooted",
+    "normalize_pointer:unrooted",
+    "normalize_pointer:single-token",
+    "normalize_pointer:double-slash",
+    "normalize_pointer:unrooted-empty-token",
+    "normalize_pointer:trailing-slash",
+    "normalize_pointer:leading-space-is-not-stripped",
+    "normalize_pointer:tilde",
+    "normalize_pointer:non-ascii",
+    "normalize_pointer:crlf",
+    "normalize_pointer:lf-first",
+    "normalize_pointer:tab",
+    "normalize_pointer:lone-surrogate",
+    "normalize_pointer:astral",
+    "normalize_pointer:digits",
+    "normalize_pointer:dash",
+    "normalize_pointer:dot",
+    "normalize_pointer:backslash",
+    "normalize_pointer:non-text-none",
+    "normalize_pointer:non-text-int",
+    "normalize_pointer:non-text-float",
+    "normalize_pointer:non-text-bool",
+    "normalize_pointer:non-text-bytes",
+    "normalize_pointer:non-text-list",
+    "normalize_pointer:non-text-tuple",
+    "normalize_pointer:non-text-dict",
+    "normalize_pointer:non-text-decimal",
+    "unescape_token:empty",
+    "unescape_token:plain",
+    "unescape_token:tilde-zero",
+    "unescape_token:tilde-one",
+    "unescape_token:tilde-zero-one",
+    "unescape_token:tilde-one-zero",
+    "unescape_token:tilde-one-one",
+    "unescape_token:tilde-zero-zero",
+    "unescape_token:both",
+    "unescape_token:many",
+    "unescape_token:tilde-zero-before-text",
+    "unescape_token:slash-is-kept",
+    "unescape_token:non-ascii",
+    "unescape_token:crlf",
+    "unescape_token:tab",
+    "unescape_token:lone-surrogate",
+    "unescape_token:astral",
+    "unescape_token:long",
+    "unescape_token:double-escape-is-single-pass",
+    "unescape_token:invalid-lone-tilde",
+    "unescape_token:invalid-tilde-two",
+    "unescape_token:invalid-trailing-tilde",
+    "unescape_token:invalid-tilde-letter",
+    "unescape_token:invalid-tilde-tilde",
+    "unescape_token:invalid-tilde-minus",
+    "unescape_token:invalid-tilde-space",
+    "unescape_token:invalid-tilde-newline",
+    "unescape_token:invalid-tilde-fullwidth-zero",
+    "unescape_token:invalid-tilde-arabic-zero",
+    "unescape_token:invalid-late-bad-escape",
+    "unescape_token:invalid-bad-escape-after-long-prefix",
+    "unescape_token:not-text-none",
+    "unescape_token:not-text-int",
+    "unescape_token:not-text-list",
+    "unescape_token:bytes",
+    "is_array_index_token:index-zero",
+    "is_array_index_token:index-one",
+    "is_array_index_token:index-nine",
+    "is_array_index_token:index-ten",
+    "is_array_index_token:index-large",
+    "is_array_index_token:index-zero-then-digits-no",
+    "is_array_index_token:not-index-empty",
+    "is_array_index_token:not-index-leading-zero",
+    "is_array_index_token:not-index-double-zero",
+    "is_array_index_token:not-index-plus",
+    "is_array_index_token:not-index-minus",
+    "is_array_index_token:not-index-append-token",
+    "is_array_index_token:not-index-space-before",
+    "is_array_index_token:not-index-space-after",
+    "is_array_index_token:not-index-trailing-lf",
+    "is_array_index_token:not-index-trailing-crlf",
+    "is_array_index_token:not-index-leading-lf",
+    "is_array_index_token:not-index-tab",
+    "is_array_index_token:not-index-decimal-point",
+    "is_array_index_token:not-index-exponent",
+    "is_array_index_token:not-index-hex",
+    "is_array_index_token:not-index-underscore",
+    "is_array_index_token:not-index-letter",
+    "is_array_index_token:not-index-arabic-indic-digit",
+    "is_array_index_token:not-index-fullwidth-digit",
+    "is_array_index_token:not-index-superscript",
+    "is_array_index_token:not-index-lone-surrogate",
+    "is_array_index_token:not-index-astral",
+    "is_array_index_token:not-index-tilde",
+    "is_array_index_token:not-index-slash",
+    "is_array_index_token:not-index-zero-padded-long",
+    "is_array_index_token:not-text-none",
+    "is_array_index_token:not-text-int",
+    "is_array_index_token:not-text-list",
+    "is_array_index_token:bytes",
+    "is_scalar:scalar-string",
+    "is_scalar:scalar-empty-string",
+    "is_scalar:scalar-int",
+    "is_scalar:scalar-negative-int",
+    "is_scalar:scalar-huge-int",
+    "is_scalar:scalar-float",
+    "is_scalar:scalar-nan",
+    "is_scalar:scalar-infinity",
+    "is_scalar:scalar-negative-zero",
+    "is_scalar:scalar-true",
+    "is_scalar:scalar-false",
+    "is_scalar:scalar-none",
+    "is_scalar:scalar-lone-surrogate",
+    "is_scalar:not-scalar-list",
+    "is_scalar:not-scalar-list-of-scalars",
+    "is_scalar:not-scalar-dict",
+    "is_scalar:not-scalar-dict-with-keys",
+    "is_scalar:not-scalar-tuple",
+    "is_scalar:not-scalar-empty-tuple",
+    "is_scalar:not-scalar-bytes",
+    "is_scalar:not-scalar-bytearray",
+    "is_scalar:not-scalar-decimal",
+    "is_scalar:not-scalar-set",
+    "is_scalar:not-scalar-frozenset",
+    "canonical_scalar:scalar-true",
+    "canonical_scalar:scalar-false",
+    "canonical_scalar:scalar-none",
+    "canonical_scalar:scalar-zero",
+    "canonical_scalar:scalar-int",
+    "canonical_scalar:scalar-negative-int",
+    "canonical_scalar:scalar-int-64-bit-max",
+    "canonical_scalar:scalar-large-int",
+    "canonical_scalar:scalar-float",
+    "canonical_scalar:scalar-integral-float",
+    "canonical_scalar:scalar-float-tenth",
+    "canonical_scalar:scalar-float-third",
+    "canonical_scalar:scalar-negative-zero",
+    "canonical_scalar:scalar-float-zero",
+    "canonical_scalar:scalar-float-exponent",
+    "canonical_scalar:scalar-float-small-exponent",
+    "canonical_scalar:scalar-float-largest",
+    "canonical_scalar:scalar-float-smallest",
+    "canonical_scalar:scalar-float-nan",
+    "canonical_scalar:scalar-float-infinity",
+    "canonical_scalar:scalar-float-negative-infinity",
+    "canonical_scalar:scalar-float-below-exponent-switch",
+    "canonical_scalar:scalar-float-at-exponent-switch",
+    "canonical_scalar:scalar-string",
+    "canonical_scalar:scalar-empty-string",
+    "canonical_scalar:scalar-string-spaces",
+    "canonical_scalar:scalar-string-lf",
+    "canonical_scalar:scalar-string-cr",
+    "canonical_scalar:scalar-string-crlf",
+    "canonical_scalar:scalar-string-tab",
+    "canonical_scalar:scalar-string-non-ascii",
+    "canonical_scalar:scalar-string-astral",
+    "canonical_scalar:scalar-string-lone-surrogate",
+    "canonical_scalar:scalar-string-nul",
+    "canonical_scalar:scalar-string-looks-like-number",
+    "canonical_scalar:scalar-string-looks-like-bool",
+    "canonical_scalar:scalar-string-nfd",
+    "canonical_scalar:scalar-int-at-text-digit-limit",
+    "canonical_scalar:scalar-negative-int-at-text-digit-limit",
+    "canonical_scalar:not-scalar-list",
+    "canonical_scalar:not-scalar-list-of-scalars",
+    "canonical_scalar:not-scalar-dict",
+    "canonical_scalar:not-scalar-dict-with-keys",
+    "canonical_scalar:not-scalar-tuple",
+    "canonical_scalar:not-scalar-bytes",
+    "canonical_scalar:not-scalar-bytearray",
+    "canonical_scalar:not-scalar-decimal",
+    "canonical_scalar:not-scalar-set",
+    "canonical_scalar:not-scalar-frozenset",
+    "canonical_scalar:int-over-text-digit-limit",
+    "canonical_scalar:negative-int-over-text-digit-limit",
+    "parse_decimal:literal-integer",
+    "parse_decimal:literal-zero",
+    "parse_decimal:literal-signed-plus",
+    "parse_decimal:literal-signed-minus",
+    "parse_decimal:literal-fraction",
+    "parse_decimal:literal-trailing-dot",
+    "parse_decimal:literal-leading-dot",
+    "parse_decimal:literal-signed-leading-dot",
+    "parse_decimal:literal-exponent",
+    "parse_decimal:literal-exponent-capital",
+    "parse_decimal:literal-exponent-plus",
+    "parse_decimal:literal-exponent-minus",
+    "parse_decimal:literal-fraction-and-exponent",
+    "parse_decimal:literal-trailing-dot-exponent",
+    "parse_decimal:literal-negative-zero",
+    "parse_decimal:literal-negative-zero-fraction",
+    "parse_decimal:literal-leading-zeros",
+    "parse_decimal:literal-long-integer",
+    "parse_decimal:literal-long-fraction",
+    "parse_decimal:literal-exponent-at-decimal-limit",
+    "parse_decimal:literal-exponent-beyond-context-limit",
+    "parse_decimal:literal-small-exponent-beyond-context-limit",
+    "parse_decimal:literal-zero-with-exponent",
+    "parse_decimal:literal-surrounding-spaces",
+    "parse_decimal:literal-surrounding-lf",
+    "parse_decimal:literal-surrounding-crlf",
+    "parse_decimal:literal-surrounding-tab",
+    "parse_decimal:literal-surrounding-nbsp",
+    "parse_decimal:literal-surrounding-ideographic-space",
+    "parse_decimal:literal-surrounding-line-separator",
+    "parse_decimal:not-a-literal-empty",
+    "parse_decimal:not-a-literal-spaces-only",
+    "parse_decimal:not-a-literal-nan",
+    "parse_decimal:not-a-literal-signaling-nan",
+    "parse_decimal:not-a-literal-infinity",
+    "parse_decimal:not-a-literal-inf",
+    "parse_decimal:not-a-literal-negative-infinity",
+    "parse_decimal:not-a-literal-nan-lowercase",
+    "parse_decimal:not-a-literal-hex",
+    "parse_decimal:not-a-literal-underscore",
+    "parse_decimal:not-a-literal-inner-space",
+    "parse_decimal:not-a-literal-two-dots",
+    "parse_decimal:not-a-literal-lone-dot",
+    "parse_decimal:not-a-literal-lone-sign",
+    "parse_decimal:not-a-literal-sign-then-dot",
+    "parse_decimal:not-a-literal-double-sign",
+    "parse_decimal:not-a-literal-exponent-without-digits",
+    "parse_decimal:not-a-literal-exponent-sign-only",
+    "parse_decimal:not-a-literal-exponent-first",
+    "parse_decimal:not-a-literal-dotted-exponent",
+    "parse_decimal:not-a-literal-comma",
+    "parse_decimal:not-a-literal-currency-suffix",
+    "parse_decimal:not-a-literal-currency-prefix",
+    "parse_decimal:not-a-literal-percent",
+    "parse_decimal:not-a-literal-arabic-indic-digit",
+    "parse_decimal:not-a-literal-fullwidth-digit",
+    "parse_decimal:not-a-literal-superscript-digit",
+    "parse_decimal:not-a-literal-fullwidth-sign",
+    "parse_decimal:not-a-literal-minus-sign-char",
+    "parse_decimal:not-a-literal-zero-width-space",
+    "parse_decimal:not-a-literal-lone-surrogate",
+    "parse_decimal:not-a-literal-exponent-too-large",
+    "parse_decimal:not-a-literal-exponent-too-small",
+    "parse_decimal:not-a-literal-zero-with-huge-exponent",
+    "parse_decimal:not-a-literal-embedded-lf",
+    "parse_decimal:not-a-literal-embedded-nul",
+    "parse_decimal:not-a-literal-word",
+    "parse_decimal:not-a-literal-leading-zero-hex",
+    "parse_decimal:non-text-none",
+    "parse_decimal:non-text-int",
+    "parse_decimal:non-text-float",
+    "parse_decimal:non-text-bool",
+    "parse_decimal:non-text-decimal",
+    "parse_decimal:non-text-bytes",
+    "parse_decimal:non-text-list",
+    "resolve_pointer:empty-pointer-is-the-document",
+    "resolve_pointer:empty-pointer-on-scalar-document",
+    "resolve_pointer:empty-pointer-on-none-document",
+    "resolve_pointer:empty-pointer-on-list-document",
+    "resolve_pointer:slash-is-the-empty-key",
+    "resolve_pointer:string-member",
+    "resolve_pointer:unrooted-pointer-is-prefixed",
+    "resolve_pointer:number-member",
+    "resolve_pointer:int-member",
+    "resolve_pointer:bool-member",
+    "resolve_pointer:none-member-is-a-value",
+    "resolve_pointer:subtree-member",
+    "resolve_pointer:empty-object-member",
+    "resolve_pointer:empty-array-member",
+    "resolve_pointer:array-first",
+    "resolve_pointer:array-last",
+    "resolve_pointer:array-of-objects",
+    "resolve_pointer:array-in-array",
+    "resolve_pointer:array-multi-digit-index",
+    "resolve_pointer:array-index-ten-is-not-one-then-zero",
+    "resolve_pointer:deep-member",
+    "resolve_pointer:slash-escaped-key",
+    "resolve_pointer:tilde-escaped-key",
+    "resolve_pointer:escaped-tilde-then-one-is-literal",
+    "resolve_pointer:digit-key-on-object",
+    "resolve_pointer:padded-digit-key-on-object",
+    "resolve_pointer:dash-key-on-object",
+    "resolve_pointer:space-key",
+    "resolve_pointer:non-ascii-key",
+    "resolve_pointer:lf-key",
+    "resolve_pointer:crlf-key",
+    "resolve_pointer:lone-surrogate-key",
+    "resolve_pointer:astral-key",
+    "resolve_pointer:nested-empty-key",
+    "resolve_pointer:trailing-slash-reaches-the-empty-key",
+    "resolve_pointer:traversed-array-then-object",
+    "resolve_pointer:object-only-path-has-not-traversed-an-array",
+    "resolve_pointer:key-case-is-exact",
+    "resolve_pointer:object-in-array-key-is-a-token",
+    "resolve_pointer:list-document",
+    "resolve_pointer:keyword-arguments",
+    "resolve_pointer:depth-64",
+    "resolve_pointer:deep-array-chain",
+    "resolve_pointer:deep-array-chain-200",
+    "resolve_pointer:deep-array-chain-then-missing-key",
+    "resolve_pointer:wide-object",
+    "resolve_pointer:long-key",
+    "resolve_pointer:float-value-with-nan",
+    "resolve_pointer:tuple-document-root",
+    "resolve_pointer:missing-key-at-root",
+    "resolve_pointer:missing-key-deep",
+    "resolve_pointer:missing-key-after-array",
+    "resolve_pointer:missing-key-case-differs",
+    "resolve_pointer:missing-key-prefix-only",
+    "resolve_pointer:missing-key-trailing-space",
+    "resolve_pointer:missing-key-non-ascii",
+    "resolve_pointer:missing-key-crlf-detail",
+    "resolve_pointer:missing-key-lone-surrogate-detail",
+    "resolve_pointer:missing-key-in-empty-object",
+    "resolve_pointer:missing-empty-key",
+    "resolve_pointer:missing-key-unescaped-in-detail",
+    "resolve_pointer:invalid-escape-lone-tilde",
+    "resolve_pointer:invalid-escape-tilde-two",
+    "resolve_pointer:invalid-escape-after-valid-step",
+    "resolve_pointer:invalid-escape-after-array-step",
+    "resolve_pointer:invalid-escape-checked-before-the-member-lookup",
+    "resolve_pointer:invalid-escape-on-a-scalar-container",
+    "resolve_pointer:invalid-index-leading-zero",
+    "resolve_pointer:invalid-index-plus",
+    "resolve_pointer:invalid-index-minus",
+    "resolve_pointer:invalid-index-append-token",
+    "resolve_pointer:invalid-index-empty",
+    "resolve_pointer:invalid-index-word",
+    "resolve_pointer:invalid-index-decimal-point",
+    "resolve_pointer:invalid-index-space",
+    "resolve_pointer:invalid-index-trailing-lf",
+    "resolve_pointer:invalid-index-arabic-indic-digit",
+    "resolve_pointer:invalid-index-on-empty-array",
+    "resolve_pointer:invalid-index-in-nested-array",
+    "resolve_pointer:invalid-index-escaped-slash",
+    "resolve_pointer:invalid-index-root-array",
+    "resolve_pointer:index-at-length",
+    "resolve_pointer:index-far-beyond-length",
+    "resolve_pointer:index-into-empty-array",
+    "resolve_pointer:index-at-length-in-nested-array",
+    "resolve_pointer:index-one-past-a-single-entry",
+    "resolve_pointer:index-huge",
+    "resolve_pointer:index-at-the-text-digit-limit",
+    "resolve_pointer:index-over-the-text-digit-limit",
+    "resolve_pointer:non-container-string",
+    "resolve_pointer:non-container-number",
+    "resolve_pointer:non-container-int",
+    "resolve_pointer:non-container-bool",
+    "resolve_pointer:non-container-null",
+    "resolve_pointer:non-container-after-array",
+    "resolve_pointer:non-container-document-string",
+    "resolve_pointer:non-container-document-none",
+    "resolve_pointer:non-container-document-int",
+    "resolve_pointer:non-container-tuple",
+    "resolve_pointer:non-container-decimal",
+    "resolve_pointer:non-container-bytes",
+    "resolve_pointer:non-container-detail-quotes-the-token",
+    "resolve_pointer:pointer-not-text-none",
+    "resolve_pointer:pointer-not-text-int",
+    "resolve_pointer:pointer-not-text-float",
+    "resolve_pointer:pointer-not-text-bool",
+    "resolve_pointer:pointer-not-text-list",
+    "resolve_pointer:pointer-not-text-dict",
+    "resolve_pointer:pointer-not-text-bytes",
+    "resolve_pointer:pointer-not-text-tuple",
+    "resolve_pointer:pointer-not-text-decimal",
+    "resolve_pointer:pointer-not-text-names-the-document-kind-array",
+    "resolve_pointer:pointer-not-text-names-the-document-kind-string",
+    "resolve_pointer:pointer-not-text-names-the-document-kind-none",
+    "resolve_pointer:pointer-not-text-names-the-document-kind-number",
+    "resolve_pointer:pointer-not-text-names-the-document-kind-boolean",
+    "resolve_pointer:pointer-not-text-names-the-document-kind-other",
+    "resolve_pointer:argument-is-left-alone",
+    "expected_matches:true-target-expected-word",
+    "expected_matches:true-target-expected-upper",
+    "expected_matches:true-target-expected-title",
+    "expected_matches:true-target-expected-spaces",
+    "expected_matches:true-target-expected-crlf",
+    "expected_matches:true-target-expected-nbsp",
+    "expected_matches:true-target-expected-inner-space",
+    "expected_matches:false-target-expected-word",
+    "expected_matches:false-target-expected-upper",
+    "expected_matches:false-target-expected-title",
+    "expected_matches:false-target-expected-spaces",
+    "expected_matches:false-target-expected-crlf",
+    "expected_matches:false-target-expected-nbsp",
+    "expected_matches:false-target-expected-inner-space",
+    "expected_matches:null-target-expected-word",
+    "expected_matches:null-target-expected-upper",
+    "expected_matches:null-target-expected-title",
+    "expected_matches:null-target-expected-spaces",
+    "expected_matches:null-target-expected-crlf",
+    "expected_matches:null-target-expected-nbsp",
+    "expected_matches:null-target-expected-inner-space",
+    "expected_matches:true-target-expected-true-bool",
+    "expected_matches:false-target-expected-false-bool",
+    "expected_matches:none-target-expected-none",
+    "expected_matches:true-target-expected-false-bool",
+    "expected_matches:false-target-expected-true-bool",
+    "expected_matches:true-target-expected-one-int",
+    "expected_matches:false-target-expected-zero-int",
+    "expected_matches:true-target-expected-one-float",
+    "expected_matches:none-target-expected-python-none-word",
+    "expected_matches:none-target-expected-empty",
+    "expected_matches:none-target-expected-false",
+    "expected_matches:true-target-expected-yes",
+    "expected_matches:true-target-expected-t",
+    "expected_matches:true-target-expected-non-ascii-case",
+    "expected_matches:false-target-expected-long-s",
+    "expected_matches:false-target-expected-long-s-upper-and-spaces",
+    "expected_matches:true-target-expected-long-s-in-false",
+    "expected_matches:none-target-expected-long-s-in-false",
+    "expected_matches:number-same-text",
+    "expected_matches:number-trailing-zero",
+    "expected_matches:number-float",
+    "expected_matches:number-units",
+    "expected_matches:number-different-value",
+    "expected_matches:number-int-text",
+    "expected_matches:number-int-text-fraction-zero",
+    "expected_matches:number-int-float",
+    "expected_matches:number-int-int",
+    "expected_matches:number-int-other-int",
+    "expected_matches:number-int-exponent",
+    "expected_matches:number-int-capital-exponent",
+    "expected_matches:number-int-signed",
+    "expected_matches:number-negative",
+    "expected_matches:number-negative-vs-positive",
+    "expected_matches:number-zero-negative-zero",
+    "expected_matches:number-negative-zero-float",
+    "expected_matches:number-zero-float-text",
+    "expected_matches:number-tenth",
+    "expected_matches:number-tenth-as-float",
+    "expected_matches:number-noise-sum",
+    "expected_matches:number-noise-sum-exact",
+    "expected_matches:number-third",
+    "expected_matches:number-large-float",
+    "expected_matches:number-large-float-plain",
+    "expected_matches:number-small-float",
+    "expected_matches:number-smallest-float",
+    "expected_matches:number-surrounding-space",
+    "expected_matches:number-surrounding-crlf",
+    "expected_matches:number-leading-dot",
+    "expected_matches:number-trailing-dot",
+    "expected_matches:number-empty-expected",
+    "expected_matches:number-word-expected",
+    "expected_matches:number-hex-expected",
+    "expected_matches:number-underscore-expected",
+    "expected_matches:number-nan-expected",
+    "expected_matches:number-infinity-expected",
+    "expected_matches:number-arabic-digit-expected",
+    "expected_matches:number-fullwidth-digit-expected",
+    "expected_matches:number-expected-none",
+    "expected_matches:number-expected-true",
+    "expected_matches:number-expected-false",
+    "expected_matches:number-expected-huge-exponent",
+    "expected_matches:number-int-huge",
+    "expected_matches:number-int-huge-vs-float",
+    "expected_matches:number-nan-target",
+    "expected_matches:number-nan-target-expected-nan",
+    "expected_matches:number-nan-target-expected-number",
+    "expected_matches:number-nan-target-expected-zero",
+    "expected_matches:number-infinity-target",
+    "expected_matches:number-infinity-target-expected-infinity",
+    "expected_matches:number-infinity-target-expected-number",
+    "expected_matches:number-negative-infinity-target",
+    "expected_matches:number-negative-infinity-target-expected-number",
+    "expected_matches:number-int-at-text-digit-limit",
+    "expected_matches:number-huge-exponent-expected-vs-huge-target",
+    "expected_matches:number-exponent-beyond-context",
+    "expected_matches:text-equal",
+    "expected_matches:text-case",
+    "expected_matches:text-different",
+    "expected_matches:text-empty",
+    "expected_matches:text-empty-vs-text",
+    "expected_matches:text-units",
+    "expected_matches:text-units-vs-bare-number",
+    "expected_matches:text-contained",
+    "expected_matches:text-container",
+    "expected_matches:text-whitespace-collapsed",
+    "expected_matches:text-lf-vs-space",
+    "expected_matches:text-crlf-vs-space",
+    "expected_matches:text-tab-vs-space",
+    "expected_matches:text-cr-vs-space",
+    "expected_matches:text-surrounding-whitespace",
+    "expected_matches:text-nbsp",
+    "expected_matches:text-curly-apostrophe",
+    "expected_matches:text-curly-double-quotes",
+    "expected_matches:text-en-dash",
+    "expected_matches:text-em-dash",
+    "expected_matches:text-accent",
+    "expected_matches:text-decomposed-accent",
+    "expected_matches:text-accent-dropped",
+    "expected_matches:text-sharp-s",
+    "expected_matches:text-ligature",
+    "expected_matches:text-fullwidth",
+    "expected_matches:text-roman-numeral",
+    "expected_matches:text-circled-digit",
+    "expected_matches:text-non-ascii-equal",
+    "expected_matches:text-astral-equal",
+    "expected_matches:text-astral-different",
+    "expected_matches:text-turkish-dotless",
+    "expected_matches:text-lone-surrogate-equal",
+    "expected_matches:text-lone-surrogate-different",
+    "expected_matches:text-nul",
+    "expected_matches:text-zero-width-space",
+    "expected_matches:text-expected-number-int",
+    "expected_matches:text-expected-number-float",
+    "expected_matches:text-expected-bool-true",
+    "expected_matches:text-expected-bool-capital",
+    "expected_matches:text-expected-none",
+    "expected_matches:text-expected-none-word",
+    "expected_matches:text-expected-bool-vs-text-no",
+    "expected_matches:text-expected-list",
+    "expected_matches:text-expected-dict",
+    "expected_matches:text-expected-bytes",
+    "expected_matches:text-expected-decimal",
+    "expected_matches:text-expected-tuple",
+    "expected_matches:text-repeated-equal",
+    "expected_matches:text-repeated-differs-at-the-end",
+    "expected_matches:target-not-scalar-list",
+    "expected_matches:target-not-scalar-list-and-expected-the-same",
+    "expected_matches:target-not-scalar-empty-list",
+    "expected_matches:target-not-scalar-empty-list-and-expected-the-same",
+    "expected_matches:target-not-scalar-dict",
+    "expected_matches:target-not-scalar-dict-and-expected-the-same",
+    "expected_matches:target-not-scalar-empty-dict",
+    "expected_matches:target-not-scalar-empty-dict-and-expected-the-same",
+    "expected_matches:target-not-scalar-tuple",
+    "expected_matches:target-not-scalar-tuple-and-expected-the-same",
+    "expected_matches:target-not-scalar-bytes",
+    "expected_matches:target-not-scalar-bytes-and-expected-the-same",
+    "expected_matches:target-not-scalar-decimal",
+    "expected_matches:target-not-scalar-decimal-and-expected-the-same",
+    "expected_matches:target-not-scalar-set",
+    "expected_matches:target-not-scalar-set-and-expected-the-same",
+    "expected_matches:expected-not-scalar-list-target-string",
+    "expected_matches:expected-not-scalar-list-target-int",
+    "expected_matches:expected-not-scalar-list-target-bool",
+    "expected_matches:expected-not-scalar-list-target-none",
+    "expected_matches:expected-not-scalar-empty-list-target-string",
+    "expected_matches:expected-not-scalar-empty-list-target-int",
+    "expected_matches:expected-not-scalar-empty-list-target-bool",
+    "expected_matches:expected-not-scalar-empty-list-target-none",
+    "expected_matches:expected-not-scalar-dict-target-string",
+    "expected_matches:expected-not-scalar-dict-target-int",
+    "expected_matches:expected-not-scalar-dict-target-bool",
+    "expected_matches:expected-not-scalar-dict-target-none",
+    "expected_matches:expected-not-scalar-tuple-target-string",
+    "expected_matches:expected-not-scalar-tuple-target-int",
+    "expected_matches:expected-not-scalar-tuple-target-bool",
+    "expected_matches:expected-not-scalar-tuple-target-none",
+    "expected_matches:expected-not-scalar-bytes-target-string",
+    "expected_matches:expected-not-scalar-bytes-target-int",
+    "expected_matches:expected-not-scalar-bytes-target-bool",
+    "expected_matches:expected-not-scalar-bytes-target-none",
+    "expected_matches:expected-not-scalar-decimal-target-string",
+    "expected_matches:expected-not-scalar-decimal-target-int",
+    "expected_matches:expected-not-scalar-decimal-target-bool",
+    "expected_matches:expected-not-scalar-decimal-target-none",
+    "expected_matches:expected-not-scalar-set-target-string",
+    "expected_matches:expected-not-scalar-set-target-int",
+    "expected_matches:expected-not-scalar-set-target-bool",
+    "expected_matches:expected-not-scalar-set-target-none",
+    "expected_matches:keyword-arguments",
+    "expected_matches:target-int-over-text-digit-limit",
+    "expected_matches:expected-int-over-text-digit-limit",
+    "expected_matches:target-negative-int-over-text-digit-limit",
+):
+    CASES.retire(vector_id, MOVED)
+# A loaded document is judged by the core's verify_anchor, so a refusal from inside it is guarded by this stem's call of it.
+MOVED_GUARD = ("guards changed when code moved to _core_structured: the guard named a line that moved, and now names this "
+               "stem's call of the core verdict")
+CASES.restate("resolve_anchor:target-int-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"str(value)\", null]]")
+CASES.restate("resolve_anchor:expected-int-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"str(value)\", null]]")
+CASES.restate("resolve_anchor:index-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"int(token)\", null]]")

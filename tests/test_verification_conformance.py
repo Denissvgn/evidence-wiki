@@ -42,13 +42,12 @@ from tests import _conformance as conformance  # noqa: E402
 
 #: stem -> script function name -> the public function wrapping it.
 FUNCTIONS = {
-    "verify_quotes": {"quote_match": "quote_match", "resolve_anchor": "resolve_location_hint"},
-    "_structured_view": {"resolve_pointer": "resolve_pointer", "expected_matches": "anchor_value_matches"},
+    "_core_quotes": {"quote_match": "quote_match", "resolve_anchor": "resolve_location_hint",
+                     "verify_quote": "verify_quote"},
+    "_core_structured": {"resolve_pointer": "resolve_pointer", "expected_matches": "anchor_value_matches",
+                         "verify_anchor": "verify_anchor"},
     "_normalized_contract": {"split_record": "split_record"},
 }
-
-#: The public functions no stored vector file covers yet. Their own tests call them directly.
-UNVECTORED = frozenset({"verify_anchor", "verify_quote"})
 
 #: script function name -> how the vectors' call maps onto the public function, given it and the script.
 ADAPTERS: dict[str, Callable] = {
@@ -57,6 +56,9 @@ ADAPTERS: dict[str, Callable] = {
         frontmatter, body, location_hint=location_hint),
     "resolve_pointer": lambda public, script: lambda obj, pointer: script.PointerResolution(**public(obj, pointer)),
     "expected_matches": lambda public, script: lambda target, expected: public(target, expected=expected),
+    "verify_quote": lambda public, script: lambda frontmatter, body, quote, location_hint: public(
+        frontmatter, body, quote=quote, location_hint=location_hint),
+    "verify_anchor": lambda public, script: lambda document, pointer, expected: public(document, pointer, expected=expected),
     "split_record": lambda public, script: lambda text: public(text),
 }
 
@@ -201,36 +203,34 @@ def test_a_skipped_environment_is_still_run_through_the_public_module(monkeypatc
     for (stem, function), count in run.ran.items():
         by_public[FUNCTIONS[stem][function]] += count
     assert calls == by_public
-    assert sorted(calls) == sorted(set(verification.__all__) - UNVECTORED)
+    assert sorted(calls) == sorted(verification.__all__)
 
 
 def test_every_public_function_runs_vectors():
     covered = {(group.stem, group.function) for group in GROUPS}
     assert covered == {(stem, name) for stem, names in FUNCTIONS.items() for name in names}
-    assert sorted(public for names in FUNCTIONS.values() for public in names.values()) == sorted(
-        set(verification.__all__) - UNVECTORED
-    )
+    assert sorted(public for names in FUNCTIONS.values() for public in names.values()) == sorted(verification.__all__)
     assert all(group.vectors for group in GROUPS)
-
-
-def test_functions_awaiting_vectors_are_public():
-    assert UNVECTORED <= set(verification.__all__)
 
 
 def test_the_target_is_the_public_module_itself():
     assert identity_problems(public_functions()) == []
-    script = load_packaged_script(shared_assets_root(), "verify_quotes")
-    replaced = {**public_functions(), "verify_quotes": {**public_functions()["verify_quotes"],
-                                                        "quote_match": script.quote_match}}
-    assert identity_problems(replaced) == ["verify_quotes.quote_match is not verification.quote_match"]
+    script = load_packaged_script(shared_assets_root(), "_core_quotes")
+    replaced = {**public_functions(), "_core_quotes": {**public_functions()["_core_quotes"],
+                                                       "quote_match": script.quote_match}}
+    assert identity_problems(replaced) == ["_core_quotes.quote_match is not verification.quote_match"]
 
 
 @pytest.mark.parametrize("stem,name,wrong", [
-    ("verify_quotes", "quote_match", lambda text, *, quote: verification.quote_match(quote, quote=text)),
-    ("verify_quotes", "resolve_anchor",
+    ("_core_quotes", "quote_match", lambda text, *, quote: verification.quote_match(quote, quote=text)),
+    ("_core_quotes", "resolve_anchor",
      lambda frontmatter, body, *, location_hint: verification.resolve_location_hint(frontmatter, body, location_hint=None)),
-    ("_structured_view", "resolve_pointer", lambda obj, pointer: verification.resolve_pointer(obj, "")),
-    ("_structured_view", "expected_matches", lambda target, *, expected: True),
+    ("_core_quotes", "verify_quote", lambda frontmatter, body, *, quote, location_hint: verification.verify_quote(
+        frontmatter, body, quote=quote, location_hint=None)),
+    ("_core_structured", "resolve_pointer", lambda obj, pointer: verification.resolve_pointer(obj, "")),
+    ("_core_structured", "expected_matches", lambda target, *, expected: True),
+    ("_core_structured", "verify_anchor", lambda document, pointer, *, expected: verification.verify_anchor(
+        document, pointer, expected=pointer)),
     ("_normalized_contract", "split_record", lambda text: (None, text, "missing YAML frontmatter")),
 ])
 def test_a_wrong_wrapper_fails_its_vectors(stem, name, wrong):

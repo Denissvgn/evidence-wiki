@@ -1,11 +1,10 @@
 """Conformance cases for ``verify_quotes``: inputs and the intended outcome of each.
 
-Quote matching is the core of the stem: ``normalize_quote_text`` decides which spellings of
-a quotation count as the same text, ``quote_match`` decides how a quotation is found in a
-record, and the three anchor functions decide which part of the record a location hint
-selects. A value case names no value; capture stores what the basis returns. A refusal
-case names the class reference and message it expects and, as ``guard``, the expression
-or statement of the stem the exception comes from.
+Quote matching and location anchors are defined in ``_core_quotes`` and only passed on
+here; their vectors are in that stem's file, and the ledger below retires them here. A
+value case names no value; capture stores what the basis returns. A refusal case names
+the class reference and message it expects and, as ``guard``, the expression or statement
+of the stem the exception comes from.
 
 What the stem does with the file system, the clock, the environment and the process
 (reading the config and the pages, the command line) is excluded as ``effectful``; the
@@ -13,10 +12,8 @@ functions that check their arguments before the first such read are covered up t
 read, and the statements from it on are declared unreached. Loading a sibling script is not
 such a read, so the functions that name the question page, the normalized-records
 directory, a record and its sidecar are covered: a configuration they refuse is refused
-with ``SystemExit`` by the sibling that validates it. Every pure function is covered. Whatever depends on the interpreter's Unicode tables (compatibility
-folding, case folding, which characters count as white space) is frozen as the tables of
-the interpreter that captured the vectors; the capture records its version. Comments say
-why an input was chosen.
+with ``SystemExit`` by the sibling that validates it. Every pure function is covered.
+Comments say why an input was chosen.
 """
 
 from decimal import Decimal
@@ -26,678 +23,14 @@ from tests._conformance_cases import Cases
 
 CASES = Cases("verify_quotes")
 
-NORMALIZE = 'unicodedata.normalize("NFKC", value)'
-COUNT = "text.count(quote)"
-PAGE_REQUEST = 'location_hint.strip()'
-FULLMATCH = 're.fullmatch(r"(?:page|p\\.)[ \\t]*[:#-]?[ \\t]*(\\d+)", location_hint.strip(), re.IGNORECASE)'
-PAGE_MARKERS = "_PAGE_ANCHOR_RE.finditer(body)"
-HEADINGS = "_HEADING_RE.finditer(body)"
-TITLE = 'frontmatter.get("title")'
-
-
-def norm(slug, value):
-    """One input through ``normalize_quote_text``, with line-break hyphens kept and then removed."""
-    CASES.value("normalize_quote_text", slug, args=[value])
-    CASES.value("normalize_quote_text", f"{slug}-dehyphenated", args=[value], kwargs={"dehyphenate_line_breaks": True})
-
-
 # ----------------------------------------------------------------------------- constants
-for name in ("SCHEMA_VERSION", "EXIT_OK", "EXIT_NOT_VERIFIED", "EXIT_INVALID", "RESULT_VERIFIED", "RESULT_QUOTE_NOT_FOUND",
-             "RESULT_SOURCE_NOT_NORMALIZED", "RESULT_QUOTE_AMBIGUOUS", "RESULT_ANCHOR_NOT_FOUND",
-             "RESULT_QUOTE_NOT_AT_ANCHOR", "RESULT_STRUCTURED_VIEW_MISSING", "RESULT_STRUCTURED_VIEW_CORRUPT",
+for name in ("SCHEMA_VERSION", "EXIT_OK", "EXIT_NOT_VERIFIED", "EXIT_INVALID", "RESULT_SOURCE_NOT_NORMALIZED",
+             "RESULT_STRUCTURED_VIEW_MISSING", "RESULT_STRUCTURED_VIEW_CORRUPT",
              "RESULT_ANCHOR_POINTER_NOT_FOUND", "RESULT_ANCHOR_TARGET_NOT_SCALAR", "RESULT_ANCHOR_VALUE_MISMATCH",
-             "GROUNDING_FORM_QUOTE", "GROUNDING_FORM_ANCHOR", "GROUNDING_FORMS", "ANCHOR_ENTRY_FIELDS", "ANCHOR_POLICY",
-             "GROUNDING_QUOTE_INVALID", "GROUNDING_ANCHOR_INVALID", "ANCHOR_REMEDIATION", "ANCHOR_REMEDIATION_FALLBACK"):
+             "GROUNDING_FORM_QUOTE", "GROUNDING_FORM_ANCHOR", "GROUNDING_FORMS", "ANCHOR_ENTRY_FIELDS",
+             "ANCHOR_POLICY", "GROUNDING_QUOTE_INVALID", "GROUNDING_ANCHOR_INVALID", "ANCHOR_REMEDIATION",
+             "ANCHOR_REMEDIATION_FALLBACK"):
     CASES.constant(name)
-
-# ----------------------------------------------------------------------------- normalize_quote_text
-# Nothing to normalize, and the plainest inputs.
-for slug, value in (("empty", ""), ("plain", "hello world"), ("single-character", "a"), ("digits-and-marks", "Table 3: 12.5% (n=40)"),
-                    ("already-normal", "the quick brown fox"), ("ascii-punctuation", "a,b;c:d!e?f(g)[h]{i}<j>"),
-                    ("ascii-apostrophe-and-quote", "it's \"fine\""), ("ascii-hyphen", "well-known"),
-                    ("ascii-control", "a\x00b\x7fc"), ("trailing-newline", "a\n"), ("leading-newline", "\na")):
-    norm(slug, value)
-
-# Case: casefold, not lower. Where the two differ the folded form wins.
-for slug, value in (("upper", "HELLO WORLD"), ("mixed-case", "HeLLo WoRLd"), ("sharp-s", "Stra\u00dfe"),
-                    ("capital-sharp-s", "STRA\u1e9eE"), ("final-sigma", "\u03a3\u0391\u03a3"), ("lowercase-final-sigma", "\u03c2"),
-                    ("dotted-capital-i", "\u0130stanbul"), ("dotless-i", "\u0131I"), ("long-s", "\u017f"),
-                    ("greek-tonos", "\u0386"), ("iota-with-dialytika-and-tonos", "\u0390"), ("titlecase-digraph", "\u01c5"),
-                    ("cherokee", "\u13a0\uab70"), ("deseret", "\U00010400"), ("latin-small-n-preceded-by-apostrophe", "\u0149"),
-                    ("cyrillic", "\u041f\u0420\u0418\u0412\u0415\u0422"), ("ascii-i-is-not-turkish", "I")):
-    norm(f"case-{slug}", value)
-
-# Whitespace: ``str.split`` decides, after NFKC has turned the compatibility spaces into U+0020.
-WHITESPACE = (("space", " "), ("tab", "\t"), ("lf", "\n"), ("cr", "\r"), ("crlf", "\r\n"), ("vertical-tab", "\x0b"),
-              ("form-feed", "\x0c"), ("file-separator", "\x1c"), ("group-separator", "\x1d"), ("record-separator", "\x1e"),
-              ("unit-separator", "\x1f"), ("next-line", "\x85"), ("no-break-space", "\xa0"), ("ogham-space", "\u1680"),
-              ("en-quad", "\u2000"), ("em-quad", "\u2001"), ("en-space", "\u2002"), ("em-space", "\u2003"),
-              ("three-per-em", "\u2004"), ("four-per-em", "\u2005"), ("six-per-em", "\u2006"), ("figure-space", "\u2007"),
-              ("punctuation-space", "\u2008"), ("thin-space", "\u2009"), ("hair-space", "\u200a"),
-              ("line-separator", "\u2028"), ("paragraph-separator", "\u2029"), ("narrow-no-break-space", "\u202f"),
-              ("medium-math-space", "\u205f"), ("ideographic-space", "\u3000"))
-for slug, space in WHITESPACE:
-    norm(f"ws-{slug}-between", f"a{space}b")
-    norm(f"ws-{slug}-around-doubled", f"{space}{space}a{space}{space}b{space}{space}")
-norm("ws-mixed-run", " \t\r\n\x0b\x0c\u00a0\u2028 a \r\n\t b \u3000\n")
-norm("ws-only", " \t\r\n\u00a0\u3000")
-norm("ws-one-space-only", " ")
-norm("ws-between-three-words", "one  two\tthree\nfour")
-# Characters that look blank but are not white space for ``split``: they are kept, so the text differs from its spaced form.
-NOT_WHITESPACE = (("zero-width-space", "\u200b"), ("zero-width-non-joiner", "\u200c"), ("zero-width-joiner", "\u200d"),
-                  ("word-joiner", "\u2060"), ("byte-order-mark", "\ufeff"), ("mongolian-vowel-separator", "\u180e"),
-                  ("left-to-right-mark", "\u200e"), ("right-to-left-override", "\u202e"), ("braille-blank", "\u2800"),
-                  ("hangul-filler", "\u3164"), ("nul", "\x00"), ("delete", "\x7f"), ("zero-width-no-break-space-pair", "\ufeff\u200b"),
-                  ("variation-selector", "\ufe0f"), ("object-replacement", "\ufffc"), ("replacement-character", "\ufffd"),
-                  ("combining-grapheme-joiner", "\u034f"), ("invisible-separator", "\u2063"))
-for slug, mark in NOT_WHITESPACE:
-    norm(f"invisible-{slug}-inside", f"a{mark}b")
-    norm(f"invisible-{slug}-around", f"{mark}a b{mark}")
-
-# Hyphens and dashes: five are mapped to U+002D; NFKC maps two more (and U+2011 reaches the table as U+2010).
-for slug, dash in (("hyphen", "\u2010"), ("non-breaking-hyphen", "\u2011"), ("figure-dash", "\u2012"), ("en-dash", "\u2013"),
-                   ("em-dash", "\u2014")):
-    norm(f"dash-{slug}-tight", f"a{dash}b")
-    norm(f"dash-{slug}-spaced", f"a {dash} b")
-    norm(f"dash-{slug}-before-line-break", f"a{dash}\nb")
-    norm(f"dash-{slug}-doubled", f"a{dash}{dash}b")
-for slug, dash in (("small-hyphen-minus", "\ufe63"), ("fullwidth-hyphen-minus", "\uff0d")):  # NFKC maps these, the table does not
-    norm(f"dash-{slug}-tight", f"a{dash}b")
-    norm(f"dash-{slug}-before-line-break", f"a{dash}\nb")
-for slug, dash in (("horizontal-bar", "\u2015"), ("minus-sign", "\u2212"), ("hyphen-bullet", "\u2043"), ("armenian-hyphen", "\u058a"),
-                   ("hebrew-maqaf", "\u05be"), ("two-em-dash", "\u2e3a"), ("wave-dash", "\u301c"), ("tilde", "~"),
-                   ("underscore", "_"), ("double-ascii-hyphen", "--"), ("ascii-hyphen-minus", "-")):  # none of these is a hyphen here
-    norm(f"dash-kept-{slug}", f"a{dash}b")
-    norm(f"dash-kept-{slug}-before-line-break", f"a{dash}\nb")
-
-# The soft hyphen is deleted, and a deleted hyphen is no longer a line-break hyphen.
-norm("soft-hyphen-inside-word", "co\u00adoperate")
-norm("soft-hyphen-doubled", "co\u00ad\u00adoperate")
-norm("soft-hyphen-alone", "\u00ad")
-norm("soft-hyphen-at-ends", "\u00adword\u00ad")
-norm("soft-hyphen-before-line-break", "ex\u00ad\nample")
-norm("soft-hyphen-after-hyphen-before-line-break", "ex-\u00ad\nample")
-norm("soft-hyphen-after-line-break", "ex-\n\u00adample")
-norm("soft-hyphen-between-spaces", "a \u00ad b")
-
-# Quotes and apostrophes: eight are mapped to ASCII. Their look-alikes are not.
-for slug, quote, plain in (("left-single", "\u2018", "'"), ("right-single", "\u2019", "'"), ("single-low-9", "\u201a", "'"),
-                           ("single-high-reversed-9", "\u201b", "'"), ("left-double", "\u201c", '"'),
-                           ("right-double", "\u201d", '"'), ("double-low-9", "\u201e", '"'),
-                           ("double-high-reversed-9", "\u201f", '"')):
-    norm(f"quote-{slug}", f"it{quote}s {quote}x{quote}")
-    norm(f"quote-{slug}-next-to-ascii", f"{quote}{plain}{quote}")
-for slug, quote in (("fullwidth-apostrophe", "\uff07"), ("fullwidth-quotation-mark", "\uff02")):  # NFKC maps these two
-    norm(f"quote-{slug}", f"it{quote}s")
-for slug, quote in (("single-left-angle", "\u2039"), ("single-right-angle", "\u203a"), ("double-left-angle", "\u00ab"),
-                    ("double-right-angle", "\u00bb"), ("prime", "\u2032"), ("double-prime", "\u2033"), ("grave", "`"),
-                    ("acute", "\u00b4"), ("modifier-apostrophe", "\u02bc"), ("corner-bracket", "\u300c"),
-                    ("low-9-reversed", "\u2e42"), ("heavy-comma-ornament", "\u275d"), ("ascii-backtick-pair", "``")):
-    norm(f"quote-not-mapped-{slug}", f"it{quote}s {quote}x{quote}")
-
-# Ligatures, width forms and the other compatibility characters NFKC folds; ones it keeps.
-for slug, text in (("fi", "\ufb01le"), ("fl", "\ufb02ow"), ("ff", "\ufb00"), ("ffi", "o\ufb03ce"), ("ffl", "ba\ufb04e"),
-                   ("long-s-t", "\ufb05"), ("st", "\ufb06"), ("ij", "\u0133"), ("capital-ij", "\u0132"),
-                   ("dz-digraph", "\u01c6"), ("lj-titlecase", "\u01c8"), ("arabic-ligature", "\ufdfa"),
-                   ("fullwidth-latin", "\uff21\uff22\uff23"), ("fullwidth-digits", "\uff11\uff12\uff13"),
-                   ("fullwidth-punctuation", "\uff01\uff1f"), ("halfwidth-katakana", "\uff76\uff80\uff76\uff85"),
-                   ("halfwidth-voiced-kana", "\uff8a\uff9e\uff8a\uff9f"), ("circled-digit", "\u2460"),
-                   ("superscript-two", "x\u00b2"), ("subscript-two", "H\u2082O"), ("roman-numeral-four", "\u2163"),
-                   ("trade-mark", "x\u2122"), ("degree-celsius", "20\u2103"), ("square-kg", "5\u338f"),
-                   ("one-half", "\u00bd"), ("fraction-slash", "1\u20442"), ("ohm-sign", "\u2126"), ("angstrom-sign", "\u212b"),
-                   ("kelvin-sign", "\u212a"), ("math-bold-a", "\U0001d400"), ("math-bold-zero", "\U0001d7ce"),
-                   ("two-dot-leader", "\u2025"), ("one-dot-leader", "\u2024"), ("ae-ligature", "\u00e6"),
-                   ("oe-ligature", "\u0153"), ("capital-oe-ligature", "\u0152"), ("eszett-is-not-compatibility", "\u00df"),
-                   ("micro-sign", "\u00b5"), ("ordinal-indicator", "1\u00aa"), ("numero", "\u2116"), ("narrow-nbsp-number", "1\u202f000")):
-    norm(f"compat-{slug}", text)
-
-# Ellipses: NFKC spells them out.
-norm("ellipsis-character", "wait\u2026 what")
-norm("ellipsis-three-periods", "wait... what")
-norm("ellipsis-two-dot-leader-and-period", "wait\u2025.")
-norm("ellipsis-midline", "a \u22ef b")
-norm("ellipsis-bracketed", "a [\u2026] b")
-norm("ellipsis-at-end-before-hyphen-break", "a\u2026-\nb")
-
-# Unicode normalization form: composed and decomposed spellings meet, marks are never stripped.
-norm("form-composed-e-acute", "caf\u00e9")
-norm("form-decomposed-e-acute", "cafe\u0301")
-norm("form-without-accent", "cafe")
-norm("form-capital-decomposed", "E\u0301COLE")
-norm("form-mark-with-no-composite", "x\u0301")
-norm("form-lone-combining-mark", "\u0301")
-norm("form-mark-after-space", "a \u0301b")
-norm("form-two-marks-already-ordered", "a\u0323\u0301")
-norm("form-two-marks-reordered", "a\u0301\u0323")
-norm("form-mark-after-composed", "\u00e0\u0301")
-norm("form-umlaut", "o\u0308")
-norm("form-tilde", "n\u0303")
-norm("form-ring", "A\u030a")
-norm("form-hangul-jamo", "\u1112\u1161\u11ab")
-norm("form-hangul-syllable", "\ud55c")
-norm("form-devanagari-virama", "\u0915\u094d\u0937")
-norm("form-arabic-harakat", "\u0628\u064e")
-norm("form-ligature-then-mark", "\ufb01\u0301")
-norm("form-canonical-singleton-kelvin-then-mark", "\u212a\u0301")
-norm("form-cjk-compatibility-ideograph", "\uf900")
-norm("form-greek-ypogegrammeni", "\u1f80")
-norm("form-vietnamese-stacked", "\u1ec7")
-norm("form-vietnamese-decomposed", "e\u0323\u0302")
-norm("form-case-and-accent", "\u00c9COLE")
-
-# Line-break hyphenation: a hyphen, optional blanks, one line feed, optional blanks. Only a line feed ends the line.
-HYPHEN_BREAKS = (("plain", "well-\nknown"), ("space-after-hyphen", "well- \nknown"), ("tab-after-hyphen", "well-\t\nknown"),
-                 ("blanks-around-the-break", "well-\t \n \tknown"), ("space-before-next-line", "well-\n known"),
-                 ("tab-before-next-line", "well-\n\tknown"), ("two-line-feeds", "well-\n\nknown"),
-                 ("two-line-feeds-with-blanks", "well-\n \n known"), ("crlf", "well-\r\nknown"), ("cr", "well-\rknown"),
-                 ("cr-before-lf", "well-\r\n\nknown"), ("line-separator", "well-\u2028known"),
-                 ("paragraph-separator", "well-\u2029known"), ("next-line", "well-\x85known"),
-                 ("vertical-tab", "well-\x0bknown"), ("form-feed", "well-\x0cknown"), ("hyphen-after-the-break", "well\n-known"),
-                 ("space-before-hyphen", "well -\nknown"), ("double-hyphen", "well--\nknown"),
-                 ("hyphen-at-end", "well-\n"), ("hyphen-at-start", "-\nwell"), ("hyphen-alone-with-line-feed", "-\n"),
-                 ("hyphen-alone", "-"), ("hyphen-space-alone", "- \n"), ("hyphen-at-end-no-line-feed", "well-"),
-                 ("several-breaks", "ex-\nam-\nple"), ("several-breaks-with-blanks", "ex- \n am- \n ple"),
-                 ("break-after-digits", "1990-\n1995"), ("break-before-capital", "Non-\nPlayer"),
-                 ("no-break-space-before-line-feed", "well-\u00a0\nknown"), ("no-break-space-after-line-feed", "well-\n\u00a0known"),
-                 ("ideographic-space-after-hyphen", "well-\u3000\nknown"), ("zero-width-space-after-hyphen", "well-\u200b\nknown"),
-                 ("zero-width-space-after-break", "well-\n\u200bknown"), ("hyphen-then-comma", "well-,\nknown"),
-                 ("with-quote-and-case", "\u201cNon-\nPlayer\u201d"), ("en-dash-break", "a\u2013\nb"), ("em-dash-break", "a\u2014\nb"),
-                 ("hyphen-char-break", "a\u2010\nb"), ("minus-break", "a\u2212\nb"), ("three-lines", "a-\nb-\nc"),
-                 ("break-with-trailing-space-at-end", "a- \n "), ("break-in-sentence", "A well-\nknown fact. Another well-\nknown one."),
-                 ("break-next-to-soft-hyphen", "a\u00ad-\nb"), ("break-then-hyphen", "a-\n-b"), ("break-between-hyphens", "-\n-"),
-                 ("hyphen-run-before-break", "a---\nb"), ("blanks-only-after-hyphen-then-text", "a-   b"))
-for slug, text in HYPHEN_BREAKS:
-    norm(f"break-{slug}", text)
-
-# Lone surrogates, non-BMP characters, very long inputs.
-for slug, text in (("lone-high-surrogate", "\ud800"), ("lone-low-surrogate", "\udfff"), ("surrogate-inside-word", "a\ud800b"),
-                   ("low-then-high-surrogate", "\udfff\ud800"), ("two-surrogates-that-do-not-join", "\U0001f600"),
-                   ("surrogate-before-hyphen-break", "\ud800-\n\udfff"), ("surrogate-and-case", "A\ud800B"),
-                   ("astral-emoji", "\U0001f600"), ("astral-letters-and-case", "\U00010400\U00010428"),
-                   ("highest-code-point", "\U0010ffff"), ("noncharacter", "\ufffe\uffff"), ("private-use", "\ue000"),
-                   ("emoji-with-joiner", "\U0001f468\u200d\U0001f469"), ("emoji-with-selector", "\u2764\ufe0f")):
-    norm(f"text-{slug}", text)
-norm("long-letters", "ab" * 300)
-norm("long-spaced-words", "a  " * 200)
-norm("long-only-white-space", " \t\n\u00a0" * 200)
-norm("long-line-break-hyphens", "ab-\n" * 200)
-norm("long-hyphen-followed-by-a-blank-run", "a-" + " " * 500 + "b")
-norm("long-hyphen-run-then-break", "-" * 300 + "\n")
-norm("long-ligatures-expand", "\ufb03" * 200)
-norm("long-case-expands", "Stra\u00dfe " * 150)
-norm("long-soft-hyphens", "a\u00ad" * 300)
-CASES.value("normalize_quote_text", "long-single-line", args=["x" * 1_000])
-# The flag is a truth value, not a bool.
-for slug, flag in (("true", True), ("false", False), ("one", 1), ("zero", 0), ("none", None), ("empty-text", ""),
-                   ("text", "no"), ("empty-list", []), ("list", [0])):
-    CASES.value("normalize_quote_text", f"flag-{slug}-with-break", args=["ex-\nample"], kwargs={"dehyphenate_line_breaks": flag})
-    CASES.value("normalize_quote_text", f"flag-{slug}-without-break", args=["ex-ample"], kwargs={"dehyphenate_line_breaks": flag})
-for slug, value, kind in (("none", None, "None"), ("int", 5, "int"), ("bytes", b"ab", "bytes"), ("list", ["ab"], "list"),
-                          ("tuple", ("ab",), "tuple"), ("float", 1.5, "float"), ("bool", True, "bool"), ("dict", {"a": 1}, "dict")):
-    CASES.refusal("normalize_quote_text", f"not-text-{slug}", args=[value], raises="builtins.TypeError",
-                  message=f"normalize() argument 2 must be str, not {kind}", guard=NORMALIZE)
-    CASES.refusal("normalize_quote_text", f"not-text-{slug}-dehyphenated", args=[value],
-                  kwargs={"dehyphenate_line_breaks": True}, raises="builtins.TypeError",
-                  message=f"normalize() argument 2 must be str, not {kind}", guard=NORMALIZE)
-
-# ----------------------------------------------------------------------------- quote_match
-# An exact occurrence wins and is counted as str.count counts: not overlapping, case sensitive.
-for slug, text, quote in (
-        ("exact-once", "the quick brown fox", "quick brown"), ("exact-whole-text", "quick", "quick"),
-        ("exact-twice", "a b a", "a"), ("exact-three-times", "ab ab ab", "ab"), ("exact-overlapping-counts-once-per-start", "aaaa", "aa"),
-        ("exact-overlap-odd", "aaa", "aa"), ("exact-at-the-start", "quick fox", "quick"), ("exact-at-the-end", "fox quick", "quick"),
-        ("exact-inside-a-word", "example", "ample"), ("exact-single-character", "abc", "b"),
-        ("exact-with-line-break", "a\nb", "a\nb"), ("exact-with-crlf", "a\r\nb", "a\r\nb"), ("exact-with-tab", "a\tb", "a\tb"),
-        ("exact-non-ascii", "caf\u00e9 au lait", "caf\u00e9"), ("exact-curly-quote-kept", "it\u2019s", "it\u2019s"),
-        ("exact-ligature-kept", "\ufb01le", "\ufb01le"), ("exact-with-hyphen-break-kept", "ex-\nample", "ex-\nample"),
-        ("exact-uppercase-kept", "Hello", "Hello"), ("exact-with-surrogate", "a\ud800b", "\ud800"),
-        ("exact-astral", "x\U0001f600y", "\U0001f600"), ("exact-decomposed-kept", "cafe\u0301", "cafe\u0301"),
-        ("exact-nbsp-kept", "a\u00a0b", "a\u00a0b"), ("exact-trailing-space", "ab ", "b "),
-        ("exact-only-white-space-quote", "a b", " "), ("exact-line-break-quote", "a\nb\nc", "\n"),
-        ("exact-quote-is-the-text-with-a-break", "a-\nb", "a-\nb"),
-        # An empty quote is found at every position, and the empty text holds one: the count is len + 1.
-        ("exact-empty-quote", "abc", ""), ("exact-empty-quote-in-empty-text", "", ""), ("exact-empty-quote-one-character", "a", ""),
-        ("exact-empty-quote-in-text-with-ligature", "\ufb01", ""),
-        # Quote longer than the text, and the empty text.
-        ("none-quote-longer-than-text", "ab", "abc"), ("none-empty-text", "", "a"), ("none-empty-text-white-space-quote", "", " "),
-        ("none-white-space-quote-and-no-space-in-text", "abc", " "), ("none-line-feed-quote-and-none-in-text", "abc", "\n"),
-        ("none-no-break-space-quote-vs-text-without", "abc", "\u00a0"), ("none-zero-width-quote", "abc", "\u200b"),
-        ("none-quote-normalizes-to-nothing", "abc", "\u00ad"), ("none-quote-normalizes-to-nothing-in-empty-text", "", "\u00ad\u00a0")):
-    CASES.value("quote_match", slug, args=[text, quote])
-# Normalized matches: each rule alone makes the difference between a miss and a match.
-for slug, text, quote in (
-        ("normalized-case", "Hello World", "hello world"), ("normalized-case-reverse", "hello world", "HELLO WORLD"),
-        ("normalized-sharp-s-folds", "Stra\u00dfe", "STRASSE"), ("normalized-sharp-s-text-side", "STRASSE", "stra\u00dfe"),
-        ("normalized-final-sigma", "\u03c3\u03b1\u03c2", "\u03a3\u0391\u03a3"),
-        ("normalized-spaces-collapse", "a    b", "a b"), ("normalized-spaces-in-the-quote", "a b", "a    b"),
-        ("normalized-lf-in-text", "a\nb", "a b"), ("normalized-crlf-in-text", "a\r\nb", "a b"), ("normalized-cr-in-text", "a\rb", "a b"),
-        ("normalized-crlf-in-quote", "a b", "a\r\nb"), ("normalized-tab", "a\tb", "a b"), ("normalized-nbsp", "a\u00a0b", "a b"),
-        ("normalized-nbsp-in-quote", "a b", "a\u00a0b"), ("normalized-narrow-nbsp", "1\u202f000", "1 000"),
-        ("normalized-ideographic-space", "a\u3000b", "a b"), ("normalized-line-separator", "a\u2028b", "a b"),
-        ("normalized-paragraph-separator", "a\u2029b", "a b"), ("normalized-next-line", "a\x85b", "a b"),
-        ("normalized-form-feed", "a\x0cb", "a b"), ("normalized-surrounding-space-in-quote", "quick fox", "  quick fox  "),
-        ("normalized-surrounding-space-in-quote-in-text", "x quick fox y", "\tquick fox\n"),
-        ("normalized-curly-single-in-text", "it\u2019s", "it's"), ("normalized-curly-single-in-quote", "it's", "it\u2019s"),
-        ("normalized-left-single", "\u2018x\u2019", "'x'"), ("normalized-low-single", "\u201ax\u201b", "'x'"),
-        ("normalized-curly-double", "\u201cquoted\u201d", '"quoted"'), ("normalized-low-double", "\u201ex\u201f", '"x"'),
-        ("normalized-curly-double-in-quote", '"quoted"', "\u201cquoted\u201d"),
-        ("normalized-en-dash", "a\u2013b", "a-b"), ("normalized-em-dash", "a\u2014b", "a-b"), ("normalized-hyphen-char", "a\u2010b", "a-b"),
-        ("normalized-non-breaking-hyphen", "a\u2011b", "a-b"), ("normalized-figure-dash", "a\u2012b", "a-b"),
-        ("normalized-dash-in-quote", "a-b", "a\u2014b"), ("normalized-fullwidth-hyphen", "a\uff0db", "a-b"),
-        ("normalized-soft-hyphen", "co\u00adoperate", "cooperate"), ("normalized-soft-hyphen-in-quote", "cooperate", "co\u00adoperate"),
-        ("normalized-ligature-fi", "\ufb01le", "file"), ("normalized-ligature-in-quote", "file", "\ufb01le"),
-        ("normalized-ligature-ffl", "ba\ufb04e", "baffle"), ("normalized-fullwidth", "\uff21\uff22", "ab"),
-        ("normalized-superscript", "x\u00b2", "x2"), ("normalized-roman-numeral", "\u2163", "iv"), ("normalized-circled-digit", "\u2460", "1"),
-        ("normalized-trade-mark", "x\u2122", "xtm"), ("normalized-ellipsis-in-text", "wait\u2026", "wait..."),
-        ("normalized-ellipsis-in-quote", "wait...", "wait\u2026"), ("normalized-composed-for-decomposed", "cafe\u0301", "caf\u00e9"),
-        ("normalized-decomposed-for-composed", "caf\u00e9", "cafe\u0301"), ("normalized-hangul-jamo", "\ud55c", "\u1112\u1161\u11ab"),
-        ("normalized-reordered-marks", "a\u0323\u0301", "a\u0301\u0323"), ("normalized-kelvin", "5 \u212a", "5 k"),
-        ("normalized-everything-at-once", "\u201cThe  \ufb01rst\u00a0well\u2014known\u201d\r\nresult\u2026", '"the first well-known" result...'),
-        ("normalized-twice", "A b a B", "a b"), ("normalized-three-times", "X X X", "x"),
-        ("normalized-overlapping-counts-once-per-start", "AAAA", "aa"),
-        ("normalized-inside-a-word", "EXAMPLE", "ample"), ("normalized-multiple-lines", "one\ntwo\nthree\nfour", "two three"),
-        ("normalized-count-after-collapse", "a  b\ta\nb", "a b"),
-        ("normalized-hyphen-break-kept-in-both", "ex-\nample", "ex-ample"), ("exact-when-both-carry-the-same-break", "ex-\nample", "ex-\nample"),
-        ("normalized-hyphen-break-in-quote-only-spaces", "ex-ample", "ex- \nample"),
-        ("normalized-hyphen-with-blanks-in-text", "ex-  \n   ample", "ex-ample"), ("normalized-hyphen-break-wins-over-dehyphenated", "ex-\nample and EXAMPLE", "example"),
-        ("normalized-count-is-the-retained-reading-only", "ex-\nample, Example, Example", "example"),
-        ("normalized-astral-case", "\U00010400", "\U00010428"), ("normalized-surrogate-and-case", "A\ud800B", "a\ud800b"),
-        ("normalized-long-text", "Word " * 300, "word word"), ("normalized-long-count", "A " * 300, "a a"),
-        # Dehyphenated: only when the retained-hyphen reading finds nothing.
-        ("dehyphenated-break-in-text", "ex-\nample", "example"), ("dehyphenated-break-in-text-with-blanks", "ex- \t\n \tample", "example"),
-        ("dehyphenated-two-breaks", "ex-\nam-\nple", "example"), ("dehyphenated-break-in-quote", "example", "ex-\nample"),
-        ("dehyphenated-break-in-quote-with-blanks", "example", "ex- \n ample"), ("dehyphenated-twice", "ex-\nample. EX-\nAMPLE.", "example"),
-        ("dehyphenated-case", "Ex-\nAmple", "EXAMPLE"), ("dehyphenated-with-surrounding-words", "an ex-\nample here", "an example here"),
-        ("dehyphenated-en-dash-break", "ex\u2013\nample", "example"), ("dehyphenated-em-dash-break", "ex\u2014\nample", "example"),
-        ("dehyphenated-hyphen-char-break", "ex\u2010\nample", "example"), ("dehyphenated-fullwidth-hyphen-break", "ex\uff0d\nample", "example"),
-        ("dehyphenated-nbsp-around-break", "ex-\u00a0\n\u00a0ample", "example"),
-        ("dehyphenated-digits", "1990-\n1995", "19901995"), ("dehyphenated-both-sides", "ex-\nample", "exam-\nple"),
-        ("dehyphenated-two-breaks-one-quote", "ab-\ncd-\nef", "abcdef"), ("dehyphenated-quote-spans-break", "an ex-\nample of", "an example"),
-        ("dehyphenated-hyphen-at-end-of-text", "ex-\nample-\n", "EXAMPLE"), ("retained-hyphen-at-end-of-text", "example-\n", "EXAMPLE"),
-        ("retained-reading-wins-though-dehyphenated-counts-more", "Example ex-\nample", "example"),
-        ("dehyphenated-long-text", "ab-\n" * 200, "abab")):
-    CASES.value("quote_match", slug, args=[text, quote])
-# Near misses: the rules above do not go further than they say.
-for slug, text, quote in (
-        ("miss-one-letter", "the quick brown fox", "the quack brown fox"), ("miss-extra-word", "the quick fox", "the quick brown fox"),
-        ("miss-reordered", "the quick fox", "fox quick"), ("miss-paraphrase", "revenue grew", "sales increased"),
-        ("miss-accent-dropped", "caf\u00e9", "cafe"), ("miss-accent-added", "cafe", "caf\u00e9"), ("miss-wrong-accent", "caf\u00e9", "caf\u00e8"),
-        ("miss-hyphen-vs-space", "well-known", "well known"), ("miss-space-vs-hyphen", "well known", "well-known"),
-        ("miss-hyphen-vs-nothing", "well-known", "wellknown"), ("miss-hyphen-break-vs-space", "ex-\nample", "ex ample"),
-        ("miss-hyphen-break-with-a-blank-line", "ex-\n\nample", "example"), ("miss-hyphen-break-with-crlf", "ex-\r\nample", "example"),
-        ("miss-hyphen-break-with-cr", "ex-\rample", "example"), ("miss-hyphen-break-line-separator", "ex-\u2028ample", "example"),
-        ("miss-hyphen-break-zero-width-space", "ex-\u200b\nample", "example"), ("miss-hyphen-break-hyphen-after-line-feed", "ex\n-ample", "example"),
-        ("miss-hyphen-break-with-a-space-before-hyphen", "ex -\nample", "example"), ("miss-hyphen-break-double-hyphen", "ex--\nample", "example"),
-        ("miss-minus-sign-vs-hyphen", "a\u2212b", "a-b"), ("miss-horizontal-bar-vs-hyphen", "a\u2015b", "a-b"),
-        ("miss-em-dash-vs-two-hyphens", "a\u2014b", "a--b"), ("miss-backtick-vs-apostrophe", "it`s", "it's"),
-        ("miss-acute-vs-apostrophe", "it\u00b4s", "it's"), ("miss-prime-vs-apostrophe", "it\u2032s", "it's"),
-        ("miss-angle-quote-vs-quote", "\u00abx\u00bb", '"x"'), ("miss-zero-width-space-inside", "ab", "a\u200bb"),
-        ("miss-zero-width-space-in-text", "a\u200bb", "ab"), ("miss-word-joiner", "a\u2060b", "ab"),
-        ("miss-bom", "\ufeffab", "xab"), ("miss-different-digit", "in 1990", "in 1991"), ("miss-different-number-format", "1,000", "1000"),
-        ("miss-trailing-punctuation", "end.", "end!"), ("miss-case-and-letter", "Hello", "hellp"),
-        ("miss-sharp-s-lower-vs-ss-prefix", "stra\u00dfe", "strase"), ("miss-turkish-dotless", "\u0131", "i"),
-        ("normalized-dotted-capital-i-folds-to-i-and-a-mark", "\u0130", "i"), ("miss-lone-surrogate-absent", "ab", "\ud800"),
-        ("miss-surrogate-differs", "a\ud800", "a\udfff"), ("miss-astral-differs", "\U0001f600", "\U0001f601"),
-        ("miss-long-text", "x" * 600, "x" * 599 + "y"), ("miss-long-quote", "xy", "x" * 600),
-        ("miss-normalizes-to-nothing", "abc", "\u200b" * 3 + "\u00ad"),
-        ("miss-quote-only-hyphen-break", "abc", "-\n"), ("miss-normalized-quote-empty-white-space", "abc", " \t\n "),
-        ("miss-normalized-quote-empty-soft-hyphen", "abc", "\u00ad"), ("miss-normalized-quote-empty-nbsp", "abc def", "\u00a0")):
-    CASES.value("quote_match", slug, args=[text, quote])
-CASES.value("quote_match", "exact-count-large", args=["a" * 600, "a"])
-CASES.value("quote_match", "normalized-count-large", args=["A" * 600, "a"])
-CASES.value("quote_match", "exact-quote-by-keyword", kwargs={"text": "a b a", "quote": "a"})
-# Types the code does not check: a list or tuple counts like text, bytes count only bytes.
-CASES.value("quote_match", "text-list-counts-members", args=[["a", "b", "a"], "a"])
-CASES.value("quote_match", "text-tuple-counts-members", args=[("a", "b"), "b"])
-CASES.value("quote_match", "text-bytes-and-quote-bytes", args=[b"abc abc", b"abc"])
-for slug, text, quote, kind in (("text-none", None, "a", "NoneType"), ("text-int", 5, "a", "int"), ("text-float", 1.5, "a", "float")):
-    CASES.refusal("quote_match", slug, args=[text, quote], raises="builtins.AttributeError",
-                  message=f"'{kind}' object has no attribute 'count'", guard=COUNT)
-for slug, quote, kind in (("quote-none", None, "None"), ("quote-int", 5, "int"), ("quote-bytes", b"a", "bytes"), ("quote-list", ["a"], "list")):
-    CASES.refusal("quote_match", slug, args=["abc", quote], raises="builtins.TypeError",
-                  message=f"count() argument 1 must be str, not {kind}", guard=COUNT)
-CASES.refusal("quote_match", "text-bytes-and-quote-str", args=[b"abc", "a"], raises="builtins.TypeError",
-              message="argument should be integer or bytes-like object, not 'str'", guard=COUNT)
-CASES.refusal("quote_match", "text-bytes-and-quote-bytes-without-a-match", args=[b"abc", b"x"], raises="builtins.TypeError",
-              message="normalize() argument 2 must be str, not bytes", guard=NORMALIZE)
-CASES.refusal("quote_match", "text-list-without-a-match", args=[["a"], "x"], raises="builtins.TypeError",
-              message="normalize() argument 2 must be str, not list", guard=NORMALIZE)
-
-# ----------------------------------------------------------------------------- page_anchor
-PAGES = ("Page 1\nFirst page text.\n\nPage 2\nSecond page text.\nPage 3\nThird page text.\n")
-CASES.value("page_anchor", "first-page", args=[PAGES, "page 1"])
-CASES.value("page_anchor", "middle-page", args=[PAGES, "page 2"])
-CASES.value("page_anchor", "last-page-runs-to-the-end", args=[PAGES, "page 3"])
-CASES.value("page_anchor", "page-absent", args=[PAGES, "page 4"])
-CASES.value("page_anchor", "page-zero-absent", args=[PAGES, "page 0"])
-# The label of a page that is not found or not unique is built from the number, not copied from the hint.
-for slug, hint in (("capital", "Page 9"), ("upper", "PAGE 9"), ("p-dot", "p. 9"), ("p-dot-capital-tight", "P.9"), ("colon", "page: 9"),
-                   ("hash", "page #9"), ("padded", "  page 9  "), ("leading-zero", "page 09"), ("tab", "page\t9")):
-    CASES.value("page_anchor", f"label-of-a-missing-page-{slug}", args=[PAGES, hint])
-for slug, hint in (("capital", "Page 2"), ("p-dot", "p. 2"), ("upper-tight", "P.2"), ("padded", " page:2 ")):
-    CASES.value("page_anchor", f"label-of-an-ambiguous-page-{slug}", args=["Page 2\na\nPage 2\nb\n", hint])
-CASES.value("page_anchor", "number-is-compared-as-text-not-as-a-prefix", args=["Page 10\nten\nPage 1\none\n", "page 1"])
-CASES.value("page_anchor", "number-is-compared-as-text-not-as-a-prefix-ten", args=["Page 10\nten\nPage 1\none\n", "page 10"])
-CASES.value("page_anchor", "leading-zeros-are-part-of-the-number", args=["Page 3\nx\nPage 03\ny\n", "page 03"])
-CASES.value("page_anchor", "leading-zeros-in-the-hint-only", args=["Page 3\nx\n", "page 03"])
-CASES.value("page_anchor", "leading-zeros-in-the-marker-only", args=["Page 03\nx\n", "page 3"])
-CASES.value("page_anchor", "only-marker-in-body", args=["Page 1", "page 1"])
-CASES.value("page_anchor", "marker-followed-by-nothing-but-a-line-feed", args=["Page 1\n", "page 1"])
-CASES.value("page_anchor", "empty-body", args=["", "page 1"])
-CASES.value("page_anchor", "body-without-markers", args=["Just text.\nMore text.\n", "page 1"])
-CASES.value("page_anchor", "two-markers-for-the-same-page-are-ambiguous", args=["Page 2\na\nPage 2\nb\n", "page 2"])
-CASES.value("page_anchor", "three-markers-for-the-same-page-are-ambiguous", args=["Page 2\na\nPage 2\nb\nPage 2\nc\n", "page 2"])
-CASES.value("page_anchor", "ambiguous-page-among-others", args=["Page 1\na\nPage 2\nb\nPage 2\nc\nPage 3\nd\n", "page 2"])
-CASES.value("page_anchor", "ambiguous-page-only-by-style", args=["Page 2\na\n<!-- page 2 -->\nb\n", "page 2"])
-CASES.value("page_anchor", "ambiguity-does-not-depend-on-the-other-page", args=["Page 2\na\nPage 2\nb\nPage 3\nc\n", "page 3"])
-CASES.value("page_anchor", "section-ends-at-the-next-marker-whatever-its-number", args=["Page 5\nfive\nPage 2\ntwo\n", "page 5"])
-CASES.value("page_anchor", "marker-numbers-out-of-order", args=["Page 3\nthree\nPage 1\none\nPage 2\ntwo\n", "page 1"])
-CASES.value("page_anchor", "text-before-the-first-marker-is-not-a-page", args=["Preface\nPage 1\none\n", "page 1"])
-CASES.value("page_anchor", "text-after-the-marker-on-blank-lines", args=["Page 1\n\n\nbody\n\n\nPage 2\ntwo", "page 1"])
-# What a hint may look like: the prefix, the optional separator, and blanks.
-for slug, hint in (("lower", "page 7"), ("capital", "Page 7"), ("upper", "PAGE 7"), ("mixed", "pAgE 7"), ("p-dot", "p. 7"),
-                   ("p-dot-capital", "P. 7"), ("p-dot-tight", "p.7"), ("page-tight", "page7"), ("page-many-spaces", "page    7"),
-                   ("page-tab", "page\t7"), ("page-colon", "page: 7"), ("page-colon-tight", "page:7"), ("page-hash", "page #7"),
-                   ("page-hash-tight", "page#7"), ("page-hyphen", "page-7"), ("page-hyphen-spaced", "page - 7"), ("page-space-then-hyphen", "page -7"),
-                   ("p-dot-colon", "p.:7"), ("p-dot-hash", "p. #7"), ("p-dot-hyphen", "p.-7"), ("blanks-before-separator", "page \t: 7"),
-                   ("padded", "  page 7  "), ("padded-with-line-feed", "\npage 7\n"), ("padded-with-tab", "\tp.7\t"),
-                   ("padded-with-nbsp", "\u00a0page 7\u00a0"), ("padded-with-ideographic-space", "\u3000page 7\u3000"),
-                   ("padded-with-crlf", "\r\npage 7\r\n")):
-    CASES.value("page_anchor", f"hint-{slug}", args=["Page 6\nsix\nPage 7\nseven\nPage 8\neight\n", hint])
-# Hints that are not page requests fall through (None), without looking at the body.
-for slug, hint in (("empty", ""), ("white-space", " \t\n"), ("word-only", "page"), ("p-only", "p"), ("p-without-dot", "p 7"),
-                   ("pg", "pg 7"), ("pages", "pages 7"), ("page-and-word", "page seven"), ("page-with-suffix", "page 7a"),
-                   ("page-with-decimal", "page 7.5"), ("page-with-range", "page 7-8"), ("page-with-trailing-text", "page 7 of 9"),
-                   ("page-with-leading-text", "see page 7"), ("page-with-two-separators", "page ::7"), ("page-colon-hash", "page:#7"),
-                   ("page-line-feed", "page\n7"), ("page-cr", "page\r7"), ("page-nbsp", "page\u00a07"),
-                   ("page-plus", "page +7"), ("page-fullwidth-p", "\uff50age 7"),
-                   ("number-only", "7"), ("heading", "Introduction"),
-                   ("title", "title"), ("section-number", "1.2"), ("roman", "page vii"), ("page-underscore", "page_7"),
-                   ("page-dot-after-page", "page. 7"), ("p-dot-dot", "p..7"), ("page-comment", "<!-- page 7 -->")):
-    CASES.value("page_anchor", f"not-a-page-request-{slug}", args=["Page 7\nseven\n", hint])
-CASES.value("page_anchor", "not-a-page-request-leaves-a-bad-body-alone", args=[None, "Introduction"])
-CASES.value("page_anchor", "not-a-page-request-leaves-a-bad-body-alone-int", args=[5, "see page 7"])
-# Digits are Unicode digits, compared as text.
-CASES.value("page_anchor", "arabic-indic-digit-matches-the-same-marker", args=["Page \u0663\nthree\n", "page \u0663"])
-CASES.value("page_anchor", "arabic-indic-digit-is-not-the-ascii-digit", args=["Page 3\nthree\n", "page \u0663"])
-CASES.value("page_anchor", "ascii-digit-is-not-the-arabic-indic-digit", args=["Page \u0663\nthree\n", "page 3"])
-CASES.value("page_anchor", "fullwidth-digit-marker", args=["Page \uff13\nthree\n", "page \uff13"])
-CASES.value("page_anchor", "mixed-digits-are-one-number", args=["Page 3\u0663\nthree\n", "page 3\u0663"])
-CASES.value("page_anchor", "long-number", args=["Page " + "9" * 500 + "\nlong\n", "page " + "9" * 500])
-# What a marker may look like: a line of its own, in a few spellings.
-MARKERS = (("plain", "Page 3"), ("lower", "page 3"), ("upper", "PAGE 3"), ("p-dot", "p. 3"), ("p-dot-capital", "P. 3"),
-           ("p-dot-tight", "p.3"), ("page-tight", "page3"), ("colon", "Page: 3"), ("colon-tight", "page:3"), ("hash", "Page #3"),
-           ("hyphen", "Page - 3"), ("tab", "Page\t3"), ("many-spaces", "Page     3"), ("indented", "   Page 3"),
-           ("indented-with-tab", "\tPage 3"), ("trailing-blanks", "Page 3   "), ("trailing-tab", "Page 3\t"),
-           ("html-comment", "<!-- page 3 -->"), ("html-comment-tight", "<!--page 3-->"), ("html-comment-capital", "<!-- Page: 3 -->"),
-           ("html-comment-indented", "  <!-- p. 3 -->  "), ("html-comment-open-only", "<!-- page 3"),
-           ("html-comment-close-only", "page 3 -->"), ("html-comment-blanks", "<!--   p.3   -->"),
-           ("html-comment-tab-after-open", "<!--\tpage 3-->"), ("html-comment-space-before-close", "<!-- page 3\t-->"))
-for slug, marker in MARKERS:
-    CASES.value("page_anchor", f"marker-{slug}", args=[f"intro\n{marker}\nbody three\nPage 4\nbody four\n", "page 3"])
-for slug, marker in (("in-a-sentence", "see page 3"), ("with-trailing-text", "Page 3 of 10"), ("with-leading-text", "On Page 3"),
-                     ("with-period", "Page 3."), ("heading", "# Page 3"), ("list-item", "- Page 3"), ("quoted", "> Page 3"),
-                     ("two-numbers", "Page 3 4"), ("no-number", "Page"), ("pg", "pg 3"), ("p-no-dot", "p 3"), ("decimal", "Page 3.1"),
-                     ("range", "Page 3-4"), ("letter-suffix", "Page 3a"), ("double-separator", "Page ::3"), ("negative", "Page -3 -"),
-                     ("comment-with-text", "<!-- page 3 note -->"), ("comment-doubled-open", "<!-- <!-- page 3 -->"),
-                     ("two-spaces-in-comment-close", "<!-- page 3 --> x"), ("code-fence", "```page 3"), ("not-at-line-start", "x Page 3"),
-                     ("non-breaking-space-prefix", "\u00a0Page 3"), ("non-breaking-space-before-number", "Page\u00a03"),
-                     ("fullwidth-letters", "\uff30\uff41\uff47\uff45 3"), ("crlf-terminated", "Page 3\r"), ("form-feed-prefix", "\x0cPage 3")):
-    CASES.value("page_anchor", f"not-a-marker-{slug}", args=[f"intro\n{marker}\nbody\n", "page 3"])
-# Line ends: only a line feed ends a marker line; a carriage return belongs to the line.
-CASES.value("page_anchor", "crlf-body-has-no-markers", args=["Page 1\r\none\r\nPage 2\r\ntwo\r\n", "page 1"])
-CASES.value("page_anchor", "crlf-body-with-an-lf-marker-among-them", args=["Page 1\r\none\nPage 2\ntwo\r\n", "page 2"])
-CASES.value("page_anchor", "cr-only-body-has-no-markers", args=["Page 1\rone\rPage 2\rtwo\r", "page 2"])
-CASES.value("page_anchor", "line-separator-body-has-no-markers", args=["Page 1\u2028one\u2028Page 2\u2028two", "page 1"])
-CASES.value("page_anchor", "crlf-inside-a-page-is-kept", args=["Page 1\nline one\r\nline two\r\nPage 2\ntwo\n", "page 1"])
-CASES.value("page_anchor", "tabs-and-non-ascii-inside-a-page", args=["Page 1\n\tcaf\u00e9\t\u65e5\u672c\n\nPage 2\n", "page 1"])
-CASES.value("page_anchor", "lone-surrogate-inside-a-page", args=["Page 1\na\ud800b\nPage 2\n", "page 1"])
-CASES.value("page_anchor", "marker-on-the-last-line-without-a-line-feed", args=["Page 1\none\nPage 2", "page 2"])
-CASES.value("page_anchor", "marker-at-the-very-start-and-end", args=["Page 1\nPage 2\nPage 3", "page 2"])
-CASES.value("page_anchor", "adjacent-markers-leave-a-page-with-only-a-line-feed", args=["Page 1\nPage 2\nx\n", "page 1"])
-CASES.value("page_anchor", "html-comment-marker-ends-the-previous-page", args=["Page 1\none\n<!-- page 2 -->\ntwo\n", "page 1"])
-CASES.value("page_anchor", "p-dot-marker-ends-the-previous-page", args=["Page 1\none\np. 2\ntwo\n", "page 1"])
-CASES.value("page_anchor", "heading-between-pages-stays-in-the-page", args=["Page 1\n# Heading\nbody\nPage 2\nx\n", "page 1"])
-CASES.value("page_anchor", "unrelated-marker-like-line-does-not-end-the-page", args=["Page 1\nsee page 2\nPage 2\nx\n", "page 1"])
-CASES.value("page_anchor", "many-pages", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 61)), "page 50"])
-CASES.value("page_anchor", "many-pages-last", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 61)), "page 60"])
-CASES.value("page_anchor", "many-pages-absent", args=["".join(f"Page {number}\ntext {number}\n" for number in range(1, 61)), "page 61"])
-CASES.value("page_anchor", "long-body-before-the-marker", args=["x\n" * 300 + "Page 1\nend\n", "page 1"])
-CASES.value("page_anchor", "keyword-arguments", kwargs={"body": PAGES, "location_hint": "p.2"})
-CASES.value("page_anchor", "marker-in-the-hint-is-not-a-request", args=[PAGES, "<!-- page 2 -->"])
-CASES.refusal("page_anchor", "hint-none", args=[PAGES, None], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'strip'", guard=(PAGE_REQUEST, 1))
-CASES.refusal("page_anchor", "hint-int", args=[PAGES, 7], raises="builtins.AttributeError",
-              message="'int' object has no attribute 'strip'", guard=(PAGE_REQUEST, 1))
-CASES.refusal("page_anchor", "hint-list", args=[PAGES, ["page 1"]], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'strip'", guard=(PAGE_REQUEST, 1))
-CASES.refusal("page_anchor", "hint-bytes", args=[PAGES, b"page 1"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard=FULLMATCH)
-for slug, body, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("list", ["Page 1"], "list")):
-    CASES.refusal("page_anchor", f"body-{slug}", args=[body, "page 1"], raises="builtins.TypeError",
-                  message=f"expected string or bytes-like object, got '{kind}'", guard=PAGE_MARKERS)
-CASES.refusal("page_anchor", "body-bytes", args=[b"Page 1\nx", "page 1"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard=PAGE_MARKERS)
-
-# ----------------------------------------------------------------------------- section_anchor
-DOC = (
-    "Preamble line.\n"
-    "# Introduction\n"
-    "Intro text.\n"
-    "## Background\n"
-    "Background text.\n"
-    "### Detail\n"
-    "Detail text.\n"
-    "## Methods\n"
-    "Methods text.\n"
-    "# Results\n"
-    "Results text.\n"
-    "## Summary of results\n"
-    "Summary text.\n"
-)
-for slug, hint in (("top-level-with-children", "Introduction"), ("child-with-grandchild", "Background"), ("leaf", "Detail"),
-                   ("second-child", "Methods"), ("second-top-level-is-ambiguous-with-a-child", "Results"), ("last-child-runs-to-the-end", "Summary")):
-    CASES.value("section_anchor", f"matches-{slug}", args=[DOC, hint])
-for slug, hint in (("upper", "INTRODUCTION"), ("lower", "introduction"), ("padded", "  Introduction  "), ("padded-with-line-feed", "\nIntroduction\n"),
-                   ("fullwidth", "\uff29ntroduction")):
-    CASES.value("section_anchor", f"hint-normalization-{slug}", args=[DOC, hint])
-DOC_SUMMARY = "# Alpha\na\n## Summary of results\nx\n# Beta\ny\n"
-for slug, hint in (("inner-spaces-collapse", "Summary   of\tresults"), ("inner-line-feed", "Summary\nof\nresults"),
-                   ("nbsp", "Summary\u00a0of\u00a0results"), ("ideographic-space", "Summary\u3000of\u3000results"),
-                   ("line-separator", "summary\u2028of results"), ("crlf", "Summary\r\nof results")):
-    CASES.value("section_anchor", f"hint-normalization-{slug}", args=[DOC_SUMMARY, hint])
-CASES.value("section_anchor", "label-is-the-heading-text-not-the-hint", args=[DOC, "bACKGROUND"])
-CASES.value("section_anchor", "hint-inside-the-heading-text", args=[DOC, "Intro"])
-CASES.value("section_anchor", "hint-inside-the-heading-text-unique-word", args=[DOC, "Methods"])
-CASES.value("section_anchor", "heading-text-inside-the-hint", args=[DOC, "Methods section of the paper"])
-CASES.value("section_anchor", "heading-text-inside-a-longer-hint-with-case", args=[DOC, "THE DETAIL PART"])
-CASES.value("section_anchor", "equal-heading-and-hint", args=["# Alpha\nx\n", "Alpha"])
-CASES.value("section_anchor", "hint-is-a-substring-of-two-headings-ambiguous", args=[DOC, "result"])
-CASES.value("section_anchor", "hint-is-a-substring-of-two-headings-and-one-equal", args=["# Data\na\n# Data sources\nb\n", "Data"])
-CASES.value("section_anchor", "hint-contains-two-headings-ambiguous", args=[DOC, "Methods and Results"])
-CASES.value("section_anchor", "hint-contains-one-heading-and-equals-another", args=["# Data\na\n## Data and Methods\nb\n", "Data and Methods"])
-CASES.value("section_anchor", "same-heading-twice-ambiguous", args=["# Same\na\n# Same\nb\n", "Same"])
-CASES.value("section_anchor", "same-heading-at-two-levels-ambiguous", args=["# Same\na\n## Same\nb\n", "same"])
-CASES.value("section_anchor", "headings-that-differ-only-by-case-are-ambiguous", args=["# ALPHA\na\n# alpha\nb\n", "Alpha"])
-CASES.value("section_anchor", "headings-that-differ-only-by-spacing-are-ambiguous", args=["# a  b\nx\n# a b\ny\n", "a b"])
-CASES.value("section_anchor", "no-heading-matches", args=[DOC, "Conclusion"])
-CASES.value("section_anchor", "no-heading-matches-body-has-none", args=["Just text.\n", "Introduction"])
-CASES.value("section_anchor", "no-heading-matches-empty-body", args=["", "Introduction"])
-CASES.value("section_anchor", "empty-hint-matches-nothing", args=[DOC, ""])
-CASES.value("section_anchor", "white-space-hint-matches-nothing", args=[DOC, " \t\n"])
-CASES.value("section_anchor", "hint-that-normalizes-to-nothing-matches-nothing", args=[DOC, "\u00ad\u00a0"])
-CASES.value("section_anchor", "not-found-label-is-the-raw-hint", args=[DOC, "  Not  There\n"])
-CASES.value("section_anchor", "ambiguous-label-is-the-raw-hint", args=[DOC, "  Result \r\n"])
-CASES.value("section_anchor", "hint-is-not-matched-by-the-body-text", args=[DOC, "Methods text"])
-CASES.value("section_anchor", "hint-is-not-matched-by-a-line-that-is-not-a-heading", args=["Preamble\n#Hash\nbody\n", "Hash"])
-# Heading syntax: one to six hashes, then blanks, then text; at the start of a line.
-for slug, line in (("one-hash", "# Title"), ("two-hashes", "## Title"), ("three-hashes", "### Title"), ("four-hashes", "#### Title"),
-                   ("five-hashes", "##### Title"), ("six-hashes", "###### Title"), ("tab-after-hashes", "#\tTitle"),
-                   ("many-blanks-after-hashes", "#     Title"), ("trailing-blanks", "# Title   "), ("trailing-tab", "# Title\t"),
-                   ("closing-hashes-are-part-of-the-text", "# Title #"), ("closing-hashes-spaced", "## Title ##"),
-                   ("inner-spaces", "# A   Title"), ("markup-in-the-text", "# **Title**"), ("link-in-the-text", "# [Title](x)"),
-                   ("non-ascii-text", "# T\u00edtulo"), ("cjk-text", "# \u7d50\u679c"), ("text-with-hash", "# Title #2"),
-                   ("text-with-tab", "# A\tTitle"), ("crlf-terminated", "# Title\r"), ("crlf-terminated-with-trailing-blank", "# Title \r"),
-                   ("nbsp-in-the-text", "# A\u00a0Title"), ("curly-quote-in-the-text", "# It\u2019s a Title"),
-                   ("dash-in-the-text", "# A \u2013 Title"), ("ligature-in-the-text", "# Of\ufb01ce")):
-    hint = {"non-ascii-text": "t\u00edtulo", "cjk-text": "\u7d50\u679c", "ligature-in-the-text": "office"}.get(slug, "title")
-    CASES.value("section_anchor", f"heading-{slug}", args=[f"{line}\nbody\n", hint])
-for slug, line in (("seven-hashes", "####### Title"), ("no-space", "#Title"), ("indented", " # Title"), ("tab-indented", "\t# Title"),
-                   ("indented-by-nbsp", "\u00a0# Title"), ("hash-only", "#"), ("hash-and-blank-only", "# "), ("hash-and-one-blank-then-nothing", "#\t"),
-                   ("setext-underline", "Title\n====="), ("in-a-quote", "> # Title"), ("in-a-list", "- # Title"), ("html-heading", "<h1>Title</h1>"),
-                   ("hash-in-the-middle", "x # Title"), ("escaped", "\\# Title"), ("fullwidth-hash", "\uff03 Title"),
-                   ("hash-then-nbsp", "#\u00a0Title"), ("hash-then-ideographic-space", "#\u3000Title")):
-    CASES.value("section_anchor", f"not-a-heading-{slug}", args=[f"{line}\nbody\n", "title"])
-# Empty or blank heading text: the pattern needs one character that is not a line feed, even a carriage return or a no-break space.
-CASES.value("section_anchor", "heading-with-two-blanks-then-nothing-matches-every-hint", args=["## \t\nbody\n", "anything"])
-CASES.value("section_anchor", "heading-inside-a-code-fence-is-still-a-heading", args=["```\n# Title\n```x\n", "title"])
-CASES.value("section_anchor", "heading-with-only-a-carriage-return-matches-every-hint", args=["# \r\nbody\n", "anything"])
-CASES.value("section_anchor", "heading-with-only-a-no-break-space-matches-every-hint", args=["# \u00a0\nbody\n", "anything"])
-CASES.value("section_anchor", "heading-with-only-a-zero-width-space-does-not-match-every-hint", args=["# \u200b\nbody\n", "anything"])
-CASES.value("section_anchor", "heading-with-only-a-soft-hyphen-matches-every-hint", args=["# \u00ad\nbody\n", "anything"])
-CASES.value("section_anchor", "blank-heading-and-a-real-one-are-ambiguous", args=["# \u00a0\na\n# Real\nb\n", "Real"])
-CASES.value("section_anchor", "blank-heading-and-no-real-one-gives-the-blank-section", args=["# Real\nb\n# \u00a0\nc\n", "none of them"])
-CASES.value("section_anchor", "empty-hint-is-not-matched-by-a-blank-heading", args=["# \u00a0\nbody\n", ""])
-# Section extent: from the heading to the next heading of the same or a higher level.
-CASES.value("section_anchor", "extent-keeps-deeper-headings", args=["# A\na\n## B\nb\n### C\nc\n# D\nd\n", "A"])
-CASES.value("section_anchor", "extent-ends-at-a-same-level-heading", args=["## A\na\n### B\nb\n## C\nc\n", "A"])
-CASES.value("section_anchor", "extent-ends-at-a-higher-level-heading", args=["## A\na\n# B\nb\n", "A"])
-CASES.value("section_anchor", "extent-skips-a-deeper-heading-then-ends-at-a-same-level-one", args=["## A\na\n### x\n#### y\n## C\nc\n", "A"])
-CASES.value("section_anchor", "extent-of-a-deeper-heading-ends-at-a-shallower-one", args=["# P\n## A\na\n# Q\nq\n", "A"])
-CASES.value("section_anchor", "extent-of-the-last-heading-runs-to-the-end", args=["# A\na\n# B\nb\nlast line", "B"])
-CASES.value("section_anchor", "extent-of-a-heading-with-no-body", args=["# A\n# B\nb\n", "A"])
-CASES.value("section_anchor", "extent-of-the-only-heading", args=["# A\n", "A"])
-CASES.value("section_anchor", "extent-of-the-only-heading-no-line-feed", args=["# A", "A"])
-CASES.value("section_anchor", "extent-excludes-text-before-the-heading", args=["before\n\n## A\na\n", "A"])
-CASES.value("section_anchor", "extent-level-six-then-level-six", args=["###### A\na\n###### B\nb\n", "A"])
-CASES.value("section_anchor", "extent-level-one-keeps-level-six", args=["# A\na\n###### B\nb\n", "A"])
-CASES.value("section_anchor", "extent-level-six-ends-at-level-one", args=["###### A\na\n# B\nb\n", "A"])
-CASES.value("section_anchor", "extent-ignores-earlier-headings", args=["# A\na\n## B\nb\n## C\nc\n", "C"])
-CASES.value("section_anchor", "extent-keeps-crlf-lines", args=["# A\r\nline\r\n## B\r\nx\r\n# C\r\ny\r\n", "A"])
-CASES.value("section_anchor", "extent-crlf-heading-label-is-stripped", args=["# Title\r\nbody\r\n", "Title"])
-CASES.value("section_anchor", "extent-with-lone-surrogate", args=["# A\na\ud800\n# B\n", "A"])
-CASES.value("section_anchor", "extent-with-non-ascii", args=["# A\ncaf\u00e9 \u65e5\u672c\n# B\n", "A"])
-CASES.value("section_anchor", "label-is-the-stripped-heading-text", args=["#   Padded title   \nbody\n", "padded"])
-CASES.value("section_anchor", "label-keeps-inner-spaces-and-case", args=["# A   Mixed CASE\nbody\n", "mixed case"])
-CASES.value("section_anchor", "hint-with-ligature-and-heading-without", args=["# Office hours\nbody\n", "O\ufb03ce"])
-CASES.value("section_anchor", "hint-with-curly-quote-and-heading-with-ascii", args=["# It's here\nbody\n", "it\u2019s"])
-CASES.value("section_anchor", "hint-with-en-dash-and-heading-with-hyphen", args=["# Well-known\nbody\n", "well\u2013known"])
-CASES.value("section_anchor", "hint-decomposed-and-heading-composed", args=["# Caf\u00e9\nbody\n", "cafe\u0301"])
-CASES.value("section_anchor", "hint-sharp-s-and-heading-ss", args=["# STRASSE\nbody\n", "stra\u00dfe"])
-CASES.value("section_anchor", "hint-with-ellipsis-and-heading-with-periods", args=["# Wait...\nbody\n", "wait\u2026"])
-CASES.value("section_anchor", "hint-with-soft-hyphen", args=["# Cooperate\nbody\n", "co\u00adoperate"])
-CASES.value("section_anchor", "heading-accent-differs-from-hint", args=["# Caf\u00e9\nbody\n", "cafe"])
-CASES.value("section_anchor", "heading-with-a-line-break-hyphen-is-not-dehyphenated", args=["# ex-\nample\nbody\n", "example"])
-CASES.value("section_anchor", "hint-with-a-line-break-hyphen-keeps-the-hyphen", args=["# ex-ample\nbody\n", "ex-\nample"])
-CASES.value("section_anchor", "hint-is-a-lone-surrogate", args=["# A\ud800B\nbody\n", "\ud800"])
-CASES.value("section_anchor", "hint-is-astral", args=["# \U0001f600 party\nbody\n", "\U0001f600"])
-# Headings of one length, so that none contains another.
-PARTS = "".join(f"## Part {a}{b}{c}\ntext {a}{b}{c}\n" for a in "abc" for b in "abc" for c in "abc")
-CASES.value("section_anchor", "many-headings", args=[PARTS, "Part bbc"])
-CASES.value("section_anchor", "many-headings-last", args=[PARTS, "Part ccc"])
-CASES.value("section_anchor", "many-headings-prefix-is-ambiguous", args=[PARTS, "Part bb"])
-CASES.value("section_anchor", "many-headings-hint-is-in-none", args=[PARTS, "Part zzz"])
-CASES.value("section_anchor", "long-section", args=["# A\n" + "line\n" * 300 + "# B\nb\n", "A"])
-CASES.value("section_anchor", "keyword-arguments", kwargs={"body": DOC, "location_hint": "Methods"})
-CASES.refusal("section_anchor", "hint-none", args=[DOC, None], raises="builtins.TypeError",
-              message="normalize() argument 2 must be str, not None", guard=NORMALIZE)
-CASES.refusal("section_anchor", "hint-int", args=[DOC, 7], raises="builtins.TypeError",
-              message="normalize() argument 2 must be str, not int", guard=NORMALIZE)
-CASES.refusal("section_anchor", "hint-bytes", args=[DOC, b"Methods"], raises="builtins.TypeError",
-              message="normalize() argument 2 must be str, not bytes", guard=NORMALIZE)
-for slug, body, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("list", ["# A"], "list")):
-    CASES.refusal("section_anchor", f"body-{slug}", args=[body, "Methods"], raises="builtins.TypeError",
-                  message=f"expected string or bytes-like object, got '{kind}'", guard=HEADINGS)
-CASES.refusal("section_anchor", "body-bytes", args=[b"# A\nx", "A"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard=HEADINGS)
-CASES.refusal("section_anchor", "body-none-with-an-empty-hint", args=[None, ""], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard=HEADINGS)
-
-# ----------------------------------------------------------------------------- resolve_anchor
-FRONT = {"title": "A Study of Heat"}
-BODY = "Page 1\nOne.\nPage 2\nTwo.\n# Heading\nUnder heading.\n## Child\nChild text.\n"
-# No hint: the body is returned whole, whatever the body or the front matter is.
-for slug, hint in (("none", None), ("empty", ""), ("zero", 0), ("empty-list", []), ("false", False)):
-    CASES.value("resolve_anchor", f"no-hint-{slug}", args=[FRONT, BODY, hint])
-CASES.value("resolve_anchor", "no-hint-returns-a-body-that-is-not-text", args=[None, None, None])
-CASES.value("resolve_anchor", "no-hint-returns-the-body-unchanged", args=[{}, "  body \r\n", ""])
-CASES.value("resolve_anchor", "no-hint-keyword-arguments", kwargs={"frontmatter": {}, "body": "b", "location_hint": None})
-# A hint made only of blanks is still a hint, and finds nothing.
-CASES.value("resolve_anchor", "blank-hint-is-a-hint", args=[FRONT, BODY, "   "])
-CASES.value("resolve_anchor", "blank-hint-with-line-feed-is-a-hint", args=[FRONT, BODY, "\n"])
-CASES.value("resolve_anchor", "invisible-hint-is-a-hint", args=[FRONT, BODY, "\u00ad"])
-# Title hints.
-for slug, hint in (("title", "title"), ("capital", "Title"), ("upper", "TITLE"), ("normalized-title", "normalized title"),
-                   ("normalized-title-capital", "Normalized Title"), ("document-title", "document title"),
-                   ("document-title-upper", "DOCUMENT TITLE"), ("padded", "  title  "), ("inner-spaces", "document   title"),
-                   ("inner-tab", "normalized\ttitle"), ("inner-line-feed", "document\ntitle"), ("nbsp-inside", "document\u00a0title"),
-                   ("fullwidth", "\uff34\uff29\uff34\uff2c\uff45"), ("padded-with-nbsp", "\u00a0title\u00a0")):
-    CASES.value("resolve_anchor", f"title-hint-{slug}", args=[FRONT, BODY, hint])
-for slug, hint in (("plural", "titles"), ("with-colon", "title:"), ("page-title", "page title"), ("the-title", "the title"),
-                   ("document", "document"), ("normalized", "normalized"), ("title-document", "title document"),
-                   ("title-hyphen", "doc-title"), ("two-words-with-hyphen", "normalized-title"),
-                   ("title-split-by-a-line-break-hyphen", "ti-\ntle"), ("document-title-split-by-a-line-break-hyphen", "docu-\nment title"),
-                   ("title-with-a-hyphen-and-a-blank-line", "ti-\n\ntle")):
-    CASES.value("resolve_anchor", f"not-a-title-hint-{slug}", args=[FRONT, BODY, hint])
-for slug, frontmatter in (("padded-title-is-returned-as-it-is", {"title": "  Padded Title \n"}),
-                          ("title-with-line-break", {"title": "Two\nLines"}), ("title-non-ascii", {"title": "Caf\u00e9 \u65e5\u672c"}),
-                          ("title-with-surrogate", {"title": "a\ud800"}), ("extra-fields-are-ignored", {"title": "T", "author": "A", "page": 1}),
-                          ("title-single-character", {"title": "x"}), ("title-only-markup", {"title": "# Heading"}),
-                          ("title-only-a-zero-width-space-is-not-blank", {"title": "\u200b"})):
-    CASES.value("resolve_anchor", f"title-found-{slug}", args=[frontmatter, BODY, "title"])
-for slug, frontmatter in (("missing", {}), ("none", {"title": None}), ("empty", {"title": ""}), ("blank", {"title": "   "}),
-                          ("only-line-feed", {"title": "\n"}), ("only-no-break-space", {"title": "\u00a0"}),
-                          ("only-ideographic-space", {"title": "\u3000"}), ("int", {"title": 5}), ("float", {"title": 1.5}),
-                          ("bool", {"title": True}), ("bytes", {"title": b"T"}), ("list", {"title": ["T"]}), ("dict", {"title": {"a": "T"}}),
-                          ("other-key-case", {"Title": "T"}), ("other-key-name", {"name": "T"})):
-    CASES.value("resolve_anchor", f"title-not-found-{slug}", args=[frontmatter, BODY, "title"])
-CASES.value("resolve_anchor", "title-hint-wins-over-a-heading-of-that-name", args=[FRONT, "# Title\nx\n", "title"])
-CASES.value("resolve_anchor", "title-hint-needs-no-body", args=[FRONT, None, "title"])
-CASES.value("resolve_anchor", "title-hint-not-found-needs-no-body", args=[{}, None, "document title"])
-CASES.value("resolve_anchor", "title-hint-keyword-arguments", kwargs={"frontmatter": FRONT, "body": "", "location_hint": "TITLE"})
-# Page hints: a request that finds nothing is returned as it is, never retried as a section.
-CASES.value("resolve_anchor", "page-hint-found", args=[FRONT, BODY, "page 1"])
-CASES.value("resolve_anchor", "page-hint-found-p-dot", args=[FRONT, BODY, "p.2"])
-CASES.value("resolve_anchor", "page-hint-found-capital", args=[FRONT, BODY, "Page 2"])
-CASES.value("resolve_anchor", "page-hint-not-found", args=[FRONT, BODY, "page 9"])
-CASES.value("resolve_anchor", "page-hint-not-found-is-not-retried-as-a-section", args=[FRONT, "# Page 9\nx\n", "page 9"])
-CASES.value("resolve_anchor", "page-hint-ambiguous", args=[FRONT, "Page 1\na\nPage 1\nb\n", "page 1"])
-CASES.value("resolve_anchor", "page-hint-ambiguous-is-not-retried-as-a-section", args=[FRONT, "Page 1\na\nPage 1\nb\n# Page 1\nc\n", "page 1"])
-CASES.value("resolve_anchor", "page-hint-padded", args=[FRONT, BODY, "  page 1  "])
-CASES.value("resolve_anchor", "page-hint-needs-no-front-matter", args=[None, BODY, "page 1"])
-CASES.value("resolve_anchor", "page-hint-in-a-body-without-markers", args=[FRONT, "no markers", "page 1"])
-CASES.value("resolve_anchor", "page-hint-keyword-arguments", kwargs={"frontmatter": {}, "body": BODY, "location_hint": "page 2"})
-# Section hints: everything that is not the title or a page request.
-CASES.value("resolve_anchor", "section-hint-found", args=[FRONT, BODY, "Heading"])
-CASES.value("resolve_anchor", "section-hint-child", args=[FRONT, BODY, "child"])
-CASES.value("resolve_anchor", "section-hint-found-by-containment", args=[FRONT, BODY, "Head"])
-CASES.value("resolve_anchor", "section-hint-not-found", args=[FRONT, BODY, "Missing"])
-CASES.value("resolve_anchor", "section-hint-ambiguous", args=[FRONT, "# Same\na\n# Same\nb\n", "Same"])
-CASES.value("resolve_anchor", "section-hint-needs-no-front-matter", args=[None, BODY, "Heading"])
-CASES.value("resolve_anchor", "section-hint-page-lookalike-is-a-section", args=[FRONT, "# page one\nx\n", "page one"])
-CASES.value("resolve_anchor", "section-hint-p-without-dot-is-a-section", args=[FRONT, "# p 3\nx\n", "p 3"])
-CASES.value("resolve_anchor", "section-hint-page-with-text-is-a-section", args=[FRONT, "# Page 3 summary\nx\n", "page 3 summary"])
-CASES.value("resolve_anchor", "section-hint-blank-body", args=[FRONT, "", "Heading"])
-CASES.value("resolve_anchor", "section-hint-title-word-inside-a-longer-hint", args=[FRONT, "# Title page\nx\n", "title page"])
-CASES.value("resolve_anchor", "section-hint-keyword-arguments", kwargs={"frontmatter": {}, "body": BODY, "location_hint": "Child"})
-CASES.value("resolve_anchor", "section-hint-with-unicode-normalization", args=[FRONT, "# \u00c9tude\nx\n", "e\u0301tude"])
-CASES.value("resolve_anchor", "section-hint-with-curly-quote", args=[FRONT, "# It's\nx\n", "It\u2019s"])
-CASES.value("resolve_anchor", "section-hint-with-lone-surrogate", args=[FRONT, "# a\ud800\nx\n", "a\ud800"])
-for slug, hint, kind in (("int", 5, "int"), ("float", 1.5, "float"), ("bytes", b"title", "bytes"), ("list", ["title"], "list"),
-                         ("true", True, "bool"), ("dict", {"a": 1}, "dict")):
-    CASES.refusal("resolve_anchor", f"hint-not-text-{slug}", args=[FRONT, BODY, hint], raises="builtins.TypeError",
-                  message=f"normalize() argument 2 must be str, not {kind}", guard=NORMALIZE)
-for slug, frontmatter, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "title: x", "str"), ("int", 5, "int")):
-    CASES.refusal("resolve_anchor", f"title-hint-front-matter-{slug}", args=[frontmatter, BODY, "title"],
-                  raises="builtins.AttributeError", message=f"'{kind}' object has no attribute 'get'", guard=TITLE)
-CASES.refusal("resolve_anchor", "page-hint-body-none", args=[FRONT, None, "page 1"], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard=PAGE_MARKERS)
-CASES.refusal("resolve_anchor", "section-hint-body-none", args=[FRONT, None, "Heading"], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard=HEADINGS)
-CASES.refusal("resolve_anchor", "section-hint-body-int", args=[FRONT, 5, "Heading"], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'int'", guard=HEADINGS)
-CASES.refusal("resolve_anchor", "blank-hint-body-none", args=[FRONT, None, "  "], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard=HEADINGS)
 
 # ----------------------------------------------------------------------------- VerifyQuotesError
 # The constructor fills in what the shared refusal type needs: exit code 2, no recoverable flag, no remediation,
@@ -1595,22 +928,1402 @@ for fragment in ("record_path, record_label = normalized_record_path(project_roo
 CASES.unreached("sidecar, sidecar_label = structured_view_path(", ENTRY_TAIL)
 CASES.unreached(("cache = cache or EvidenceCache()", 1), ENTRY_TAIL)
 CASES.unreached("frontmatter, _ = cache.record(record_path)", ENTRY_TAIL)
-CASES.unreached("resolution = _structured_view.resolve_anchor(", ENTRY_TAIL)
-CASES.unreached('result["resolved"] = resolution.resolved', ENTRY_TAIL)
-CASES.unreached('result["pointer"] = resolution.pointer', ENTRY_TAIL)
-CASES.unreached('result["message"] = resolution.detail', ENTRY_TAIL)
-CASES.unreached("if resolution.ok:", ENTRY_TAIL)
-CASES.unreached('result["result"] = resolution.result', ENTRY_TAIL)
-CASES.unreached('result["remediation"] = ANCHOR_REMEDIATION.get(', ENTRY_TAIL)
-CASES.unreached(("return result", 3), ENTRY_TAIL)
+CASES.unreached("loaded = cache.sidecar(frontmatter, sidecar)", ENTRY_TAIL)
+CASES.unreached("if loaded.ok:", ENTRY_TAIL)
+CASES.unreached('result["pointer"] = verdict["pointer"]', ENTRY_TAIL)
+CASES.unreached('result["resolved"] = verdict["resolved"]', ENTRY_TAIL)
+CASES.unreached('result["message"] = verdict["message"]', ENTRY_TAIL)
+CASES.unreached('result["result"] = verdict["result"]', ENTRY_TAIL)
+CASES.unreached('result["remediation"] = verdict["remediation"]', ENTRY_TAIL)
+CASES.unreached(("return result", 2), ENTRY_TAIL)
 CASES.unreached("frontmatter, body = cache.record(record_path)", ENTRY_TAIL)
-CASES.unreached("anchor_text, anchor = resolve_anchor(", ENTRY_TAIL)
-CASES.unreached('result["anchor"] = anchor', ENTRY_TAIL)
-CASES.unreached("global_match = quote_match(", ENTRY_TAIL)
-CASES.unreached('result["global_occurrence_count"]', ENTRY_TAIL)
-CASES.unreached("if anchor_text is None:", ENTRY_TAIL)
-CASES.unreached("scoped_match = quote_match(", ENTRY_TAIL)
-CASES.unreached("result.update(scoped_match)", ENTRY_TAIL)
-CASES.unreached('if scoped_match["occurrence_count"] == 1:', ENTRY_TAIL)
-CASES.unreached(("return result", 6), ENTRY_TAIL)
+CASES.unreached("result.update(_core_quotes.verify_quote(", ENTRY_TAIL)
+CASES.unreached(("return result", 4), ENTRY_TAIL)
 
+# ----------------------------------------------------------------------------- names defined in _core_quotes
+CASES.exclude("RESULT_VERIFIED", "defined-in: _core_quotes")
+CASES.exclude("RESULT_QUOTE_NOT_FOUND", "defined-in: _core_quotes")
+CASES.exclude("RESULT_QUOTE_AMBIGUOUS", "defined-in: _core_quotes")
+CASES.exclude("RESULT_ANCHOR_NOT_FOUND", "defined-in: _core_quotes")
+CASES.exclude("RESULT_QUOTE_NOT_AT_ANCHOR", "defined-in: _core_quotes")
+CASES.exclude("normalize_quote_text", "defined-in: _core_quotes")
+CASES.exclude("quote_match", "defined-in: _core_quotes")
+CASES.exclude("page_anchor", "defined-in: _core_quotes")
+CASES.exclude("section_anchor", "defined-in: _core_quotes")
+CASES.exclude("resolve_anchor", "defined-in: _core_quotes")
+
+# ----------------------------------------------------------------------------- ledger
+# Quote matching and location anchors moved to _core_quotes. Their vectors went with it, under the same ids.
+MOVED = "moved to _core_quotes with the code it covers"
+for vector_id in (
+    "RESULT_VERIFIED:value",
+    "RESULT_QUOTE_NOT_FOUND:value",
+    "RESULT_QUOTE_AMBIGUOUS:value",
+    "RESULT_ANCHOR_NOT_FOUND:value",
+    "RESULT_QUOTE_NOT_AT_ANCHOR:value",
+    "normalize_quote_text:empty",
+    "normalize_quote_text:empty-dehyphenated",
+    "normalize_quote_text:plain",
+    "normalize_quote_text:plain-dehyphenated",
+    "normalize_quote_text:single-character",
+    "normalize_quote_text:single-character-dehyphenated",
+    "normalize_quote_text:digits-and-marks",
+    "normalize_quote_text:digits-and-marks-dehyphenated",
+    "normalize_quote_text:already-normal",
+    "normalize_quote_text:already-normal-dehyphenated",
+    "normalize_quote_text:ascii-punctuation",
+    "normalize_quote_text:ascii-punctuation-dehyphenated",
+    "normalize_quote_text:ascii-apostrophe-and-quote",
+    "normalize_quote_text:ascii-apostrophe-and-quote-dehyphenated",
+    "normalize_quote_text:ascii-hyphen",
+    "normalize_quote_text:ascii-hyphen-dehyphenated",
+    "normalize_quote_text:ascii-control",
+    "normalize_quote_text:ascii-control-dehyphenated",
+    "normalize_quote_text:trailing-newline",
+    "normalize_quote_text:trailing-newline-dehyphenated",
+    "normalize_quote_text:leading-newline",
+    "normalize_quote_text:leading-newline-dehyphenated",
+    "normalize_quote_text:case-upper",
+    "normalize_quote_text:case-upper-dehyphenated",
+    "normalize_quote_text:case-mixed-case",
+    "normalize_quote_text:case-mixed-case-dehyphenated",
+    "normalize_quote_text:case-sharp-s",
+    "normalize_quote_text:case-sharp-s-dehyphenated",
+    "normalize_quote_text:case-capital-sharp-s",
+    "normalize_quote_text:case-capital-sharp-s-dehyphenated",
+    "normalize_quote_text:case-final-sigma",
+    "normalize_quote_text:case-final-sigma-dehyphenated",
+    "normalize_quote_text:case-lowercase-final-sigma",
+    "normalize_quote_text:case-lowercase-final-sigma-dehyphenated",
+    "normalize_quote_text:case-dotted-capital-i",
+    "normalize_quote_text:case-dotted-capital-i-dehyphenated",
+    "normalize_quote_text:case-dotless-i",
+    "normalize_quote_text:case-dotless-i-dehyphenated",
+    "normalize_quote_text:case-long-s",
+    "normalize_quote_text:case-long-s-dehyphenated",
+    "normalize_quote_text:case-greek-tonos",
+    "normalize_quote_text:case-greek-tonos-dehyphenated",
+    "normalize_quote_text:case-iota-with-dialytika-and-tonos",
+    "normalize_quote_text:case-iota-with-dialytika-and-tonos-dehyphenated",
+    "normalize_quote_text:case-titlecase-digraph",
+    "normalize_quote_text:case-titlecase-digraph-dehyphenated",
+    "normalize_quote_text:case-cherokee",
+    "normalize_quote_text:case-cherokee-dehyphenated",
+    "normalize_quote_text:case-deseret",
+    "normalize_quote_text:case-deseret-dehyphenated",
+    "normalize_quote_text:case-latin-small-n-preceded-by-apostrophe",
+    "normalize_quote_text:case-latin-small-n-preceded-by-apostrophe-dehyphenated",
+    "normalize_quote_text:case-cyrillic",
+    "normalize_quote_text:case-cyrillic-dehyphenated",
+    "normalize_quote_text:case-ascii-i-is-not-turkish",
+    "normalize_quote_text:case-ascii-i-is-not-turkish-dehyphenated",
+    "normalize_quote_text:ws-space-between",
+    "normalize_quote_text:ws-space-between-dehyphenated",
+    "normalize_quote_text:ws-space-around-doubled",
+    "normalize_quote_text:ws-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-tab-between",
+    "normalize_quote_text:ws-tab-between-dehyphenated",
+    "normalize_quote_text:ws-tab-around-doubled",
+    "normalize_quote_text:ws-tab-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-lf-between",
+    "normalize_quote_text:ws-lf-between-dehyphenated",
+    "normalize_quote_text:ws-lf-around-doubled",
+    "normalize_quote_text:ws-lf-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-cr-between",
+    "normalize_quote_text:ws-cr-between-dehyphenated",
+    "normalize_quote_text:ws-cr-around-doubled",
+    "normalize_quote_text:ws-cr-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-crlf-between",
+    "normalize_quote_text:ws-crlf-between-dehyphenated",
+    "normalize_quote_text:ws-crlf-around-doubled",
+    "normalize_quote_text:ws-crlf-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-vertical-tab-between",
+    "normalize_quote_text:ws-vertical-tab-between-dehyphenated",
+    "normalize_quote_text:ws-vertical-tab-around-doubled",
+    "normalize_quote_text:ws-vertical-tab-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-form-feed-between",
+    "normalize_quote_text:ws-form-feed-between-dehyphenated",
+    "normalize_quote_text:ws-form-feed-around-doubled",
+    "normalize_quote_text:ws-form-feed-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-file-separator-between",
+    "normalize_quote_text:ws-file-separator-between-dehyphenated",
+    "normalize_quote_text:ws-file-separator-around-doubled",
+    "normalize_quote_text:ws-file-separator-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-group-separator-between",
+    "normalize_quote_text:ws-group-separator-between-dehyphenated",
+    "normalize_quote_text:ws-group-separator-around-doubled",
+    "normalize_quote_text:ws-group-separator-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-record-separator-between",
+    "normalize_quote_text:ws-record-separator-between-dehyphenated",
+    "normalize_quote_text:ws-record-separator-around-doubled",
+    "normalize_quote_text:ws-record-separator-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-unit-separator-between",
+    "normalize_quote_text:ws-unit-separator-between-dehyphenated",
+    "normalize_quote_text:ws-unit-separator-around-doubled",
+    "normalize_quote_text:ws-unit-separator-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-next-line-between",
+    "normalize_quote_text:ws-next-line-between-dehyphenated",
+    "normalize_quote_text:ws-next-line-around-doubled",
+    "normalize_quote_text:ws-next-line-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-no-break-space-between",
+    "normalize_quote_text:ws-no-break-space-between-dehyphenated",
+    "normalize_quote_text:ws-no-break-space-around-doubled",
+    "normalize_quote_text:ws-no-break-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-ogham-space-between",
+    "normalize_quote_text:ws-ogham-space-between-dehyphenated",
+    "normalize_quote_text:ws-ogham-space-around-doubled",
+    "normalize_quote_text:ws-ogham-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-en-quad-between",
+    "normalize_quote_text:ws-en-quad-between-dehyphenated",
+    "normalize_quote_text:ws-en-quad-around-doubled",
+    "normalize_quote_text:ws-en-quad-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-em-quad-between",
+    "normalize_quote_text:ws-em-quad-between-dehyphenated",
+    "normalize_quote_text:ws-em-quad-around-doubled",
+    "normalize_quote_text:ws-em-quad-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-en-space-between",
+    "normalize_quote_text:ws-en-space-between-dehyphenated",
+    "normalize_quote_text:ws-en-space-around-doubled",
+    "normalize_quote_text:ws-en-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-em-space-between",
+    "normalize_quote_text:ws-em-space-between-dehyphenated",
+    "normalize_quote_text:ws-em-space-around-doubled",
+    "normalize_quote_text:ws-em-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-three-per-em-between",
+    "normalize_quote_text:ws-three-per-em-between-dehyphenated",
+    "normalize_quote_text:ws-three-per-em-around-doubled",
+    "normalize_quote_text:ws-three-per-em-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-four-per-em-between",
+    "normalize_quote_text:ws-four-per-em-between-dehyphenated",
+    "normalize_quote_text:ws-four-per-em-around-doubled",
+    "normalize_quote_text:ws-four-per-em-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-six-per-em-between",
+    "normalize_quote_text:ws-six-per-em-between-dehyphenated",
+    "normalize_quote_text:ws-six-per-em-around-doubled",
+    "normalize_quote_text:ws-six-per-em-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-figure-space-between",
+    "normalize_quote_text:ws-figure-space-between-dehyphenated",
+    "normalize_quote_text:ws-figure-space-around-doubled",
+    "normalize_quote_text:ws-figure-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-punctuation-space-between",
+    "normalize_quote_text:ws-punctuation-space-between-dehyphenated",
+    "normalize_quote_text:ws-punctuation-space-around-doubled",
+    "normalize_quote_text:ws-punctuation-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-thin-space-between",
+    "normalize_quote_text:ws-thin-space-between-dehyphenated",
+    "normalize_quote_text:ws-thin-space-around-doubled",
+    "normalize_quote_text:ws-thin-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-hair-space-between",
+    "normalize_quote_text:ws-hair-space-between-dehyphenated",
+    "normalize_quote_text:ws-hair-space-around-doubled",
+    "normalize_quote_text:ws-hair-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-line-separator-between",
+    "normalize_quote_text:ws-line-separator-between-dehyphenated",
+    "normalize_quote_text:ws-line-separator-around-doubled",
+    "normalize_quote_text:ws-line-separator-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-paragraph-separator-between",
+    "normalize_quote_text:ws-paragraph-separator-between-dehyphenated",
+    "normalize_quote_text:ws-paragraph-separator-around-doubled",
+    "normalize_quote_text:ws-paragraph-separator-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-narrow-no-break-space-between",
+    "normalize_quote_text:ws-narrow-no-break-space-between-dehyphenated",
+    "normalize_quote_text:ws-narrow-no-break-space-around-doubled",
+    "normalize_quote_text:ws-narrow-no-break-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-medium-math-space-between",
+    "normalize_quote_text:ws-medium-math-space-between-dehyphenated",
+    "normalize_quote_text:ws-medium-math-space-around-doubled",
+    "normalize_quote_text:ws-medium-math-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-ideographic-space-between",
+    "normalize_quote_text:ws-ideographic-space-between-dehyphenated",
+    "normalize_quote_text:ws-ideographic-space-around-doubled",
+    "normalize_quote_text:ws-ideographic-space-around-doubled-dehyphenated",
+    "normalize_quote_text:ws-mixed-run",
+    "normalize_quote_text:ws-mixed-run-dehyphenated",
+    "normalize_quote_text:ws-only",
+    "normalize_quote_text:ws-only-dehyphenated",
+    "normalize_quote_text:ws-one-space-only",
+    "normalize_quote_text:ws-one-space-only-dehyphenated",
+    "normalize_quote_text:ws-between-three-words",
+    "normalize_quote_text:ws-between-three-words-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-space-inside",
+    "normalize_quote_text:invisible-zero-width-space-inside-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-space-around",
+    "normalize_quote_text:invisible-zero-width-space-around-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-non-joiner-inside",
+    "normalize_quote_text:invisible-zero-width-non-joiner-inside-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-non-joiner-around",
+    "normalize_quote_text:invisible-zero-width-non-joiner-around-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-joiner-inside",
+    "normalize_quote_text:invisible-zero-width-joiner-inside-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-joiner-around",
+    "normalize_quote_text:invisible-zero-width-joiner-around-dehyphenated",
+    "normalize_quote_text:invisible-word-joiner-inside",
+    "normalize_quote_text:invisible-word-joiner-inside-dehyphenated",
+    "normalize_quote_text:invisible-word-joiner-around",
+    "normalize_quote_text:invisible-word-joiner-around-dehyphenated",
+    "normalize_quote_text:invisible-byte-order-mark-inside",
+    "normalize_quote_text:invisible-byte-order-mark-inside-dehyphenated",
+    "normalize_quote_text:invisible-byte-order-mark-around",
+    "normalize_quote_text:invisible-byte-order-mark-around-dehyphenated",
+    "normalize_quote_text:invisible-mongolian-vowel-separator-inside",
+    "normalize_quote_text:invisible-mongolian-vowel-separator-inside-dehyphenated",
+    "normalize_quote_text:invisible-mongolian-vowel-separator-around",
+    "normalize_quote_text:invisible-mongolian-vowel-separator-around-dehyphenated",
+    "normalize_quote_text:invisible-left-to-right-mark-inside",
+    "normalize_quote_text:invisible-left-to-right-mark-inside-dehyphenated",
+    "normalize_quote_text:invisible-left-to-right-mark-around",
+    "normalize_quote_text:invisible-left-to-right-mark-around-dehyphenated",
+    "normalize_quote_text:invisible-right-to-left-override-inside",
+    "normalize_quote_text:invisible-right-to-left-override-inside-dehyphenated",
+    "normalize_quote_text:invisible-right-to-left-override-around",
+    "normalize_quote_text:invisible-right-to-left-override-around-dehyphenated",
+    "normalize_quote_text:invisible-braille-blank-inside",
+    "normalize_quote_text:invisible-braille-blank-inside-dehyphenated",
+    "normalize_quote_text:invisible-braille-blank-around",
+    "normalize_quote_text:invisible-braille-blank-around-dehyphenated",
+    "normalize_quote_text:invisible-hangul-filler-inside",
+    "normalize_quote_text:invisible-hangul-filler-inside-dehyphenated",
+    "normalize_quote_text:invisible-hangul-filler-around",
+    "normalize_quote_text:invisible-hangul-filler-around-dehyphenated",
+    "normalize_quote_text:invisible-nul-inside",
+    "normalize_quote_text:invisible-nul-inside-dehyphenated",
+    "normalize_quote_text:invisible-nul-around",
+    "normalize_quote_text:invisible-nul-around-dehyphenated",
+    "normalize_quote_text:invisible-delete-inside",
+    "normalize_quote_text:invisible-delete-inside-dehyphenated",
+    "normalize_quote_text:invisible-delete-around",
+    "normalize_quote_text:invisible-delete-around-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-no-break-space-pair-inside",
+    "normalize_quote_text:invisible-zero-width-no-break-space-pair-inside-dehyphenated",
+    "normalize_quote_text:invisible-zero-width-no-break-space-pair-around",
+    "normalize_quote_text:invisible-zero-width-no-break-space-pair-around-dehyphenated",
+    "normalize_quote_text:invisible-variation-selector-inside",
+    "normalize_quote_text:invisible-variation-selector-inside-dehyphenated",
+    "normalize_quote_text:invisible-variation-selector-around",
+    "normalize_quote_text:invisible-variation-selector-around-dehyphenated",
+    "normalize_quote_text:invisible-object-replacement-inside",
+    "normalize_quote_text:invisible-object-replacement-inside-dehyphenated",
+    "normalize_quote_text:invisible-object-replacement-around",
+    "normalize_quote_text:invisible-object-replacement-around-dehyphenated",
+    "normalize_quote_text:invisible-replacement-character-inside",
+    "normalize_quote_text:invisible-replacement-character-inside-dehyphenated",
+    "normalize_quote_text:invisible-replacement-character-around",
+    "normalize_quote_text:invisible-replacement-character-around-dehyphenated",
+    "normalize_quote_text:invisible-combining-grapheme-joiner-inside",
+    "normalize_quote_text:invisible-combining-grapheme-joiner-inside-dehyphenated",
+    "normalize_quote_text:invisible-combining-grapheme-joiner-around",
+    "normalize_quote_text:invisible-combining-grapheme-joiner-around-dehyphenated",
+    "normalize_quote_text:invisible-invisible-separator-inside",
+    "normalize_quote_text:invisible-invisible-separator-inside-dehyphenated",
+    "normalize_quote_text:invisible-invisible-separator-around",
+    "normalize_quote_text:invisible-invisible-separator-around-dehyphenated",
+    "normalize_quote_text:dash-hyphen-tight",
+    "normalize_quote_text:dash-hyphen-tight-dehyphenated",
+    "normalize_quote_text:dash-hyphen-spaced",
+    "normalize_quote_text:dash-hyphen-spaced-dehyphenated",
+    "normalize_quote_text:dash-hyphen-before-line-break",
+    "normalize_quote_text:dash-hyphen-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-hyphen-doubled",
+    "normalize_quote_text:dash-hyphen-doubled-dehyphenated",
+    "normalize_quote_text:dash-non-breaking-hyphen-tight",
+    "normalize_quote_text:dash-non-breaking-hyphen-tight-dehyphenated",
+    "normalize_quote_text:dash-non-breaking-hyphen-spaced",
+    "normalize_quote_text:dash-non-breaking-hyphen-spaced-dehyphenated",
+    "normalize_quote_text:dash-non-breaking-hyphen-before-line-break",
+    "normalize_quote_text:dash-non-breaking-hyphen-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-non-breaking-hyphen-doubled",
+    "normalize_quote_text:dash-non-breaking-hyphen-doubled-dehyphenated",
+    "normalize_quote_text:dash-figure-dash-tight",
+    "normalize_quote_text:dash-figure-dash-tight-dehyphenated",
+    "normalize_quote_text:dash-figure-dash-spaced",
+    "normalize_quote_text:dash-figure-dash-spaced-dehyphenated",
+    "normalize_quote_text:dash-figure-dash-before-line-break",
+    "normalize_quote_text:dash-figure-dash-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-figure-dash-doubled",
+    "normalize_quote_text:dash-figure-dash-doubled-dehyphenated",
+    "normalize_quote_text:dash-en-dash-tight",
+    "normalize_quote_text:dash-en-dash-tight-dehyphenated",
+    "normalize_quote_text:dash-en-dash-spaced",
+    "normalize_quote_text:dash-en-dash-spaced-dehyphenated",
+    "normalize_quote_text:dash-en-dash-before-line-break",
+    "normalize_quote_text:dash-en-dash-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-en-dash-doubled",
+    "normalize_quote_text:dash-en-dash-doubled-dehyphenated",
+    "normalize_quote_text:dash-em-dash-tight",
+    "normalize_quote_text:dash-em-dash-tight-dehyphenated",
+    "normalize_quote_text:dash-em-dash-spaced",
+    "normalize_quote_text:dash-em-dash-spaced-dehyphenated",
+    "normalize_quote_text:dash-em-dash-before-line-break",
+    "normalize_quote_text:dash-em-dash-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-em-dash-doubled",
+    "normalize_quote_text:dash-em-dash-doubled-dehyphenated",
+    "normalize_quote_text:dash-small-hyphen-minus-tight",
+    "normalize_quote_text:dash-small-hyphen-minus-tight-dehyphenated",
+    "normalize_quote_text:dash-small-hyphen-minus-before-line-break",
+    "normalize_quote_text:dash-small-hyphen-minus-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-fullwidth-hyphen-minus-tight",
+    "normalize_quote_text:dash-fullwidth-hyphen-minus-tight-dehyphenated",
+    "normalize_quote_text:dash-fullwidth-hyphen-minus-before-line-break",
+    "normalize_quote_text:dash-fullwidth-hyphen-minus-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-horizontal-bar",
+    "normalize_quote_text:dash-kept-horizontal-bar-dehyphenated",
+    "normalize_quote_text:dash-kept-horizontal-bar-before-line-break",
+    "normalize_quote_text:dash-kept-horizontal-bar-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-minus-sign",
+    "normalize_quote_text:dash-kept-minus-sign-dehyphenated",
+    "normalize_quote_text:dash-kept-minus-sign-before-line-break",
+    "normalize_quote_text:dash-kept-minus-sign-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-hyphen-bullet",
+    "normalize_quote_text:dash-kept-hyphen-bullet-dehyphenated",
+    "normalize_quote_text:dash-kept-hyphen-bullet-before-line-break",
+    "normalize_quote_text:dash-kept-hyphen-bullet-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-armenian-hyphen",
+    "normalize_quote_text:dash-kept-armenian-hyphen-dehyphenated",
+    "normalize_quote_text:dash-kept-armenian-hyphen-before-line-break",
+    "normalize_quote_text:dash-kept-armenian-hyphen-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-hebrew-maqaf",
+    "normalize_quote_text:dash-kept-hebrew-maqaf-dehyphenated",
+    "normalize_quote_text:dash-kept-hebrew-maqaf-before-line-break",
+    "normalize_quote_text:dash-kept-hebrew-maqaf-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-two-em-dash",
+    "normalize_quote_text:dash-kept-two-em-dash-dehyphenated",
+    "normalize_quote_text:dash-kept-two-em-dash-before-line-break",
+    "normalize_quote_text:dash-kept-two-em-dash-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-wave-dash",
+    "normalize_quote_text:dash-kept-wave-dash-dehyphenated",
+    "normalize_quote_text:dash-kept-wave-dash-before-line-break",
+    "normalize_quote_text:dash-kept-wave-dash-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-tilde",
+    "normalize_quote_text:dash-kept-tilde-dehyphenated",
+    "normalize_quote_text:dash-kept-tilde-before-line-break",
+    "normalize_quote_text:dash-kept-tilde-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-underscore",
+    "normalize_quote_text:dash-kept-underscore-dehyphenated",
+    "normalize_quote_text:dash-kept-underscore-before-line-break",
+    "normalize_quote_text:dash-kept-underscore-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-double-ascii-hyphen",
+    "normalize_quote_text:dash-kept-double-ascii-hyphen-dehyphenated",
+    "normalize_quote_text:dash-kept-double-ascii-hyphen-before-line-break",
+    "normalize_quote_text:dash-kept-double-ascii-hyphen-before-line-break-dehyphenated",
+    "normalize_quote_text:dash-kept-ascii-hyphen-minus",
+    "normalize_quote_text:dash-kept-ascii-hyphen-minus-dehyphenated",
+    "normalize_quote_text:dash-kept-ascii-hyphen-minus-before-line-break",
+    "normalize_quote_text:dash-kept-ascii-hyphen-minus-before-line-break-dehyphenated",
+    "normalize_quote_text:soft-hyphen-inside-word",
+    "normalize_quote_text:soft-hyphen-inside-word-dehyphenated",
+    "normalize_quote_text:soft-hyphen-doubled",
+    "normalize_quote_text:soft-hyphen-doubled-dehyphenated",
+    "normalize_quote_text:soft-hyphen-alone",
+    "normalize_quote_text:soft-hyphen-alone-dehyphenated",
+    "normalize_quote_text:soft-hyphen-at-ends",
+    "normalize_quote_text:soft-hyphen-at-ends-dehyphenated",
+    "normalize_quote_text:soft-hyphen-before-line-break",
+    "normalize_quote_text:soft-hyphen-before-line-break-dehyphenated",
+    "normalize_quote_text:soft-hyphen-after-hyphen-before-line-break",
+    "normalize_quote_text:soft-hyphen-after-hyphen-before-line-break-dehyphenated",
+    "normalize_quote_text:soft-hyphen-after-line-break",
+    "normalize_quote_text:soft-hyphen-after-line-break-dehyphenated",
+    "normalize_quote_text:soft-hyphen-between-spaces",
+    "normalize_quote_text:soft-hyphen-between-spaces-dehyphenated",
+    "normalize_quote_text:quote-left-single",
+    "normalize_quote_text:quote-left-single-dehyphenated",
+    "normalize_quote_text:quote-left-single-next-to-ascii",
+    "normalize_quote_text:quote-left-single-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-right-single",
+    "normalize_quote_text:quote-right-single-dehyphenated",
+    "normalize_quote_text:quote-right-single-next-to-ascii",
+    "normalize_quote_text:quote-right-single-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-single-low-9",
+    "normalize_quote_text:quote-single-low-9-dehyphenated",
+    "normalize_quote_text:quote-single-low-9-next-to-ascii",
+    "normalize_quote_text:quote-single-low-9-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-single-high-reversed-9",
+    "normalize_quote_text:quote-single-high-reversed-9-dehyphenated",
+    "normalize_quote_text:quote-single-high-reversed-9-next-to-ascii",
+    "normalize_quote_text:quote-single-high-reversed-9-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-left-double",
+    "normalize_quote_text:quote-left-double-dehyphenated",
+    "normalize_quote_text:quote-left-double-next-to-ascii",
+    "normalize_quote_text:quote-left-double-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-right-double",
+    "normalize_quote_text:quote-right-double-dehyphenated",
+    "normalize_quote_text:quote-right-double-next-to-ascii",
+    "normalize_quote_text:quote-right-double-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-double-low-9",
+    "normalize_quote_text:quote-double-low-9-dehyphenated",
+    "normalize_quote_text:quote-double-low-9-next-to-ascii",
+    "normalize_quote_text:quote-double-low-9-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-double-high-reversed-9",
+    "normalize_quote_text:quote-double-high-reversed-9-dehyphenated",
+    "normalize_quote_text:quote-double-high-reversed-9-next-to-ascii",
+    "normalize_quote_text:quote-double-high-reversed-9-next-to-ascii-dehyphenated",
+    "normalize_quote_text:quote-fullwidth-apostrophe",
+    "normalize_quote_text:quote-fullwidth-apostrophe-dehyphenated",
+    "normalize_quote_text:quote-fullwidth-quotation-mark",
+    "normalize_quote_text:quote-fullwidth-quotation-mark-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-single-left-angle",
+    "normalize_quote_text:quote-not-mapped-single-left-angle-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-single-right-angle",
+    "normalize_quote_text:quote-not-mapped-single-right-angle-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-double-left-angle",
+    "normalize_quote_text:quote-not-mapped-double-left-angle-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-double-right-angle",
+    "normalize_quote_text:quote-not-mapped-double-right-angle-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-prime",
+    "normalize_quote_text:quote-not-mapped-prime-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-double-prime",
+    "normalize_quote_text:quote-not-mapped-double-prime-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-grave",
+    "normalize_quote_text:quote-not-mapped-grave-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-acute",
+    "normalize_quote_text:quote-not-mapped-acute-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-modifier-apostrophe",
+    "normalize_quote_text:quote-not-mapped-modifier-apostrophe-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-corner-bracket",
+    "normalize_quote_text:quote-not-mapped-corner-bracket-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-low-9-reversed",
+    "normalize_quote_text:quote-not-mapped-low-9-reversed-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-heavy-comma-ornament",
+    "normalize_quote_text:quote-not-mapped-heavy-comma-ornament-dehyphenated",
+    "normalize_quote_text:quote-not-mapped-ascii-backtick-pair",
+    "normalize_quote_text:quote-not-mapped-ascii-backtick-pair-dehyphenated",
+    "normalize_quote_text:compat-fi",
+    "normalize_quote_text:compat-fi-dehyphenated",
+    "normalize_quote_text:compat-fl",
+    "normalize_quote_text:compat-fl-dehyphenated",
+    "normalize_quote_text:compat-ff",
+    "normalize_quote_text:compat-ff-dehyphenated",
+    "normalize_quote_text:compat-ffi",
+    "normalize_quote_text:compat-ffi-dehyphenated",
+    "normalize_quote_text:compat-ffl",
+    "normalize_quote_text:compat-ffl-dehyphenated",
+    "normalize_quote_text:compat-long-s-t",
+    "normalize_quote_text:compat-long-s-t-dehyphenated",
+    "normalize_quote_text:compat-st",
+    "normalize_quote_text:compat-st-dehyphenated",
+    "normalize_quote_text:compat-ij",
+    "normalize_quote_text:compat-ij-dehyphenated",
+    "normalize_quote_text:compat-capital-ij",
+    "normalize_quote_text:compat-capital-ij-dehyphenated",
+    "normalize_quote_text:compat-dz-digraph",
+    "normalize_quote_text:compat-dz-digraph-dehyphenated",
+    "normalize_quote_text:compat-lj-titlecase",
+    "normalize_quote_text:compat-lj-titlecase-dehyphenated",
+    "normalize_quote_text:compat-arabic-ligature",
+    "normalize_quote_text:compat-arabic-ligature-dehyphenated",
+    "normalize_quote_text:compat-fullwidth-latin",
+    "normalize_quote_text:compat-fullwidth-latin-dehyphenated",
+    "normalize_quote_text:compat-fullwidth-digits",
+    "normalize_quote_text:compat-fullwidth-digits-dehyphenated",
+    "normalize_quote_text:compat-fullwidth-punctuation",
+    "normalize_quote_text:compat-fullwidth-punctuation-dehyphenated",
+    "normalize_quote_text:compat-halfwidth-katakana",
+    "normalize_quote_text:compat-halfwidth-katakana-dehyphenated",
+    "normalize_quote_text:compat-halfwidth-voiced-kana",
+    "normalize_quote_text:compat-halfwidth-voiced-kana-dehyphenated",
+    "normalize_quote_text:compat-circled-digit",
+    "normalize_quote_text:compat-circled-digit-dehyphenated",
+    "normalize_quote_text:compat-superscript-two",
+    "normalize_quote_text:compat-superscript-two-dehyphenated",
+    "normalize_quote_text:compat-subscript-two",
+    "normalize_quote_text:compat-subscript-two-dehyphenated",
+    "normalize_quote_text:compat-roman-numeral-four",
+    "normalize_quote_text:compat-roman-numeral-four-dehyphenated",
+    "normalize_quote_text:compat-trade-mark",
+    "normalize_quote_text:compat-trade-mark-dehyphenated",
+    "normalize_quote_text:compat-degree-celsius",
+    "normalize_quote_text:compat-degree-celsius-dehyphenated",
+    "normalize_quote_text:compat-square-kg",
+    "normalize_quote_text:compat-square-kg-dehyphenated",
+    "normalize_quote_text:compat-one-half",
+    "normalize_quote_text:compat-one-half-dehyphenated",
+    "normalize_quote_text:compat-fraction-slash",
+    "normalize_quote_text:compat-fraction-slash-dehyphenated",
+    "normalize_quote_text:compat-ohm-sign",
+    "normalize_quote_text:compat-ohm-sign-dehyphenated",
+    "normalize_quote_text:compat-angstrom-sign",
+    "normalize_quote_text:compat-angstrom-sign-dehyphenated",
+    "normalize_quote_text:compat-kelvin-sign",
+    "normalize_quote_text:compat-kelvin-sign-dehyphenated",
+    "normalize_quote_text:compat-math-bold-a",
+    "normalize_quote_text:compat-math-bold-a-dehyphenated",
+    "normalize_quote_text:compat-math-bold-zero",
+    "normalize_quote_text:compat-math-bold-zero-dehyphenated",
+    "normalize_quote_text:compat-two-dot-leader",
+    "normalize_quote_text:compat-two-dot-leader-dehyphenated",
+    "normalize_quote_text:compat-one-dot-leader",
+    "normalize_quote_text:compat-one-dot-leader-dehyphenated",
+    "normalize_quote_text:compat-ae-ligature",
+    "normalize_quote_text:compat-ae-ligature-dehyphenated",
+    "normalize_quote_text:compat-oe-ligature",
+    "normalize_quote_text:compat-oe-ligature-dehyphenated",
+    "normalize_quote_text:compat-capital-oe-ligature",
+    "normalize_quote_text:compat-capital-oe-ligature-dehyphenated",
+    "normalize_quote_text:compat-eszett-is-not-compatibility",
+    "normalize_quote_text:compat-eszett-is-not-compatibility-dehyphenated",
+    "normalize_quote_text:compat-micro-sign",
+    "normalize_quote_text:compat-micro-sign-dehyphenated",
+    "normalize_quote_text:compat-ordinal-indicator",
+    "normalize_quote_text:compat-ordinal-indicator-dehyphenated",
+    "normalize_quote_text:compat-numero",
+    "normalize_quote_text:compat-numero-dehyphenated",
+    "normalize_quote_text:compat-narrow-nbsp-number",
+    "normalize_quote_text:compat-narrow-nbsp-number-dehyphenated",
+    "normalize_quote_text:ellipsis-character",
+    "normalize_quote_text:ellipsis-character-dehyphenated",
+    "normalize_quote_text:ellipsis-three-periods",
+    "normalize_quote_text:ellipsis-three-periods-dehyphenated",
+    "normalize_quote_text:ellipsis-two-dot-leader-and-period",
+    "normalize_quote_text:ellipsis-two-dot-leader-and-period-dehyphenated",
+    "normalize_quote_text:ellipsis-midline",
+    "normalize_quote_text:ellipsis-midline-dehyphenated",
+    "normalize_quote_text:ellipsis-bracketed",
+    "normalize_quote_text:ellipsis-bracketed-dehyphenated",
+    "normalize_quote_text:ellipsis-at-end-before-hyphen-break",
+    "normalize_quote_text:ellipsis-at-end-before-hyphen-break-dehyphenated",
+    "normalize_quote_text:form-composed-e-acute",
+    "normalize_quote_text:form-composed-e-acute-dehyphenated",
+    "normalize_quote_text:form-decomposed-e-acute",
+    "normalize_quote_text:form-decomposed-e-acute-dehyphenated",
+    "normalize_quote_text:form-without-accent",
+    "normalize_quote_text:form-without-accent-dehyphenated",
+    "normalize_quote_text:form-capital-decomposed",
+    "normalize_quote_text:form-capital-decomposed-dehyphenated",
+    "normalize_quote_text:form-mark-with-no-composite",
+    "normalize_quote_text:form-mark-with-no-composite-dehyphenated",
+    "normalize_quote_text:form-lone-combining-mark",
+    "normalize_quote_text:form-lone-combining-mark-dehyphenated",
+    "normalize_quote_text:form-mark-after-space",
+    "normalize_quote_text:form-mark-after-space-dehyphenated",
+    "normalize_quote_text:form-two-marks-already-ordered",
+    "normalize_quote_text:form-two-marks-already-ordered-dehyphenated",
+    "normalize_quote_text:form-two-marks-reordered",
+    "normalize_quote_text:form-two-marks-reordered-dehyphenated",
+    "normalize_quote_text:form-mark-after-composed",
+    "normalize_quote_text:form-mark-after-composed-dehyphenated",
+    "normalize_quote_text:form-umlaut",
+    "normalize_quote_text:form-umlaut-dehyphenated",
+    "normalize_quote_text:form-tilde",
+    "normalize_quote_text:form-tilde-dehyphenated",
+    "normalize_quote_text:form-ring",
+    "normalize_quote_text:form-ring-dehyphenated",
+    "normalize_quote_text:form-hangul-jamo",
+    "normalize_quote_text:form-hangul-jamo-dehyphenated",
+    "normalize_quote_text:form-hangul-syllable",
+    "normalize_quote_text:form-hangul-syllable-dehyphenated",
+    "normalize_quote_text:form-devanagari-virama",
+    "normalize_quote_text:form-devanagari-virama-dehyphenated",
+    "normalize_quote_text:form-arabic-harakat",
+    "normalize_quote_text:form-arabic-harakat-dehyphenated",
+    "normalize_quote_text:form-ligature-then-mark",
+    "normalize_quote_text:form-ligature-then-mark-dehyphenated",
+    "normalize_quote_text:form-canonical-singleton-kelvin-then-mark",
+    "normalize_quote_text:form-canonical-singleton-kelvin-then-mark-dehyphenated",
+    "normalize_quote_text:form-cjk-compatibility-ideograph",
+    "normalize_quote_text:form-cjk-compatibility-ideograph-dehyphenated",
+    "normalize_quote_text:form-greek-ypogegrammeni",
+    "normalize_quote_text:form-greek-ypogegrammeni-dehyphenated",
+    "normalize_quote_text:form-vietnamese-stacked",
+    "normalize_quote_text:form-vietnamese-stacked-dehyphenated",
+    "normalize_quote_text:form-vietnamese-decomposed",
+    "normalize_quote_text:form-vietnamese-decomposed-dehyphenated",
+    "normalize_quote_text:form-case-and-accent",
+    "normalize_quote_text:form-case-and-accent-dehyphenated",
+    "normalize_quote_text:break-plain",
+    "normalize_quote_text:break-plain-dehyphenated",
+    "normalize_quote_text:break-space-after-hyphen",
+    "normalize_quote_text:break-space-after-hyphen-dehyphenated",
+    "normalize_quote_text:break-tab-after-hyphen",
+    "normalize_quote_text:break-tab-after-hyphen-dehyphenated",
+    "normalize_quote_text:break-blanks-around-the-break",
+    "normalize_quote_text:break-blanks-around-the-break-dehyphenated",
+    "normalize_quote_text:break-space-before-next-line",
+    "normalize_quote_text:break-space-before-next-line-dehyphenated",
+    "normalize_quote_text:break-tab-before-next-line",
+    "normalize_quote_text:break-tab-before-next-line-dehyphenated",
+    "normalize_quote_text:break-two-line-feeds",
+    "normalize_quote_text:break-two-line-feeds-dehyphenated",
+    "normalize_quote_text:break-two-line-feeds-with-blanks",
+    "normalize_quote_text:break-two-line-feeds-with-blanks-dehyphenated",
+    "normalize_quote_text:break-crlf",
+    "normalize_quote_text:break-crlf-dehyphenated",
+    "normalize_quote_text:break-cr",
+    "normalize_quote_text:break-cr-dehyphenated",
+    "normalize_quote_text:break-cr-before-lf",
+    "normalize_quote_text:break-cr-before-lf-dehyphenated",
+    "normalize_quote_text:break-line-separator",
+    "normalize_quote_text:break-line-separator-dehyphenated",
+    "normalize_quote_text:break-paragraph-separator",
+    "normalize_quote_text:break-paragraph-separator-dehyphenated",
+    "normalize_quote_text:break-next-line",
+    "normalize_quote_text:break-next-line-dehyphenated",
+    "normalize_quote_text:break-vertical-tab",
+    "normalize_quote_text:break-vertical-tab-dehyphenated",
+    "normalize_quote_text:break-form-feed",
+    "normalize_quote_text:break-form-feed-dehyphenated",
+    "normalize_quote_text:break-hyphen-after-the-break",
+    "normalize_quote_text:break-hyphen-after-the-break-dehyphenated",
+    "normalize_quote_text:break-space-before-hyphen",
+    "normalize_quote_text:break-space-before-hyphen-dehyphenated",
+    "normalize_quote_text:break-double-hyphen",
+    "normalize_quote_text:break-double-hyphen-dehyphenated",
+    "normalize_quote_text:break-hyphen-at-end",
+    "normalize_quote_text:break-hyphen-at-end-dehyphenated",
+    "normalize_quote_text:break-hyphen-at-start",
+    "normalize_quote_text:break-hyphen-at-start-dehyphenated",
+    "normalize_quote_text:break-hyphen-alone-with-line-feed",
+    "normalize_quote_text:break-hyphen-alone-with-line-feed-dehyphenated",
+    "normalize_quote_text:break-hyphen-alone",
+    "normalize_quote_text:break-hyphen-alone-dehyphenated",
+    "normalize_quote_text:break-hyphen-space-alone",
+    "normalize_quote_text:break-hyphen-space-alone-dehyphenated",
+    "normalize_quote_text:break-hyphen-at-end-no-line-feed",
+    "normalize_quote_text:break-hyphen-at-end-no-line-feed-dehyphenated",
+    "normalize_quote_text:break-several-breaks",
+    "normalize_quote_text:break-several-breaks-dehyphenated",
+    "normalize_quote_text:break-several-breaks-with-blanks",
+    "normalize_quote_text:break-several-breaks-with-blanks-dehyphenated",
+    "normalize_quote_text:break-break-after-digits",
+    "normalize_quote_text:break-break-after-digits-dehyphenated",
+    "normalize_quote_text:break-break-before-capital",
+    "normalize_quote_text:break-break-before-capital-dehyphenated",
+    "normalize_quote_text:break-no-break-space-before-line-feed",
+    "normalize_quote_text:break-no-break-space-before-line-feed-dehyphenated",
+    "normalize_quote_text:break-no-break-space-after-line-feed",
+    "normalize_quote_text:break-no-break-space-after-line-feed-dehyphenated",
+    "normalize_quote_text:break-ideographic-space-after-hyphen",
+    "normalize_quote_text:break-ideographic-space-after-hyphen-dehyphenated",
+    "normalize_quote_text:break-zero-width-space-after-hyphen",
+    "normalize_quote_text:break-zero-width-space-after-hyphen-dehyphenated",
+    "normalize_quote_text:break-zero-width-space-after-break",
+    "normalize_quote_text:break-zero-width-space-after-break-dehyphenated",
+    "normalize_quote_text:break-hyphen-then-comma",
+    "normalize_quote_text:break-hyphen-then-comma-dehyphenated",
+    "normalize_quote_text:break-with-quote-and-case",
+    "normalize_quote_text:break-with-quote-and-case-dehyphenated",
+    "normalize_quote_text:break-en-dash-break",
+    "normalize_quote_text:break-en-dash-break-dehyphenated",
+    "normalize_quote_text:break-em-dash-break",
+    "normalize_quote_text:break-em-dash-break-dehyphenated",
+    "normalize_quote_text:break-hyphen-char-break",
+    "normalize_quote_text:break-hyphen-char-break-dehyphenated",
+    "normalize_quote_text:break-minus-break",
+    "normalize_quote_text:break-minus-break-dehyphenated",
+    "normalize_quote_text:break-three-lines",
+    "normalize_quote_text:break-three-lines-dehyphenated",
+    "normalize_quote_text:break-break-with-trailing-space-at-end",
+    "normalize_quote_text:break-break-with-trailing-space-at-end-dehyphenated",
+    "normalize_quote_text:break-break-in-sentence",
+    "normalize_quote_text:break-break-in-sentence-dehyphenated",
+    "normalize_quote_text:break-break-next-to-soft-hyphen",
+    "normalize_quote_text:break-break-next-to-soft-hyphen-dehyphenated",
+    "normalize_quote_text:break-break-then-hyphen",
+    "normalize_quote_text:break-break-then-hyphen-dehyphenated",
+    "normalize_quote_text:break-break-between-hyphens",
+    "normalize_quote_text:break-break-between-hyphens-dehyphenated",
+    "normalize_quote_text:break-hyphen-run-before-break",
+    "normalize_quote_text:break-hyphen-run-before-break-dehyphenated",
+    "normalize_quote_text:break-blanks-only-after-hyphen-then-text",
+    "normalize_quote_text:break-blanks-only-after-hyphen-then-text-dehyphenated",
+    "normalize_quote_text:text-lone-high-surrogate",
+    "normalize_quote_text:text-lone-high-surrogate-dehyphenated",
+    "normalize_quote_text:text-lone-low-surrogate",
+    "normalize_quote_text:text-lone-low-surrogate-dehyphenated",
+    "normalize_quote_text:text-surrogate-inside-word",
+    "normalize_quote_text:text-surrogate-inside-word-dehyphenated",
+    "normalize_quote_text:text-low-then-high-surrogate",
+    "normalize_quote_text:text-low-then-high-surrogate-dehyphenated",
+    "normalize_quote_text:text-two-surrogates-that-do-not-join",
+    "normalize_quote_text:text-two-surrogates-that-do-not-join-dehyphenated",
+    "normalize_quote_text:text-surrogate-before-hyphen-break",
+    "normalize_quote_text:text-surrogate-before-hyphen-break-dehyphenated",
+    "normalize_quote_text:text-surrogate-and-case",
+    "normalize_quote_text:text-surrogate-and-case-dehyphenated",
+    "normalize_quote_text:text-astral-emoji",
+    "normalize_quote_text:text-astral-emoji-dehyphenated",
+    "normalize_quote_text:text-astral-letters-and-case",
+    "normalize_quote_text:text-astral-letters-and-case-dehyphenated",
+    "normalize_quote_text:text-highest-code-point",
+    "normalize_quote_text:text-highest-code-point-dehyphenated",
+    "normalize_quote_text:text-noncharacter",
+    "normalize_quote_text:text-noncharacter-dehyphenated",
+    "normalize_quote_text:text-private-use",
+    "normalize_quote_text:text-private-use-dehyphenated",
+    "normalize_quote_text:text-emoji-with-joiner",
+    "normalize_quote_text:text-emoji-with-joiner-dehyphenated",
+    "normalize_quote_text:text-emoji-with-selector",
+    "normalize_quote_text:text-emoji-with-selector-dehyphenated",
+    "normalize_quote_text:long-letters",
+    "normalize_quote_text:long-letters-dehyphenated",
+    "normalize_quote_text:long-spaced-words",
+    "normalize_quote_text:long-spaced-words-dehyphenated",
+    "normalize_quote_text:long-only-white-space",
+    "normalize_quote_text:long-only-white-space-dehyphenated",
+    "normalize_quote_text:long-line-break-hyphens",
+    "normalize_quote_text:long-line-break-hyphens-dehyphenated",
+    "normalize_quote_text:long-hyphen-followed-by-a-blank-run",
+    "normalize_quote_text:long-hyphen-followed-by-a-blank-run-dehyphenated",
+    "normalize_quote_text:long-hyphen-run-then-break",
+    "normalize_quote_text:long-hyphen-run-then-break-dehyphenated",
+    "normalize_quote_text:long-ligatures-expand",
+    "normalize_quote_text:long-ligatures-expand-dehyphenated",
+    "normalize_quote_text:long-case-expands",
+    "normalize_quote_text:long-case-expands-dehyphenated",
+    "normalize_quote_text:long-soft-hyphens",
+    "normalize_quote_text:long-soft-hyphens-dehyphenated",
+    "normalize_quote_text:long-single-line",
+    "normalize_quote_text:flag-true-with-break",
+    "normalize_quote_text:flag-true-without-break",
+    "normalize_quote_text:flag-false-with-break",
+    "normalize_quote_text:flag-false-without-break",
+    "normalize_quote_text:flag-one-with-break",
+    "normalize_quote_text:flag-one-without-break",
+    "normalize_quote_text:flag-zero-with-break",
+    "normalize_quote_text:flag-zero-without-break",
+    "normalize_quote_text:flag-none-with-break",
+    "normalize_quote_text:flag-none-without-break",
+    "normalize_quote_text:flag-empty-text-with-break",
+    "normalize_quote_text:flag-empty-text-without-break",
+    "normalize_quote_text:flag-text-with-break",
+    "normalize_quote_text:flag-text-without-break",
+    "normalize_quote_text:flag-empty-list-with-break",
+    "normalize_quote_text:flag-empty-list-without-break",
+    "normalize_quote_text:flag-list-with-break",
+    "normalize_quote_text:flag-list-without-break",
+    "normalize_quote_text:not-text-none",
+    "normalize_quote_text:not-text-none-dehyphenated",
+    "normalize_quote_text:not-text-int",
+    "normalize_quote_text:not-text-int-dehyphenated",
+    "normalize_quote_text:not-text-bytes",
+    "normalize_quote_text:not-text-bytes-dehyphenated",
+    "normalize_quote_text:not-text-list",
+    "normalize_quote_text:not-text-list-dehyphenated",
+    "normalize_quote_text:not-text-tuple",
+    "normalize_quote_text:not-text-tuple-dehyphenated",
+    "normalize_quote_text:not-text-float",
+    "normalize_quote_text:not-text-float-dehyphenated",
+    "normalize_quote_text:not-text-bool",
+    "normalize_quote_text:not-text-bool-dehyphenated",
+    "normalize_quote_text:not-text-dict",
+    "normalize_quote_text:not-text-dict-dehyphenated",
+    "quote_match:exact-once",
+    "quote_match:exact-whole-text",
+    "quote_match:exact-twice",
+    "quote_match:exact-three-times",
+    "quote_match:exact-overlapping-counts-once-per-start",
+    "quote_match:exact-overlap-odd",
+    "quote_match:exact-at-the-start",
+    "quote_match:exact-at-the-end",
+    "quote_match:exact-inside-a-word",
+    "quote_match:exact-single-character",
+    "quote_match:exact-with-line-break",
+    "quote_match:exact-with-crlf",
+    "quote_match:exact-with-tab",
+    "quote_match:exact-non-ascii",
+    "quote_match:exact-curly-quote-kept",
+    "quote_match:exact-ligature-kept",
+    "quote_match:exact-with-hyphen-break-kept",
+    "quote_match:exact-uppercase-kept",
+    "quote_match:exact-with-surrogate",
+    "quote_match:exact-astral",
+    "quote_match:exact-decomposed-kept",
+    "quote_match:exact-nbsp-kept",
+    "quote_match:exact-trailing-space",
+    "quote_match:exact-only-white-space-quote",
+    "quote_match:exact-line-break-quote",
+    "quote_match:exact-quote-is-the-text-with-a-break",
+    "quote_match:exact-empty-quote",
+    "quote_match:exact-empty-quote-in-empty-text",
+    "quote_match:exact-empty-quote-one-character",
+    "quote_match:exact-empty-quote-in-text-with-ligature",
+    "quote_match:none-quote-longer-than-text",
+    "quote_match:none-empty-text",
+    "quote_match:none-empty-text-white-space-quote",
+    "quote_match:none-white-space-quote-and-no-space-in-text",
+    "quote_match:none-line-feed-quote-and-none-in-text",
+    "quote_match:none-no-break-space-quote-vs-text-without",
+    "quote_match:none-zero-width-quote",
+    "quote_match:none-quote-normalizes-to-nothing",
+    "quote_match:none-quote-normalizes-to-nothing-in-empty-text",
+    "quote_match:normalized-case",
+    "quote_match:normalized-case-reverse",
+    "quote_match:normalized-sharp-s-folds",
+    "quote_match:normalized-sharp-s-text-side",
+    "quote_match:normalized-final-sigma",
+    "quote_match:normalized-spaces-collapse",
+    "quote_match:normalized-spaces-in-the-quote",
+    "quote_match:normalized-lf-in-text",
+    "quote_match:normalized-crlf-in-text",
+    "quote_match:normalized-cr-in-text",
+    "quote_match:normalized-crlf-in-quote",
+    "quote_match:normalized-tab",
+    "quote_match:normalized-nbsp",
+    "quote_match:normalized-nbsp-in-quote",
+    "quote_match:normalized-narrow-nbsp",
+    "quote_match:normalized-ideographic-space",
+    "quote_match:normalized-line-separator",
+    "quote_match:normalized-paragraph-separator",
+    "quote_match:normalized-next-line",
+    "quote_match:normalized-form-feed",
+    "quote_match:normalized-surrounding-space-in-quote",
+    "quote_match:normalized-surrounding-space-in-quote-in-text",
+    "quote_match:normalized-curly-single-in-text",
+    "quote_match:normalized-curly-single-in-quote",
+    "quote_match:normalized-left-single",
+    "quote_match:normalized-low-single",
+    "quote_match:normalized-curly-double",
+    "quote_match:normalized-low-double",
+    "quote_match:normalized-curly-double-in-quote",
+    "quote_match:normalized-en-dash",
+    "quote_match:normalized-em-dash",
+    "quote_match:normalized-hyphen-char",
+    "quote_match:normalized-non-breaking-hyphen",
+    "quote_match:normalized-figure-dash",
+    "quote_match:normalized-dash-in-quote",
+    "quote_match:normalized-fullwidth-hyphen",
+    "quote_match:normalized-soft-hyphen",
+    "quote_match:normalized-soft-hyphen-in-quote",
+    "quote_match:normalized-ligature-fi",
+    "quote_match:normalized-ligature-in-quote",
+    "quote_match:normalized-ligature-ffl",
+    "quote_match:normalized-fullwidth",
+    "quote_match:normalized-superscript",
+    "quote_match:normalized-roman-numeral",
+    "quote_match:normalized-circled-digit",
+    "quote_match:normalized-trade-mark",
+    "quote_match:normalized-ellipsis-in-text",
+    "quote_match:normalized-ellipsis-in-quote",
+    "quote_match:normalized-composed-for-decomposed",
+    "quote_match:normalized-decomposed-for-composed",
+    "quote_match:normalized-hangul-jamo",
+    "quote_match:normalized-reordered-marks",
+    "quote_match:normalized-kelvin",
+    "quote_match:normalized-everything-at-once",
+    "quote_match:normalized-twice",
+    "quote_match:normalized-three-times",
+    "quote_match:normalized-overlapping-counts-once-per-start",
+    "quote_match:normalized-inside-a-word",
+    "quote_match:normalized-multiple-lines",
+    "quote_match:normalized-count-after-collapse",
+    "quote_match:normalized-hyphen-break-kept-in-both",
+    "quote_match:exact-when-both-carry-the-same-break",
+    "quote_match:normalized-hyphen-break-in-quote-only-spaces",
+    "quote_match:normalized-hyphen-with-blanks-in-text",
+    "quote_match:normalized-hyphen-break-wins-over-dehyphenated",
+    "quote_match:normalized-count-is-the-retained-reading-only",
+    "quote_match:normalized-astral-case",
+    "quote_match:normalized-surrogate-and-case",
+    "quote_match:normalized-long-text",
+    "quote_match:normalized-long-count",
+    "quote_match:dehyphenated-break-in-text",
+    "quote_match:dehyphenated-break-in-text-with-blanks",
+    "quote_match:dehyphenated-two-breaks",
+    "quote_match:dehyphenated-break-in-quote",
+    "quote_match:dehyphenated-break-in-quote-with-blanks",
+    "quote_match:dehyphenated-twice",
+    "quote_match:dehyphenated-case",
+    "quote_match:dehyphenated-with-surrounding-words",
+    "quote_match:dehyphenated-en-dash-break",
+    "quote_match:dehyphenated-em-dash-break",
+    "quote_match:dehyphenated-hyphen-char-break",
+    "quote_match:dehyphenated-fullwidth-hyphen-break",
+    "quote_match:dehyphenated-nbsp-around-break",
+    "quote_match:dehyphenated-digits",
+    "quote_match:dehyphenated-both-sides",
+    "quote_match:dehyphenated-two-breaks-one-quote",
+    "quote_match:dehyphenated-quote-spans-break",
+    "quote_match:dehyphenated-hyphen-at-end-of-text",
+    "quote_match:retained-hyphen-at-end-of-text",
+    "quote_match:retained-reading-wins-though-dehyphenated-counts-more",
+    "quote_match:dehyphenated-long-text",
+    "quote_match:miss-one-letter",
+    "quote_match:miss-extra-word",
+    "quote_match:miss-reordered",
+    "quote_match:miss-paraphrase",
+    "quote_match:miss-accent-dropped",
+    "quote_match:miss-accent-added",
+    "quote_match:miss-wrong-accent",
+    "quote_match:miss-hyphen-vs-space",
+    "quote_match:miss-space-vs-hyphen",
+    "quote_match:miss-hyphen-vs-nothing",
+    "quote_match:miss-hyphen-break-vs-space",
+    "quote_match:miss-hyphen-break-with-a-blank-line",
+    "quote_match:miss-hyphen-break-with-crlf",
+    "quote_match:miss-hyphen-break-with-cr",
+    "quote_match:miss-hyphen-break-line-separator",
+    "quote_match:miss-hyphen-break-zero-width-space",
+    "quote_match:miss-hyphen-break-hyphen-after-line-feed",
+    "quote_match:miss-hyphen-break-with-a-space-before-hyphen",
+    "quote_match:miss-hyphen-break-double-hyphen",
+    "quote_match:miss-minus-sign-vs-hyphen",
+    "quote_match:miss-horizontal-bar-vs-hyphen",
+    "quote_match:miss-em-dash-vs-two-hyphens",
+    "quote_match:miss-backtick-vs-apostrophe",
+    "quote_match:miss-acute-vs-apostrophe",
+    "quote_match:miss-prime-vs-apostrophe",
+    "quote_match:miss-angle-quote-vs-quote",
+    "quote_match:miss-zero-width-space-inside",
+    "quote_match:miss-zero-width-space-in-text",
+    "quote_match:miss-word-joiner",
+    "quote_match:miss-bom",
+    "quote_match:miss-different-digit",
+    "quote_match:miss-different-number-format",
+    "quote_match:miss-trailing-punctuation",
+    "quote_match:miss-case-and-letter",
+    "quote_match:miss-sharp-s-lower-vs-ss-prefix",
+    "quote_match:miss-turkish-dotless",
+    "quote_match:normalized-dotted-capital-i-folds-to-i-and-a-mark",
+    "quote_match:miss-lone-surrogate-absent",
+    "quote_match:miss-surrogate-differs",
+    "quote_match:miss-astral-differs",
+    "quote_match:miss-long-text",
+    "quote_match:miss-long-quote",
+    "quote_match:miss-normalizes-to-nothing",
+    "quote_match:miss-quote-only-hyphen-break",
+    "quote_match:miss-normalized-quote-empty-white-space",
+    "quote_match:miss-normalized-quote-empty-soft-hyphen",
+    "quote_match:miss-normalized-quote-empty-nbsp",
+    "quote_match:exact-count-large",
+    "quote_match:normalized-count-large",
+    "quote_match:exact-quote-by-keyword",
+    "quote_match:text-list-counts-members",
+    "quote_match:text-tuple-counts-members",
+    "quote_match:text-bytes-and-quote-bytes",
+    "quote_match:text-none",
+    "quote_match:text-int",
+    "quote_match:text-float",
+    "quote_match:quote-none",
+    "quote_match:quote-int",
+    "quote_match:quote-bytes",
+    "quote_match:quote-list",
+    "quote_match:text-bytes-and-quote-str",
+    "quote_match:text-bytes-and-quote-bytes-without-a-match",
+    "quote_match:text-list-without-a-match",
+    "page_anchor:first-page",
+    "page_anchor:middle-page",
+    "page_anchor:last-page-runs-to-the-end",
+    "page_anchor:page-absent",
+    "page_anchor:page-zero-absent",
+    "page_anchor:label-of-a-missing-page-capital",
+    "page_anchor:label-of-a-missing-page-upper",
+    "page_anchor:label-of-a-missing-page-p-dot",
+    "page_anchor:label-of-a-missing-page-p-dot-capital-tight",
+    "page_anchor:label-of-a-missing-page-colon",
+    "page_anchor:label-of-a-missing-page-hash",
+    "page_anchor:label-of-a-missing-page-padded",
+    "page_anchor:label-of-a-missing-page-leading-zero",
+    "page_anchor:label-of-a-missing-page-tab",
+    "page_anchor:label-of-an-ambiguous-page-capital",
+    "page_anchor:label-of-an-ambiguous-page-p-dot",
+    "page_anchor:label-of-an-ambiguous-page-upper-tight",
+    "page_anchor:label-of-an-ambiguous-page-padded",
+    "page_anchor:number-is-compared-as-text-not-as-a-prefix",
+    "page_anchor:number-is-compared-as-text-not-as-a-prefix-ten",
+    "page_anchor:leading-zeros-are-part-of-the-number",
+    "page_anchor:leading-zeros-in-the-hint-only",
+    "page_anchor:leading-zeros-in-the-marker-only",
+    "page_anchor:only-marker-in-body",
+    "page_anchor:marker-followed-by-nothing-but-a-line-feed",
+    "page_anchor:empty-body",
+    "page_anchor:body-without-markers",
+    "page_anchor:two-markers-for-the-same-page-are-ambiguous",
+    "page_anchor:three-markers-for-the-same-page-are-ambiguous",
+    "page_anchor:ambiguous-page-among-others",
+    "page_anchor:ambiguous-page-only-by-style",
+    "page_anchor:ambiguity-does-not-depend-on-the-other-page",
+    "page_anchor:section-ends-at-the-next-marker-whatever-its-number",
+    "page_anchor:marker-numbers-out-of-order",
+    "page_anchor:text-before-the-first-marker-is-not-a-page",
+    "page_anchor:text-after-the-marker-on-blank-lines",
+    "page_anchor:hint-lower",
+    "page_anchor:hint-capital",
+    "page_anchor:hint-upper",
+    "page_anchor:hint-mixed",
+    "page_anchor:hint-p-dot",
+    "page_anchor:hint-p-dot-capital",
+    "page_anchor:hint-p-dot-tight",
+    "page_anchor:hint-page-tight",
+    "page_anchor:hint-page-many-spaces",
+    "page_anchor:hint-page-tab",
+    "page_anchor:hint-page-colon",
+    "page_anchor:hint-page-colon-tight",
+    "page_anchor:hint-page-hash",
+    "page_anchor:hint-page-hash-tight",
+    "page_anchor:hint-page-hyphen",
+    "page_anchor:hint-page-hyphen-spaced",
+    "page_anchor:hint-page-space-then-hyphen",
+    "page_anchor:hint-p-dot-colon",
+    "page_anchor:hint-p-dot-hash",
+    "page_anchor:hint-p-dot-hyphen",
+    "page_anchor:hint-blanks-before-separator",
+    "page_anchor:hint-padded",
+    "page_anchor:hint-padded-with-line-feed",
+    "page_anchor:hint-padded-with-tab",
+    "page_anchor:hint-padded-with-nbsp",
+    "page_anchor:hint-padded-with-ideographic-space",
+    "page_anchor:hint-padded-with-crlf",
+    "page_anchor:not-a-page-request-empty",
+    "page_anchor:not-a-page-request-white-space",
+    "page_anchor:not-a-page-request-word-only",
+    "page_anchor:not-a-page-request-p-only",
+    "page_anchor:not-a-page-request-p-without-dot",
+    "page_anchor:not-a-page-request-pg",
+    "page_anchor:not-a-page-request-pages",
+    "page_anchor:not-a-page-request-page-and-word",
+    "page_anchor:not-a-page-request-page-with-suffix",
+    "page_anchor:not-a-page-request-page-with-decimal",
+    "page_anchor:not-a-page-request-page-with-range",
+    "page_anchor:not-a-page-request-page-with-trailing-text",
+    "page_anchor:not-a-page-request-page-with-leading-text",
+    "page_anchor:not-a-page-request-page-with-two-separators",
+    "page_anchor:not-a-page-request-page-colon-hash",
+    "page_anchor:not-a-page-request-page-line-feed",
+    "page_anchor:not-a-page-request-page-cr",
+    "page_anchor:not-a-page-request-page-nbsp",
+    "page_anchor:not-a-page-request-page-plus",
+    "page_anchor:not-a-page-request-page-fullwidth-p",
+    "page_anchor:not-a-page-request-number-only",
+    "page_anchor:not-a-page-request-heading",
+    "page_anchor:not-a-page-request-title",
+    "page_anchor:not-a-page-request-section-number",
+    "page_anchor:not-a-page-request-roman",
+    "page_anchor:not-a-page-request-page-underscore",
+    "page_anchor:not-a-page-request-page-dot-after-page",
+    "page_anchor:not-a-page-request-p-dot-dot",
+    "page_anchor:not-a-page-request-page-comment",
+    "page_anchor:not-a-page-request-leaves-a-bad-body-alone",
+    "page_anchor:not-a-page-request-leaves-a-bad-body-alone-int",
+    "page_anchor:arabic-indic-digit-matches-the-same-marker",
+    "page_anchor:arabic-indic-digit-is-not-the-ascii-digit",
+    "page_anchor:ascii-digit-is-not-the-arabic-indic-digit",
+    "page_anchor:fullwidth-digit-marker",
+    "page_anchor:mixed-digits-are-one-number",
+    "page_anchor:long-number",
+    "page_anchor:marker-plain",
+    "page_anchor:marker-lower",
+    "page_anchor:marker-upper",
+    "page_anchor:marker-p-dot",
+    "page_anchor:marker-p-dot-capital",
+    "page_anchor:marker-p-dot-tight",
+    "page_anchor:marker-page-tight",
+    "page_anchor:marker-colon",
+    "page_anchor:marker-colon-tight",
+    "page_anchor:marker-hash",
+    "page_anchor:marker-hyphen",
+    "page_anchor:marker-tab",
+    "page_anchor:marker-many-spaces",
+    "page_anchor:marker-indented",
+    "page_anchor:marker-indented-with-tab",
+    "page_anchor:marker-trailing-blanks",
+    "page_anchor:marker-trailing-tab",
+    "page_anchor:marker-html-comment",
+    "page_anchor:marker-html-comment-tight",
+    "page_anchor:marker-html-comment-capital",
+    "page_anchor:marker-html-comment-indented",
+    "page_anchor:marker-html-comment-open-only",
+    "page_anchor:marker-html-comment-close-only",
+    "page_anchor:marker-html-comment-blanks",
+    "page_anchor:marker-html-comment-tab-after-open",
+    "page_anchor:marker-html-comment-space-before-close",
+    "page_anchor:not-a-marker-in-a-sentence",
+    "page_anchor:not-a-marker-with-trailing-text",
+    "page_anchor:not-a-marker-with-leading-text",
+    "page_anchor:not-a-marker-with-period",
+    "page_anchor:not-a-marker-heading",
+    "page_anchor:not-a-marker-list-item",
+    "page_anchor:not-a-marker-quoted",
+    "page_anchor:not-a-marker-two-numbers",
+    "page_anchor:not-a-marker-no-number",
+    "page_anchor:not-a-marker-pg",
+    "page_anchor:not-a-marker-p-no-dot",
+    "page_anchor:not-a-marker-decimal",
+    "page_anchor:not-a-marker-range",
+    "page_anchor:not-a-marker-letter-suffix",
+    "page_anchor:not-a-marker-double-separator",
+    "page_anchor:not-a-marker-negative",
+    "page_anchor:not-a-marker-comment-with-text",
+    "page_anchor:not-a-marker-comment-doubled-open",
+    "page_anchor:not-a-marker-two-spaces-in-comment-close",
+    "page_anchor:not-a-marker-code-fence",
+    "page_anchor:not-a-marker-not-at-line-start",
+    "page_anchor:not-a-marker-non-breaking-space-prefix",
+    "page_anchor:not-a-marker-non-breaking-space-before-number",
+    "page_anchor:not-a-marker-fullwidth-letters",
+    "page_anchor:not-a-marker-crlf-terminated",
+    "page_anchor:not-a-marker-form-feed-prefix",
+    "page_anchor:crlf-body-has-no-markers",
+    "page_anchor:crlf-body-with-an-lf-marker-among-them",
+    "page_anchor:cr-only-body-has-no-markers",
+    "page_anchor:line-separator-body-has-no-markers",
+    "page_anchor:crlf-inside-a-page-is-kept",
+    "page_anchor:tabs-and-non-ascii-inside-a-page",
+    "page_anchor:lone-surrogate-inside-a-page",
+    "page_anchor:marker-on-the-last-line-without-a-line-feed",
+    "page_anchor:marker-at-the-very-start-and-end",
+    "page_anchor:adjacent-markers-leave-a-page-with-only-a-line-feed",
+    "page_anchor:html-comment-marker-ends-the-previous-page",
+    "page_anchor:p-dot-marker-ends-the-previous-page",
+    "page_anchor:heading-between-pages-stays-in-the-page",
+    "page_anchor:unrelated-marker-like-line-does-not-end-the-page",
+    "page_anchor:many-pages",
+    "page_anchor:many-pages-last",
+    "page_anchor:many-pages-absent",
+    "page_anchor:long-body-before-the-marker",
+    "page_anchor:keyword-arguments",
+    "page_anchor:marker-in-the-hint-is-not-a-request",
+    "page_anchor:hint-bytes",
+    "page_anchor:body-none",
+    "page_anchor:body-int",
+    "page_anchor:body-list",
+    "page_anchor:body-bytes",
+    "section_anchor:matches-top-level-with-children",
+    "section_anchor:matches-child-with-grandchild",
+    "section_anchor:matches-leaf",
+    "section_anchor:matches-second-child",
+    "section_anchor:matches-second-top-level-is-ambiguous-with-a-child",
+    "section_anchor:matches-last-child-runs-to-the-end",
+    "section_anchor:hint-normalization-upper",
+    "section_anchor:hint-normalization-lower",
+    "section_anchor:hint-normalization-padded",
+    "section_anchor:hint-normalization-padded-with-line-feed",
+    "section_anchor:hint-normalization-fullwidth",
+    "section_anchor:hint-normalization-inner-spaces-collapse",
+    "section_anchor:hint-normalization-inner-line-feed",
+    "section_anchor:hint-normalization-nbsp",
+    "section_anchor:hint-normalization-ideographic-space",
+    "section_anchor:hint-normalization-line-separator",
+    "section_anchor:hint-normalization-crlf",
+    "section_anchor:label-is-the-heading-text-not-the-hint",
+    "section_anchor:hint-inside-the-heading-text",
+    "section_anchor:hint-inside-the-heading-text-unique-word",
+    "section_anchor:heading-text-inside-the-hint",
+    "section_anchor:heading-text-inside-a-longer-hint-with-case",
+    "section_anchor:equal-heading-and-hint",
+    "section_anchor:hint-is-a-substring-of-two-headings-ambiguous",
+    "section_anchor:hint-is-a-substring-of-two-headings-and-one-equal",
+    "section_anchor:hint-contains-two-headings-ambiguous",
+    "section_anchor:hint-contains-one-heading-and-equals-another",
+    "section_anchor:same-heading-twice-ambiguous",
+    "section_anchor:same-heading-at-two-levels-ambiguous",
+    "section_anchor:headings-that-differ-only-by-case-are-ambiguous",
+    "section_anchor:headings-that-differ-only-by-spacing-are-ambiguous",
+    "section_anchor:no-heading-matches",
+    "section_anchor:no-heading-matches-body-has-none",
+    "section_anchor:no-heading-matches-empty-body",
+    "section_anchor:empty-hint-matches-nothing",
+    "section_anchor:white-space-hint-matches-nothing",
+    "section_anchor:hint-that-normalizes-to-nothing-matches-nothing",
+    "section_anchor:not-found-label-is-the-raw-hint",
+    "section_anchor:ambiguous-label-is-the-raw-hint",
+    "section_anchor:hint-is-not-matched-by-the-body-text",
+    "section_anchor:hint-is-not-matched-by-a-line-that-is-not-a-heading",
+    "section_anchor:heading-one-hash",
+    "section_anchor:heading-two-hashes",
+    "section_anchor:heading-three-hashes",
+    "section_anchor:heading-four-hashes",
+    "section_anchor:heading-five-hashes",
+    "section_anchor:heading-six-hashes",
+    "section_anchor:heading-tab-after-hashes",
+    "section_anchor:heading-many-blanks-after-hashes",
+    "section_anchor:heading-trailing-blanks",
+    "section_anchor:heading-trailing-tab",
+    "section_anchor:heading-closing-hashes-are-part-of-the-text",
+    "section_anchor:heading-closing-hashes-spaced",
+    "section_anchor:heading-inner-spaces",
+    "section_anchor:heading-markup-in-the-text",
+    "section_anchor:heading-link-in-the-text",
+    "section_anchor:heading-non-ascii-text",
+    "section_anchor:heading-cjk-text",
+    "section_anchor:heading-text-with-hash",
+    "section_anchor:heading-text-with-tab",
+    "section_anchor:heading-crlf-terminated",
+    "section_anchor:heading-crlf-terminated-with-trailing-blank",
+    "section_anchor:heading-nbsp-in-the-text",
+    "section_anchor:heading-curly-quote-in-the-text",
+    "section_anchor:heading-dash-in-the-text",
+    "section_anchor:heading-ligature-in-the-text",
+    "section_anchor:not-a-heading-seven-hashes",
+    "section_anchor:not-a-heading-no-space",
+    "section_anchor:not-a-heading-indented",
+    "section_anchor:not-a-heading-tab-indented",
+    "section_anchor:not-a-heading-indented-by-nbsp",
+    "section_anchor:not-a-heading-hash-only",
+    "section_anchor:not-a-heading-hash-and-blank-only",
+    "section_anchor:not-a-heading-hash-and-one-blank-then-nothing",
+    "section_anchor:not-a-heading-setext-underline",
+    "section_anchor:not-a-heading-in-a-quote",
+    "section_anchor:not-a-heading-in-a-list",
+    "section_anchor:not-a-heading-html-heading",
+    "section_anchor:not-a-heading-hash-in-the-middle",
+    "section_anchor:not-a-heading-escaped",
+    "section_anchor:not-a-heading-fullwidth-hash",
+    "section_anchor:not-a-heading-hash-then-nbsp",
+    "section_anchor:not-a-heading-hash-then-ideographic-space",
+    "section_anchor:heading-with-two-blanks-then-nothing-matches-every-hint",
+    "section_anchor:heading-inside-a-code-fence-is-still-a-heading",
+    "section_anchor:heading-with-only-a-carriage-return-matches-every-hint",
+    "section_anchor:heading-with-only-a-no-break-space-matches-every-hint",
+    "section_anchor:heading-with-only-a-zero-width-space-does-not-match-every-hint",
+    "section_anchor:heading-with-only-a-soft-hyphen-matches-every-hint",
+    "section_anchor:blank-heading-and-a-real-one-are-ambiguous",
+    "section_anchor:blank-heading-and-no-real-one-gives-the-blank-section",
+    "section_anchor:empty-hint-is-not-matched-by-a-blank-heading",
+    "section_anchor:extent-keeps-deeper-headings",
+    "section_anchor:extent-ends-at-a-same-level-heading",
+    "section_anchor:extent-ends-at-a-higher-level-heading",
+    "section_anchor:extent-skips-a-deeper-heading-then-ends-at-a-same-level-one",
+    "section_anchor:extent-of-a-deeper-heading-ends-at-a-shallower-one",
+    "section_anchor:extent-of-the-last-heading-runs-to-the-end",
+    "section_anchor:extent-of-a-heading-with-no-body",
+    "section_anchor:extent-of-the-only-heading",
+    "section_anchor:extent-of-the-only-heading-no-line-feed",
+    "section_anchor:extent-excludes-text-before-the-heading",
+    "section_anchor:extent-level-six-then-level-six",
+    "section_anchor:extent-level-one-keeps-level-six",
+    "section_anchor:extent-level-six-ends-at-level-one",
+    "section_anchor:extent-ignores-earlier-headings",
+    "section_anchor:extent-keeps-crlf-lines",
+    "section_anchor:extent-crlf-heading-label-is-stripped",
+    "section_anchor:extent-with-lone-surrogate",
+    "section_anchor:extent-with-non-ascii",
+    "section_anchor:label-is-the-stripped-heading-text",
+    "section_anchor:label-keeps-inner-spaces-and-case",
+    "section_anchor:hint-with-ligature-and-heading-without",
+    "section_anchor:hint-with-curly-quote-and-heading-with-ascii",
+    "section_anchor:hint-with-en-dash-and-heading-with-hyphen",
+    "section_anchor:hint-decomposed-and-heading-composed",
+    "section_anchor:hint-sharp-s-and-heading-ss",
+    "section_anchor:hint-with-ellipsis-and-heading-with-periods",
+    "section_anchor:hint-with-soft-hyphen",
+    "section_anchor:heading-accent-differs-from-hint",
+    "section_anchor:heading-with-a-line-break-hyphen-is-not-dehyphenated",
+    "section_anchor:hint-with-a-line-break-hyphen-keeps-the-hyphen",
+    "section_anchor:hint-is-a-lone-surrogate",
+    "section_anchor:hint-is-astral",
+    "section_anchor:many-headings",
+    "section_anchor:many-headings-last",
+    "section_anchor:many-headings-prefix-is-ambiguous",
+    "section_anchor:many-headings-hint-is-in-none",
+    "section_anchor:long-section",
+    "section_anchor:keyword-arguments",
+    "section_anchor:hint-none",
+    "section_anchor:hint-int",
+    "section_anchor:hint-bytes",
+    "section_anchor:body-none",
+    "section_anchor:body-int",
+    "section_anchor:body-list",
+    "section_anchor:body-bytes",
+    "section_anchor:body-none-with-an-empty-hint",
+    "resolve_anchor:no-hint-none",
+    "resolve_anchor:no-hint-empty",
+    "resolve_anchor:no-hint-zero",
+    "resolve_anchor:no-hint-empty-list",
+    "resolve_anchor:no-hint-false",
+    "resolve_anchor:no-hint-returns-a-body-that-is-not-text",
+    "resolve_anchor:no-hint-returns-the-body-unchanged",
+    "resolve_anchor:no-hint-keyword-arguments",
+    "resolve_anchor:blank-hint-is-a-hint",
+    "resolve_anchor:blank-hint-with-line-feed-is-a-hint",
+    "resolve_anchor:invisible-hint-is-a-hint",
+    "resolve_anchor:title-hint-title",
+    "resolve_anchor:title-hint-capital",
+    "resolve_anchor:title-hint-upper",
+    "resolve_anchor:title-hint-normalized-title",
+    "resolve_anchor:title-hint-normalized-title-capital",
+    "resolve_anchor:title-hint-document-title",
+    "resolve_anchor:title-hint-document-title-upper",
+    "resolve_anchor:title-hint-padded",
+    "resolve_anchor:title-hint-inner-spaces",
+    "resolve_anchor:title-hint-inner-tab",
+    "resolve_anchor:title-hint-inner-line-feed",
+    "resolve_anchor:title-hint-nbsp-inside",
+    "resolve_anchor:title-hint-fullwidth",
+    "resolve_anchor:title-hint-padded-with-nbsp",
+    "resolve_anchor:not-a-title-hint-plural",
+    "resolve_anchor:not-a-title-hint-with-colon",
+    "resolve_anchor:not-a-title-hint-page-title",
+    "resolve_anchor:not-a-title-hint-the-title",
+    "resolve_anchor:not-a-title-hint-document",
+    "resolve_anchor:not-a-title-hint-normalized",
+    "resolve_anchor:not-a-title-hint-title-document",
+    "resolve_anchor:not-a-title-hint-title-hyphen",
+    "resolve_anchor:not-a-title-hint-two-words-with-hyphen",
+    "resolve_anchor:not-a-title-hint-title-split-by-a-line-break-hyphen",
+    "resolve_anchor:not-a-title-hint-document-title-split-by-a-line-break-hyphen",
+    "resolve_anchor:not-a-title-hint-title-with-a-hyphen-and-a-blank-line",
+    "resolve_anchor:title-found-padded-title-is-returned-as-it-is",
+    "resolve_anchor:title-found-title-with-line-break",
+    "resolve_anchor:title-found-title-non-ascii",
+    "resolve_anchor:title-found-title-with-surrogate",
+    "resolve_anchor:title-found-extra-fields-are-ignored",
+    "resolve_anchor:title-found-title-single-character",
+    "resolve_anchor:title-found-title-only-markup",
+    "resolve_anchor:title-found-title-only-a-zero-width-space-is-not-blank",
+    "resolve_anchor:title-not-found-missing",
+    "resolve_anchor:title-not-found-none",
+    "resolve_anchor:title-not-found-empty",
+    "resolve_anchor:title-not-found-blank",
+    "resolve_anchor:title-not-found-only-line-feed",
+    "resolve_anchor:title-not-found-only-no-break-space",
+    "resolve_anchor:title-not-found-only-ideographic-space",
+    "resolve_anchor:title-not-found-int",
+    "resolve_anchor:title-not-found-float",
+    "resolve_anchor:title-not-found-bool",
+    "resolve_anchor:title-not-found-bytes",
+    "resolve_anchor:title-not-found-list",
+    "resolve_anchor:title-not-found-dict",
+    "resolve_anchor:title-not-found-other-key-case",
+    "resolve_anchor:title-not-found-other-key-name",
+    "resolve_anchor:title-hint-wins-over-a-heading-of-that-name",
+    "resolve_anchor:title-hint-needs-no-body",
+    "resolve_anchor:title-hint-not-found-needs-no-body",
+    "resolve_anchor:title-hint-keyword-arguments",
+    "resolve_anchor:page-hint-found",
+    "resolve_anchor:page-hint-found-p-dot",
+    "resolve_anchor:page-hint-found-capital",
+    "resolve_anchor:page-hint-not-found",
+    "resolve_anchor:page-hint-not-found-is-not-retried-as-a-section",
+    "resolve_anchor:page-hint-ambiguous",
+    "resolve_anchor:page-hint-ambiguous-is-not-retried-as-a-section",
+    "resolve_anchor:page-hint-padded",
+    "resolve_anchor:page-hint-needs-no-front-matter",
+    "resolve_anchor:page-hint-in-a-body-without-markers",
+    "resolve_anchor:page-hint-keyword-arguments",
+    "resolve_anchor:section-hint-found",
+    "resolve_anchor:section-hint-child",
+    "resolve_anchor:section-hint-found-by-containment",
+    "resolve_anchor:section-hint-not-found",
+    "resolve_anchor:section-hint-ambiguous",
+    "resolve_anchor:section-hint-needs-no-front-matter",
+    "resolve_anchor:section-hint-page-lookalike-is-a-section",
+    "resolve_anchor:section-hint-p-without-dot-is-a-section",
+    "resolve_anchor:section-hint-page-with-text-is-a-section",
+    "resolve_anchor:section-hint-blank-body",
+    "resolve_anchor:section-hint-title-word-inside-a-longer-hint",
+    "resolve_anchor:section-hint-keyword-arguments",
+    "resolve_anchor:section-hint-with-unicode-normalization",
+    "resolve_anchor:section-hint-with-curly-quote",
+    "resolve_anchor:section-hint-with-lone-surrogate",
+    "resolve_anchor:hint-not-text-int",
+    "resolve_anchor:hint-not-text-float",
+    "resolve_anchor:hint-not-text-bytes",
+    "resolve_anchor:hint-not-text-list",
+    "resolve_anchor:hint-not-text-true",
+    "resolve_anchor:hint-not-text-dict",
+    "resolve_anchor:title-hint-front-matter-none",
+    "resolve_anchor:title-hint-front-matter-list",
+    "resolve_anchor:title-hint-front-matter-text",
+    "resolve_anchor:title-hint-front-matter-int",
+    "resolve_anchor:page-hint-body-none",
+    "resolve_anchor:section-hint-body-none",
+    "resolve_anchor:section-hint-body-int",
+    "resolve_anchor:blank-hint-body-none",
+):
+    CASES.retire(vector_id, MOVED)
+# location_hint.strip() occurs once in _core_quotes, so these guards lost the occurrence number they needed here.
+for vector_id in (
+    "page_anchor:hint-none",
+    "page_anchor:hint-int",
+    "page_anchor:hint-list",
+):
+    CASES.retire(vector_id, MOVED + '; guards were [["location_hint.strip()", 1]]')
