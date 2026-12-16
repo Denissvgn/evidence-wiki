@@ -109,7 +109,7 @@ Required field meanings:
 |-------|---------|
 | `type` | Always `normalized_source`. |
 | `normalized_format` | Contract version this record claims. See "Contract Status and Versioning". Required for records written outside this package; absent means a legacy record from this package's own normalizer. |
-| `source_id` | Exact manifest `id`, or a stable manual ID for manual records. |
+| `source_id` | Exact manifest `id`, or a stable manual ID for manual records, with no leading or trailing whitespace. |
 | `source_kind` | Manifest `kind`, such as `paper`, `pdf`, `repo_link`, `web_link`, `codebase_architecture`, or `manual_note`. |
 | `status` | Normalization lifecycle status. |
 | `evidence_usable` | The producer's recorded usability claim. `false` blocks evidence use; `true` still requires current classification where applicable and the consumer's other checks. A legacy native HTML record can retain `true` while inspection and required coverage refuse it pending reclassification. |
@@ -1483,8 +1483,8 @@ altered qualifications when the source or workspace requires the profile.
 - `type` is `normalized_source`;
 - `normalized_format` is a version this package accepts, or is absent on a record from
   this package's own normalizer;
-- `source_id` matches a manifest record unless it starts with `manual:`, and the record
-  lives at the path that source id resolves to;
+- `source_id` has no leading or trailing whitespace and matches a manifest record unless it
+  starts with `manual:`, and the record lives at the path that source id resolves to;
 - the record's `raw_paths` account for every raw path the manifest records, and a
   declared `raw_fingerprint` matches the manifest's;
 - required sections are present in order;

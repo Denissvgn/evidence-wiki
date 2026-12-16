@@ -93,6 +93,7 @@ validate_structured_payload = _core_records.validate_structured_payload
 validate_structured_view_block = _core_records.validate_structured_view_block
 _string_list = _core_records._string_list
 _structured_violation = _core_records._structured_violation
+_manifest_entry = _core_records._manifest_entry
 
 
 
@@ -488,8 +489,7 @@ def validate_record(
 
 
 def check_host_capture(project_root, manifest_by_id, frontmatter, body) -> list[Violation]:
-    source_id = frontmatter.get("source_id")
-    record = manifest_by_id.get(source_id, {}) if isinstance(source_id, str) else {}
+    record = _manifest_entry(manifest_by_id, frontmatter)
     if not _core_records.declares_host_capture(record, frontmatter):
         return []
     owner = load_workspace_module(_SCRIPT_DIR, "_host_capture", cache=_CAPTURE_VALIDATION_MODULES)
@@ -506,8 +506,7 @@ def check_qualified_packet(
     project_root: Path | None, config: dict[str, Any], manifest_by_id: dict[str, dict[str, Any]], frontmatter: dict[str, Any],
 ) -> list[Violation]:
     """A producer name or cached validation flag never waives original-byte checks."""
-    source_id = frontmatter.get("source_id")
-    record = manifest_by_id.get(source_id, {}) if isinstance(source_id, str) else {}
+    record = _manifest_entry(manifest_by_id, frontmatter)
     if not _core_records.declares_qualified_packet(config, record, frontmatter):
         return []
     normalized_issues = load_workspace_module(_SCRIPT_DIR, "_qualified_packet", cache=_CAPTURE_VALIDATION_MODULES).normalized_issues
@@ -520,8 +519,7 @@ def check_execution_evidence(
     project_root: Path | None, config: dict[str, Any], manifest_by_id: dict[str, dict[str, Any]], frontmatter: dict[str, Any],
 ) -> list[Violation]:
     """Native and external renderings must retain the same original execution closure."""
-    source_id = frontmatter.get("source_id")
-    record = manifest_by_id.get(source_id, {}) if isinstance(source_id, str) else {}
+    record = _manifest_entry(manifest_by_id, frontmatter)
     if not _core_records.declares_execution_evidence(record, frontmatter):
         return []
     execution = load_workspace_module(_SCRIPT_DIR, "_execution_evidence", cache=_CAPTURE_VALIDATION_MODULES)
@@ -534,8 +532,7 @@ def check_market_evidence(
     project_root: Path | None, config: dict[str, Any], manifest_by_id: dict[str, dict[str, Any]], frontmatter: dict[str, Any],
 ) -> list[Violation]:
     """Bind native or external scalar views to the original delegated slice."""
-    source_id = frontmatter.get("source_id")
-    record = manifest_by_id.get(source_id, {}) if isinstance(source_id, str) else {}
+    record = _manifest_entry(manifest_by_id, frontmatter)
     if not _core_records.declares_market_evidence(record, frontmatter):
         return []
     market = load_workspace_module(_SCRIPT_DIR, "_market_evidence", cache=_CAPTURE_VALIDATION_MODULES)
@@ -547,8 +544,7 @@ def check_market_evidence(
 def check_usage_evidence(
     project_root: Path | None, config: dict[str, Any], manifest_by_id: dict[str, dict[str, Any]], frontmatter: dict[str, Any],
 ) -> list[Violation]:
-    source_id = frontmatter.get("source_id")
-    record = manifest_by_id.get(source_id, {}) if isinstance(source_id, str) else {}
+    record = _manifest_entry(manifest_by_id, frontmatter)
     usage = load_workspace_module(_SCRIPT_DIR, "_usage_gate", cache=_CAPTURE_VALIDATION_MODULES)
     return [Violation(USAGE_EVIDENCE_INVALID, reason, field="usage_revision_id",
                       remediation=_core_records.USAGE_EVIDENCE_REMEDIATION)

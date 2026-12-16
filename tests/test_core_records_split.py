@@ -192,6 +192,12 @@ CASES = [
      {"raw_fingerprint": "sha256:" + "1" * 64}, {}),
     ("manifest-missing-with-profile", record_text({"execution_evidence": {"profile": "execution_evidence/v1"}}),
      MISSING, {}),
+    ("padded-id-host-capture-kind", record_text({"source_id": f" {SOURCE_ID} "}), {"kind": "host_capture"}, {}),
+    ("padded-id-execution-kind", record_text({"source_id": f"{SOURCE_ID}\n"}), {"kind": "execution_evidence"}, {}),
+    ("padded-id-market-metadata", record_text({"source_id": f"\t{SOURCE_ID}"}),
+     {"metadata": {"market_profile": "market_evidence/v1"}}, {}),
+    ("padded-id-packet-config", record_text({"source_id": f" {SOURCE_ID}"}), {"kind": "codebase_architecture"},
+     {"integrations": {"codebase_analysis": {"intake_profile": "qualified_context_packet/v1"}}}),
 ]
 
 
@@ -303,3 +309,89 @@ def test_the_host_capture_placeholder_passes_only_as_the_normalizer_writes_it(tr
     v2 = {"kind": "host_capture", "provenance": V2_CAPTURE}
     assert core.unattested_host_capture_issues(v2, placeholder) == [
         "capture_normalization_original_or_stored_consistency_invalid"]
+
+
+# --------------------------------------------------------------------------- a padded source id
+
+#: (label, manifest entry fields, config): an entry that holds the record to a profile check.
+PROFILE_ENTRIES = [
+    ("host-capture-kind", {"kind": "host_capture"}, {}),
+    ("execution-kind", {"kind": "execution_evidence"}, {}),
+    ("execution-metadata", {"metadata": {"execution_profile": "execution_evidence/v1"}}, {}),
+    ("market-kind", {"kind": "market_evidence"}, {}),
+    ("market-metadata", {"metadata": {"market_profile": "market_evidence/v1"}}, {}),
+    ("packet-config", {"kind": "codebase_architecture"},
+     {"integrations": {"codebase_analysis": {"intake_profile": "qualified_context_packet/v1"}}}),
+    ("packet-metadata", {"metadata": {"codebase_intake_profile": "qualified_context_packet/v1"}}, {}),
+    ("usage-metadata", {"metadata": {"retrieval_eligible": False}}, {}),
+]
+PADDINGS = [(" ", " "), ("\t", "\n"), (" ", ""), ("", "\r\n")]
+PROFILE_CODES = {"NORMALIZED_CONTRACT_HOST_CAPTURE_INVALID", "NORMALIZED_CONTRACT_QUALIFIED_PACKET_INVALID",
+                 "NORMALIZED_CONTRACT_EXECUTION_EVIDENCE_INVALID", "NORMALIZED_CONTRACT_MARKET_EVIDENCE_INVALID",
+                 "NORMALIZED_CONTRACT_USAGE_EVIDENCE_INVALID"}
+
+
+def profile_codes(violations) -> set[str]:
+    return {item["code"] for item in violations} & PROFILE_CODES
+
+
+def padded_id_refused(violations) -> bool:
+    return any(item["code"] == "NORMALIZED_CONTRACT_FRONTMATTER_INVALID" and item["field"] == "source_id"
+               for item in violations)
+
+
+def workspace_violations(contract, root: Path, text: str, manifest: dict, config: dict, *, with_root: bool) -> list:
+    path = contract.expected_record_path(root / "sources" / "normalized", SOURCE_ID)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    violations = contract.validate_record(path, manifest_by_id=manifest, normalized_root=path.parent,
+                                          project_root=root if with_root else None, config=config)
+    return [violation.to_dict() for violation in violations]
+
+
+@each_tree
+@pytest.mark.parametrize("with_root", [False, True], ids=["no-root", "root"])
+@pytest.mark.parametrize(("label", "entry", "config"), PROFILE_ENTRIES, ids=[case[0] for case in PROFILE_ENTRIES])
+def test_a_padded_source_id_is_held_to_its_entrys_profile_checks_in_the_workspace(
+        tree, with_root, label, entry, config, tmp_path, no_host_state):
+    contract = fresh(tree, "_normalized_contract")
+    manifest = manifest_for(entry)
+    plain = workspace_violations(contract, tmp_path / "plain", record_text(), manifest, config, with_root=with_root)
+    # The entry must hold the plain record to a profile check, or a padded one passing it would prove nothing.
+    assert profile_codes(plain), plain
+    assert not padded_id_refused(plain)
+    for before, after in PADDINGS:
+        text = record_text({"source_id": before + SOURCE_ID + after})
+        padded = workspace_violations(contract, tmp_path / repr(before + after), text, manifest, config,
+                                      with_root=with_root)
+        assert padded_id_refused(padded), (before, after, padded)
+        assert profile_codes(padded) == profile_codes(plain), (before, after, padded)
+
+
+@pytest.mark.parametrize(("label", "entry", "config"), PROFILE_ENTRIES, ids=[case[0] for case in PROFILE_ENTRIES])
+def test_a_padded_source_id_is_held_to_its_entrys_profile_checks_by_the_library(label, entry, config, no_host_state):
+    from evidence_wiki import verification
+
+    manifest = manifest_for(entry)
+    plain = verification.validate_normalized_record(record_text(), manifest_by_id=manifest, config=config,
+                                                    usage_configured=False)
+    assert profile_codes(plain), plain
+    assert not padded_id_refused(plain)
+    for before, after in PADDINGS:
+        padded = verification.validate_normalized_record(record_text({"source_id": before + SOURCE_ID + after}),
+                                                         manifest_by_id=manifest, config=config, usage_configured=False)
+        assert padded_id_refused(padded), (before, after, padded)
+        assert profile_codes(padded) == profile_codes(plain), (before, after, padded)
+
+
+@each_tree
+def test_only_surrounding_whitespace_in_a_source_id_is_refused(tree):
+    core = fresh(tree, "_core_records")
+    for value in ("data:a", "data:a b", "data:a​", "manual:notes"):
+        assert not [item for item in core.check_frontmatter({"source_id": value}) if item.field == "source_id"], value
+    for value in (" data:a", "data:a ", "\ndata:a", "data:a　"):
+        [violation] = [item for item in core.check_frontmatter({"source_id": value}) if item.field == "source_id"]
+        assert (violation.code, violation.actual) == (core.FRONTMATTER_INVALID, repr(value))
+    # Other required text fields keep accepting surrounding whitespace.
+    assert not [item for item in core.check_frontmatter({"source_id": "a", "source_kind": " pdf ", "manifest_path": " m "})
+                if item.field in {"source_kind", "manifest_path"}]
