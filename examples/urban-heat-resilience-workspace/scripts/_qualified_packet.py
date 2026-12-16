@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import _core_records
 from _evidence_revision import observation, read_observed_file
 from _native_fs import os
 from _normalized_contract import safe_source_id
@@ -30,7 +31,7 @@ from _packet_engine import (
 from _script_errors import ScriptRefusal
 from _workspace_module_loader import load_workspace_module
 
-PROFILE = "qualified_context_packet/v1"
+PROFILE = _core_records.PACKET_PROFILE
 VALIDATOR = f"{ENGINE_DISTRIBUTION}/{ENGINE_VERSION}:context-packet-validation/v1"
 # Earlier validator generations. Snapshots that record one stay invalid; verification only names
 # the cause once every other binding holds. Add the outgoing identity here when VALIDATOR changes.
@@ -45,8 +46,7 @@ MAX_BYTES = 16 * 1024 * 1024
 MAX_DEPTH = 64
 
 
-class IntakeInvalid(ValueError):
-    """Stable refusal reason for an inert delivery, without echoing its contents."""
+IntakeInvalid = _core_records.IntakeInvalid
 
 
 def profiles() -> dict[str, Any]:
@@ -60,25 +60,7 @@ def profiles() -> dict[str, Any]:
     }
 
 
-def profile_for(config: dict[str, Any], record: dict[str, Any], normalized: dict[str, Any] | None = None) -> str | None:
-    metadata = record.get("metadata") or {}
-    metadata = metadata if isinstance(metadata, dict) else {}
-    integrations = config.get("integrations") or {}
-    codebase = integrations.get("codebase_analysis") or {} if isinstance(integrations, dict) else {}
-    codebase = codebase if isinstance(codebase, dict) else {}
-    declared = []
-    if record.get("kind") == "codebase_architecture" and "intake_profile" in codebase:
-        declared.append(codebase["intake_profile"])
-    if "codebase_intake_profile" in metadata:
-        declared.append(metadata["codebase_intake_profile"])
-    if normalized is not None and "qualified_context" in normalized and normalized["qualified_context"] is not None:
-        report = normalized["qualified_context"]
-        declared.append(report.get("profile") if isinstance(report, dict) else None)
-    if not declared:
-        return None
-    if any(value != PROFILE for value in declared):
-        raise IntakeInvalid("unsupported_or_conflicting_intake_profile")
-    return PROFILE
+profile_for = _core_records.packet_profile_for
 
 
 def portable_path(value: Any) -> str:

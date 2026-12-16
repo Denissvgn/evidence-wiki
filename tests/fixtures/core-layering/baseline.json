@@ -36,7 +36,6 @@
     ["_structured_view", "sys.path in <module>"],
     ["_structured_view", "sys.path.insert(0, str(_SCRIPT_DIR)) in <module>"],
     ["_temporal_contract", "_record_artifacts.artifact_path"],
-    ["_usage_gate", "_evidence_usage.CLAIM_KEYS"],
     ["verify_quotes", "builtins.SystemExit('PyYAML is required to verify grounding quotes') in <module>"],
     ["verify_quotes", "builtins.SystemExit('refused (PLATFORM_UNSUPPORTED): EvidenceWiki runs on Linux and macOS; nati...) in <module>"],
     ["verify_quotes", "os.name in <module>"],

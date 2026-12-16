@@ -147,8 +147,18 @@ def additional_owners(reader,monkeypatch):
     loaded={name:load_isolated_module("fresh_yaml_"+name,scripts/(name+".py")) for name in
         ("_selected_publication","_normalized_contract","_pack_revision_guard","_pack_revision_impact",
          "question_status","source_inventory")}
-    for owner in loaded.values(): monkeypatch.setattr(owner,"safe_load",reader.safe_load_current)
+    for owner in loaded.values():
+        # The record splitter runs in the core stem: replace the parser in the globals it reads.
+        if owner is loaded["_normalized_contract"]:
+            monkeypatch.setitem(owner.split_record.__globals__,"safe_load",reader.safe_load_current)
+        else:
+            monkeypatch.setattr(owner,"safe_load",reader.safe_load_current)
     return loaded
+
+
+def owner_parser(owner):
+    """The parser an owner reads YAML with: the record splitter's own for the normalized contract."""
+    return owner.split_record.__globals__["safe_load"] if hasattr(owner,"split_record") else owner.safe_load
 
 
 @pytest.mark.parametrize("stream",[
@@ -170,9 +180,9 @@ def test_additional_fresh_owner_parsers_keep_portable_values_and_refusal_classes
     try: expected=yaml.safe_load(raw)
     except Exception as error:
         for owner in additional_owners.values():
-            with pytest.raises(type(error)): owner.safe_load(raw)
+            with pytest.raises(type(error)): owner_parser(owner)(raw)
     else:
-        for owner in additional_owners.values(): assert owner.safe_load(raw)==expected
+        for owner in additional_owners.values(): assert owner_parser(owner)(raw)==expected
 
 
 def test_actual_config_and_normalized_consumers_observe_fresh_inputs(additional_owners,tmp_path):

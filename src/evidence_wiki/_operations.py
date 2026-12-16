@@ -7,7 +7,7 @@ from typing import Any
 
 from ._onboarding_operations import rows as onboarding_rows
 
-OPERATION_MATRIX_VERSION = "47"
+OPERATION_MATRIX_VERSION = "48"
 
 # API name, shell entry point, filesystem effects, locking, subprocess boundary.
 _ROWS = (
@@ -177,6 +177,7 @@ _ROWS = (
     ("verification.split_record", None, "none", "process-wide script-load lock, held while the packaged scripts load; no workspace is opened and no caller-directed file is read", "none"),
     ("verification.verify_quote", None, "none", "process-wide script-load lock, held while the packaged scripts load; no workspace is opened and no caller-directed file is read", "none"),
     ("verification.verify_anchor", None, "none", "process-wide script-load lock, held while the packaged scripts load; no workspace is opened and no caller-directed file is read", "none"),
+    ("verification.validate_normalized_record", None, "none", "process-wide script-load lock, held while the packaged scripts load; no workspace is opened and no caller-directed file is read", "none"),
     ("questions.claim", "scripts/question_claim.py claim", "question claim and activity log", "per-question lock; separate log append lock", "none"),
     ("questions.release", "scripts/question_claim.py release", "question claim and activity log", "per-question lock; separate log append lock", "none"),
     ("questions.answer", "scripts/question_resolve.py answer", "question resolution and activity log", "per-question lock; separate log append lock", "none"),

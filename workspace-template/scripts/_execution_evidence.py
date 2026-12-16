@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import _core_records
 from _core_bounds import EvidenceInvalid, bounded_list, digest, exact_object, name, timestamp
 from _evidence_authority import load_trust, verify_attestation
 from _evidence_revision import content_id
@@ -32,7 +33,7 @@ from _record_artifacts import (
 )
 from _workspace_module_loader import load_workspace_module
 
-PROFILE = "execution_evidence/v1"
+PROFILE = _core_records.EXECUTION_PROFILE
 SCHEMA = "execution-evidence/v1"
 RECORD_FILE = "execution-record.json"
 OUTCOMES = frozenset({"passed", "failed", "skipped", "inconclusive"})
@@ -49,23 +50,7 @@ def profile_description() -> dict[str, Any]:
             "max_entries": MAX_ENTRIES, "max_bytes": MAX_BYTES}
 
 
-def profile_for(record: dict[str, Any], normalized: dict[str, Any] | None = None) -> str | None:
-    metadata = record.get("metadata") or {}
-    if not isinstance(metadata, dict):
-        raise EvidenceInvalid("invalid_source_metadata")
-    declarations = []
-    if record.get("kind") == "execution_evidence":
-        declarations.append(PROFILE)
-    if "execution_profile" in metadata:
-        declarations.append(metadata["execution_profile"])
-    if normalized is not None and normalized.get("execution_evidence") is not None:
-        report = normalized["execution_evidence"]
-        declarations.append(report.get("profile") if isinstance(report, dict) else None)
-    if not declarations:
-        return None
-    if any(value != PROFILE for value in declarations):
-        raise EvidenceInvalid("unsupported_or_conflicting_execution_profile")
-    return PROFILE
+profile_for = _core_records.execution_profile_for
 
 
 def text_list(value: Any) -> list[str]:

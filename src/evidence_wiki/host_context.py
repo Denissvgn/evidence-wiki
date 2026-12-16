@@ -561,6 +561,7 @@ _PURE_SEAMS = {
     ("_normalized_contract", "split_record"): "verification.split_record",
     ("_core_quotes", "verify_quote"): "verification.verify_quote",
     ("_core_structured", "verify_anchor"): "verification.verify_anchor",
+    ("_core_records", "validate_normalized_record"): "verification.validate_normalized_record",
 }
 _ROOTLESS_SEAMS = frozenset(_PURE_SEAMS) | {("qualified_packet", "profiles"), ("evidence_snapshots", "run_verify")}
 _WRITE_SEAMS = frozenset({

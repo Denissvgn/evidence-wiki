@@ -24,7 +24,7 @@ from evidence_wiki.host_context import HostContext  # noqa: E402
 
 FUNCTIONS = [
     "anchor_value_matches", "quote_match", "resolve_location_hint", "resolve_pointer", "split_record",
-    "verify_anchor", "verify_quote",
+    "validate_normalized_record", "verify_anchor", "verify_quote",
 ]
 
 
@@ -274,6 +274,77 @@ def test_verify_anchor_agrees_with_resolve_pointer_and_anchor_value_matches_and_
     assert json.dumps(document) == snapshot
 
 
+RECORD = (REPO_ROOT / "examples/urban-heat-resilience-workspace/sources/normalized"
+          / "raw--raw-data-heat-plan-comparison-a106c345d8.md").read_text(encoding="utf-8")
+RECORD_ID = "raw:raw-data-heat-plan-comparison-a106c345d8"
+MANIFEST = {RECORD_ID: {"id": RECORD_ID, "raw_paths": ["raw/data/heat-plan-comparison.csv"]}}
+
+
+def test_validate_normalized_record_is_keyword_only_and_needs_a_stated_usage_configuration():
+    with pytest.raises(TypeError):
+        verification.validate_normalized_record(RECORD, False)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        verification.validate_normalized_record(RECORD)  # type: ignore[call-arg]
+    for value in (None, 0, "no"):
+        with pytest.raises(TypeError):
+            verification.validate_normalized_record(RECORD, usage_configured=value)
+
+
+def test_validate_normalized_record_passes_a_conforming_record_and_reports_violations_as_dicts():
+    assert verification.validate_normalized_record(RECORD, manifest_by_id=MANIFEST, usage_configured=False) == []
+    [missing] = verification.validate_normalized_record("no frontmatter", usage_configured=False)
+    assert missing["code"] == "NORMALIZED_CONTRACT_FRONTMATTER_MISSING"
+    assert set(missing) == {"code", "message", "field", "expected", "actual", "remediation"}
+    codes = [violation["code"] for violation in verification.validate_normalized_record(
+        RECORD.replace("normalized_format: 1", "normalized_format: 9"), manifest_by_id=MANIFEST,
+        usage_configured=False)]
+    assert codes == ["NORMALIZED_CONTRACT_FORMAT_VERSION_UNSUPPORTED"]
+
+
+@pytest.mark.parametrize(("manifest", "config", "frontmatter", "reason"), [
+    ({RECORD_ID: {"id": RECORD_ID, "kind": "execution_evidence"}}, None, "", "execution_original_context_required"),
+    ({RECORD_ID: {"id": RECORD_ID, "kind": "market_evidence"}}, None, "", "market_original_context_required"),
+    ({RECORD_ID: {"id": RECORD_ID, "kind": "codebase_architecture"}},
+     {"integrations": {"codebase_analysis": {"intake_profile": "qualified_context_packet/v1"}}}, "",
+     "packet_original_context_required"),
+    (None, None, "qualified_context: {profile: other/v1}\n", "unsupported_or_conflicting_intake_profile"),
+    (None, None, "retrieval_eligible: false\n", "usage_permission_denied"),
+    ({RECORD_ID: {"id": RECORD_ID, "kind": "host_capture"}}, None, "",
+     "host_capture_original_or_qualifications_invalid"),
+])
+def test_validate_normalized_record_refuses_a_record_whose_originals_it_cannot_see(manifest, config, frontmatter,
+                                                                                   reason):
+    text = RECORD.replace("type: normalized_source\n", "type: normalized_source\n" + frontmatter, 1)
+    reasons = [violation["message"] for violation in verification.validate_normalized_record(
+        text, manifest_by_id=manifest, config=config, usage_configured=False)]
+    assert reason in reasons
+
+
+def test_validate_normalized_record_ignores_a_manifest_entry_for_another_source_and_changes_neither_mapping():
+    manifest = {"other": {"id": "other", "kind": "market_evidence"}, **MANIFEST}
+    config = {"integrations": {"codebase_analysis": {"intake_profile": "qualified_context_packet/v1"}}}
+    before = json.dumps([manifest, config], sort_keys=True)
+    assert verification.validate_normalized_record(RECORD, manifest_by_id=manifest, config=config,
+                                                   usage_configured=False) == []
+    assert json.dumps([manifest, config], sort_keys=True) == before
+
+
+def test_validate_normalized_record_reads_no_sidecar(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    block = ("structured_view:\n  path: raw--raw-data-heat-plan-comparison-a106c345d8.structured.json\n"
+             "  content_hash: sha256:" + "0" * 64 + "\n")
+    text = RECORD.replace("type: normalized_source\n", "type: normalized_source\n" + block, 1)
+    assert verification.validate_normalized_record(text, manifest_by_id=MANIFEST, usage_configured=False) == []
+
+
+@pytest.mark.parametrize("manifest", [None, {}, {"other": {"id": "other"}}])
+def test_validate_normalized_record_refuses_a_record_whose_manifest_entry_it_is_not_given(manifest):
+    [violation] = verification.validate_normalized_record(RECORD, manifest_by_id=manifest, usage_configured=False)
+    assert (violation["code"], violation["field"]) == ("NORMALIZED_CONTRACT_MANIFEST_MISMATCH", "source_id")
+    manual = RECORD.replace(f"source_id: {RECORD_ID}", "source_id: manual:heat-notes", 1)
+    assert verification.validate_normalized_record(manual, manifest_by_id=manifest, usage_configured=False) == []
+
+
 def test_verify_anchor_never_reports_a_structured_view_that_it_never_binds():
     assert not {"structured_view_missing", "structured_view_corrupt"} & {
         verification.verify_anchor({}, "a", expected="x")["result"],
@@ -299,6 +370,11 @@ def results():
         verification.verify_quote({}, QUOTE_BODY, quote="rose", location_hint="nope"),
         verification.verify_anchor({"a": [1, {"b": None}]}, "/a/1/b", expected="null"),
         verification.verify_anchor({"a": 1}, "/a", expected="2"), verification.verify_anchor({"a": 1}, "/x", expected="1"),
+        verification.validate_normalized_record(RECORD, manifest_by_id=MANIFEST, usage_configured=False),
+        verification.validate_normalized_record(RECORD, usage_configured=True),
+        verification.validate_normalized_record("no frontmatter", usage_configured=False),
+        verification.validate_normalized_record(RECORD.replace("type: normalized_source", "type: other"),
+                                                usage_configured=False),
     ]
 
 
@@ -394,7 +470,7 @@ def test_split_record_lets_a_programming_error_in_the_load_path_propagate(monkey
 
     def load(root, stem):
         module = real(root, stem)
-        monkeypatch.setattr(module, "safe_load", fail)
+        monkeypatch.setitem(module.split_record.__globals__, "safe_load", fail)
         return module
 
     monkeypatch.setattr(verification, "_load_packaged_script", load)
@@ -428,6 +504,8 @@ CALLS = {
     "verification.split_record": lambda: verification.split_record("x"),
     "verification.verify_quote": lambda: verification.verify_quote({}, "x", quote="x", location_hint=None),
     "verification.verify_anchor": lambda: verification.verify_anchor({"a": "x"}, "a", expected="x"),
+    "verification.validate_normalized_record": lambda: verification.validate_normalized_record(
+        "x", usage_configured=False),
 }
 
 
