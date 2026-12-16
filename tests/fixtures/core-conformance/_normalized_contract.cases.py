@@ -306,11 +306,10 @@ CASES.value("check_host_capture", "similar-key", args=[None, {}, {"Host_Capture"
 CASES.value("check_host_capture", "arguments-that-are-not-read", args=[5, {}, {}, None])
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str")):
     CASES.refusal("check_host_capture", f"frontmatter-has-no-get-{slug}", args=[None, {}, front, ""], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 3),
-                  backstop="_core_records.declares_host_capture(record, frontmatter)")
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 1))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal("check_host_capture", f"manifest-has-no-get-{slug}", args=[None, manifest, {"source_id": "a"}, ""],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('manifest_by_id.get(source_id, {})', 1))
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 1))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "kind", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal("check_host_capture", f"manifest-entry-has-no-get-{slug}", args=[None, {"a": entry}, {"source_id": "a"}, ""],
                   raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_host_capture(record, frontmatter)",
@@ -341,6 +340,11 @@ CASES.value(HC, "failed-record-with-another-reason", args=[None, {}, {**HC_FAILE
 CASES.value(HC, "failed-record-with-no-reasons", args=[None, {}, {k: v for k, v in HC_FAILED.items() if k != "unusable_evidence_reasons"}, ""])
 CASES.value(HC, "failed-record-with-reasons-set-to-none", args=[None, {}, {**HC_FAILED, "unusable_evidence_reasons": None}, ""])
 CASES.value(HC, "failed-record-with-the-reason-padded", args=[None, {}, {**HC_FAILED, "unusable_evidence_reasons": ["host_capture_invalid "]}, ""])
+# A padded id reaches its entry by the stripped id, as the manifest-entry check finds it; a blank one reaches none.
+CASES.value(HC, "subject-through-a-padded-source-id", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": " a\n"}, ""])
+# Padding str.strip removes but ASCII whitespace does not include still reaches the entry.
+CASES.value(HC, "subject-through-a-unit-separator-padded-source-id", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": "a\x1f"}, ""])
+CASES.value(HC, "blank-source-id-reaches-no-entry", args=[None, {" ": {"kind": "host_capture"}, "": {"kind": "host_capture"}}, {"source_id": " "}, ""])
 
 def hook_rows(prefix, *, profile, kind, settings=False):
     """Records a hook leaves alone, for the hook whose frontmatter key is ``prefix`` and whose manifest kind and metadata key are given."""
@@ -354,6 +358,9 @@ def hook_rows(prefix, *, profile, kind, settings=False):
         ("unknown-source-id", {}, {"b": {"kind": kind}}, {"source_id": "a"}),
         # A padded id now resolves to its entry: kept only where that entry declares no profile without the setting.
         *([("source-id-is-padded", {}, {"a": {"kind": kind}}, {"source_id": " a"})] if settings else []),
+        # A blank id names no entry, even one the manifest files under that key or under the empty key. The packet
+        # gate leaves this row alone either way without its setting, so its blank case is a vector of its own.
+        ("source-id-is-blank", {}, {" ": {"kind": kind}, "": {"kind": kind}}, {"source_id": " "}),
         ("source-id-is-not-text", {}, {"5": {"kind": kind}}, {"source_id": 5}),
         ("source-id-is-bytes", {}, {"a": {"kind": kind}}, {"source_id": b"a"}),
         ("source-id-is-none", {}, {"None": {"kind": kind}}, {"source_id": None}),
@@ -445,6 +452,11 @@ for slug, config, manifest, front in (
         ("selected-profile-of-another-kind-is-not-a-subject", SELECTED, {"a": {"kind": "pdf"}}, {"source_id": "a"})):
     CASES.value(QP, slug, args=[None, config, manifest, front])
 CASES.value(QP, "project-root-is-anything", args=[5, {}, {}, {}])
+CASES.value(QP, "blank-source-id-reaches-no-entry", args=[None, {"integrations": {"codebase_analysis": {"intake_profile": 1}}},
+                                                          {" ": {"kind": "codebase_architecture"}, "": {"kind": "codebase_architecture"}},
+                                                          {"source_id": " "}])
+CASES.value(QP, "subject-through-a-padded-source-id", args=[None, {"integrations": {"codebase_analysis": {"intake_profile": 1}}},
+                                                            {"a": {"kind": "codebase_architecture"}}, {"source_id": "a "}])
 for slug, config, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "integrations", "str"), ("int", 5, "int"),
                            ("tuple", (), "tuple")):
     CASES.refusal(QP, f"config-has-no-get-{slug}", args=[None, config, {}, {}], raises="builtins.AttributeError",
@@ -452,11 +464,10 @@ for slug, config, kind in (("none", None, "NoneType"), ("list", [], "list"), ("t
                   backstop=("normalized_issues(project_root, config, record, frontmatter)", 1))
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(QP, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 4),
-                  backstop="_core_records.declares_qualified_packet(config, record, frontmatter)")
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 2))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(QP, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 2))
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 2))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(QP, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
                   raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_qualified_packet(config, record, frontmatter)",
@@ -468,6 +479,7 @@ for slug, config, manifest, front in hook_rows_for("execution_evidence", profile
     CASES.value(EE, slug, args=[None, config, manifest, front])
 CASES.value(EE, "config-is-not-read", args=[None, None, {}, {}])
 CASES.value(EE, "config-is-anything", args=[None, "x", {"a": {"kind": "pdf"}}, {"source_id": "a"}])
+CASES.value(EE, "subject-through-a-padded-source-id", args=[None, {}, {"a": {"kind": "execution_evidence"}}, {"source_id": "\ta"}])
 CASES.value(EE, "project-root-is-not-read", args=[Path("/ws"), {}, {}, {}])
 
 # A record is an execution subject by its block, by its manifest kind or by the profile its metadata declares.
@@ -492,12 +504,10 @@ for slug, manifest, front in (
     CASES.value(EE, slug, args=[None, {}, manifest, front])
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(EE, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 5),
-                  backstop=["_core_records.declares_execution_evidence(record, frontmatter)"] + (
-                      [] if slug == "none" else ["execution.normalized_issues(project_root, config, record, frontmatter)"]))
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 3))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(EE, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 3))
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 3))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(EE, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
                   raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_execution_evidence(record, frontmatter)",
@@ -509,6 +519,7 @@ for slug, config, manifest, front in hook_rows_for("market_evidence", profile="m
     CASES.value(ME, slug, args=[None, config, manifest, front])
 CASES.value(ME, "config-is-not-read", args=[None, None, {}, {}])
 CASES.value(ME, "config-is-anything", args=[None, "x", {"a": {"kind": "pdf"}}, {"source_id": "a"}])
+CASES.value(ME, "subject-through-a-padded-source-id", args=[None, {}, {"a": {"kind": "market_evidence"}}, {"source_id": " a"}])
 CASES.value(ME, "project-root-is-not-read", args=[Path("/ws"), {}, {}, {}])
 
 # A record is a market subject by its block, by its manifest kind or by the profile its metadata declares.
@@ -532,12 +543,10 @@ for slug, manifest, front in (
     CASES.value(ME, slug, args=[None, {}, manifest, front])
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(ME, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 6),
-                  backstop=["_core_records.declares_market_evidence(record, frontmatter)"] + (
-                      ["market.normalized_issues(project_root, config, record, frontmatter)"] if slug in ("text", "int") else []))
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 4))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(ME, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 4))
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 4))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(ME, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
                   raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_market_evidence(record, frontmatter)",
@@ -547,10 +556,10 @@ for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"
 UE = "check_usage_evidence"
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(UE, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 7))
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 5))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(UE, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 5))
+                  message=NO_GET.format(kind), guard=("_manifest_entry(manifest_by_id, frontmatter)", 5))
 
 # The usage validator reads a claim anywhere in the manifest entry, its metadata or provenance, or the frontmatter,
 # and refuses it without asking anyone; a record with no claim is refused only where the host configured usage.
@@ -569,6 +578,8 @@ for slug, config, manifest, front in (
         ("policy-label-nested-deeper-is-not-read", CONFIGURED, {}, {"metadata": {"inner": {"usage_policy": 1}}}),
         ("retrieval-denied", {}, {}, {"retrieval_eligible": False}),
         ("retrieval-denied-in-the-manifest-entry", {}, {"a": {"retrieval_eligible": False}}, {"source_id": "a"}),
+        ("retrieval-denied-in-the-entry-of-a-padded-source-id", {}, {"a": {"retrieval_eligible": False}}, {"source_id": "a\n"}),
+        ("blank-source-id-reaches-no-entry", CONFIGURED, {" ": {"retrieval_eligible": False}, "": {"retrieval_eligible": False}}, {"source_id": " "}),
         ("retrieval-not-a-boolean", {}, {}, {"retrieval_eligible": "yes"}),
         ("retrieval-is-one", {}, {}, {"retrieval_eligible": 1}),
         ("retrieval-is-none", {}, {}, {"retrieval_eligible": None}),
@@ -2068,7 +2079,8 @@ for vector_id in (
 ):
     CASES.retire(vector_id, MOVED)
 # A source_id padded with whitespace is now refused by the frontmatter check, and every check resolves the manifest
-# entry by the stripped id. These vectors froze the padded id passing; the new outcome is captured once it is on main.
+# entry by the stripped id. These vectors froze the padded id passing; the new outcomes are the `subject-through-a-padded-source-id`,
+# `source-id-is-blank` and `blank-source-id-reaches-no-entry` vectors here and the padded ones in _core_records.
 PADDED = "withdrawn: a padded source_id is now refused and its manifest entry resolved stripped, so the frozen outcome no longer holds"
 for vector_id in ("check_frontmatter:source-id-padded-is-valid", "check_host_capture:source-id-is-padded-so-it-misses-the-entry",
                   "check_execution_evidence:source-id-is-padded", "check_market_evidence:source-id-is-padded"):
@@ -2129,3 +2141,41 @@ CASES.restate("validate_document:configuration-has-no-get-tuple", MOVED_GUARD + 
 CASES.restate("validate_document:configuration-has-no-get-true", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
 CASES.restate("validate_document:body-is-none", MOVED_GUARD + "; guards were [[\"_SECTION_HEADING_RE.finditer(body)\", 1]]")
 CASES.restate("validate_document:body-is-bytes", MOVED_GUARD + "; guards were [[\"_SECTION_HEADING_RE.finditer(body)\", 1]]")
+# The manifest-entry lookup each gate made itself moved into _core_records._manifest_entry, which strips the id, so a
+# refusal from that lookup is guarded by this stem's call of it.
+MANIFEST_ENTRY_GUARD = ("guards changed when code moved to _core_records: the manifest-entry lookup moved into "
+                        "_core_records._manifest_entry, and the guard now names this stem's call of it")
+CASES.restate("check_host_capture:frontmatter-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 3]]; backstops were [[\"_core_records.declares_host_capture(record, frontmatter)\", null]]")
+CASES.restate("check_host_capture:frontmatter-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 3]]; backstops were [[\"_core_records.declares_host_capture(record, frontmatter)\", null]]")
+CASES.restate("check_host_capture:frontmatter-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 3]]; backstops were [[\"_core_records.declares_host_capture(record, frontmatter)\", null]]")
+CASES.restate("check_host_capture:manifest-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 1]]")
+CASES.restate("check_host_capture:manifest-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 1]]")
+CASES.restate("check_host_capture:manifest-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 1]]")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"_core_records.declares_qualified_packet(config, record, frontmatter)\", null]]")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"_core_records.declares_qualified_packet(config, record, frontmatter)\", null]]")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"_core_records.declares_qualified_packet(config, record, frontmatter)\", null]]")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-int", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"_core_records.declares_qualified_packet(config, record, frontmatter)\", null]]")
+CASES.restate("check_qualified_packet:manifest-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 2]]")
+CASES.restate("check_qualified_packet:manifest-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 2]]")
+CASES.restate("check_qualified_packet:manifest-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 2]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"_core_records.declares_execution_evidence(record, frontmatter)\", null]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"_core_records.declares_execution_evidence(record, frontmatter)\", null], [\"execution.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"_core_records.declares_execution_evidence(record, frontmatter)\", null], [\"execution.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-int", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"_core_records.declares_execution_evidence(record, frontmatter)\", null], [\"execution.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_execution_evidence:manifest-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 3]]")
+CASES.restate("check_execution_evidence:manifest-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 3]]")
+CASES.restate("check_execution_evidence:manifest-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 3]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"_core_records.declares_market_evidence(record, frontmatter)\", null]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"_core_records.declares_market_evidence(record, frontmatter)\", null]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"_core_records.declares_market_evidence(record, frontmatter)\", null], [\"market.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-int", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"_core_records.declares_market_evidence(record, frontmatter)\", null], [\"market.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_market_evidence:manifest-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 4]]")
+CASES.restate("check_market_evidence:manifest-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 4]]")
+CASES.restate("check_market_evidence:manifest-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 4]]")
+CASES.restate("check_usage_evidence:frontmatter-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 7]]")
+CASES.restate("check_usage_evidence:frontmatter-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 7]]")
+CASES.restate("check_usage_evidence:frontmatter-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 7]]")
+CASES.restate("check_usage_evidence:frontmatter-has-no-get-int", MANIFEST_ENTRY_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 7]]")
+CASES.restate("check_usage_evidence:manifest-has-no-get-none", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 5]]")
+CASES.restate("check_usage_evidence:manifest-has-no-get-list", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 5]]")
+CASES.restate("check_usage_evidence:manifest-has-no-get-text", MANIFEST_ENTRY_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", 5]]")

@@ -268,6 +268,16 @@ for name in ("source_id", "source_kind", "manifest_path"):
         if (name, slug) == ("source_id", "padded-is-valid"):
             continue  # a padded source id is refused; its vector is withdrawn in _normalized_contract's ledger
         CASES.value("check_frontmatter", f"{name.replace('_', '-')}-{slug}", args=[frontmatter(**{name: value})])
+# A source id is matched to its manifest entry exactly, so one with surrounding whitespace is refused; whitespace inside
+# it, and a character str.strip keeps, are not padding. A blank id is refused as empty, not as padded.
+for slug, value in (("padded-is-refused", "  a\n"), ("leading-space-is-refused", " a"), ("trailing-space-is-refused", "a "),
+                    ("trailing-lf-is-refused", "a\n"), ("trailing-crlf-is-refused", "a\r\n"), ("leading-tab-is-refused", "\ta"),
+                    ("no-break-space-padding-is-refused", "\u00a0a"), ("line-separator-padding-is-refused", "a\u2028"),
+                    ("ideographic-space-padding-is-refused", "\u3000a"), ("inner-space-is-valid", "a b"),
+                    ("zero-width-space-padding-is-valid", "\u200ba\u200b"), ("padded-manual-id-is-refused", " manual:notes"),
+                    ("padded-long-id-is-refused", "a" * 500 + " ")):
+    CASES.value("check_frontmatter", f"source-id-{slug}", args=[frontmatter(source_id=value)])
+CASES.value("check_frontmatter", "padded-source-id-keeps-the-field-order", args=[frontmatter(source_id=" a", status="done", type="x")])
 for name in ("created", "updated"):
     for slug, value in (("date", datetime.date(2026, 5, 9)), ("datetime", datetime.datetime(2026, 5, 9, 10, 11, 12)),
                         ("aware-datetime", datetime.datetime(2026, 5, 9, 10, 11, 12, tzinfo=datetime.timezone.utc)),
@@ -346,7 +356,7 @@ for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("te
                           ("tuple", (), "tuple")):
     CASES.refusal("check_frontmatter", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard='frontmatter.get("type")',
-                  backstop=[('frontmatter.get(name)', 1), ('frontmatter.get("status")', 1), ('frontmatter.get("evidence_usable")', 1), ('frontmatter.get(name)', 2), ('frontmatter.get(name)', 3), ('frontmatter.get(name)', 4), ('frontmatter.get("normalizer")', 2), 'evaluate_html_usability(frontmatter)'])
+                  backstop=[('frontmatter.get(name)', 1), ('frontmatter.get("source_id")', 1), ('frontmatter.get("status")', 1), ('frontmatter.get("evidence_usable")', 1), ('frontmatter.get(name)', 2), ('frontmatter.get(name)', 3), ('frontmatter.get(name)', 4), ('frontmatter.get("normalizer")', 2), 'evaluate_html_usability(frontmatter)'])
 
 # ----------------------------------------------------------------------------- check_format_version
 NATIVE = {"name": "normalize_sources.py", "version": 1}
@@ -1104,7 +1114,7 @@ for slug, front, manifest in (
     CASES.value("check_manifest_entry", slug, args=[front, manifest])
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list")):
     CASES.refusal("check_manifest_entry", f"frontmatter-has-no-get-{slug}", args=[front, {}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 1))
+                  message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 2))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list")):
     CASES.refusal("check_manifest_entry", f"manifest-has-no-get-{slug}", args=[frontmatter(), manifest], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard="manifest_by_id.get(source_id)")
@@ -1152,6 +1162,14 @@ vn("rendered-coverage-bad", record(frontmatter(extraction_method="adapter", rend
 vn("structured-block-valid", record(frontmatter(structured_view={"path": "sources/normalized/a.structured.json", "content_hash": HASH})))
 vn("structured-block-bad", record(frontmatter(structured_view={"path": 3})))
 vn("path-omitted-from-the-record", record(), manifest={MANIFEST_ID: {**ENTRY, "raw_paths": ["raw/a.json"]}})
+# A padded id is refused, and every check still reads the entry it names once stripped; a blank id reads none.
+vn("padded-id-is-refused-and-its-entry-agrees", record(frontmatter(source_id=" " + MANIFEST_ID + "\n")))
+vn("padded-id-whose-entry-disagrees", record(frontmatter(source_id=MANIFEST_ID + " ")), manifest={MANIFEST_ID: {**ENTRY, "raw_paths": ["raw/a.json"]}})
+vn("padded-id-reaches-a-host-capture-entry", record(frontmatter(source_id="\t" + MANIFEST_ID)), manifest={MANIFEST_ID: {**ENTRY, "kind": "host_capture"}})
+vn("padded-id-reaches-a-usage-denial", record(frontmatter(source_id=MANIFEST_ID + "\r\n")), manifest={MANIFEST_ID: {**ENTRY, "retrieval_eligible": False}})
+vn("no-break-space-padded-id-reaches-a-host-capture-entry", record(frontmatter(source_id="\u00a0" + MANIFEST_ID)),
+   manifest={MANIFEST_ID: {**ENTRY, "kind": "host_capture"}})
+vn("blank-id-reaches-no-entry", record(frontmatter(source_id=" ")), manifest={" ": {**ENTRY, "kind": "host_capture"}, "": {**ENTRY, "kind": "host_capture"}})
 vn("fingerprints-differ", record(frontmatter(raw_fingerprint=FINGERPRINT)), manifest={MANIFEST_ID: {**ENTRY, "raw_fingerprint": "sha256:" + "2" * 64}})
 # A record that declares what only its originals can confirm is refused for want of them, or for what it declares.
 vn("host-capture-by-kind", record(), manifest={MANIFEST_ID: {**ENTRY, "kind": "host_capture"}})
@@ -1196,7 +1214,7 @@ CASES.refusal(VN, "manifest-entry-is-null", args=[record()], kwargs={"usage_conf
               backstop=[("record.get(\"metadata\")", 4), ("record.get(\"kind\")", 5), ("record.get(\"metadata\")", 5),
                         ("record.get(\"kind\")", 6), ("record.get(\"metadata\")", 6), ("record.get(\"kind\")", 7)])
 CASES.refusal(VN, "manifest-has-no-get", args=[record()], kwargs={"usage_configured": False, "manifest_by_id": [1]},
-              raises="builtins.AttributeError", message=NO_GET.format("list"), guard="manifest_by_id.get(source_id, {})")
+              raises="builtins.AttributeError", message=NO_GET.format("list"), guard="manifest_by_id.get(source_id.strip(), {})")
 CASES.refusal(VN, "config-has-no-get", args=[record()], kwargs={"usage_configured": False, "manifest_by_id": MANIFEST, "config": [1]},
               raises="builtins.AttributeError", message=NO_GET.format("list"), guard=("config.get(\"integrations\")", 2))
 
@@ -1573,3 +1591,16 @@ CASES.refusal("packet_profile_for", "normalized-is-a-string-with-the-name", args
 CASES.refusal("packet_profile_for", "conflict-metadata-a-dict", args=[{}, {"metadata": {"codebase_intake_profile": {}}}],
               raises=PACKET_INVALID, message=PACKET_CONFLICT, guard=PACKET_ANY_DECLARED)
 
+# The refusal of a padded source_id added a read of it to check_frontmatter, which backs up that function's refusals
+# and shifts the occurrence numbers after it, and the manifest-entry lookup moved into _manifest_entry, whose line
+# now guards the lookup's refusal.
+PADDED_GUARD = ("guards or backstops changed when the padded source_id refusal added a source_id read to check_frontmatter "
+                "(a new backstop, and a shifted occurrence after it) and moved the manifest-entry lookup into _manifest_entry")
+CASES.restate("check_frontmatter:has-no-get-none", PADDED_GUARD + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", 1], [\"frontmatter.get(\\\"evidence_usable\\\")\", 1], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.restate("check_frontmatter:has-no-get-list", PADDED_GUARD + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", 1], [\"frontmatter.get(\\\"evidence_usable\\\")\", 1], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.restate("check_frontmatter:has-no-get-text", PADDED_GUARD + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", 1], [\"frontmatter.get(\\\"evidence_usable\\\")\", 1], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.restate("check_frontmatter:has-no-get-int", PADDED_GUARD + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", 1], [\"frontmatter.get(\\\"evidence_usable\\\")\", 1], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.restate("check_frontmatter:has-no-get-tuple", PADDED_GUARD + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", 1], [\"frontmatter.get(\\\"evidence_usable\\\")\", 1], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.restate("check_manifest_entry:frontmatter-has-no-get-none", PADDED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 1]]")
+CASES.restate("check_manifest_entry:frontmatter-has-no-get-list", PADDED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 1]]")
+CASES.restate("validate_normalized_record:manifest-has-no-get", PADDED_GUARD + "; guards were [[\"manifest_by_id.get(source_id, {})\", null]]")
