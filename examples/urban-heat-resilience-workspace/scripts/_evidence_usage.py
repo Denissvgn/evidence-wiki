@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import _core_records
 from _assessment_contract import assessment_document, refresh_document
 from _evidence_authority import (
     EvidenceInvalid,
@@ -46,7 +47,7 @@ _MAX_STATE_VALUE_NODES = 250_000
 MAX_NODES = 4096
 MAX_LINEAGE_DEPTH = 64
 USES = frozenset({"retrieval", "training", "export"})
-CLAIM_KEYS = frozenset({"usage_revision_id", "retrieval_eligible", "training_eligible", "export_eligible", "usage_policy"})
+CLAIM_KEYS = _core_records.CLAIM_KEYS
 
 
 def workspace_binding(root: Path) -> str:

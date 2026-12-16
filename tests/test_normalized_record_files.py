@@ -245,7 +245,8 @@ def test_an_error_that_is_not_the_loaders_to_make_is_not_reported_as_a_record_fa
     def fail(_text):
         raise signal()
 
-    monkeypatch.setattr(workspace.contract, "safe_load", fail)
+    # The splitter runs in the core stem; patch the globals it reads, wherever it is defined.
+    monkeypatch.setitem(workspace.contract.split_record.__globals__, "safe_load", fail)
     with pytest.raises(signal):
         workspace.contract.split_record("---\na: 1\n---\nbody")
 

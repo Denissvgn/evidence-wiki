@@ -207,9 +207,13 @@ TARGETS: tuple[ScriptTree, ...] = (
 )
 
 #: Module names a refusal's classes may move between without changing their recorded
-#: identity: ``{"new.module": "old_module"}``. Empty until a stem's helpers move.
+#: identity: ``{"new.module": "old_module"}``. A key naming one class,
+#: ``"new.module.Class"``, takes precedence for that class, for a core script that took
+#: classes from more than one stem.
 MODULE_ALIASES: dict[str, str] = {
     "_core_bounds": "_evidence_authority",
+    "_core_records": "_normalized_contract",
+    "_core_records.IntakeInvalid": "_qualified_packet",
     "_core_signatures": "_handoff_signature",
     "_core_structured": "_structured_view",
 }
@@ -1671,7 +1675,8 @@ def class_ref(cls: type, module: ModuleType) -> str:
         return f"stem.{cls.__name__}"
     if cls.__module__ == module.__name__:
         return f"stem-private.{cls.__qualname__}"
-    return f"{MODULE_ALIASES.get(cls.__module__, cls.__module__)}.{cls.__qualname__}"
+    alias = MODULE_ALIASES.get(f"{cls.__module__}.{cls.__qualname__}", MODULE_ALIASES.get(cls.__module__, cls.__module__))
+    return f"{alias}.{cls.__qualname__}"
 
 
 def type_ref(cls: type, module: ModuleType) -> Any:

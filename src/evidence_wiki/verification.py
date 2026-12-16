@@ -1,11 +1,13 @@
 """Building blocks for checking quotes, locations and records without a workspace.
 
-Seven functions, each running one function of the packaged workspace scripts on
+Eight functions, each running one function of the packaged workspace scripts on
 the values it is given. None opens a workspace or reads a file the caller names.
 Five are parts of a check, not the check: each docstring says what it does not
 decide. :func:`verify_quote` and :func:`verify_anchor` give the verdict on one
 quote or one anchor that the workspace gives for a grounding entry, once the
 record text or the parsed structured view is in hand.
+:func:`validate_normalized_record` gives the contract violations of one
+normalized record that can be decided without its workspace.
 
 Results are dicts, lists, tuples, strings, numbers, booleans and ``None``, with
 exceptions that carry what the input holds: the selected text that
@@ -36,6 +38,7 @@ needs a grant named for it (``verification.quote_match``); no path is scoped.
 """
 
 import dataclasses as _dataclasses
+from collections.abc import Mapping as _Mapping
 from typing import Any as _Any
 
 from ._facades._base import call_seam as _call_seam
@@ -48,13 +51,14 @@ __all__ = [
     "resolve_location_hint",
     "resolve_pointer",
     "split_record",
+    "validate_normalized_record",
     "verify_anchor",
     "verify_quote",
 ]
 
 
-def _call(stem: str, seam: str, /, *args: _Any) -> _Any:
-    return _call_seam(lambda name: _load_packaged_script(_shared_assets_root(), name), stem, seam, *args)
+def _call(stem: str, seam: str, /, *args: _Any, **kwargs: _Any) -> _Any:
+    return _call_seam(lambda name: _load_packaged_script(_shared_assets_root(), name), stem, seam, *args, **kwargs)
 
 
 def quote_match(text: str, *, quote: str) -> dict[str, _Any]:
@@ -296,3 +300,48 @@ def verify_anchor(document: _Any, pointer: str, *, expected: _Any) -> dict[str, 
     never returns either of those.
     """
     return _call("_core_structured", "verify_anchor", document, pointer, expected)
+
+
+def validate_normalized_record(
+    text: str,
+    *,
+    usage_configured: bool,
+    manifest_by_id: _Mapping[str, dict[str, _Any]] | None = None,
+    config: dict[str, _Any] | None = None,
+) -> list[dict[str, _Any]]:
+    """Report how one normalized record breaks the contract, as far as that is decidable without its workspace.
+
+    ``text`` is the whole record. ``manifest_by_id`` maps source ids to the
+    workspace manifest's entries; the record's own entry is the one its
+    ``source_id`` names; a record whose id has no entry is refused unless the id
+    is a ``manual:`` one, so leaving the manifest out refuses every inventoried
+    record. ``config`` is the
+    workspace configuration; only its codebase-analysis intake profile is read.
+    ``usage_configured`` states whether usage control is configured for the
+    workspace the record comes from (``evidence_usage`` in its configuration, or a
+    host state directory); it must be a :class:`bool`. Neither mapping is changed.
+
+    Returns a list of violations, each a dict with ``code``, ``message``,
+    ``field``, ``expected``, ``actual`` and ``remediation``, in the order the
+    workspace reports them. ``code`` is one of the
+    ``NORMALIZED_CONTRACT_*`` codes of ``docs/normalized-source-format.md``; the
+    set is open. ``message``, ``expected``, ``actual`` and ``remediation`` are for
+    a person, and their wording may change. A record without usable YAML
+    frontmatter gets one violation, ``NORMALIZED_CONTRACT_FRONTMATTER_MISSING``.
+
+    Fails closed. A record that declares host capture, a qualified context packet,
+    execution or market evidence, or usage claims, in itself or in its manifest
+    entry, can only be accepted against original evidence the workspace holds, so
+    it gets a violation saying so (``packet_original_context_required`` and the
+    like) or the reason its declaration is unsupported. An empty list therefore
+    says only that nothing decidable here is wrong.
+
+    Does not read the structured-view sidecar a ``structured_view`` block binds,
+    look for a sidecar the record does not declare, or check that the record lives
+    at the path its ``source_id`` resolves to: those checks read the workspace.
+    Otherwise, when ``usage_configured`` agrees with the workspace, the result is
+    the one the workspace's own record validation gives with no project root.
+    """
+    violations = _call("_core_records", "validate_normalized_record", text, manifest_by_id=manifest_by_id,
+                       config=config, usage_configured=usage_configured)
+    return [violation.to_dict() for violation in violations]

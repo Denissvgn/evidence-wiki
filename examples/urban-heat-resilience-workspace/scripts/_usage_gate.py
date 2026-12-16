@@ -10,8 +10,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import _core_records
 import yaml
-from _core_bounds import EvidenceInvalid, digest
+from _core_bounds import EvidenceInvalid, digest  # noqa: F401 -- digest stays importable from this stem
 from _evidence_revision import observation, read_observed_file
 from _evidence_usage import CLAIM_KEYS, UsageView, configured, current_view
 from _publication_context import captured_config, captured_view
@@ -31,43 +32,9 @@ def refusal(reason: str) -> ScriptRefusal:
                          remediation="Provide current host authorization for the exact sanitized revision and requested use.")
 
 
-def documents_with_metadata(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    result = []
-    for document in documents:
-        if isinstance(document, dict):
-            result.append(document)
-            for key in ("metadata", "provenance"):
-                if isinstance(document.get(key), dict):
-                    result.append(document[key])
-    return result
-
-
-def claims(documents: list[dict[str, Any]], uses: list[str]) -> tuple[list[str], str | None, bool]:
-    reasons, revisions = [], set()
-    present = False
-    for document in documents_with_metadata(documents):
-        present |= bool(CLAIM_KEYS & document.keys())
-        for use in uses:
-            key = use + "_eligible"
-            if key in document and document[key] is not True:
-                reasons.append("usage_permission_denied" if document[key] is False else "usage_requires_explicit_booleans")
-        if "usage_revision_id" in document:
-            try:
-                revisions.add(digest(document["usage_revision_id"]))
-            except EvidenceInvalid:
-                reasons.append("invalid_usage_revision_claim")
-        # Workspace policy labels never supply authority, even if they look signed.
-        if "usage_policy" in document:
-            reasons.append("workspace_usage_policy_not_authoritative")
-    if len(revisions) > 1:
-        reasons.append("conflicting_usage_revision_claims")
-    return sorted(set(reasons)), next(iter(revisions)) if len(revisions) == 1 else None, present
-
-
-def requires_authority(documents: list[dict[str, Any]]) -> bool:
-    """An opted-in market profile cannot acquire permissive legacy consumer defaults."""
-    return any(value.get("kind") == "market_evidence" or "market_profile" in value or "market_evidence" in value
-               for value in documents_with_metadata(documents))
+documents_with_metadata = _core_records.documents_with_metadata
+claims = _core_records.claims
+requires_authority = _core_records.requires_authority
 
 
 def normalized_relative(config: dict[str, Any], source_id: str) -> str:

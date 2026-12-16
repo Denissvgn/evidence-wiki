@@ -1743,6 +1743,15 @@ def test_module_aliases_keep_a_moved_class_identity(monkeypatch):
     assert conformance.class_ref(moved, sample_module()) == "_script_errors.Refusal"
 
 
+def test_a_class_alias_takes_precedence_over_its_module_alias(monkeypatch):
+    moved = type("Refusal", (Exception,), {"__module__": "library.errors"})
+    other = type("Other", (Exception,), {"__module__": "library.errors"})
+    monkeypatch.setitem(conformance.MODULE_ALIASES, "library.errors", "_script_errors")
+    monkeypatch.setitem(conformance.MODULE_ALIASES, "library.errors.Refusal", "_intake")
+    assert conformance.class_ref(moved, sample_module()) == "_intake.Refusal"
+    assert conformance.class_ref(other, sample_module()) == "_script_errors.Other"
+
+
 def test_vectors_ignore_the_ambient_and_default_decimal_context(monkeypatch):
     monkeypatch.setattr(decimal.DefaultContext, "prec", 5)
     assert conformance.fresh_context().prec == 28

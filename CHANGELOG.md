@@ -38,6 +38,17 @@
   hash, and `verify_quote` does not refuse an empty quote. Library API 68, operation
   matrix 47.
 
+- Add `verification.validate_normalized_record` to `evidence_wiki.verification`: the
+  contract violations of one normalized record that can be decided without its
+  workspace, from the record text, the manifest entries by source id, the workspace
+  configuration and a stated `usage_configured`. Violations are dicts with a code, a
+  message, the field, what was expected and found, and a remediation. It fails closed:
+  a record that declares host capture, a qualified context packet, execution or market
+  evidence, or usage claims is reported as needing its original evidence, and a record
+  whose source id has no manifest entry is refused unless the id is a `manual:` one. It
+  does not read the structured-view sidecar or check that the record is stored at the
+  path its source id resolves to. Library API 69, operation matrix 48.
+
 - Add an explicit 48-hour execution profile and RunPolicy v4 for larger total
   run budgets.
 
@@ -119,6 +130,24 @@
   above: earlier snapshots still verify, and a snapshot registered but not yet
   exported before an upgrade must be prepared and registered again. Run
   `evidence-wiki upgrade` to refresh a workspace.
+- The normalized-record checks that read only the record (the record splitter and the
+  frontmatter, format-version, section, parse-warning, rendered-coverage and
+  `structured_view` block checks, with `Violation` and the violation codes) move from
+  `scripts/_normalized_contract.py` to the new starter script
+  `scripts/_core_records.py`, with the usage-claim predicates of
+  `scripts/_usage_gate.py`, `CLAIM_KEYS` of `scripts/_evidence_usage.py`, the
+  evidence-profile functions (`profile_for` and `PROFILE`) of
+  `scripts/_execution_evidence.py`, `scripts/_market_evidence.py` and
+  `scripts/_qualified_packet.py`, and `IntakeInvalid`. The old scripts still provide
+  every moved name, bound to the same objects, so violations, reasons and refusals are
+  unchanged. Which records are held to a host-capture, packet, execution or market
+  check is now decided once, by predicates in the new script. Reading sidecars, the
+  manifest and original evidence stays in the old scripts. Both implementation
+  identities bind the new script through the `_core_*` files, so identities differ
+  again from earlier ones, with the same consequences as above: earlier snapshots
+  still verify, and a snapshot registered but not yet exported before an upgrade must
+  be prepared and registered again. Run `evidence-wiki upgrade` to refresh a
+  workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

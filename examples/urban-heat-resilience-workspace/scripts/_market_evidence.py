@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import _core_records
 from _core_bounds import EvidenceInvalid, bounded_list, digest, exact_object, name, timestamp
 from _normalized_contract import safe_source_id
 from _record_artifacts import capture_artifacts, closure_identity, file_binding, json_document, validate_members
 from _workspace_module_loader import load_workspace_module
 
-PROFILE = "market_evidence/v1"
+PROFILE = _core_records.MARKET_PROFILE
 SCHEMA = "market-evidence/v1"
 RECORD = "market-record.json"
 MAX_PAGES = 16
@@ -79,20 +80,7 @@ def provider_document(data: bytes) -> dict[str, Any]:
     return value
 
 
-def profile_for(record: dict[str, Any], normalized: dict[str, Any] | None = None) -> str | None:
-    metadata = record.get("metadata") or {}
-    choices = []
-    if isinstance(metadata, dict) and "market_profile" in metadata:
-        choices.append(metadata["market_profile"])
-    if record.get("kind") == "market_evidence":
-        choices.append(PROFILE)
-    if normalized and normalized.get("market_evidence") is not None:
-        value = normalized["market_evidence"]
-        choices.append(value.get("profile") if isinstance(value, dict) else None)
-    if not choices:
-        return None
-    require(all(choice == PROFILE for choice in choices), "unsupported_market_profile")
-    return PROFILE
+profile_for = _core_records.market_profile_for
 
 
 def reference(value: Any, members: dict[str, Any], used: set[str]) -> str:
