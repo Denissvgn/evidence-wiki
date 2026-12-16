@@ -1,16 +1,15 @@
 """Conformance cases for ``_usage_gate``: inputs and the intended outcome of each.
 
 The stem decides what a source may be used for from the declarations in its documents.
-Its pure part -- reading claims out of documents, the market-authority test, the refusal
-object, the name of a normalized file, the scan of captured bytes for declarations -- is
-covered completely. The part that reads the workspace, the host state directory or an
+Its pure part -- the refusal object, the name of a normalized file, the scan of captured
+bytes for declarations -- is covered completely. The part that reads the workspace, the host state directory or an
 active capture scope is covered only up to the point where it does, which is how the
 README prescribes handling a function that checks its arguments and then reads.
 
-``claims`` also reads ``CLAIM_KEYS``, which the stem imports from ``_evidence_usage`` and
-does not define, so it is not listed here: ``claims`` vectors observe its content, one
-key present at a time, all of them, and none. ``bytes_have_claims`` observes the same set
-and the two market markers through bytes.
+Reading claims out of documents and the market-authority test are defined in
+``_core_records`` and only passed on here; their vectors are in that stem's file, and the
+ledger below retires them here. ``bytes_have_claims`` observes the claim keys and the two
+market markers through bytes.
 
 ``configured`` (from ``_evidence_usage``) is true without reading anything when the
 configuration names ``evidence_usage``; otherwise it reads the host state directory from
@@ -36,10 +35,7 @@ NO_GET = "'{}' object has no attribute 'get'"
 UNSAFE = "unsafe_artifact_path"
 
 # One whole expression of the stem per refusal: where it is refused.
-DOCUMENTS_LOOP = ("documents", 3)  # ``for document in documents`` in documents_with_metadata
-DOCUMENTS_CALL = ("documents_with_metadata(documents)", 1)  # the loop header of ``claims``
-USES_LOOP = ("uses", 2)  # ``for use in uses`` in claims
-USE_KEY = 'use + "_eligible"'
+HOST_INTAKE_CLAIMS = 'claims(documents or [], ["retrieval"])'  # require_host_intake's call of the core reader
 CONFIGURED_GATE = ("configured(config)", 4)  # require_host_intake
 CONFIGURED_EXPORT = ("configured(config)", 5)  # require_legacy_export
 NOT_CAPTURED = "not captured_config(config)"
@@ -50,163 +46,6 @@ UNREADABLE_PRE = ("any(key.encode() in data for key in markers)", 1)  # a manife
 UNSAFE_MANIFEST = "artifact_path(manifest)"
 UNSAFE_NORMALIZED = "artifact_path(normalized)"
 
-
-# ----------------------------------------------------------------------------- documents_with_metadata
-CASES.value("documents_with_metadata", "empty", args=[[]])
-CASES.value("documents_with_metadata", "one-plain-document", args=[[{"a": 1}]])
-CASES.value("documents_with_metadata", "empty-document", args=[[{}]])
-CASES.value("documents_with_metadata", "metadata-follows-its-document", args=[[{"metadata": {"m": 1}, "d": 1}]])
-CASES.value("documents_with_metadata", "provenance-follows-its-document", args=[[{"provenance": {"p": 1}}]])
-CASES.value("documents_with_metadata", "metadata-before-provenance-whatever-the-key-order",
-            args=[[{"provenance": {"p": 1}, "metadata": {"m": 1}}]])
-CASES.value("documents_with_metadata", "each-document-then-its-own-blocks",
-            args=[[{"id": 1, "metadata": {"m": 1}}, {"id": 2, "provenance": {"p": 2}}, {"id": 3}]])
-CASES.value("documents_with_metadata", "empty-blocks-are-dicts-too", args=[[{"metadata": {}, "provenance": {}}]])
-# Only a dict is a block: every other value is left out, and so is a block of a block.
-for slug, block in (("none", None), ("list", [1]), ("string", "metadata"), ("int", 5), ("true", True), ("tuple", ()),
-                    ("bytes", b"x"), ("set", {1})):
-    CASES.value("documents_with_metadata", f"metadata-of-type-{slug}-is-left-out", args=[[{"metadata": block, "k": 1}]])
-CASES.value("documents_with_metadata", "block-of-a-block-is-not-followed",
-            args=[[{"metadata": {"metadata": {"deep": 1}, "provenance": {"deep": 2}}}]])
-# Only a dict is a document: the other items are skipped, whatever they hold.
-for slug, item in (("none", None), ("list", [{"metadata": {"m": 1}}]), ("string", "metadata"), ("int", 0),
-                   ("false", False), ("tuple", ({"a": 1},)), ("bytes", b"{}"), ("float", 1.5)):
-    CASES.value("documents_with_metadata", f"item-of-type-{slug}-is-skipped", args=[[item, {"after": 1}]])
-CASES.value("documents_with_metadata", "non-ascii-and-surrogate-keys",
-            args=[[{"é": 1, "\ud800": 2, "metadata": {"日本": 3, "\U0001f600": 4}}]])
-CASES.value("documents_with_metadata", "cr-lf-tab-keys", args=[[{"a\r\nb": 1, "t\t": 2, "metadata": {"l\n": 3}}]])
-# The argument is only iterated: other iterables work, and what they yield is filtered the same way.
-CASES.value("documents_with_metadata", "tuple-argument", args=[({"a": 1}, {"provenance": {"p": 1}})])
-CASES.value("documents_with_metadata", "set-argument-of-frozensets", args=[{frozenset({1}), frozenset({2})}])
-CASES.value("documents_with_metadata", "string-argument-yields-no-document", args=["abc"])
-CASES.value("documents_with_metadata", "dict-argument-iterates-its-keys", args=[{"metadata": 1, "b": 2}])
-CASES.value("documents_with_metadata", "bytes-argument-yields-ints", args=[b"ab"])
-for slug, argument, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("float", 1.5, "float")):
-    CASES.refusal("documents_with_metadata", f"argument-not-iterable-{slug}", args=[argument], raises="builtins.TypeError",
-                  message=NOT_ITERABLE.format(kind), guard=DOCUMENTS_LOOP)
-
-# ----------------------------------------------------------------------------- requires_authority
-CASES.value("requires_authority", "no-documents", args=[[]])
-CASES.value("requires_authority", "plain-document", args=[[{"id": "a"}]])
-CASES.value("requires_authority", "kind-market-evidence", args=[[{"kind": "market_evidence"}]])
-CASES.value("requires_authority", "market-profile-key", args=[[{"market_profile": "market_evidence/v1"}]])
-CASES.value("requires_authority", "market-evidence-key", args=[[{"market_evidence": {}}]])
-CASES.value("requires_authority", "market-profile-key-with-falsy-value", args=[[{"market_profile": None}]])
-CASES.value("requires_authority", "market-evidence-key-with-falsy-value", args=[[{"market_evidence": 0}]])
-CASES.value("requires_authority", "kind-is-another-kind", args=[[{"kind": "codebase_architecture"}]])
-CASES.value("requires_authority", "kind-differs-in-case", args=[[{"kind": "Market_Evidence"}]])
-CASES.value("requires_authority", "kind-with-a-trailing-space", args=[[{"kind": "market_evidence "}]])
-CASES.value("requires_authority", "kind-is-a-list", args=[[{"kind": ["market_evidence"]}]])
-CASES.value("requires_authority", "kind-is-none", args=[[{"kind": None}]])
-CASES.value("requires_authority", "market-key-in-metadata", args=[[{"metadata": {"market_profile": "x"}}]])
-CASES.value("requires_authority", "market-key-in-provenance", args=[[{"provenance": {"market_evidence": 1}}]])
-CASES.value("requires_authority", "kind-in-metadata", args=[[{"metadata": {"kind": "market_evidence"}}]])
-CASES.value("requires_authority", "kind-in-provenance", args=[[{"provenance": {"kind": "market_evidence"}}]])
-CASES.value("requires_authority", "market-key-in-a-block-of-a-block", args=[[{"metadata": {"metadata": {"market_profile": 1}}}]])
-CASES.value("requires_authority", "market-key-in-the-second-document", args=[[{"id": 1}, {"kind": "market_evidence"}]])
-CASES.value("requires_authority", "market-key-in-a-skipped-item", args=[[["market_profile"], "market_evidence", None]])
-CASES.value("requires_authority", "metadata-is-not-a-dict", args=[[{"metadata": ["market_profile"], "provenance": "market_evidence"}]])
-CASES.value("requires_authority", "usage-claims-are-not-market-claims",
-            args=[[{"usage_revision_id": D1, "retrieval_eligible": True, "usage_policy": "x"}]])
-CASES.value("requires_authority", "tuple-argument", args=[({"kind": "market_evidence"},)])
-CASES.value("requires_authority", "empty-string-argument", args=[""])
-for slug, argument, kind in (("none", None, "NoneType"), ("int", 5, "int")):
-    CASES.refusal("requires_authority", f"argument-not-iterable-{slug}", args=[argument], raises="builtins.TypeError",
-                  message=NOT_ITERABLE.format(kind), guard=("documents_with_metadata(documents)", 2))
-
-# ----------------------------------------------------------------------------- claims
-# What a call returns: the sorted reasons, the revision claimed (or None), and whether any claim key was present.
-CASES.value("claims", "no-documents-no-uses", args=[[], []])
-CASES.value("claims", "no-documents", args=[[], ["retrieval"]])
-CASES.value("claims", "document-without-claims", args=[[{"id": "a"}], ["retrieval"]])
-CASES.value("claims", "no-uses-still-sees-presence", args=[[{"retrieval_eligible": False}], []])
-# CLAIM_KEYS, one key at a time: it makes the claim present and nothing else follows from it when the value is fine.
-CASES.value("claims", "key-usage-revision-id-valid", args=[[{"usage_revision_id": D1}], ["retrieval"]])
-CASES.value("claims", "key-retrieval-eligible-true", args=[[{"retrieval_eligible": True}], ["retrieval"]])
-CASES.value("claims", "key-training-eligible-true-use-not-asked", args=[[{"training_eligible": True}], ["retrieval"]])
-CASES.value("claims", "key-training-eligible-false-use-not-asked", args=[[{"training_eligible": False}], ["retrieval"]])
-CASES.value("claims", "key-training-eligible-non-bool-use-not-asked", args=[[{"training_eligible": "yes"}], ["retrieval"]])
-CASES.value("claims", "key-export-eligible-true-use-not-asked", args=[[{"export_eligible": True}], ["retrieval"]])
-CASES.value("claims", "key-export-eligible-false-use-not-asked", args=[[{"export_eligible": False}], ["retrieval"]])
-CASES.value("claims", "key-usage-policy", args=[[{"usage_policy": "open"}], ["retrieval"]])
-CASES.value("claims", "all-five-keys-together",
-            args=[[{"usage_revision_id": D1, "retrieval_eligible": True, "training_eligible": True,
-                    "export_eligible": True, "usage_policy": "p"}], ["retrieval", "training", "export"]])
-CASES.value("claims", "no-claim-key-present-but-look-alikes",
-            args=[[{"usage_revision": D1, "retrieval_eligible_": True, "Usage_Policy": "x", "export-eligible": False,
-                    "eligible": False, "usage": 1}], ["retrieval"]])
-# A use is asked for through ``<use>_eligible``: only True passes; False and everything else is a different reason.
-CASES.value("claims", "true-passes", args=[[{"retrieval_eligible": True}], ["retrieval"]])
-CASES.value("claims", "false-is-denied", args=[[{"retrieval_eligible": False}], ["retrieval"]])
-for slug, value in (("int-one", 1), ("int-zero", 0), ("float-one", 1.0), ("string-true", "true"), ("string-false", "false"),
-                    ("empty-string", ""), ("none", None), ("list", [True]), ("dict", {"a": True}), ("bytes", b"x"),
-                    ("tuple", (True,))):
-    CASES.value("claims", f"{slug}-is-not-an-explicit-boolean", args=[[{"retrieval_eligible": value}], ["retrieval"]])
-CASES.value("claims", "each-asked-use-is-looked-at",
-            args=[[{"retrieval_eligible": True, "training_eligible": False, "export_eligible": 1}],
-                  ["retrieval", "training", "export"]])
-CASES.value("claims", "use-asked-twice-gives-one-reason", args=[[{"retrieval_eligible": False}], ["retrieval", "retrieval"]])
-CASES.value("claims", "same-reason-from-two-documents", args=[[{"retrieval_eligible": False}, {"retrieval_eligible": False}], ["retrieval"]])
-CASES.value("claims", "use-that-is-not-a-claim-key-is-still-checked", args=[[{"research_eligible": False}], ["research"]])
-CASES.value("claims", "use-that-is-not-a-claim-key-does-not-make-a-claim-present", args=[[{"research_eligible": True}], ["research"]])
-CASES.value("claims", "empty-use-looks-for-a-bare-suffix", args=[[{"_eligible": False}], [""]])
-CASES.value("claims", "use-in-another-case-is-another-key", args=[[{"Retrieval_eligible": False, "retrieval_eligible": True}], ["Retrieval"]])
-CASES.value("claims", "non-ascii-use", args=[[{"é_eligible": False}], ["é"]])
-CASES.value("claims", "surrogate-use", args=[[{"\ud800_eligible": 2}], ["\ud800"]])
-CASES.value("claims", "use-with-line-breaks", args=[[{"a\r\nb_eligible": False, "t\t_eligible": None}], ["a\r\nb", "t\t"]])
-# The revision claim: one digest names it, an invalid one is its own reason, two different ones conflict.
-CASES.value("claims", "revision-claimed", args=[[{"usage_revision_id": D1}], []])
-CASES.value("claims", "revision-claimed-in-metadata", args=[[{"metadata": {"usage_revision_id": D2}}], []])
-CASES.value("claims", "revision-claimed-in-provenance", args=[[{"provenance": {"usage_revision_id": D1}}], []])
-CASES.value("claims", "same-revision-claimed-twice-is-one-claim", args=[[{"usage_revision_id": D1, "metadata": {"usage_revision_id": D1}}], []])
-CASES.value("claims", "two-revisions-conflict", args=[[{"usage_revision_id": D1}, {"usage_revision_id": D2}], []])
-CASES.value("claims", "two-revisions-conflict-across-blocks", args=[[{"usage_revision_id": D1, "provenance": {"usage_revision_id": D2}}], []])
-CASES.value("claims", "three-revisions-conflict", args=[[{"usage_revision_id": D1}, {"usage_revision_id": D2}, {"usage_revision_id": "sha256:" + "c" * 64}], []])
-CASES.value("claims", "invalid-revision-and-valid-one-do-not-conflict", args=[[{"usage_revision_id": "nope"}, {"usage_revision_id": D1}], []])
-CASES.value("claims", "invalid-revision-with-a-conflict", args=[[{"usage_revision_id": "nope"}, {"usage_revision_id": D1, "metadata": {"usage_revision_id": D2}}], []])
-for slug, value in (("empty", ""), ("none", None), ("int", 5), ("true", True), ("list", [D1]), ("bytes", D1.encode()),
-                    ("prefix-only", "sha256:"), ("short", "sha256:" + "a" * 63), ("long", "sha256:" + "a" * 65),
-                    ("upper-hex", "sha256:" + "A" * 64), ("other-algorithm", "sha512:" + "a" * 64),
-                    ("no-prefix", "a" * 64), ("trailing-newline", D1 + "\n"), ("leading-space", " " + D1),
-                    ("non-hex", "sha256:" + "g" * 64), ("non-ascii-digit", "sha256:" + "١" * 64),
-                    ("surrogate", "sha256:" + "\ud800" * 64), ("dict", {"a": 1}), ("float", 1.5)):
-    CASES.value("claims", f"revision-{slug}-is-invalid", args=[[{"usage_revision_id": value}], []])
-# A workspace policy label never supplies authority, signed or not.
-CASES.value("claims", "usage-policy-is-never-authority", args=[[{"usage_policy": {"signed": True, "sig": "x"}}], ["retrieval"]])
-CASES.value("claims", "usage-policy-in-metadata", args=[[{"metadata": {"usage_policy": None}}], []])
-CASES.value("claims", "usage-policy-in-provenance", args=[[{"provenance": {"usage_policy": ""}}], []])
-CASES.value("claims", "usage-policy-falsy-value-still-counts", args=[[{"usage_policy": 0}], []])
-# Reasons come back as a sorted, de-duplicated list: every reason at once, in a different order from the sorted one.
-CASES.value("claims", "every-reason-at-once",
-            args=[[{"usage_policy": "p", "usage_revision_id": "bad", "training_eligible": 1, "retrieval_eligible": False},
-                   {"usage_revision_id": D1}, {"metadata": {"usage_revision_id": D2}}], ["training", "retrieval"]])
-CASES.value("claims", "reasons-are-sorted-not-in-discovery-order",
-            args=[[{"usage_policy": 1}, {"retrieval_eligible": 0}, {"retrieval_eligible": False}], ["retrieval"]])
-CASES.value("claims", "revision-claim-with-a-reason-still-returned",
-            args=[[{"usage_revision_id": D1, "retrieval_eligible": False}], ["retrieval"]])
-CASES.value("claims", "blocks-of-a-block-are-not-looked-at", args=[[{"metadata": {"metadata": {"usage_policy": 1}}}], ["retrieval"]])
-CASES.value("claims", "metadata-that-is-not-a-dict-is-not-looked-at", args=[[{"metadata": [{"usage_policy": 1}], "provenance": "retrieval_eligible"}], ["retrieval"]])
-CASES.value("claims", "non-dict-items-are-skipped", args=[[None, "usage_policy", ["retrieval_eligible"], 5, {"retrieval_eligible": True}], ["retrieval"]])
-CASES.value("claims", "keys-that-are-not-text", args=[[{1: 2, None: 3, "retrieval_eligible": True}], ["retrieval"]])
-CASES.value("claims", "tuple-arguments", args=[({"retrieval_eligible": False},), ("retrieval",)])
-CASES.value("claims", "string-uses-are-asked-per-character", args=[[{"r_eligible": False, "e_eligible": True}], "re"])
-CASES.value("claims", "uses-as-a-set-of-one", args=[[{"retrieval_eligible": False}], {"retrieval"}])
-CASES.value("claims", "market-keys-are-not-usage-claims", args=[[{"market_profile": "x", "market_evidence": 1, "kind": "market_evidence"}], ["retrieval"]])
-for slug, argument, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("float", 1.5, "float")):
-    CASES.refusal("claims", f"documents-not-iterable-{slug}", args=[argument, ["retrieval"]], raises="builtins.TypeError",
-                  message=NOT_ITERABLE.format(kind), guard=DOCUMENTS_CALL)
-for slug, argument, kind in (("none", None, "NoneType"), ("int", 5, "int")):
-    CASES.refusal("claims", f"uses-not-iterable-{slug}", args=[[{"a": 1}], argument], raises="builtins.TypeError",
-                  message=NOT_ITERABLE.format(kind), guard=USES_LOOP)
-for slug, use, message in (("int", 5, "unsupported operand type(s) for +: 'int' and 'str'"),
-                           ("none", None, "unsupported operand type(s) for +: 'NoneType' and 'str'"),
-                           ("bytes", b"r", "can't concat str to bytes"),
-                           ("list", ["r"], 'can only concatenate list (not "str") to list')):
-    CASES.refusal("claims", f"use-not-text-{slug}", args=[[{"a": 1}], [use]], raises="builtins.TypeError",
-                  message=message, guard=USE_KEY)
-# uses is only walked when there is a document to ask it of, so a bad one passes with no document.
-CASES.value("claims", "bad-uses-with-no-document-is-not-looked-at", args=[[], 5])
-CASES.value("claims", "bad-use-with-only-non-dict-items-is-not-looked-at", args=[[None, 3], [5]])
 
 # ----------------------------------------------------------------------------- refusal
 # The refusal object is built from one reason; the reason is not checked, only carried into ``details``.
@@ -591,6 +430,14 @@ for slug, relative in (("none", None), ("int", 5), ("list", ["sources/manifest.j
 CASES.refusal("bytes_have_claims", "relative-path-bytes", args=[b"sources/manifest.jsonl", b"{}", {}], raises="builtins.TypeError",
               message="startswith first arg must be bytes or a tuple of bytes, not str", guard=STARTSWITH)
 
+# A tag the value does not fit makes the loader fail with a KeyError, AttributeError or IndexError (one input each)
+# rather than a YAML error. The stem turns each into the ValueError its handler owns: no claim when no marker is in the
+# bytes, a refusal when one is.
+for slug, value in (("bool-tag-on-text", b"!!bool abc"), ("timestamp-tag-on-text", b"!!timestamp abc"),
+                    ("float-tag-on-empty-text", b"!!float ''")):
+    gate(f"markdown-yaml-{slug}-without-a-key", NORMALIZED, b"---\ncreated: " + value + b"\n---\n")
+    unreadable(f"markdown-yaml-{slug}-names-a-key", NORMALIZED, b"---\nusage_policy: 1\ncreated: " + value + b"\n---\n")
+
 # ----------------------------------------------------------------------------- source_decision
 # A document that makes a claim the stem refuses is answered before anything is read. Every other call goes on to ask
 # whether the host configured usage, which reads the host state directory from the environment unless the configuration
@@ -628,7 +475,7 @@ CASES.refusal("source_decision", "uses-not-iterable", args=[ROOT, {}, ID, [{"a":
               message=NOT_ITERABLE.format("int"), guard=CLAIMS_CALL, beyond=BEYOND_DECISION)
 CASES.unreached(("if not configured(config):", 1), "effectful: configured() reads the host state directory from the environment unless "
                 "the configuration names evidence_usage, and in that case the next statements read the host view and the workspace")
-CASES.unreached(("try:", 3), "effectful: reads the host view through current_view and the normalized file from the workspace")
+CASES.unreached(("try:", 2), "effectful: reads the host view through current_view and the normalized file from the workspace")
 
 # ----------------------------------------------------------------------------- normalized_issues
 RECORD = {"id": "a"}
@@ -703,9 +550,9 @@ CASES.refusal("require_host_intake", "config-none", args=[None], raises="builtin
 CASES.refusal("require_host_intake", "config-int", args=[5, []], raises="builtins.TypeError",
               message="argument of type 'int' is not a container or iterable", guard=CONFIGURED_GATE)
 CASES.refusal("require_host_intake", "documents-int", args=[HOST, 5], raises="builtins.TypeError",
-              message=NOT_ITERABLE.format("int"), guard=DOCUMENTS_CALL)
+              message=NOT_ITERABLE.format("int"), guard=HOST_INTAKE_CLAIMS)
 CASES.refusal("require_host_intake", "documents-float", args=[None, 2.5], raises="builtins.TypeError",
-              message=NOT_ITERABLE.format("float"), guard=DOCUMENTS_CALL)
+              message=NOT_ITERABLE.format("float"), guard=HOST_INTAKE_CLAIMS)
 CASES.refusal_only("require_host_intake", "every call that returns evaluates configured(config) first, which reads the host state "
                    "directory from the environment unless the configuration names evidence_usage, and then refuses")
 
@@ -734,7 +581,7 @@ CASES.refusal("require_unrestricted_legacy", "config-none", args=[ROOT, None], r
               message="argument of type 'NoneType' is not a container or iterable", guard=CONFIGURED_EXPORT, beyond=BEYOND_LEGACY)
 CASES.refusal_only("require_unrestricted_legacy", "every call that returns reads configured(config) with the environment or needs "
                    "an active capture scope left by an earlier call; the others refuse in require_legacy_export")
-CASES.unreached(("return", 21), "stateful: needs a capture scope left by an earlier authorized_capture call, which no single call holds")
+CASES.unreached(("return", 18), "stateful: needs a capture scope left by an earlier authorized_capture call, which no single call holds")
 CASES.unreached("if workspace_has_claims(root, config):", "effectful: reached only when require_legacy_export returns, which needs "
                 "configured() to read the host state directory from the environment or a capture scope left by an earlier call, "
                 "and then scans the workspace")
@@ -805,9 +652,12 @@ CASES.refusal("read_workspace_file", "relative-unsafe-with-legacy-set", args=[RO
 CASES.refusal_only("read_workspace_file", "every relative path that is safe goes on to lstat and read the file under the root")
 CASES.unreached("path = root / relative", "effectful: the join of the root and a safe relative path, which is followed at once by the "
                 "first read of the file system; no call stops between the two")
-CASES.unreached(("try:", 2), "effectful: lstat and reads the file under the root, and compares two stat records")
+CASES.unreached(("try:", 1), "effectful: lstat and reads the file under the root, and compares two stat records")
 
 # ----------------------------------------------------------------------------- names without vectors
+CASES.exclude("documents_with_metadata", "defined-in: _core_records")
+CASES.exclude("requires_authority", "defined-in: _core_records")
+CASES.exclude("claims", "defined-in: _core_records")
 CASES.exclude("resolve_revision", "unencodable: takes a UsageView, a plain class of _evidence_usage that is built from the host "
               "selection, trust and state read at construction, so it has no encoding")
 
@@ -823,3 +673,168 @@ unreadable("markdown-yaml-of-500-unclosed-brackets-names-a-key", NORMALIZED, b"-
 DEEPEST = 100_000
 gate("manifest-line-too-deep-to-parse-then-a-claim", MANIFEST, b"[" * DEEPEST + b"\n" + b'{"usage_policy": 1}\n')
 gate("markdown-yaml-too-deep-to-parse-without-a-key", NORMALIZED, b"---\na: " + b"[" * DEEPEST + b"\n---\n")
+
+# ----------------------------------------------------------------------------- ledger
+# Reading usage claims out of documents moved to _core_records. Its vectors went with it, under the same ids.
+MOVED = "moved to _core_records with the code it covers"
+for vector_id in (
+    "documents_with_metadata:empty",
+    "documents_with_metadata:one-plain-document",
+    "documents_with_metadata:empty-document",
+    "documents_with_metadata:metadata-follows-its-document",
+    "documents_with_metadata:provenance-follows-its-document",
+    "documents_with_metadata:metadata-before-provenance-whatever-the-key-order",
+    "documents_with_metadata:each-document-then-its-own-blocks",
+    "documents_with_metadata:empty-blocks-are-dicts-too",
+    "documents_with_metadata:metadata-of-type-none-is-left-out",
+    "documents_with_metadata:metadata-of-type-list-is-left-out",
+    "documents_with_metadata:metadata-of-type-string-is-left-out",
+    "documents_with_metadata:metadata-of-type-int-is-left-out",
+    "documents_with_metadata:metadata-of-type-true-is-left-out",
+    "documents_with_metadata:metadata-of-type-tuple-is-left-out",
+    "documents_with_metadata:metadata-of-type-bytes-is-left-out",
+    "documents_with_metadata:metadata-of-type-set-is-left-out",
+    "documents_with_metadata:block-of-a-block-is-not-followed",
+    "documents_with_metadata:item-of-type-none-is-skipped",
+    "documents_with_metadata:item-of-type-list-is-skipped",
+    "documents_with_metadata:item-of-type-string-is-skipped",
+    "documents_with_metadata:item-of-type-int-is-skipped",
+    "documents_with_metadata:item-of-type-false-is-skipped",
+    "documents_with_metadata:item-of-type-tuple-is-skipped",
+    "documents_with_metadata:item-of-type-bytes-is-skipped",
+    "documents_with_metadata:item-of-type-float-is-skipped",
+    "documents_with_metadata:non-ascii-and-surrogate-keys",
+    "documents_with_metadata:cr-lf-tab-keys",
+    "documents_with_metadata:tuple-argument",
+    "documents_with_metadata:set-argument-of-frozensets",
+    "documents_with_metadata:string-argument-yields-no-document",
+    "documents_with_metadata:dict-argument-iterates-its-keys",
+    "documents_with_metadata:bytes-argument-yields-ints",
+    "requires_authority:no-documents",
+    "requires_authority:plain-document",
+    "requires_authority:kind-market-evidence",
+    "requires_authority:market-profile-key",
+    "requires_authority:market-evidence-key",
+    "requires_authority:market-profile-key-with-falsy-value",
+    "requires_authority:market-evidence-key-with-falsy-value",
+    "requires_authority:kind-is-another-kind",
+    "requires_authority:kind-differs-in-case",
+    "requires_authority:kind-with-a-trailing-space",
+    "requires_authority:kind-is-a-list",
+    "requires_authority:kind-is-none",
+    "requires_authority:market-key-in-metadata",
+    "requires_authority:market-key-in-provenance",
+    "requires_authority:kind-in-metadata",
+    "requires_authority:kind-in-provenance",
+    "requires_authority:market-key-in-a-block-of-a-block",
+    "requires_authority:market-key-in-the-second-document",
+    "requires_authority:market-key-in-a-skipped-item",
+    "requires_authority:metadata-is-not-a-dict",
+    "requires_authority:usage-claims-are-not-market-claims",
+    "requires_authority:tuple-argument",
+    "requires_authority:empty-string-argument",
+    "requires_authority:argument-not-iterable-none",
+    "requires_authority:argument-not-iterable-int",
+    "claims:no-documents-no-uses",
+    "claims:no-documents",
+    "claims:document-without-claims",
+    "claims:no-uses-still-sees-presence",
+    "claims:key-usage-revision-id-valid",
+    "claims:key-retrieval-eligible-true",
+    "claims:key-training-eligible-true-use-not-asked",
+    "claims:key-training-eligible-false-use-not-asked",
+    "claims:key-training-eligible-non-bool-use-not-asked",
+    "claims:key-export-eligible-true-use-not-asked",
+    "claims:key-export-eligible-false-use-not-asked",
+    "claims:key-usage-policy",
+    "claims:all-five-keys-together",
+    "claims:no-claim-key-present-but-look-alikes",
+    "claims:true-passes",
+    "claims:false-is-denied",
+    "claims:int-one-is-not-an-explicit-boolean",
+    "claims:int-zero-is-not-an-explicit-boolean",
+    "claims:float-one-is-not-an-explicit-boolean",
+    "claims:string-true-is-not-an-explicit-boolean",
+    "claims:string-false-is-not-an-explicit-boolean",
+    "claims:empty-string-is-not-an-explicit-boolean",
+    "claims:none-is-not-an-explicit-boolean",
+    "claims:list-is-not-an-explicit-boolean",
+    "claims:dict-is-not-an-explicit-boolean",
+    "claims:bytes-is-not-an-explicit-boolean",
+    "claims:tuple-is-not-an-explicit-boolean",
+    "claims:each-asked-use-is-looked-at",
+    "claims:use-asked-twice-gives-one-reason",
+    "claims:same-reason-from-two-documents",
+    "claims:use-that-is-not-a-claim-key-is-still-checked",
+    "claims:use-that-is-not-a-claim-key-does-not-make-a-claim-present",
+    "claims:empty-use-looks-for-a-bare-suffix",
+    "claims:use-in-another-case-is-another-key",
+    "claims:non-ascii-use",
+    "claims:surrogate-use",
+    "claims:use-with-line-breaks",
+    "claims:revision-claimed",
+    "claims:revision-claimed-in-metadata",
+    "claims:revision-claimed-in-provenance",
+    "claims:same-revision-claimed-twice-is-one-claim",
+    "claims:two-revisions-conflict",
+    "claims:two-revisions-conflict-across-blocks",
+    "claims:three-revisions-conflict",
+    "claims:invalid-revision-and-valid-one-do-not-conflict",
+    "claims:invalid-revision-with-a-conflict",
+    "claims:revision-empty-is-invalid",
+    "claims:revision-none-is-invalid",
+    "claims:revision-int-is-invalid",
+    "claims:revision-true-is-invalid",
+    "claims:revision-list-is-invalid",
+    "claims:revision-bytes-is-invalid",
+    "claims:revision-prefix-only-is-invalid",
+    "claims:revision-short-is-invalid",
+    "claims:revision-long-is-invalid",
+    "claims:revision-upper-hex-is-invalid",
+    "claims:revision-other-algorithm-is-invalid",
+    "claims:revision-no-prefix-is-invalid",
+    "claims:revision-trailing-newline-is-invalid",
+    "claims:revision-leading-space-is-invalid",
+    "claims:revision-non-hex-is-invalid",
+    "claims:revision-non-ascii-digit-is-invalid",
+    "claims:revision-surrogate-is-invalid",
+    "claims:revision-dict-is-invalid",
+    "claims:revision-float-is-invalid",
+    "claims:usage-policy-is-never-authority",
+    "claims:usage-policy-in-metadata",
+    "claims:usage-policy-in-provenance",
+    "claims:usage-policy-falsy-value-still-counts",
+    "claims:every-reason-at-once",
+    "claims:reasons-are-sorted-not-in-discovery-order",
+    "claims:revision-claim-with-a-reason-still-returned",
+    "claims:blocks-of-a-block-are-not-looked-at",
+    "claims:metadata-that-is-not-a-dict-is-not-looked-at",
+    "claims:non-dict-items-are-skipped",
+    "claims:keys-that-are-not-text",
+    "claims:tuple-arguments",
+    "claims:string-uses-are-asked-per-character",
+    "claims:uses-as-a-set-of-one",
+    "claims:market-keys-are-not-usage-claims",
+    "claims:documents-not-iterable-none",
+    "claims:documents-not-iterable-int",
+    "claims:documents-not-iterable-float",
+    "claims:uses-not-iterable-none",
+    "claims:uses-not-iterable-int",
+    "claims:use-not-text-int",
+    "claims:use-not-text-none",
+    "claims:use-not-text-bytes",
+    "claims:use-not-text-list",
+    "claims:bad-uses-with-no-document-is-not-looked-at",
+    "claims:bad-use-with-only-non-dict-items-is-not-looked-at",
+):
+    CASES.retire(vector_id, MOVED)
+# The loop over the documents is the fifth ``documents`` of _core_records, not the third of this stem.
+CASES.retire("documents_with_metadata:argument-not-iterable-none", MOVED + "; guards were " + "[[\"documents\", 3]]")
+CASES.retire("documents_with_metadata:argument-not-iterable-int", MOVED + "; guards were " + "[[\"documents\", 3]]")
+CASES.retire("documents_with_metadata:argument-not-iterable-float", MOVED + "; guards were " + "[[\"documents\", 3]]")
+# require_host_intake reads the claims through the core reader, so a refusal from inside it is guarded by this stem's call.
+MOVED_GUARD = ("guards changed when code moved to _core_records: the guard named a line that moved, and now names this "
+               "stem's call of the core claim reader")
+for kind in ("int", "float"):
+    CASES.restate(f"require_host_intake:documents-{kind}",
+                  MOVED_GUARD + '; guards were [["documents_with_metadata(documents)", 1]]')

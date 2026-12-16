@@ -1,6 +1,11 @@
 """Conformance cases for ``_normalized_contract``: inputs and the intended outcome of each.
 
-The record checks return lists of ``Violation`` objects rather than raising, so almost
+Splitting a record and the checks of its frontmatter, format version, sections, parse
+warnings, rendered coverage, structured-view block and manifest entry are defined in
+``_core_records`` and only passed on here; their vectors are in that stem's file, and the
+ledger below retires them here. What stays is what needs a workspace or a sibling script:
+the record and sidecar paths, the sidecar and manifest checks, the validator hooks and the
+entry point that runs them all. The record checks return lists of ``Violation`` objects rather than raising, so almost
 every case is a value case: capture stores the exact codes, messages, fields, expected
 and actual texts and remediations, in order. A refusal case names the class reference and
 message it expects and, as ``guard``, the expression or statement of the stem the
@@ -23,11 +28,9 @@ asks the environment whether the host selected a state. Comments say why an inpu
 chosen.
 """
 
-import datetime
-from decimal import Decimal
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from tests._conformance_cases import Cases, new
+from tests._conformance_cases import Cases
 
 CASES = Cases("_normalized_contract")
 
@@ -82,29 +85,7 @@ WARNING_BODY = (
 )
 
 # ----------------------------------------------------------------------------- constants
-for name in ("NORMALIZED_FORMAT_VERSION", "ACCEPTED_NORMALIZED_FORMATS", "LEGACY_NORMALIZED_FORMAT_VERSION",
-             "NATIVE_NORMALIZER_NAMES", "RECORD_TYPE", "ALLOWED_STATUSES", "REQUIRED_SECTIONS",
-             "PARSE_WARNINGS_SECTION", "FRONTMATTER_MISSING", "FRONTMATTER_INVALID", "FORMAT_VERSION_UNSUPPORTED",
-             "SECTIONS_INVALID", "MANIFEST_MISMATCH", "WARNINGS_INCONSISTENT", "RENDERED_COVERAGE_INVALID",
-             "STRUCTURED_VIEW_INVALID", "QUALIFIED_PACKET_INVALID", "EXECUTION_EVIDENCE_INVALID",
-             "MARKET_EVIDENCE_INVALID", "USAGE_EVIDENCE_INVALID", "HOST_CAPTURE_INVALID", "VIOLATION_CODES",
-             "ADAPTER_EXTRACTION_METHOD", "RENDERED_COVERAGE_KEYS", "RENDERED_COVERAGE_SECTION_KEYS",
-             "RENDERED_COVERAGE_RATIO_TOLERANCE", "STRUCTURED_VIEW_KEYS", "STRUCTURED_VIEW_SUFFIX",
-             "STRUCTURED_VIEW_MAX_DEPTH", "CONTENT_HASH_RE", "CONTRACT_DOCUMENT", "DEFAULT_REMEDIATION"):
-    CASES.constant(name)
-
-# ----------------------------------------------------------------------------- Violation
-CASES.value("Violation", "code-and-message", args=["C", "m"])
-CASES.value("Violation", "every-field", args=["C", "m", "f", "e", "a", "r"])
-CASES.value("Violation", "by-keyword", kwargs={"remediation": "r", "actual": "a", "expected": "e", "field": "f",
-                                              "message": "m", "code": "C"})
-CASES.value("Violation", "fields-are-not-checked", args=[None, 5, b"x", [1], {"a": 1}, Decimal("1.0")])
-CASES.value("Violation", "non-ascii-and-surrogate", args=["é", "日本\r\n", "\ud800", "\t", "\U0001f600", "\x00"])
-CASES.value("Violation", "default-remediation-is-the-contract-text", args=["C", "m", None, None, None])
-CASES.value("Violation.to_dict", "defaults", receiver=new("C", "m"))
-CASES.value("Violation.to_dict", "every-field", receiver=new("C", "m", "f", "e", "a", "r"))
-CASES.value("Violation.to_dict", "non-text-fields-are-kept", receiver=new(1, [2], 3.5, b"x", None, {"k": "v"}))
-CASES.value("Violation.to_dict", "non-ascii-and-surrogate", receiver=new("é", "日本\r\n", "\ud800", "\t", "\U0001f600", "\x00"))
+CASES.constant("STRUCTURED_VIEW_SUFFIX")
 
 # ----------------------------------------------------------------------------- content_hash
 for slug, data in (("empty", b""), ("ascii", b"abc"), ("one-zero-byte", b"\x00"), ("every-byte", bytes(range(256))),
@@ -184,137 +165,6 @@ for slug, root, kind in (("str", "sources", "str"), ("none", None, "NoneType"), 
 CASES.refusal("expected_structured_path", "id-is-int", args=[Path("n"), 5], raises="builtins.AttributeError",
               message="'int' object has no attribute 'lower'", guard="source_id.lower()")
 
-# ----------------------------------------------------------------------------- split_record
-YAML = "type: normalized_source\nsource_id: a\n"
-for slug, text in (
-        # The frontmatter must open on the first line; only the delimiter line is stripped.
-        ("empty-text", ""), ("no-frontmatter", "# Title\n\n## Abstract\n"), ("blank-first-line", "\n---\na: 1\n---\nb"),
-        ("bom-before-delimiter", "\ufeff---\na: 1\n---\nbody"), ("zero-width-space-before", "\u200b---\na: 1\n---\n"),
-        ("four-dashes-open", "----\na: 1\n----\nb"), ("two-dashes-open", "--\na: 1\n--\nb"),
-        ("dashes-and-text-open", "--- a\na: 1\n---\nb"), ("yaml-document-start-comment", "--- # c\na: 1\n---\n"),
-        ("text-before-delimiter", "x\n---\na: 1\n---\nb"),
-        # Trailing and leading whitespace on the delimiter lines is ignored.
-        ("space-before-open", "  ---\na: 1\n---\nb"), ("space-after-open", "---  \na: 1\n---\nb"),
-        ("tab-after-open", "---\t\na: 1\n---\nb"), ("space-around-close", "---\na: 1\n \t--- \t\nb"),
-        ("no-break-space-after-open", "---\u00a0\na: 1\n---\nb"), ("line-separator-after-open", "---\u2028\na: 1\n---\nb"),
-        ("form-feed-after-close", "---\na: 1\n---\x0c\nb"), ("vertical-tab-after-open", "---\x0b\na: 1\n---\nb"),
-        # LF, CRLF and CR are all line ends; the body comes back with LF only.
-        ("lf", "---\na: 1\n---\nx\ny\n"), ("crlf", "---\r\na: 1\r\n---\r\nx\r\ny\r\n"), ("cr", "---\ra: 1\r---\rx\ry\r"),
-        ("mixed-line-ends", "---\r\na: 1\r---\nx\r\ny\rz\n"), ("cr-cr-lf", "---\r\r\na: 1\n---\nx\r\r\ny"),
-        ("crlf-delimiter-with-spaces", "--- \r\na: 1\r\n--- \r\nb"), ("lone-cr-in-value", "---\na: 'x\ry'\n---\nb"),
-        ("crlf-in-quoted-value", "---\r\na: 'x\r\ny'\r\n---\r\nb"), ("trailing-cr-only", "---\na: 1\n---\n\r"),
-        ("next-line-character", "---\na: 1\n---\nx\x85y"), ("unicode-line-separator-in-body", "---\na: 1\n---\nx\u2028y"),
-        # Closing: the first line that is exactly `---` once stripped.
-        ("close-without-final-newline", "---\na: 1\n---"), ("close-with-final-newline", "---\na: 1\n---\n"),
-        ("empty-body", "---\na: 1\n---\n\n"), ("body-starts-at-once", "---\na: 1\n---body"),
-        ("four-dash-line-is-not-closing", "---\na: 1\n----\n---\nb"), ("rule-in-body", "---\na: 1\n---\nx\n---\ny\n---\n"),
-        ("dash-prefixed-value", "---\na: ---x\nb: --- y\n---\nz"), ("rule-in-literal-block", "---\na: |\n  x\n---\n  y\n---\nz"),
-        ("second-delimiter-is-first-close", "---\n---\n---\nx"), ("open-only", "---"), ("open-and-lf", "---\n"),
-        ("open-and-crlf", "---\r\n"), ("open-and-yaml", "---\na: 1\n"), ("open-and-yaml-no-final-newline", "---\na: 1"),
-        ("only-dash-lines-after-open", "---\n----\n--\n"), ("space-only-closing-lookalike", "---\na: 1\n- --\nb"),
-        # Frontmatter that parses to nothing is an empty mapping.
-        ("empty-mapping-text", "---\n---\nbody"), ("whitespace-only", "---\n \n\t\n---\nbody"),
-        ("comment-only", "---\n# nothing here\n---\nbody"), ("null", "---\nnull\n---\nbody"), ("tilde", "---\n~\n---\nbody"),
-        ("empty-flow-mapping", "---\n{}\n---\nbody"), ("document-end-marker", "---\n...\n---\nbody"),
-        # Mappings, in the shapes a record uses.
-        ("typical", f"---\n{YAML}---\n\n## Abstract\n\ntext\n"), ("duplicate-keys-last-wins", "---\na: 1\na: 2\nb: 3\na: 4\n---\n"),
-        ("key-order-is-kept", "---\nz: 1\ny: 2\nx: 3\n---\n"), ("date", "---\ncreated: 2026-05-09\nupdated: '2026-05-09'\n---\n"),
-        ("timestamp", "---\nat: 2026-05-09T10:11:12Z\nlocal: 2026-05-09 10:11:12\nzoned: 2026-05-09T10:11:12+02:00\n---\n"),
-        ("numbers", "---\ni: 007\nf: 1.50\ne: 1e3\nh: 0x1F\no: 0o17\nb: 0b11\nu: 1_000\nbig: 123456789012345678901234567890\n---\n"),
-        ("special-floats", "---\nn: .nan\np: .inf\nm: -.inf\nz: -0.0\n---\n"),
-        ("booleans-and-null", "---\na: yes\nb: No\nc: on\nd: OFF\ne: true\nf: ~\ng: null\nh:\n---\n"),
-        ("quoted-numbers", "---\na: '1'\nb: \"1.0\"\nc: '2026-05-09'\nd: 'true'\n---\n"),
-        ("nested", "---\nnormalizer:\n  name: tool\n  version: 3\nraw_paths:\n  - a\n  - b\nempty: []\nflow: {k: [1, 2]}\n---\n"),
-        ("multiline-strings", "---\na: |\n  x\n  y\nb: >\n  p\n  q\nc: 'one\n  two'\n---\n"),
-        ("non-string-keys", "---\n1: a\n2.5: b\ntrue: c\nnull: d\n---\n"), ("python-tuple-tag", "---\n? !!python/tuple [x, y]\n: e\n---\n"),
-        ("space-only-lines", "---\n \n  \n---\nbody"), ("tab-inside-quoted-value", "---\na: \x27x\ty\x27\n---\n"), ("tab-in-comment", "---\na: 1 # c\td\n---\n"),
-        ("anchor-and-alias", "---\na: &x [1, 2]\nb: *x\n---\n"), ("merge-key", "---\nbase: &b {p: 1}\nd:\n  <<: *b\n  q: 2\n---\n"),
-        ("binary-and-set", "---\nb: !!binary aGk=\ns: !!set {a, b}\n---\n"), ("ordered-pairs", "---\no: !!omap [a: 1, b: 2]\n---\n"),
-        ("non-ascii", "---\ntitle: é日本語 \U0001f600\nkéy: ünï\n---\nbödy é\n"),
-        ("escaped-lone-surrogate", '---\na: "\\ud800"\nb: "\\x00\\u00e9"\n---\n'), ("tab-in-value", "---\na:\tb\n---\n"),
-        ("tab-after-key-indentation", "---\na:\n\t- b\n---\n"), ("yaml-directive-text", "---\na: '%YAML 1.1'\n---\n"),
-        ("long-value", "---\na: " + "x" * 1_000 + "\n---\n"), ("many-keys", "---\n" + "".join(f"k{i}: {i}\n" for i in range(200)) + "---\n"),
-        ("long-body", "---\na: 1\n---\n" + "line\r\n" * 100),
-        # Frontmatter that is valid YAML but not a mapping.
-        ("sequence", "---\n- a\n- b\n---\nbody"), ("flow-sequence", "---\n[]\n---\nbody"), ("scalar", "---\nplain text\n---\nbody"),
-        ("integer", "---\n0\n---\nbody"), ("true", "---\ntrue\n---\nbody"), ("empty-string", "---\n''\n---\nbody"),
-        ("float", "---\n1.5\n---\nbody"), ("quoted-scalar", "---\n\"a: b\"\n---\nbody"), ("date-scalar", "---\n2026-05-09\n---\nbody"),
-        ("sequence-of-mappings", "---\n- a: 1\n- b: 2\n---\n"), ("document-separator-twice-in-text", "---\n- a\n---\n- b\n---\nz"),
-        # Frontmatter that is not valid YAML: the message carries the parser's own text.
-        ("unclosed-flow", "---\na: [\n---\nbody"), ("nested-mapping-on-one-line", "---\na: b: c\n---\nbody"),
-        ("unterminated-quote", "---\na: 'x\n---\nbody"), ("missing-key", "---\n: x\n---\nbody"),
-        ("bad-indentation", "---\na: 1\n b: 2\n---\nbody"), ("undefined-alias", "---\na: *missing\n---\nbody"),
-        ("python-object-tag", "---\na: !!python/object:os.system {}\n---\nbody"), ("unknown-tag", "---\na: !nope 1\n---\nbody"),
-        ("unhashable-key", "---\n? [a]\n: b\n---\nbody"), ("nul-character", "---\na: \x00\n---\nbody"),
-        ("lone-surrogate-in-body", "---\na: 1\n---\nbody \ud800"), ("control-character", "---\na: \x01\n---\nbody"),
-        ("directive-without-document", "---\n%YAML 1.1\na: 1\n---\nbody"), ("tab-indented-mapping", "---\n\ta: 1\n---\nbody"),
-        ("block-mapping-in-flow", "---\n{a: 1\n---\nbody"), ("duplicate-anchor-then-bad", "---\na: &x 1\nb: &x 2\nc: [\n---\n"),
-        ("invalid-after-long-valid-prefix", "---\n" + "k: v\n" * 100 + "bad: [\n---\nbody"),
-        ("invalid-body-is-returned", "---\na: [\n---\nx\r\ny\rz"), ("non-ascii-in-error-line", "---\nkéy: [é\n---\nbody"),
-        ("multiple-lines-in-error-mark", "---\na: 'x\ny\nz\n---\nbody"), ("tab-and-lone-colon", "---\n\t:\n---\n")):
-    CASES.value("split_record", slug, args=[text])
-for slug, text, message in (("none", None, "'NoneType' object has no attribute 'replace'"),
-                            ("int", 5, "'int' object has no attribute 'replace'"),
-                            ("list", ["---"], "'list' object has no attribute 'replace'"),
-                            ("bytes", b"---\na: 1\n---\n", "a bytes-like object is required, not 'str'")):
-    CASES.refusal("split_record", f"not-text-{slug}", args=[text],
-                  raises="builtins.TypeError" if slug == "bytes" else "builtins.AttributeError", message=message,
-                  guard='text.replace("\\r\\n", "\\n")')
-
-# ----------------------------------------------------------------------------- effective_format_version
-for slug, front in (("absent", {}), ("one", {"normalized_format": 1}), ("zero", {"normalized_format": 0}),
-                    ("two", {"normalized_format": 2}), ("negative", {"normalized_format": -1}),
-                    ("large", {"normalized_format": 10**30}), ("true", {"normalized_format": True}),
-                    ("false", {"normalized_format": False}), ("float", {"normalized_format": 1.0}),
-                    ("float-fraction", {"normalized_format": 1.5}), ("text", {"normalized_format": "1"}),
-                    ("empty-text", {"normalized_format": ""}), ("none", {"normalized_format": None}),
-                    ("list", {"normalized_format": [1]}), ("mapping", {"normalized_format": {"v": 1}}),
-                    ("decimal", {"normalized_format": Decimal("1")}), ("bytes", {"normalized_format": b"1"}),
-                    ("other-keys-are-ignored", {"normalizer": {"name": "manual"}, "type": "x"}),
-                    ("similar-key", {"Normalized_Format": 1}), ("padded-key", {" normalized_format": 1}),
-                    ("empty-list-is-not-a-mapping", []), ("empty-text-is-not-a-mapping", ""), ("empty-tuple", ())):
-    CASES.value("effective_format_version", slug, args=[front])
-for slug, front, kind in (("none", None, "NoneType"), ("int", 5, "int"), ("float", 1.5, "float"), ("bool", True, "bool")):
-    CASES.refusal("effective_format_version", f"not-iterable-{slug}", args=[front], raises="builtins.TypeError",
-                  message=f"argument of type '{kind}' is not a container or iterable", guard=('"normalized_format" not in frontmatter', 1))
-for slug, front, kind in (("list", ["normalized_format"], "list"), ("text", "normalized_format", "str"),
-                          ("tuple", ("normalized_format",), "tuple"), ("set", {"normalized_format"}, "set")):
-    CASES.refusal("effective_format_version", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("normalized_format")', 1))
-
-# ----------------------------------------------------------------------------- normalizer_name
-for slug, front in (("plain", {"normalizer": {"name": "tool"}}), ("stripped", {"normalizer": {"name": "  tool \t\r\n"}}),
-                    ("no-break-space-is-stripped", {"normalizer": {"name": "\u00a0tool\u00a0"}}),
-                    ("inner-space-is-kept", {"normalizer": {"name": "my tool"}}), ("native", {"normalizer": {"name": "manual"}}),
-                    ("non-ascii", {"normalizer": {"name": "é日本"}}), ("surrogate", {"normalizer": {"name": "\ud800"}}),
-                    ("version-is-ignored", {"normalizer": {"name": "t", "version": 3}}),
-                    ("empty-name", {"normalizer": {"name": ""}}), ("blank-name", {"normalizer": {"name": " \t\r\n"}}),
-                    ("no-break-space-name", {"normalizer": {"name": "\u00a0"}}), ("zero-width-space-name", {"normalizer": {"name": "\u200b"}}),
-                    ("int-name", {"normalizer": {"name": 5}}), ("none-name", {"normalizer": {"name": None}}),
-                    ("bytes-name", {"normalizer": {"name": b"tool"}}), ("list-name", {"normalizer": {"name": ["tool"]}}),
-                    ("no-name", {"normalizer": {"version": 1}}), ("empty-normalizer", {"normalizer": {}}),
-                    ("normalizer-text", {"normalizer": "tool"}), ("normalizer-list", {"normalizer": [{"name": "t"}]}),
-                    ("normalizer-none", {"normalizer": None}), ("normalizer-int", {"normalizer": 5}), ("no-normalizer", {}),
-                    ("empty-key-name", {"normalizer": {"": "tool"}}), ("upper-key", {"Normalizer": {"name": "t"}})):
-    CASES.value("normalizer_name", slug, args=[front])
-for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "normalizer", "str"), ("int", 5, "int")):
-    CASES.refusal("normalizer_name", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("normalizer")', 1))
-
-# ----------------------------------------------------------------------------- is_native_record
-for slug, name in (("package-normalizer", "normalize_sources.py"), ("manual", "manual"), ("manual-stripped", " manual\n"),
-                   ("manual-upper", "Manual"), ("package-normalizer-upper", "Normalize_Sources.py"), ("foreign", "autoseller-normalize"),
-                   ("script-path", "scripts/normalize_sources.py"), ("empty", ""), ("blank", "  "), ("non-ascii", "mánual"),
-                   ("surrogate", "\ud800"), ("int", 5), ("none", None), ("list", ["manual"]), ("bytes", b"manual")):
-    CASES.value("is_native_record", f"name-{slug}", args=[{"normalizer": {"name": name}}])
-for slug, front in (("no-normalizer", {}), ("normalizer-text", {"normalizer": "manual"}), ("normalizer-list", {"normalizer": ["manual"]}),
-                    ("normalizer-none", {"normalizer": None}), ("no-name", {"normalizer": {"version": 1}}),
-                    ("other-fields", {"source_id": "manual", "normalizer": {"name": "manual", "version": 1}})):
-    CASES.value("is_native_record", slug, args=[front])
-for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "manual", "str")):
-    CASES.refusal("is_native_record", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("normalizer")', 1))
-
 # ----------------------------------------------------------------------------- declares_foreign_normalizer
 for slug, name in (("package-normalizer", "normalize_sources.py"), ("manual", "manual"), ("manual-stripped", "\tmanual "),
                    ("foreign", "autoseller-normalize"), ("foreign-stripped", "  tool\r\n"), ("foreign-upper-manual", "MANUAL"),
@@ -326,725 +176,10 @@ for slug, front in (("no-normalizer", {}), ("normalizer-text", {"normalizer": "t
     CASES.value("declares_foreign_normalizer", slug, args=[front])
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal("declares_foreign_normalizer", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("normalizer")', 1))
-
-# ----------------------------------------------------------------------------- check_frontmatter
-REMOVED = KEY_REMOVED
-CASES.value("check_frontmatter", "valid", args=[frontmatter()])
-CASES.value("check_frontmatter", "valid-with-every-optional-key", args=[frontmatter(
-    evidence_usable=False, unusable_evidence_reasons=["x"], raw_fingerprint="sha256:abc", rendered_coverage={"x": 1},
-    structured_view={"path": 1}, extraction_method="adapter", **{"x-experiment": [1]})])
-CASES.value("check_frontmatter", "valid-native", args=[frontmatter(normalizer={"name": "normalize_sources.py", "version": 4})])
-CASES.value("check_frontmatter", "empty-mapping", args=[{}])
-CASES.value("check_frontmatter", "violations-keep-the-field-order", args=[{
-    "normalizer": 5, "parse_warnings": "x", "raw_paths": 3, "updated": None, "created": 5, "evidence_usable": "yes",
-    "status": "done", "manifest_path": 1, "source_kind": 2, "source_id": 3, "type": 4}])
-for status in ("stubbed", "content_extracted", "partial", "failed"):
-    CASES.value("check_frontmatter", f"status-{status.replace('_', '-')}", args=[frontmatter(status=status)])
-for slug, value in (("none", None), ("absent", REMOVED), ("other-word", "done"), ("empty", ""), ("upper", "Stubbed"),
-                    ("padded", " stubbed"), ("trailing-lf", "failed\n"), ("int", 5), ("true", True), ("float", 1.5),
-                    ("bytes", b"failed"), ("non-ascii", "é"), ("surrogate", "\ud800"), ("hyphenated", "content-extracted"),
-                    ("set-of-a-valid-status", {"failed"}), ("empty-set", set()), ("frozenset", frozenset({"failed"}))):
-    CASES.value("check_frontmatter", f"status-invalid-{slug}", args=[frontmatter(status=value)])
-for slug, value, kind in (("list", ["failed"], "list"), ("dict", {"a": 1}, "dict")):
-    CASES.refusal("check_frontmatter", f"status-unhashable-{slug}", args=[frontmatter(status=value)],
-                  raises="builtins.TypeError", message=f"cannot use '{kind}' as a set element (unhashable type: '{kind}')",
-                  guard="status not in ALLOWED_STATUSES")
-for slug, value in (("matches", "normalized_source"), ("none", None), ("absent", REMOVED), ("other", "article"),
-                    ("upper", "NORMALIZED_SOURCE"), ("camel", "Normalized_Source"), ("padded", " normalized_source"),
-                    ("trailing-lf", "normalized_source\n"), ("hyphenated", "normalized-source"), ("empty", ""), ("int", 5),
-                    ("false", False), ("list", ["normalized_source"]), ("mapping", {"a": 1}), ("non-ascii", "normalizéd"),
-                    ("surrogate", "\ud800"), ("crlf", "a\r\nb"), ("long", "n" * 500)):
-    CASES.value("check_frontmatter", f"type-{slug}", args=[frontmatter(type=value)])
-for name in ("source_id", "source_kind", "manifest_path"):
-    for slug, value in (("absent", REMOVED), ("none", None), ("empty", ""), ("space", " "), ("whitespace", " \t\r\n"),
-                        ("no-break-space", " "), ("line-separator", " "), ("int", 5), ("zero", 0), ("true", True),
-                        ("false", False), ("float", 1.5), ("list", ["a"]), ("empty-list", []), ("mapping", {"a": 1}),
-                        ("bytes", b"a"), ("decimal", Decimal("1.0")), ("non-ascii-is-valid", "é日本"),
-                        ("zero-width-space-is-valid", "​"), ("padded-is-valid", "  a\n"), ("surrogate-is-valid", "\ud800"),
-                        ("crlf-is-valid", "a\r\nb"), ("long-is-valid", "a" * 500)):
-        CASES.value("check_frontmatter", f"{name.replace('_', '-')}-{slug}", args=[frontmatter(**{name: value})])
-for name in ("created", "updated"):
-    for slug, value in (("date", datetime.date(2026, 5, 9)), ("datetime", datetime.datetime(2026, 5, 9, 10, 11, 12)),
-                        ("aware-datetime", datetime.datetime(2026, 5, 9, 10, 11, 12, tzinfo=datetime.timezone.utc)),
-                        ("text", "2026-05-09"), ("padded-text", " 2026-05-09 "), ("not-a-date-is-valid", "yesterday"),
-                        ("non-ascii-is-valid", "é"), ("surrogate-is-valid", "\ud800"),
-                        ("absent", REMOVED), ("none", None), ("empty", ""), ("space", " "), ("whitespace", "\t\r\n"),
-                        ("no-break-space", " "), ("int", 20260509), ("zero", 0), ("float", 1.5), ("true", True),
-                        ("list", ["2026-05-09"]), ("mapping", {"y": 2026}), ("bytes", b"2026-05-09"),
-                        ("decimal", Decimal("20260509")), ("tuple", (2026, 5, 9))):
-        CASES.value("check_frontmatter", f"{name.replace('_', '-')}-{slug}", args=[frontmatter(**{name: value})])
-CASES.value("check_frontmatter", "created-and-updated-both-bad", args=[frontmatter(created=None, updated=5)])
-CASES.value("check_frontmatter", "evidence-usable-true", args=[frontmatter(evidence_usable=True)])
-CASES.value("check_frontmatter", "evidence-usable-false", args=[frontmatter(evidence_usable=False)])
-for slug, value in (("absent", REMOVED), ("none", None), ("one", 1), ("zero", 0), ("text-true", "true"), ("text-false", "false"),
-                    ("text-yes", "yes"), ("empty-text", ""), ("empty-list", []), ("list-true", [True]), ("float", 1.0),
-                    ("bytes", b"true"), ("mapping", {})):
-    CASES.value("check_frontmatter", f"evidence-usable-invalid-{slug}", args=[frontmatter(evidence_usable=value)])
-for name in ("raw_paths", "parse_warnings"):
-    for slug, value in (("empty", []), ("one", ["a"]), ("empty-strings-are-strings", ["", " "]), ("non-ascii", ["é", "日本"]),
-                        ("surrogate", ["\ud800"]), ("crlf", ["a\r\nb"]), ("duplicates", ["a", "a"]), ("many", ["p"] * 1000),
-                        ("absent", REMOVED), ("none", None), ("text", "a"), ("empty-text", ""), ("tuple", ("a",)),
-                        ("empty-tuple", ()), ("set", {"a"}), ("mapping", {"a": "b"}), ("int", 5), ("true", True),
-                        ("bytes", b"a"), ("int-item", [1]), ("none-item", ["a", None]), ("nested-list-item", [["a"]]),
-                        ("bytes-item", [b"a"]), ("mapping-item", [{"a": "b"}]), ("bool-item", ["a", False]),
-                        ("late-bad-item", ["a"] * 500 + [0]), ("surrogate-text-repr", "\ud800é")):
-        CASES.value("check_frontmatter", f"{name.replace('_', '-')}-{slug}", args=[frontmatter(**{name: value})])
-CASES.value("check_frontmatter", "raw-paths-and-warnings-both-bad", args=[frontmatter(raw_paths=None, parse_warnings=[1])])
-for slug, value in (("absent", REMOVED), ("none", None), ("text", "tool"), ("list", [{"name": "t", "version": 1}]),
-                    ("int", 5), ("true", True), ("empty-text", ""), ("bytes", b"x")):
-    CASES.value("check_frontmatter", f"normalizer-not-a-mapping-{slug}", args=[frontmatter(normalizer=value)])
-for slug, value in (("name-and-version-absent", {}), ("version-absent", {"name": "t"}), ("name-absent", {"version": 1}),
-                    ("extra-keys-are-ignored", {"name": "t", "version": 1, "build": "x"})):
-    CASES.value("check_frontmatter", f"normalizer-{slug}", args=[frontmatter(normalizer=value)])
-for slug, value in (("plain", "t"), ("padded", "  t "), ("non-ascii", "é日本"), ("surrogate", "\ud800"), ("manual", "manual"),
-                    ("empty", ""), ("space", " "), ("whitespace", "\t\r\n"), ("no-break-space", " "), ("none", None),
-                    ("int", 5), ("true", True), ("list", ["t"]), ("bytes", b"t"), ("mapping", {"a": 1})):
-    CASES.value("check_frontmatter", f"normalizer-name-{slug}", args=[frontmatter(normalizer={"name": value, "version": 1})])
-for slug, value in (("int", 3), ("zero", 0), ("negative", -1), ("huge", 10**30), ("text", "1.4.0"), ("padded-text", " 2 "),
-                    ("non-ascii", "é"), ("surrogate", "\ud800"), ("numeric-text", "3"),
-                    ("empty", ""), ("space", " "), ("whitespace", "\t\r\n"), ("no-break-space", " "), ("none", None),
-                    ("true", True), ("false", False), ("float", 1.4), ("float-whole", 3.0), ("list", [1]), ("bytes", b"1"),
-                    ("mapping", {"a": 1}), ("decimal", Decimal("1")), ("tuple", (1,))):
-    CASES.value("check_frontmatter", f"normalizer-version-{slug}", args=[frontmatter(normalizer={"name": "t", "version": value})])
-HTML = {"source_kind": "html", "extraction_method": "html_text", "normalizer": {"name": "normalize_sources.py", "version": 1}}
-CASES.value("check_frontmatter", "html-current-revision", args=[frontmatter(**HTML, html_usability_version=2)])
-CASES.value("check_frontmatter", "html-older-revision", args=[frontmatter(**HTML, html_usability_version=1)])
-CASES.value("check_frontmatter", "html-newer-revision", args=[frontmatter(**HTML, html_usability_version=3)])
-CASES.value("check_frontmatter", "html-huge-revision", args=[frontmatter(**HTML, html_usability_version=10**30)])
-CASES.value("check_frontmatter", "html-without-revision", args=[frontmatter(**HTML)])
-for slug, value in (("zero", 0), ("negative", -1), ("true", True), ("false", False), ("text", "2"), ("float", 2.0),
-                    ("none", None), ("list", [2]), ("empty-text", ""), ("mapping", {"v": 2}), ("surrogate", "\ud800"),
-                    ("bytes", b"2")):
-    CASES.value("check_frontmatter", f"html-revision-invalid-{slug}", args=[frontmatter(**HTML, html_usability_version=value)])
-CASES.value("check_frontmatter", "html-manual-normalizer-bad-revision", args=[frontmatter(
-    source_kind="html", extraction_method="html_text", normalizer={"name": "manual", "version": 1}, html_usability_version=0)])
-CASES.value("check_frontmatter", "html-manual-normalizer-without-revision", args=[frontmatter(
-    source_kind="html", extraction_method="html_text", normalizer={"name": "manual", "version": 1})])
-CASES.value("check_frontmatter", "html-foreign-normalizer-bad-revision", args=[frontmatter(
-    source_kind="html", extraction_method="html_text", html_usability_version=0)])
-CASES.value("check_frontmatter", "html-not-html-bad-revision", args=[frontmatter(html_usability_version=0)])
-CASES.value("check_frontmatter", "html-other-kind-native-bad-revision", args=[frontmatter(
-    source_kind="pdf", normalizer={"name": "normalize_sources.py", "version": 1}, html_usability_version="x")])
-CASES.value("check_frontmatter", "html-method-only-bad-revision", args=[frontmatter(
-    source_kind="pdf", extraction_method="html_text", normalizer={"name": "normalize_sources.py", "version": 1},
-    html_usability_version=0)])
-CASES.value("check_frontmatter", "html-without-normalizer-bad-revision", args=[frontmatter(
-    source_kind="html", normalizer=REMOVED, html_usability_version=0)])
-CASES.value("check_frontmatter", "html-wrong-method-bad-revision", args=[frontmatter(
-    source_kind="html", extraction_method="pdf_text", normalizer={"name": "normalize_sources.py", "version": 1},
-    html_usability_version=0)])
-CASES.value("check_frontmatter", "html-without-method-bad-revision", args=[frontmatter(
-    source_kind="html", normalizer={"name": "normalize_sources.py", "version": 1}, html_usability_version=0)])
-CASES.value("check_frontmatter", "html-with-every-other-violation", args=[{
-    "source_kind": "html", "html_usability_version": -1, "normalizer": {"name": "manual"}}])
-for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "type", "str"), ("int", 5, "int"),
-                          ("tuple", (), "tuple")):
-    CASES.refusal("check_frontmatter", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='frontmatter.get("type")',
-                  backstop=[('frontmatter.get(name)', 1), 'frontmatter.get("status")', 'frontmatter.get("evidence_usable")', ('frontmatter.get(name)', 2), ('frontmatter.get(name)', 3), ('frontmatter.get(name)', 4), ('frontmatter.get("normalizer")', 2), 'evaluate_html_usability(frontmatter)'])
-
-# ----------------------------------------------------------------------------- check_format_version
-NATIVE = {"name": "normalize_sources.py", "version": 1}
-MANUAL = {"name": "manual", "version": 1}
-FOREIGN = {"name": "autoseller-normalize", "version": "1.4.0"}
-for slug, front in (
-        ("accepted", {"normalized_format": 1}), ("accepted-foreign", {"normalized_format": 1, "normalizer": FOREIGN}),
-        ("accepted-native", {"normalized_format": 1, "normalizer": NATIVE}),
-        # An absent field reads as the legacy version, which only the package's own tools may claim.
-        ("absent-native", {"normalizer": NATIVE}), ("absent-manual", {"normalizer": MANUAL}),
-        ("absent-native-padded-name", {"normalizer": {"name": "  manual \n"}}),
-        ("absent-foreign", {"normalizer": FOREIGN}), ("absent-no-normalizer", {}), ("absent-normalizer-text", {"normalizer": "manual"}),
-        ("absent-normalizer-none", {"normalizer": None}), ("absent-nameless-normalizer", {"normalizer": {"version": 1}}),
-        ("absent-blank-name", {"normalizer": {"name": " "}}), ("absent-name-case", {"normalizer": {"name": "Manual"}}),
-        ("legacy-native", {"normalized_format": 0, "normalizer": NATIVE}), ("legacy-manual", {"normalized_format": 0, "normalizer": MANUAL}),
-        ("legacy-foreign", {"normalized_format": 0, "normalizer": FOREIGN}), ("legacy-no-normalizer", {"normalized_format": 0}),
-        ("future", {"normalized_format": 2}), ("future-native", {"normalized_format": 2, "normalizer": NATIVE}),
-        ("negative", {"normalized_format": -1, "normalizer": NATIVE}), ("huge", {"normalized_format": 10**30}),
-        ("true", {"normalized_format": True, "normalizer": NATIVE}), ("false", {"normalized_format": False, "normalizer": NATIVE}),
-        ("text-one", {"normalized_format": "1", "normalizer": NATIVE}), ("float-one", {"normalized_format": 1.0}),
-        ("float", {"normalized_format": 0.5, "normalizer": MANUAL}), ("none", {"normalized_format": None, "normalizer": NATIVE}),
-        ("none-foreign", {"normalized_format": None}), ("list", {"normalized_format": [1]}), ("mapping", {"normalized_format": {}}),
-        ("empty-text", {"normalized_format": ""}), ("surrogate-text", {"normalized_format": "\ud800"}),
-        ("non-ascii-text", {"normalized_format": "é"}), ("bytes", {"normalized_format": b"1"}),
-        ("decimal", {"normalized_format": Decimal("1")})):
-    CASES.value("check_format_version", slug, args=[front])
-for slug, front, kind in (("none", None, "NoneType"), ("int", 5, "int")):
-    CASES.refusal("check_format_version", f"not-iterable-{slug}", args=[front], raises="builtins.TypeError",
-                  message=f"argument of type '{kind}' is not a container or iterable",
-                  guard=('"normalized_format" not in frontmatter', 1))
-for slug, front, kind in (("list", ["normalized_format"], "list"), ("text", "normalized_format", "str")):
-    CASES.refusal("check_format_version", f"has-no-get-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("normalized_format")', 1),
-                  backstop=('frontmatter.get("normalized_format")', 2))
-for slug, front, kind in (("empty-list", [], "list"), ("empty-text", "", "str"), ("empty-tuple", (), "tuple")):
-    CASES.refusal("check_format_version", f"legacy-needs-a-mapping-{slug}", args=[front], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard=('frontmatter.get("normalizer")', 1))
-
-# ----------------------------------------------------------------------------- section_order
-for slug, text in (
-        ("empty", ""), ("no-headings", "just text\n"), ("one", "## A\n"), ("two", "## A\n\n## B\n"), ("no-final-newline", "## A"),
-        ("level-one-is-not-a-section", "# A\n## B\n"), ("level-three-is-not-a-section", "### A\n## B\n####### C\n"),
-        ("level-three-after-two", "## A\n### Sub\n"), ("no-space-after-hashes", "##A\n## B\n"), ("space-only-title", "## \n"),
-        ("two-spaces-title", "##  \n"), ("tab-after-hashes", "##\tA\n"), ("many-spaces-after-hashes", "##    A\n"),
-        ("title-is-stripped", "## A \t \n"), ("title-keeps-inner-space", "## A   B\n"), ("indented-heading", " ## A\n"),
-        ("heading-inside-line", "x ## A\n"), ("trailing-hashes-are-kept", "## A ##\n"), ("duplicates-are-kept", "## A\n## A\n"),
-        ("case-is-kept", "## aBc\n## ABC\n"), ("crlf", "## A\r\n\r\n## B\r\n"), ("cr-only", "## A\r## B\r"),
-        ("cr-before-end-of-line", "## A\r\ntext\r\n"), ("lf-and-cr", "text\r## A\n## B\r\n"),
-        ("non-ascii", "## Résumé\n## 日本語\n"), ("no-break-space-title", "## A\n##  B \n"),
-        ("no-break-space-only", "##  \n"), ("zero-width-space", "## ​A\n"), ("surrogate", "## \ud800\n"),
-        ("astral", "## \U0001f600\n"), ("line-separator-in-title", "## A B\n"), ("next-line-in-title", "## A\x85B\n"),
-        ("form-feed", "## A\x0c\n## B\n"), ("tab-inside", "## A\tB\n"), ("hash-in-title", "## A # B\n"),
-        ("code-fence-is-not-special", "```\n## A\n```\n"), ("many", "".join(f"## S{i}\n" for i in range(100))),
-        ("long-title", "## " + "t" * 1_000 + "\n"), ("record-body", FULL_BODY)):
-    CASES.value("section_order", slug, args=[text])
-CASES.refusal("section_order", "none", args=[None], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
-CASES.refusal("section_order", "bytes", args=[b"## A"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
-CASES.refusal("section_order", "list", args=[["## A"]], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'list'", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
-
-# ----------------------------------------------------------------------------- section_body
-DOC = "preface\n## One\nfirst\n## Two\nsecond\n### Deep\nstill two\n## one\nagain\n## Last\nend"
-for slug, text, heading in (
-        ("first-section", DOC, "One"), ("middle-section", DOC, "Two"), ("last-section-runs-to-the-end", DOC, "Last"),
-        ("first-match-wins", DOC, "one"), ("case-is-ignored", DOC, "tWo"), ("heading-is-normalized", DOC, "  T\tw  o "),
-        ("deeper-heading-stays-inside", DOC, "Deep"), ("missing", DOC, "Three"), ("empty-heading-is-missing", DOC, ""),
-        ("empty-text", "", "One"), ("no-headings", "text", "One"), ("only-heading", "## One", "One"),
-        ("only-heading-and-newline", "## One\n", "One"), ("adjacent-sections", "## A\n## B\nx\n", "A"),
-        ("section-keeps-its-line-ends", "## A\r\nx\r\n## B\r\n", "A"), ("cr-only-text", "## A\rx\r## B\r", "A"),
-        ("heading-with-crlf-matches", "## A\r\nx\r\n", "A"), ("casefold-sharp-s", "## Straße\nx\n", "STRASSE"),
-        ("casefold-sharp-s-reverse", "## STRASSE\nx\n", "straße"), ("casefold-final-sigma", "## ΟΔΟΣ\nx\n", "οδοσ"),
-        ("dotted-capital-i", "## İ\nx\n", "i̇"), ("turkish-i-is-not-special", "## I\nx\n", "ı"),
-        ("no-break-space-is-whitespace", "## A B\nx\n", "A B"), ("many-whitespace-kinds", "## A \t　B\nx\n", "a b"),
-        ("zero-width-space-is-not", "## A​B\nx\n", "AB"), ("non-ascii", "## Résumé\nx\n", "RÉSUMÉ"),
-        ("surrogate", "## \ud800\nx\n", "\ud800"), ("target-with-newline", "## A\nx\n", "A\nB"),
-        ("level-one-is-not-a-section", "# A\nx\n## B\ny\n", "A"), ("level-three-is-not-a-section", "### A\nx\n", "A"),
-        ("record-parse-warnings", WARNING_BODY, "Parse Warnings"), ("record-extracted-text", WARNING_BODY, "Extracted Text"),
-        ("long-section", "## A\n" + "line\n" * 200 + "## B\n", "A")):
-    CASES.value("section_body", slug, args=[text, heading])
-CASES.refusal("section_body", "text-is-none", args=[None, "A"], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard="list(_SECTION_HEADING_RE.finditer(body))")
-CASES.refusal("section_body", "heading-is-none", args=["## A\n", None], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard='re.sub(r"\\s+", " ", title)')
-CASES.refusal("section_body", "heading-is-bytes", args=["## A\n", b"A"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard='re.sub(r"\\s+", " ", title)')
-CASES.refusal("section_body", "heading-is-int", args=["", 5], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'int'", guard='re.sub(r"\\s+", " ", title)')
-
-# ----------------------------------------------------------------------------- check_sections
-GOOD_ORDER = list(SECTIONS)
-
-
-def reorder(*indexes):
-    return body(*[SECTIONS[index] for index in indexes])
-
-
-CASES.value("check_sections", "all-sections", args=[FULL_BODY])
-CASES.value("check_sections", "no-body", args=[""])
-CASES.value("check_sections", "no-headings", args=["just text\n"])
-CASES.value("check_sections", "only-level-three-headings", args=["\n".join(f"### {title}\n" for title in SECTIONS)])
-CASES.value("check_sections", "level-one-headings-do-not-count", args=["\n".join(f"# {title}\n" for title in SECTIONS)])
-for slug, titles in (
-        ("case-and-spacing-are-ignored", ("CITATION   metadata", "abstract", "OUTLINE", "extracted\ttext", "Figures  AND Tables",
-                                          "links", "raw source PATHS", "parse   warnings")),
-        ("no-break-space-is-whitespace", ("Citation Metadata", *SECTIONS[1:])),
-        ("trailing-whitespace", tuple(title + " \t" for title in SECTIONS)),
-        ("unknown-sections-between", (SECTIONS[0], "Notes", SECTIONS[1], SECTIONS[2], "Appendix", *SECTIONS[3:])),
-        ("unknown-section-first", ("Preface", *SECTIONS)), ("unknown-section-last", (*SECTIONS, "Appendix")),
-        ("extracted-text-repeats-a-name", (*SECTIONS[:4], "Links", *SECTIONS[4:])),
-        ("duplicate-first-section", (SECTIONS[0], SECTIONS[0], *SECTIONS[1:])),
-        ("duplicate-last-section", (*SECTIONS, SECTIONS[-1])),
-        ("every-section-twice", (*SECTIONS, *SECTIONS)), ("earlier-heading-repeats-at-the-end", (*SECTIONS, "Abstract")),
-        ):
-    CASES.value("check_sections", slug, args=[body(*titles)])
-# Missing sections are reported alone, in the documented order, whatever else is wrong.
-for index, title in enumerate(SECTIONS):
-    CASES.value("check_sections", f"missing-{title.lower().replace(' ', '-')}",
-                args=[body(*SECTIONS[:index], *SECTIONS[index + 1:])])
-CASES.value("check_sections", "missing-two", args=[body(*SECTIONS[:2], *SECTIONS[3:5], *SECTIONS[6:])])
-CASES.value("check_sections", "missing-all-but-one", args=[body("Links")])
-CASES.value("check_sections", "missing-all-with-unknown-headings", args=[body("Preface", "Appendix")])
-CASES.value("check_sections", "missing-and-out-of-order", args=[body(*reversed(SECTIONS[1:]))])
-CASES.value("check_sections", "missing-lists-the-written-titles-as-written", args=[body("Abstract  ", "LINKS", "Raw   Source Paths")])
-CASES.value("check_sections", "missing-with-crlf", args=[FULL_BODY.replace("\n", "\r\n").replace("Links", "Lynx")])
-CASES.value("check_sections", "missing-non-ascii-titles", args=[body("Résumé", "日本語", "\ud800")])
-CASES.value("check_sections", "heading-names-with-trailing-text-are-other-sections", args=[body(*(title + " (draft)" for title in SECTIONS))])
-# Present but out of order: the message names the first section the greedy match could not place.
-for slug, indexes in (("first-two-swapped", (1, 0, 2, 3, 4, 5, 6, 7)), ("last-two-swapped", (0, 1, 2, 3, 4, 5, 7, 6)),
-                      ("last-first", (7, 0, 1, 2, 3, 4, 5, 6)), ("first-last", (1, 2, 3, 4, 5, 6, 7, 0)),
-                      ("reversed", tuple(reversed(range(8)))), ("middle-swapped", (0, 1, 2, 4, 3, 5, 6, 7)),
-                      ("links-before-figures", (0, 1, 2, 3, 5, 4, 6, 7)), ("raw-paths-before-links", (0, 1, 2, 3, 4, 6, 5, 7))):
-    CASES.value("check_sections", f"out-of-order-{slug}", args=[reorder(*indexes)])
-CASES.value("check_sections", "out-of-order-with-unknown-sections", args=[body("Notes", *SECTIONS[1:], "Citation Metadata", "Appendix")])
-CASES.value("check_sections", "out-of-order-written-titles", args=[body("PARSE  WARNINGS", *SECTIONS[:-1])])
-CASES.value("check_sections", "out-of-order-with-lf-crlf", args=[reorder(1, 0, 2, 3, 4, 5, 6, 7).replace("\n", "\r\n")])
-CASES.value("check_sections", "out-of-order-non-ascii", args=[body("é", "Parse Warnings", *SECTIONS[:-1], "日本語")])
-CASES.value("check_sections", "long-body", args=[FULL_BODY + "filler\n" * 500])
-CASES.refusal("check_sections", "none", args=[None], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
-CASES.refusal("check_sections", "bytes", args=[b"## A"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
-
-# ----------------------------------------------------------------------------- check_parse_warnings
-CASES.value("check_parse_warnings", "all-warnings-restated", args=[{"parse_warnings": ["table 2 was truncated", "caption missing"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "one-restated", args=[{"parse_warnings": ["caption missing"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "none-restated", args=[{"parse_warnings": ["not there"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "one-of-two-hidden", args=[{"parse_warnings": ["caption missing", "not there"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "first-hidden-is-reported", args=[{"parse_warnings": ["ok", "z first", "a second", "caption missing"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "three-hidden", args=[{"parse_warnings": ["x1", "y2", "z3", "caption missing"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "duplicate-hidden-warnings-count-twice", args=[{"parse_warnings": ["x", "x"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "warning-is-a-substring-match", args=[{"parse_warnings": ["table", "was", "truncated", "ca"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "case-matters", args=[{"parse_warnings": ["Caption missing"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "warning-is-stripped-before-the-search", args=[{"parse_warnings": ["  caption missing \t\r\n"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "hidden-warning-keeps-its-whitespace", args=[{"parse_warnings": ["  not there \t"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "blank-warnings-are-ignored", args=[{"parse_warnings": ["", " ", "\t\r\n", " "]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "blank-and-hidden", args=[{"parse_warnings": ["", "not there", " "]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "zero-width-space-is-not-blank", args=[{"parse_warnings": ["​"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "inner-whitespace-must-match", args=[{"parse_warnings": ["caption  missing"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "warning-spanning-lines", args=[{"parse_warnings": ["table 2 was truncated\n- caption missing"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "crlf-warning-against-crlf-body", args=[{"parse_warnings": ["table 2 was truncated\r\n- caption missing"]}, WARNING_BODY.replace("\n", "\r\n")])
-CASES.value("check_parse_warnings", "crlf-body-lf-warning", args=[{"parse_warnings": ["caption missing"]}, WARNING_BODY.replace("\n", "\r\n")])
-CASES.value("check_parse_warnings", "non-ascii-restated", args=[{"parse_warnings": ["tabla é truncada", "日本語"]}, body(*SECTIONS[:-1]) + "## Parse Warnings\n\ntabla é truncada; 日本語\n"])
-CASES.value("check_parse_warnings", "non-ascii-hidden", args=[{"parse_warnings": ["é", "日本語"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "surrogate-restated", args=[{"parse_warnings": ["\ud800 bad"]}, WARNING_BODY + "\ud800 bad\n"])
-CASES.value("check_parse_warnings", "surrogate-hidden", args=[{"parse_warnings": ["\ud800"]}, WARNING_BODY])
-CASES.value("check_parse_warnings", "warning-in-another-section-is-hidden", args=[{"parse_warnings": ["Abstract"]}, WARNING_BODY.replace("a\n\n## Outline", "Abstract only here\n\n## Outline")])
-CASES.value("check_parse_warnings", "warning-after-the-section-ends-is-hidden", args=[
-    {"parse_warnings": ["late"]}, "## Parse Warnings\n\nearly\n\n## Notes\n\nlate\n"])
-CASES.value("check_parse_warnings", "warning-in-a-subsection-is-found", args=[
-    {"parse_warnings": ["deep"]}, "## Parse Warnings\n\n### Why\n\ndeep\n\n## Notes\n"])
-CASES.value("check_parse_warnings", "first-duplicate-heading-is-used", args=[
-    {"parse_warnings": ["second"]}, "## Parse Warnings\n\nfirst\n\n## Parse Warnings\n\nsecond\n"])
-CASES.value("check_parse_warnings", "first-duplicate-heading-holds-it", args=[
-    {"parse_warnings": ["first"]}, "## Parse Warnings\n\nfirst\n\n## Parse Warnings\n\nsecond\n"])
-CASES.value("check_parse_warnings", "heading-case-and-spacing-are-ignored", args=[{"parse_warnings": ["w"]}, "## PARSE   warnings\nw\n"])
-CASES.value("check_parse_warnings", "heading-with-nothing-below", args=[{"parse_warnings": ["w"]}, "## Parse Warnings"])
-CASES.value("check_parse_warnings", "empty-section", args=[{"parse_warnings": ["w"]}, "## Parse Warnings\n\n## Next\n"])
-CASES.value("check_parse_warnings", "warning-in-the-heading-line-is-not-found", args=[{"parse_warnings": ["Parse"]}, "## Parse Warnings\n"])
-CASES.value("check_parse_warnings", "section-is-missing", args=[{"parse_warnings": ["w"]}, "## Abstract\nw\n"])
-CASES.value("check_parse_warnings", "section-is-missing-empty-body", args=[{"parse_warnings": ["w"]}, ""])
-CASES.value("check_parse_warnings", "section-is-level-three", args=[{"parse_warnings": ["w"]}, "### Parse Warnings\nw\n"])
-CASES.value("check_parse_warnings", "long-warning-list", args=[{"parse_warnings": [f"warning {index}" for index in range(50)]},
-                                                               "## Parse Warnings\n" + "".join(f"warning {index}\n" for index in range(499))])
-CASES.value("check_parse_warnings", "long-warning", args=[{"parse_warnings": ["w" * 1_000]}, "## Parse Warnings\n" + "w" * 999])
-# Nothing is checked when the frontmatter declares no usable list.
-for slug, value in (("empty-list", []), ("none", None), ("text", "w"), ("empty-text", ""), ("tuple", ("w",)), ("mapping", {"w": 1}),
-                    ("int", 5), ("true", True), ("list-with-int", ["w", 1]), ("list-with-none", [None]),
-                    ("list-with-list", [["w"]]), ("list-with-bytes", [b"w"])):
-    CASES.value("check_parse_warnings", f"unusable-list-{slug}", args=[{"parse_warnings": value}, "## Parse Warnings\n\nnot w\n"])
-CASES.value("check_parse_warnings", "no-parse-warnings-key", args=[{}, "## Abstract\n"])
-CASES.value("check_parse_warnings", "empty-list-needs-no-body", args=[{"parse_warnings": []}, None])
-CASES.value("check_parse_warnings", "unusable-list-needs-no-body", args=[{"parse_warnings": "w"}, 5])
-CASES.value("check_parse_warnings", "other-keys-are-ignored", args=[{"parse_warnings": ["w"], "x": 1, "raw_paths": 5}, "## Parse Warnings\nw\n"])
-for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "parse_warnings", "str")):
-    CASES.refusal("check_parse_warnings", f"has-no-get-{slug}", args=[front, ""], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='frontmatter.get("parse_warnings")')
-CASES.refusal("check_parse_warnings", "body-is-none", args=[{"parse_warnings": ["w"]}, None], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard="list(_SECTION_HEADING_RE.finditer(body))")
-CASES.refusal("check_parse_warnings", "body-is-bytes", args=[{"parse_warnings": ["w"]}, b"## Parse Warnings"],
-              raises="builtins.TypeError", message="cannot use a string pattern on a bytes-like object",
-              guard="list(_SECTION_HEADING_RE.finditer(body))")
-
-# ----------------------------------------------------------------------------- validate_rendered_coverage_block
-COVERAGE_BODY = "\n## Extracted Text\n\n### Facet A\n\nx\n\n#### Deep Facet\n\ny\n\n## Links\n\nz\n"
-
-
-def block(**changes):
-    base = {"total_values": 10, "rendered_values": 5, "ratio": 0.5}
-    for key, value in changes.items():
-        if value is KEY_REMOVED:
-            base.pop(key, None)
-        else:
-            base[key] = value
-    return base
-
-
-def section(**changes):
-    base = {"heading": "Facet A", "total": 4, "rendered": 2}
-    for key, value in changes.items():
-        if value is KEY_REMOVED:
-            base.pop(key, None)
-        else:
-            base[key] = value
-    return base
-
-
-COVER = "validate_rendered_coverage_block"
-# The statement that reports unknown keys is where an unorderable or non-text key fails: two of its
-# lines join the keys, and either would fail the same way, so the whole statement is the guard.
-UNKNOWN_COVERAGE_KEYS = "\n".join([
-    "violations.append(",
-    "            _coverage_violation(",
-    "                f\"`rendered_coverage` has unknown keys: {', '.join(unknown)}.\",",
-    "                field=field,",
-    "                expected=\", \".join(sorted(RENDERED_COVERAGE_KEYS)),",
-    "                actual=\", \".join(unknown),",
-    "            )",
-    "        )"])
-UNKNOWN_SECTION_KEYS = "\n".join([
-    "violations.append(",
-    "                _coverage_violation(",
-    "                    f\"{label} has unknown keys: {', '.join(unknown)}.\",",
-    "                    field=label,",
-    "                    expected=\", \".join(sorted(RENDERED_COVERAGE_SECTION_KEYS)),",
-    "                    actual=\", \".join(unknown),",
-    "                )",
-    "            )"])
-UNKNOWN_VIEW_KEYS = "\n".join([
-    "violations.append(",
-    "            _structured_violation(",
-    "                f\"`structured_view` has unknown keys: {', '.join(unknown)}.\",",
-    "                field=field,",
-    "                expected=\", \".join(sorted(STRUCTURED_VIEW_KEYS)),",
-    "                actual=\", \".join(unknown),",
-    "            )",
-    "        )"])
-CASES.value(COVER, "valid", args=[block(), COVERAGE_BODY])
-CASES.value(COVER, "valid-with-sections", args=[block(sections=[section(), section(heading="Deep Facet", total=3, rendered=3, note="capped")]), COVERAGE_BODY])
-CASES.value(COVER, "valid-nothing-considered", args=[block(total_values=0, rendered_values=0, ratio=1.0), ""])
-CASES.value(COVER, "valid-everything-rendered", args=[block(total_values=7, rendered_values=7, ratio=1), ""])
-CASES.value(COVER, "valid-custom-field", args=[block(), "", ], kwargs={"field": "other"})
-CASES.value(COVER, "field-is-used-in-every-message", args=[
-    {"total_values": -1, "rendered_values": "x", "ratio": None, "extra": 1, "sections": [5]}, "", ], kwargs={"field": "frontmatter.cov"})
-CASES.value(COVER, "field-non-text", args=[{"total_values": None}, ""], kwargs={"field": None})
-for slug, value in (("none", None), ("list", [block()]), ("text", "rendered_coverage"), ("int", 5), ("true", True),
-                    ("empty-list", []), ("empty-text", ""), ("tuple", ()), ("bytes", b"x"), ("float", 0.5)):
-    CASES.value(COVER, f"not-a-mapping-{slug}", args=[value, COVERAGE_BODY])
-CASES.value(COVER, "not-a-mapping-custom-field", args=[[1], ""], kwargs={"field": "structured.cov"})
-CASES.value(COVER, "unknown-key", args=[block(extra=1), ""])
-CASES.value(COVER, "unknown-keys-are-sorted", args=[block(zeta=1, alpha=2, mid=3), ""])
-CASES.value(COVER, "experiment-keys-are-ignored", args=[block(**{"x-note": 1, "x-": 2, "x": 3}), ""])
-CASES.value(COVER, "upper-experiment-prefix-is-unknown", args=[block(**{"X-note": 1}), ""])
-CASES.value(COVER, "non-ascii-unknown-keys", args=[block(**{"é": 1, "日本": 2, "\ud800": 3}), ""])
-CASES.value(COVER, "key-names-are-case-sensitive", args=[{"Total_Values": 1, "TOTAL_VALUES": 2, "rendered_values": 1, "ratio": 1}, ""])
-CASES.value(COVER, "every-key-missing", args=[{}, ""])
-for name in ("total_values", "rendered_values"):
-    for slug, value in (("zero", 0), ("one", 1), ("large", 10**30), ("absent", KEY_REMOVED), ("none", None), ("negative", -1),
-                        ("minus-zero-float", -0.0), ("float", 5.0), ("float-fraction", 0.5), ("true", True), ("false", False),
-                        ("text", "5"), ("empty-text", ""), ("list", [5]), ("mapping", {"v": 5}), ("decimal", Decimal("5")),
-                        ("bytes", b"5"), ("nan", float("nan")), ("inf", float("inf"))):
-        counts = {"total_values": 10, "rendered_values": 10, "ratio": 1}
-        if value is KEY_REMOVED:
-            del counts[name]
-        else:
-            counts[name] = value
-        CASES.value(COVER, f"{name.replace('_', '-')}-{slug}", args=[counts, ""])
-CASES.value(COVER, "both-counts-bad", args=[{"total_values": "a", "rendered_values": None, "ratio": 1}, ""])
-CASES.value(COVER, "total-bad-rendered-fine-skips-the-ratio", args=[{"total_values": "a", "rendered_values": 3, "ratio": "bad"}, ""])
-CASES.value(COVER, "rendered-bad-total-fine-skips-the-ratio", args=[{"total_values": 3, "rendered_values": -3, "ratio": "bad"}, ""])
-# Comparison of the two counts: below, at and above equality.
-CASES.value(COVER, "rendered-below-total", args=[block(total_values=3, rendered_values=2, ratio=0.67), ""])
-CASES.value(COVER, "rendered-equals-total", args=[block(total_values=3, rendered_values=3, ratio=1.0), ""])
-CASES.value(COVER, "rendered-one-over-total", args=[block(total_values=3, rendered_values=4, ratio=1.0), ""])
-CASES.value(COVER, "rendered-far-over-total", args=[block(total_values=0, rendered_values=10**30, ratio=1.0), ""])
-CASES.value(COVER, "rendered-over-total-skips-the-ratio", args=[block(total_values=3, rendered_values=4, ratio="bad"), ""])
-CASES.value(COVER, "huge-counts-at-equality", args=[block(total_values=10**400, rendered_values=10**400, ratio=1.0), ""])
-CASES.value(COVER, "huge-counts-one-below", args=[block(total_values=10**400, rendered_values=10**400 - 1, ratio=1.0), ""])
-CASES.value(COVER, "huge-total-small-rendered", args=[block(total_values=10**400, rendered_values=1, ratio=0.0), ""])
-# The ratio: type, tolerance and the empty-denominator rule.
-for slug, ratio in (("absent", KEY_REMOVED), ("none", None), ("true", True), ("false", False), ("text", "0.5"), ("empty-text", ""),
-                    ("list", [0.5]), ("mapping", {"r": 0.5}), ("decimal", Decimal("0.5")), ("bytes", b"0.5")):
-    CASES.value(COVER, f"ratio-{slug}", args=[block(ratio=ratio), ""])
-for slug, ratio in (("exact", 0.5), ("integer-zero-when-half-is-wrong", 0), ("one", 1), ("above-by-point-zero-five", 0.55),
-                    ("below-by-point-zero-five", 0.45), ("far-above", 5), ("negative", -0.5), ("huge", 1e300), ("tiny-negative", -1e-300),
-                    ("infinite", float("inf")), ("minus-infinite", float("-inf")), ("not-a-number-passes", float("nan")),
-                    ("two-decimals", 0.50), ("float-noise", 0.5 + 1e-12)):
-    CASES.value(COVER, f"ratio-value-{slug}", args=[block(ratio=ratio), ""])
-for slug, total, rendered, ratio in (
-        ("at-the-tolerance-above", 5, 0, 0.01), ("just-over-the-tolerance-above", 5, 0, 0.010000000000000002),
-        ("at-the-tolerance-below", 5, 0, -0.01), ("just-over-the-tolerance-below", 5, 0, -0.010000000000000002),
-        ("just-inside-the-tolerance", 5, 0, 0.009999999999999998), ("third-rounded-down", 3, 1, 0.33), ("third-rounded-up", 3, 1, 0.34),
-        ("third-too-far", 3, 1, 0.35), ("third-too-low", 3, 1, 0.32), ("two-thirds", 3, 2, 0.67), ("half-exact", 4, 2, 0.5),
-        ("nothing-considered-is-full", 0, 0, 1), ("nothing-considered-float-full", 0, 0, 1.0),
-        ("nothing-considered-at-tolerance", 0, 0, 0.99), ("nothing-considered-over-tolerance", 0, 0, 0.989),
-        ("nothing-considered-zero", 0, 0, 0), ("nothing-considered-half", 0, 0, 0.5),
-        ("everything-rendered", 8, 8, 1.0), ("everything-rendered-at-tolerance", 8, 8, 1.01), ("everything-rendered-over", 8, 8, 1.0100001),
-        ("one-of-a-million", 1_000_000, 1, 0.0), ("one-of-a-million-at-tolerance", 1_000_000, 1, 0.01),
-        ("expected-formatted-to-four-places", 7, 1, 0.5), ("expected-rounds-up", 2999, 2000, 0.0), ("expected-rounds-down", 3, 1, 0.9),
-        ("huge-total", 10**30, 10**29, 0.1), ("huge-total-wrong", 10**30, 10**29, 0.5), ("rendered-nothing", 9, 0, 0.0),
-        ("rendered-nothing-wrong", 9, 0, 0.5), ("tiny-ratio-boundary", 10**6, 1, 0.011)):
-    CASES.value(COVER, f"ratio-{slug}", args=[block(total_values=total, rendered_values=rendered, ratio=ratio), ""])
-# The unusable-ratio and the bad-counts cases show that every message is built from the same field name.
-CASES.value(COVER, "ratio-bad-in-custom-field", args=[block(ratio="x"), ""], kwargs={"field": "cov"})
-# Sections.
-for slug, value in (("none", None), ("absent", KEY_REMOVED), ("empty-list", []), ("text", "Facet A"), ("mapping", {"heading": "A"}),
-                    ("tuple", ()), ("int", 0), ("false", False), ("true", True), ("empty-text", ""), ("bytes", b"x")):
-    CASES.value(COVER, f"sections-{slug}", args=[block(sections=value) if value is not KEY_REMOVED else block(), COVERAGE_BODY])
-for slug, item in (("none", None), ("text", "Facet A"), ("list", [section()]), ("int", 5), ("true", True), ("empty-text", ""),
-                   ("tuple", ()), ("bytes", b"x"), ("float", 1.5)):
-    CASES.value(COVER, f"section-not-a-mapping-{slug}", args=[block(sections=[item]), COVERAGE_BODY])
-CASES.value(COVER, "section-not-a-mapping-then-valid", args=[block(sections=[5, section()]), COVERAGE_BODY])
-CASES.value(COVER, "section-not-a-mapping-is-not-summed", args=[block(total_values=1, rendered_values=1, ratio=1, sections=[5]), ""])
-CASES.value(COVER, "sections-are-indexed", args=[block(sections=[section(), section(total="x"), section(), section(rendered=None)]), COVERAGE_BODY])
-CASES.value(COVER, "section-unknown-key", args=[block(sections=[section(extra=1)]), COVERAGE_BODY])
-CASES.value(COVER, "section-unknown-keys-are-sorted", args=[block(sections=[section(zeta=1, alpha=2)]), COVERAGE_BODY])
-CASES.value(COVER, "section-experiment-keys", args=[block(sections=[section(**{"x-why": 1})]), COVERAGE_BODY])
-CASES.value(COVER, "section-upper-experiment-key", args=[block(sections=[section(**{"X-why": 1})]), COVERAGE_BODY])
-CASES.value(COVER, "section-unknown-key-in-custom-field", args=[block(sections=[section(a=1)]), COVERAGE_BODY], kwargs={"field": "cov"})
-CASES.value(COVER, "section-empty", args=[block(sections=[{}]), COVERAGE_BODY])
-for slug, heading, rendered in (
-        ("present", "Facet A", 2), ("case-and-spacing-are-ignored", "  FACET   a ", 2), ("deeper-level-counts", "Deep Facet", 2),
-        ("level-two-counts", "Links", 2), ("absent-from-the-body", "Facet Z", 2), ("absent-but-nothing-rendered", "Facet Z", 0),
-        ("absent-heading-case", "facet a b", 1), ("title-is-absent", "Title", 1),
-        ("no-break-space-is-whitespace", "Facet A", 1), ("zero-width-space-is-not", "Facet​A", 1),
-        ("non-ascii-absent", "Résumé", 1), ("non-ascii-absent-nothing-rendered", "Résumé", 0), ("surrogate-absent", "\ud800", 3),
-        ("casefold-matches", "FACET A", 1), ("heading-with-newline", "Facet\nA", 1), ("one-rendered-is-enough", "Gone", 1),
-        ("huge-rendered", "Gone", 10**30)):
-    CASES.value(COVER, f"section-heading-{slug}", args=[block(total_values=10**30, rendered_values=10**30, ratio=1,
-                                                              sections=[section(heading=heading, total=10**30, rendered=rendered)]), COVERAGE_BODY])
-for slug, heading in (("absent", KEY_REMOVED), ("none", None), ("empty", ""), ("space", " "), ("whitespace", " \t\r\n"),
-                      ("no-break-space", " "), ("int", 5), ("true", True), ("list", ["Facet A"]), ("mapping", {"h": 1}),
-                      ("bytes", b"Facet A")):
-    CASES.value(COVER, f"section-heading-invalid-{slug}", args=[block(sections=[section(heading=heading)]), COVERAGE_BODY])
-CASES.value(COVER, "section-heading-invalid-and-unrendered", args=[block(sections=[section(heading=5, rendered=0)]), COVERAGE_BODY])
-for name in ("total", "rendered"):
-    for slug, value in (("absent", KEY_REMOVED), ("none", None), ("negative", -1), ("float", 2.0), ("true", True), ("false", False),
-                        ("text", "2"), ("list", [2]), ("mapping", {"v": 2}), ("decimal", Decimal("2")), ("bytes", b"2")):
-        CASES.value(COVER, f"section-{name}-{slug}", args=[block(sections=[section(**{name: value})]), COVERAGE_BODY])
-    CASES.value(COVER, f"section-{name}-bad-in-custom-field", args=[block(sections=[section(**{name: None})]), COVERAGE_BODY], kwargs={"field": "cov"})
-CASES.value(COVER, "section-rendered-bad-and-heading-absent", args=[block(sections=[section(heading="Gone", rendered="x")]), COVERAGE_BODY])
-CASES.value(COVER, "section-rendered-bad-and-total-bad", args=[block(sections=[section(total=None, rendered=None)]), COVERAGE_BODY])
-CASES.value(COVER, "section-rendered-below-total", args=[block(sections=[section(total=4, rendered=3)]), COVERAGE_BODY])
-CASES.value(COVER, "section-rendered-equals-total", args=[block(sections=[section(total=4, rendered=4)]), COVERAGE_BODY])
-CASES.value(COVER, "section-rendered-one-over-total", args=[block(sections=[section(total=4, rendered=5)]), COVERAGE_BODY])
-CASES.value(COVER, "section-rendered-over-total-is-still-summed", args=[block(total_values=4, rendered_values=4, ratio=1, sections=[section(total=2, rendered=5)]), COVERAGE_BODY])
-CASES.value(COVER, "section-zero-total-zero-rendered", args=[block(sections=[section(total=0, rendered=0)]), COVERAGE_BODY])
-CASES.value(COVER, "section-bad-count-is-not-summed", args=[block(total_values=1, rendered_values=1, ratio=1, sections=[section(total=5, rendered=None)]), COVERAGE_BODY])
-CASES.value(COVER, "section-huge-counts", args=[block(total_values=10**400, rendered_values=10**400, ratio=1, sections=[section(total=10**400, rendered=10**400)]), COVERAGE_BODY])
-for slug, note in (("text", "capped at 50"), ("padded-text", " capped "), ("non-ascii", "é日本"), ("surrogate", "\ud800"), ("absent", KEY_REMOVED),
-                   ("none-is-fine", None), ("empty", ""), ("space", " "), ("whitespace", "\t\r\n"), ("no-break-space", " "),
-                   ("zero-width-space-is-text", "​"), ("int", 5), ("zero", 0), ("false", False), ("list", ["n"]), ("mapping", {"n": 1}),
-                   ("bytes", b"n")):
-    CASES.value(COVER, f"section-note-{slug}", args=[block(sections=[section(note=note)]), COVERAGE_BODY])
-CASES.value(COVER, "section-note-bad-in-custom-field", args=[block(sections=[section(note="")]), COVERAGE_BODY], kwargs={"field": "cov"})
-# Section totals against the record's own totals: below, at and above equality.
-CASES.value(COVER, "sections-total-below", args=[block(total_values=10, rendered_values=5, ratio=0.5, sections=[section(total=4, rendered=2), section(total=5, rendered=2)]), COVERAGE_BODY])
-CASES.value(COVER, "sections-total-at-the-total", args=[block(total_values=10, rendered_values=5, ratio=0.5, sections=[section(total=4, rendered=2), section(total=6, rendered=3)]), COVERAGE_BODY])
-CASES.value(COVER, "sections-total-one-over", args=[block(total_values=10, rendered_values=5, ratio=0.5, sections=[section(total=4, rendered=2), section(total=7, rendered=3)]), COVERAGE_BODY])
-CASES.value(COVER, "sections-rendered-at-the-rendered", args=[block(total_values=10, rendered_values=5, ratio=0.5, sections=[section(total=4, rendered=2), section(total=4, rendered=3)]), COVERAGE_BODY])
-CASES.value(COVER, "sections-rendered-one-over", args=[block(total_values=10, rendered_values=5, ratio=0.5, sections=[section(total=4, rendered=3), section(total=4, rendered=3)]), COVERAGE_BODY])
-CASES.value(COVER, "sections-both-sums-over", args=[block(total_values=2, rendered_values=1, ratio=0.5, sections=[section(total=2, rendered=1), section(total=2, rendered=1)]), COVERAGE_BODY])
-CASES.value(COVER, "sections-over-when-total-is-bad", args=[{"total_values": None, "rendered_values": 1, "ratio": 1, "sections": [section(total=9, rendered=2)]}, COVERAGE_BODY])
-CASES.value(COVER, "sections-over-when-rendered-is-bad", args=[{"total_values": 1, "rendered_values": None, "ratio": 1, "sections": [section(total=9, rendered=2)]}, COVERAGE_BODY])
-CASES.value(COVER, "sections-over-when-rendered-is-over", args=[block(total_values=2, rendered_values=3, ratio=1, sections=[section(total=2, rendered=2)]), COVERAGE_BODY])
-CASES.value(COVER, "sections-over-in-custom-field", args=[block(total_values=1, rendered_values=1, ratio=1, sections=[section(total=4, rendered=2)]), COVERAGE_BODY], kwargs={"field": "cov"})
-CASES.value(COVER, "sections-without-counts-are-unconstrained", args=[block(sections=[{"heading": "Facet A"}, {"heading": "Facet A", "total": 1}]), COVERAGE_BODY])
-CASES.value(COVER, "sections-many", args=[block(total_values=50, rendered_values=50, ratio=1, sections=[section(total=1, rendered=1)] * 50), COVERAGE_BODY])
-CASES.value(COVER, "sections-many-one-over", args=[block(total_values=49, rendered_values=49, ratio=1, sections=[section(total=1, rendered=1)] * 50), COVERAGE_BODY])
-CASES.value(COVER, "everything-wrong-keeps-the-order", args=[{
-    "zeta": 1, "total_values": None, "rendered_values": None, "sections": [
-        5, {"heading": None, "total": "x", "rendered": -1, "note": " ", "q": 1}, section(heading="Gone", total=1, rendered=2)]}, ""])
-CASES.value(COVER, "body-is-not-read-without-sections", args=[block(), None])
-CASES.value(COVER, "body-is-not-read-with-empty-sections", args=[block(sections=None), 5])
-CASES.value(COVER, "body-with-crlf-headings", args=[block(sections=[section(heading="Facet A")]), COVERAGE_BODY.replace("\n", "\r\n")])
-CASES.value(COVER, "body-with-surrogate-heading", args=[block(sections=[section(heading="\ud800 x")]), "## \ud800 x\n"])
-CASES.value(COVER, "body-with-non-ascii-heading", args=[block(sections=[section(heading="RÉSUMÉ")]), "## Résumé\n"])
-CASES.value(COVER, "body-level-one-heading-counts", args=[block(sections=[section(heading="Title")]), "\n# Title\n\n## Links\n"])
-CASES.value(COVER, "body-level-one-heading-in-another-case-counts", args=[block(sections=[section(heading="TITLE  two")]), "# Title Two\n"])
-CASES.value(COVER, "body-heading-inside-text-does-not-count", args=[block(sections=[section(heading="Facet A")]), "text ## Facet A\n"])
-CASES.value(COVER, "body-hash-without-space-does-not-count", args=[block(sections=[section(heading="Facet A")]), "##Facet A\n"])
-CASES.value(COVER, "body-seven-hashes-do-not-count", args=[block(sections=[section(heading="Facet A")]), "####### Facet A\n"])
-CASES.value(COVER, "body-six-hashes-count", args=[block(sections=[section(heading="Facet A")]), "###### Facet A\n"])
-CASES.value(COVER, "body-long", args=[block(sections=[section(heading="Last")]), "text\n" * 500 + "## Last\n"])
-CASES.refusal(COVER, "body-is-none-with-sections", args=[block(sections=[section()]), None], raises="builtins.TypeError",
-              message="expected string or bytes-like object, got 'NoneType'", guard="_ANY_HEADING_RE.finditer(body)")
-CASES.refusal(COVER, "body-is-bytes-with-sections", args=[block(sections=[]), b"## A"], raises="builtins.TypeError",
-              message="cannot use a string pattern on a bytes-like object", guard="_ANY_HEADING_RE.finditer(body)")
-CASES.refusal(COVER, "unknown-key-is-an-int", args=[{1: "a", "total_values": 1, "rendered_values": 1, "ratio": 1}, ""],
-              raises="builtins.TypeError", message="sequence item 0: expected str instance, int found",
-              guard=UNKNOWN_COVERAGE_KEYS)
-CASES.refusal(COVER, "unknown-keys-of-mixed-types", args=[{1: "a", "b": 2, "total_values": 1, "rendered_values": 1, "ratio": 1}, ""],
-              raises="builtins.TypeError", message="'<' not supported between instances of 'str' and 'int'",
-              guard="sorted(key for key in mapping if key not in allowed and not str(key).startswith(\"x-\"))")
-CASES.refusal(COVER, "section-unknown-key-is-an-int", args=[block(sections=[{5: "a", "heading": "Facet A", "total": 1, "rendered": 1}]), COVERAGE_BODY],
-              raises="builtins.TypeError", message="sequence item 0: expected str instance, int found",
-              guard=UNKNOWN_SECTION_KEYS)
-CASES.refusal(COVER, "ratio-is-a-huge-int", args=[block(total_values=3, rendered_values=3, ratio=10**400), ""],
-              raises="builtins.OverflowError", message="int too large to convert to float",
-              guard="float(ratio)")
-CASES.refusal(COVER, "ratio-is-a-huge-negative-int", args=[block(total_values=0, rendered_values=0, ratio=-(10**400)), ""],
-              raises="builtins.OverflowError", message="int too large to convert to float", guard="float(ratio)")
-# ----------------------------------------------------------------------------- check_rendered_coverage
-ADAPTER = {"extraction_method": "adapter"}
-CASES.value("check_rendered_coverage", "adapter-without-a-block", args=[ADAPTER, COVERAGE_BODY])
-CASES.value("check_rendered_coverage", "adapter-with-a-null-block", args=[{**ADAPTER, "rendered_coverage": None}, COVERAGE_BODY])
-CASES.value("check_rendered_coverage", "adapter-with-a-valid-block", args=[{**ADAPTER, "rendered_coverage": block()}, COVERAGE_BODY])
-CASES.value("check_rendered_coverage", "other-method-without-a-block", args=[{"extraction_method": "manual"}, COVERAGE_BODY])
-CASES.value("check_rendered_coverage", "no-method-without-a-block", args=[{}, COVERAGE_BODY])
-for slug, method in (("upper", "ADAPTER"), ("padded", " adapter"), ("trailing-lf", "adapter\n"), ("none", None), ("int", 5),
-                     ("empty", ""), ("list", ["adapter"]), ("bytes", b"adapter"), ("non-ascii", "adaptér"), ("surrogate", "\ud800")):
-    CASES.value("check_rendered_coverage", f"method-{slug}-without-a-block", args=[{"extraction_method": method}, ""])
-CASES.value("check_rendered_coverage", "other-method-with-a-valid-block", args=[{"extraction_method": "manual", "rendered_coverage": block()}, ""])
-CASES.value("check_rendered_coverage", "other-method-with-a-bad-ratio", args=[{"extraction_method": "manual", "rendered_coverage": block(ratio=0.95)}, ""])
-CASES.value("check_rendered_coverage", "block-is-checked-against-the-body", args=[
-    {"rendered_coverage": block(sections=[section(heading="Missing")])}, COVERAGE_BODY])
-CASES.value("check_rendered_coverage", "block-is-checked-against-a-present-heading", args=[
-    {"rendered_coverage": block(sections=[section(heading="Facet A")])}, COVERAGE_BODY])
-for slug, value in (("empty-mapping", {}), ("text", "x"), ("empty-text", ""), ("list", []), ("zero", 0), ("false", False), ("true", True),
-                    ("empty-tuple", ()), ("float", 0.5)):
-    CASES.value("check_rendered_coverage", f"block-{slug}", args=[{"rendered_coverage": value}, ""])
-CASES.value("check_rendered_coverage", "block-uses-the-default-field-name", args=[{"rendered_coverage": {"total_values": None}}, ""])
-CASES.value("check_rendered_coverage", "body-is-not-read-when-there-are-no-sections", args=[{"rendered_coverage": block()}, None])
-CASES.refusal("check_rendered_coverage", "body-is-none-with-sections", args=[{"rendered_coverage": block(sections=[])}, None],
-              raises="builtins.TypeError", message="expected string or bytes-like object, got 'NoneType'",
-              guard="_ANY_HEADING_RE.finditer(body)")
-for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "rendered_coverage", "str"), ("int", 5, "int")):
-    CASES.refusal("check_rendered_coverage", f"has-no-get-{slug}", args=[front, ""], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='frontmatter.get("rendered_coverage")')
-
-
-# ----------------------------------------------------------------------------- validate_structured_payload
-def chain(containers, *, kind="dict", leaf="x"):
-    """``containers`` nested objects (lists below the first when ``kind`` is ``list``), the innermost holding ``leaf``."""
-    value = leaf
-    for level in range(containers):
-        value = {"k": value} if (kind == "dict" or level == containers - 1) else [value]
-    return value
-
-
-PAYLOAD = "validate_structured_payload"
-CASES.value(PAYLOAD, "empty-object", args=[{}])
-CASES.value(PAYLOAD, "typical", args=[{"supplier_quote": {"price": "23.99 EUR", "amount": 23.99, "count": 3, "ok": True, "none": None, "tags": ["a", "b"]},
-                                        "items": [{"sku": "x1", "qty": 2}, [10, 20]]}])
-CASES.value(PAYLOAD, "every-scalar-kind", args=[{"s": "x", "i": 1, "f": 1.5, "t": True, "n": None, "z": -0.0, "big": 10**30, "e": 1e308}])
-CASES.value(PAYLOAD, "special-keys", args=[{"": 1, " ": 2, "é": 3, "日本": 4, "\ud800": 5, "a\r\nb": 6, "\U0001f600": 7, "a/b": 8, "~1": 9}])
-CASES.value(PAYLOAD, "special-values", args=[{"a": "\ud800", "b": "a\r\nb\r\n", "c": "\x00", "d": "é日本", "e": " "}])
-CASES.value(PAYLOAD, "empty-containers", args=[{"a": {}, "b": [], "c": [[], {}]}])
-CASES.value(PAYLOAD, "lists-of-lists", args=[{"a": [[1, [2, [3]]], []]}])
-CASES.value(PAYLOAD, "many-members", args=[{f"k{i}": [i, {"v": i}] for i in range(50)}])
-CASES.value(PAYLOAD, "long-text", args=[{"a": "x" * 1_000}])
-CASES.value(PAYLOAD, "custom-field", args=[[1]], kwargs={"field": "other.view"})
-CASES.value(PAYLOAD, "custom-field-valid", args=[{}], kwargs={"field": "other.view"})
-CASES.value(PAYLOAD, "custom-field-empty", args=[5], kwargs={"field": ""})
-CASES.value(PAYLOAD, "custom-field-non-text", args=[{1: 1}], kwargs={"field": None})
-for slug, value in (("none", None), ("list", [{"a": 1}]), ("empty-list", []), ("text", "{}"), ("empty-text", ""), ("int", 5), ("zero", 0),
-                    ("float", 1.5), ("true", True), ("false", False), ("bytes", b"{}"), ("tuple", ({"a": 1},)), ("empty-tuple", ()),
-                    ("set", {1}), ("frozenset", frozenset()), ("decimal", Decimal("1")), ("date", datetime.date(2026, 5, 9)),
-                    ("path", Path("a")), ("exception", ValueError("x")), ("nan", float("nan")), ("bytearray", bytearray(b"{}"))):
-    CASES.value(PAYLOAD, f"not-an-object-{slug}", args=[value])
-# Depth: counted in containers, the root being level one; a scalar below the last container adds nothing.
-for slug, payload in (("one-level", chain(1)), ("thirty-two-levels", chain(32)), ("sixty-three-levels", chain(63)),
-                      ("sixty-four-levels", chain(64)), ("sixty-four-levels-of-lists", chain(64, kind="list")),
-                      ("sixty-four-levels-ending-empty", chain(64, leaf={})), ("sixty-three-levels-ending-empty", chain(63, leaf={})),
-                      ("sixty-three-levels-ending-empty-list", chain(63, leaf=[])),
-                      ("sixty-four-levels-wide-at-the-bottom", {"a": chain(63, leaf={"x": 1, "y": [1, 2]})}),
-                      ("wide-and-shallow", {f"k{i}": chain(10) for i in range(20)})):
-    CASES.value(PAYLOAD, f"depth-ok-{slug}", args=[payload])
-for slug, payload in (("sixty-five-levels", chain(65)), ("sixty-five-levels-of-lists", chain(65, kind="list")),
-                      ("sixty-five-levels-ending-empty", chain(65, leaf={})), ("sixty-four-levels-ending-empty-list", chain(64, leaf=[])),
-                      ("sixty-five-levels-ending-empty-list", chain(65, leaf=[])), ("sixty-six-levels", chain(66)),
-                      ("hundred-levels", chain(100)), ("two-hundred-levels", chain(200)),
-                      ("one-deep-branch-among-many", {"a": chain(10), "b": chain(65), "c": chain(10)}),
-                      ("deep-in-a-list", {"items": [chain(1), chain(65)]}),
-                      ("deep-below-wide", {f"k{i}": chain(3) for i in range(100)} | {"deep": chain(65)})):
-    CASES.value(PAYLOAD, f"depth-too-deep-{slug}", args=[payload])
-CASES.value(PAYLOAD, "depth-custom-field", args=[chain(65)], kwargs={"field": "view"})
-# Keys: every mapping key must be a string, wherever the mapping sits.
-for slug, key in (("int", 1), ("zero", 0), ("true", True), ("none", None), ("float", 1.5), ("tuple", (1, 2)), ("bytes", b"k"),
-                  ("decimal", Decimal("1.5")), ("date", datetime.date(2026, 5, 9)), ("frozenset", frozenset({1})),
-                  ("negative", -1), ("huge-int", 10**30), ("nan", float("nan")), ("empty-tuple", ()), ("surrogate-bytes", b"\xff")):
-    CASES.value(PAYLOAD, f"key-not-a-string-{slug}", args=[{key: 1}])
-CASES.value(PAYLOAD, "key-not-a-string-nested", args=[{"a": {"b": {1: "x"}}}])
-CASES.value(PAYLOAD, "key-not-a-string-in-a-list", args=[{"a": [{"ok": 1}, {2: "x"}]}])
-CASES.value(PAYLOAD, "key-not-a-string-after-string-keys", args=[{"a": 1, "b": 2, 3: 4, "c": 5}])
-CASES.value(PAYLOAD, "key-not-a-string-reports-the-first-one", args=[{"a": 1, 2: 1, 3: 1}])
-CASES.value(PAYLOAD, "key-not-a-string-beats-depth-at-the-root", args=[{"deep": chain(65), 1: "x"}])
-CASES.value(PAYLOAD, "key-not-a-string-in-the-last-branch-is-found-first", args=[{"deep": chain(65), "bad": {1: "x"}}])
-CASES.value(PAYLOAD, "depth-in-the-last-branch-is-found-first", args=[{"bad": {1: "x"}, "deep": chain(65)}])
-CASES.value(PAYLOAD, "key-not-a-string-and-nan", args=[{"a": float("nan"), 1: "x"}])
-CASES.value(PAYLOAD, "key-repr-non-ascii", args=[{"a": {"é": 1, "é".encode(): 2}}])
-CASES.value(PAYLOAD, "key-repr-text-like-bytes", args=[{b"a\r\n": 1}])
-# Tuples are not walked, so what is inside them is checked only by the JSON encoder.
-CASES.value(PAYLOAD, "tuple-value-is-not-walked", args=[{"a": (1, 2), "b": ({"c": chain(80)},)}])
-CASES.value(PAYLOAD, "tuple-hides-a-non-string-key", args=[{"a": ({1: "x"},)}])
-CASES.value(PAYLOAD, "tuple-holds-a-tuple-key", args=[{"a": ({(1, 2): "x"},)}])
-CASES.value(PAYLOAD, "tuple-holds-a-bytes-key", args=[{"a": ({b"k": "x"},)}])
-CASES.value(PAYLOAD, "tuple-holds-a-nan", args=[{"a": (float("nan"),)}])
-CASES.value(PAYLOAD, "tuple-holds-a-set", args=[{"a": ({1},)}])
-# What the JSON round trip refuses.
-for slug, value in (("nan", float("nan")), ("infinity", float("inf")), ("minus-infinity", float("-inf"))):
-    CASES.value(PAYLOAD, f"json-{slug}", args=[{"a": value}])
-    CASES.value(PAYLOAD, f"json-{slug}-nested", args=[{"a": [{"b": [value]}]}])
-CASES.value(PAYLOAD, "json-nan-after-a-valid-value", args=[{"a": 1.5, "b": float("nan"), "c": float("inf")}])
-for slug, value in (("set", {1, 2}), ("empty-set", set()), ("frozenset", frozenset({1})), ("bytes", b"x"), ("bytearray", bytearray(b"x")),
-                    ("decimal", Decimal("1.5")), ("date", datetime.date(2026, 5, 9)),
-                    ("datetime", datetime.datetime(2026, 5, 9, 1, 2, 3)), ("path", Path("a/b")), ("exception", ValueError("x")),
-                    ("nested-set", [{"x": {1}}])):
-    CASES.value(PAYLOAD, f"json-not-serializable-{slug}", args=[{"a": value}])
-CASES.value(PAYLOAD, "json-unserializable-before-a-nan", args=[{"a": {1}, "b": float("nan")}])
-CASES.value(PAYLOAD, "json-nan-before-unserializable", args=[{"a": float("nan"), "b": {1}}])
-CASES.value(PAYLOAD, "json-integer-at-the-text-limit", args=[{"a": 10**(BOUND - 1)}])
-CASES.value(PAYLOAD, "json-integer-one-digit-over-the-text-limit", args=[{"a": 10**BOUND}])
-CASES.value(PAYLOAD, "json-negative-integer-at-the-text-limit", args=[{"a": -(10**(BOUND - 1))}])
-CASES.value(PAYLOAD, "json-negative-integer-one-digit-over-the-text-limit", args=[{"a": -(10**BOUND)}])
-CASES.value(PAYLOAD, "json-integer-far-over-the-text-limit", args=[{"a": 10**5000}])
-CASES.value(PAYLOAD, "json-integer-over-the-text-limit-in-a-list", args=[{"a": [1, [10**BOUND]]}])
-CASES.value(PAYLOAD, "json-large-integer-below-the-text-limit", args=[{"a": 9 * 10**(BOUND - 2)}])
-CASES.value(PAYLOAD, "key-integer-at-the-text-limit", args=[{10**(BOUND - 1): 1}])
-CASES.refusal(PAYLOAD, "key-integer-one-digit-over-the-text-limit", args=[{10**BOUND: 1}], raises="builtins.ValueError",
-              message="Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit",
-              guard='return f"has a non-string mapping key ({key!r})"')
-CASES.value(PAYLOAD, "json-lone-surrogate-text-is-fine", args=[{"a": "\ud800", "\udfff": "\udc00"}])
-CASES.value(PAYLOAD, "json-control-characters-are-fine", args=[{"a": "\x00\x1f\x7f "}])
-
-# ----------------------------------------------------------------------------- validate_structured_view_block
-VIEW = "validate_structured_view_block"
-GOOD_VIEW = {"path": "sources/normalized/a.structured.json", "content_hash": HASH}
-CASES.value(VIEW, "valid", args=[GOOD_VIEW])
-CASES.value(VIEW, "valid-custom-field", args=[GOOD_VIEW], kwargs={"field": "other"})
-CASES.value(VIEW, "valid-with-experiment-keys", args=[{**GOOD_VIEW, "x-note": 1}])
-CASES.value(VIEW, "empty-mapping", args=[{}])
-CASES.value(VIEW, "empty-mapping-custom-field", args=[{}], kwargs={"field": "other"})
-for slug, value in (("none", None), ("list", [GOOD_VIEW]), ("text", "structured_view"), ("empty-text", ""), ("int", 5), ("true", True),
-                    ("tuple", ()), ("bytes", b"x"), ("float", 1.5), ("set", {"path"}), ("decimal", Decimal("1"))):
-    CASES.value(VIEW, f"not-a-mapping-{slug}", args=[value])
-CASES.value(VIEW, "not-a-mapping-custom-field", args=[5], kwargs={"field": "other"})
-CASES.value(VIEW, "unknown-key", args=[{**GOOD_VIEW, "extra": 1}])
-CASES.value(VIEW, "unknown-keys-are-sorted", args=[{**GOOD_VIEW, "zeta": 1, "alpha": 2, "Path": 3}])
-CASES.value(VIEW, "experiment-prefix-is-ignored", args=[{**GOOD_VIEW, "x-a": 1, "x-": 2}])
-CASES.value(VIEW, "upper-experiment-prefix-is-unknown", args=[{**GOOD_VIEW, "X-a": 1}])
-CASES.value(VIEW, "non-ascii-unknown-keys", args=[{**GOOD_VIEW, "é": 1, "日本": 2, "\ud800": 3}])
-CASES.value(VIEW, "unknown-key-custom-field", args=[{**GOOD_VIEW, "a": 1}], kwargs={"field": "other"})
-for slug, path in (("relative", "a.structured.json"), ("nested", "sources/normalized/a.structured.json"), ("padded", " a "),
-                   ("any-text", "not a path"), ("non-ascii", "é/日本.json"), ("surrogate", "\ud800"), ("backslashes", "a\\b"),
-                   ("zero-width-space", "​"), ("absolute", "/etc/passwd"), ("dot-dot", "../a"), ("crlf-inside", "a\r\nb"),
-                   ("long", "p" * 1_000)):
-    CASES.value(VIEW, f"path-{slug}", args=[{"path": path, "content_hash": HASH}])
-for slug, path in (("absent", KEY_REMOVED), ("none", None), ("empty", ""), ("space", " "), ("whitespace", " \t\r\n"),
-                   ("no-break-space", " "), ("line-separator", " "), ("int", 5), ("zero", 0), ("true", True),
-                   ("false", False), ("float", 1.5), ("list", ["a"]), ("empty-list", []), ("mapping", {"a": 1}), ("bytes", b"a"),
-                   ("decimal", Decimal("1"))):
-    CASES.value(VIEW, f"path-invalid-{slug}", args=[{"content_hash": HASH} if path is KEY_REMOVED else {"path": path, "content_hash": HASH}])
-CASES.value(VIEW, "path-invalid-custom-field", args=[{"path": "", "content_hash": HASH}], kwargs={"field": "other"})
-for slug, digest in (
-        ("lowercase", "sha256:" + "0123456789abcdef" * 4), ("all-zero", "sha256:" + "0" * 64), ("all-f", "sha256:" + "f" * 64),
-        ("padded", "  sha256:" + "a" * 64 + " \t"), ("padded-with-newlines", "\r\nsha256:" + "a" * 64 + "\n"),
-        ("padded-with-no-break-space", " sha256:" + "a" * 64 + " ")):
-    CASES.value(VIEW, f"hash-valid-{slug}", args=[{"path": "p", "content_hash": digest}])
-for slug, digest in (
-        ("absent", KEY_REMOVED), ("none", None), ("empty", ""), ("space", " "), ("whitespace", "\t\r\n"), ("int", 5), ("true", True),
-        ("list", [HASH]), ("mapping", {"h": HASH}), ("bytes", HASH.encode()), ("decimal", Decimal("1")),
-        ("uppercase-hex", "sha256:" + "A" * 64), ("mixed-case-hex", "sha256:" + "aB" * 32), ("uppercase-prefix", "SHA256:" + "a" * 64),
-        ("sixty-three-digits", "sha256:" + "a" * 63), ("sixty-five-digits", "sha256:" + "a" * 65), ("no-digits", "sha256:"),
-        ("one-digit", "sha256:a"), ("no-prefix", "a" * 64), ("other-algorithm", "sha1:" + "a" * 64), ("md5", "md5:" + "a" * 32),
-        ("hex-prefix", "sha256:0x" + "a" * 62), ("non-hex-letter", "sha256:" + "g" * 64), ("one-non-hex-letter", "sha256:" + "a" * 63 + "g"),
-        ("inner-space", "sha256: " + "a" * 63), ("inner-newline", "sha256:" + "a" * 32 + "\n" + "a" * 32), ("trailing-text", HASH + "x"),
-        ("two-digests", HASH + HASH), ("fullwidth-digits", "sha256:" + "０" * 64), ("arabic-indic-digits", "sha256:" + "٠" * 64),
-        ("zero-width-space", "sha256:" + "a" * 64 + "​"), ("surrogate", "sha256:" + "\ud800" * 64), ("non-ascii", "é"),
-        ("colon-missing", "sha256" + "a" * 64), ("double-colon", "sha256::" + "a" * 64), ("long", "sha256:" + "a" * 1_000)):
-    CASES.value(VIEW, f"hash-invalid-{slug}", args=[{"path": "p"} if digest is KEY_REMOVED else {"path": "p", "content_hash": digest}])
-CASES.value(VIEW, "hash-invalid-custom-field", args=[{"path": "p", "content_hash": "x"}], kwargs={"field": "other"})
-CASES.value(VIEW, "everything-wrong-keeps-the-order", args=[{"zeta": 1, "alpha": 2}])
-CASES.value(VIEW, "everything-wrong-custom-field", args=[{"zeta": 1, "path": 5, "content_hash": 6}], kwargs={"field": "other"})
-CASES.refusal(VIEW, "unknown-key-is-an-int", args=[{**GOOD_VIEW, 1: "a"}], raises="builtins.TypeError",
-              message="sequence item 0: expected str instance, int found", guard=UNKNOWN_VIEW_KEYS)
-CASES.refusal(VIEW, "unknown-keys-of-mixed-types", args=[{**GOOD_VIEW, 1: "a", "b": 2}], raises="builtins.TypeError",
-              message="'<' not supported between instances of 'str' and 'int'",
-              guard='sorted(key for key in mapping if key not in allowed and not str(key).startswith("x-"))')
+                  message=NO_GET.format(kind), guard="normalizer_name(frontmatter)")
 
 # ----------------------------------------------------------------------------- check_structured_view
+GOOD_VIEW = {"path": "sources/normalized/a.structured.json", "content_hash": HASH}
 # Only the calls that finish before anything outside the arguments is looked at: the argument
 # checks and the comparison of the declared path with the record's own sidecar name. A call
 # that finds a sidecar to read, or has to ask whether one exists, is not written here.
@@ -1173,13 +308,14 @@ CASES.value("check_host_capture", "arguments-that-are-not-read", args=[5, {}, {}
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str")):
     CASES.refusal("check_host_capture", f"frontmatter-has-no-get-{slug}", args=[None, {}, front, ""], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 3),
-                  backstop=('frontmatter.get("extraction_method")', 2))
+                  backstop="_core_records.declares_host_capture(record, frontmatter)")
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal("check_host_capture", f"manifest-has-no-get-{slug}", args=[None, manifest, {"source_id": "a"}, ""],
                   raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('manifest_by_id.get(source_id, {})', 1))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "kind", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal("check_host_capture", f"manifest-entry-has-no-get-{slug}", args=[None, {"a": entry}, {"source_id": "a"}, ""],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("kind")', 1))
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_host_capture(record, frontmatter)",
+                  backstop="owner.normalized_issues(project_root, record, frontmatter, body)")
 
 # A record is a capture subject by its manifest kind, by its extraction method or by carrying the block; the
 # validator then answers without a project root, so each reason it gives becomes a violation with the capture field.
@@ -1312,18 +448,19 @@ CASES.value(QP, "project-root-is-anything", args=[5, {}, {}, {}])
 for slug, config, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "integrations", "str"), ("int", 5, "int"),
                            ("tuple", (), "tuple")):
     CASES.refusal(QP, f"config-has-no-get-{slug}", args=[None, config, {}, {}], raises="builtins.AttributeError",
-                  message=NO_GET.format(kind), guard='config.get("integrations")')
+                  message=NO_GET.format(kind), guard="_core_records.declares_qualified_packet(config, record, frontmatter)",
+                  backstop=("normalized_issues(project_root, config, record, frontmatter)", 1))
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(QP, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 4),
-                  backstop='frontmatter.get("qualified_context")')
+                  backstop="_core_records.declares_qualified_packet(config, record, frontmatter)")
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(QP, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 2))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(QP, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 1),
-                  backstop=('record.get("kind")', 2))
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_qualified_packet(config, record, frontmatter)",
+                  backstop=("normalized_issues(project_root, config, record, frontmatter)", 1))
 
 # ----------------------------------------------------------------------------- check_execution_evidence
 EE = "check_execution_evidence"
@@ -1356,15 +493,15 @@ for slug, manifest, front in (
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(EE, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 5),
-                  backstop=['frontmatter.get("execution_evidence")'] + (
+                  backstop=["_core_records.declares_execution_evidence(record, frontmatter)"] + (
                       [] if slug == "none" else ["execution.normalized_issues(project_root, config, record, frontmatter)"]))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(EE, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 3))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(EE, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 2),
-                  backstop=('record.get("kind")', 3))
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_execution_evidence(record, frontmatter)",
+                  backstop="execution.normalized_issues(project_root, config, record, frontmatter)")
 
 # ----------------------------------------------------------------------------- check_market_evidence
 ME = "check_market_evidence"
@@ -1396,15 +533,15 @@ for slug, manifest, front in (
 for slug, front, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "source_id", "str"), ("int", 5, "int")):
     CASES.refusal(ME, f"frontmatter-has-no-get-{slug}", args=[None, {}, {}, front], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=('frontmatter.get("source_id")', 6),
-                  backstop=['frontmatter.get("market_evidence")'] + (
+                  backstop=["_core_records.declares_market_evidence(record, frontmatter)"] + (
                       ["market.normalized_issues(project_root, config, record, frontmatter)"] if slug in ("text", "int") else []))
 for slug, manifest, kind in (("none", None, "NoneType"), ("list", [], "list"), ("text", "a", "str")):
     CASES.refusal(ME, f"manifest-has-no-get-{slug}", args=[None, {}, manifest, {"source_id": "a"}], raises="builtins.AttributeError",
                   message=NO_GET.format(kind), guard=("manifest_by_id.get(source_id, {})", 4))
 for slug, entry, kind in (("none", None, "NoneType"), ("text", "metadata", "str"), ("list", [], "list"), ("int", 5, "int")):
     CASES.refusal(ME, f"manifest-entry-has-no-get-{slug}", args=[None, {}, {"a": entry}, {"source_id": "a"}],
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard=('record.get("metadata")', 3),
-                  backstop=('record.get("kind")', 4))
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_market_evidence(record, frontmatter)",
+                  backstop="market.normalized_issues(project_root, config, record, frontmatter)")
 
 # ----------------------------------------------------------------------------- check_usage_evidence
 UE = "check_usage_evidence"
@@ -1548,7 +685,8 @@ for slug, config in (("false", False), ("zero", 0), ("empty-text", ""), ("empty-
 for slug, config, kind in (("list", [1], "list"), ("text", "integrations", "str"), ("int", 5, "int"), ("tuple", (1,), "tuple"), ("true", True, "bool")):
     CASES.refusal(VD, f"configuration-has-no-get-{slug}", args=[RECORD, frontmatter(**NO_ID), FULL_BODY],
                   kwargs={"manifest_by_id": {}, "normalized_root": ROOT, "project_root": None, "config": config},
-                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard='config.get("integrations")')
+                  raises="builtins.AttributeError", message=NO_GET.format(kind), guard="_core_records.declares_qualified_packet(config, record, frontmatter)",
+                  backstop=("normalized_issues(project_root, config, record, frontmatter)", 1))
 # Neither the record's path nor the normalized directory is looked at without a usable source id.
 CASES.value(VD, "path-and-directory-are-not-read-without-a-source-id", args=[None, frontmatter(**NO_ID, usage_policy=1), FULL_BODY],
             kwargs={"manifest_by_id": None, "normalized_root": None, "project_root": None, "config": None})
@@ -1560,7 +698,7 @@ for slug, text, reason in (("none", None, "expected string or bytes-like object,
                            ("bytes", b"## A", "cannot use a string pattern on a bytes-like object")):
     CASES.refusal(VD, f"body-is-{slug}", args=[RECORD, frontmatter(**NO_ID), text],
                   kwargs={"manifest_by_id": {}, "normalized_root": ROOT, "project_root": None, "config": CONFIGURED},
-                  raises="builtins.TypeError", message=reason, guard=("_SECTION_HEADING_RE.finditer(body)", 1))
+                  raises="builtins.TypeError", message=reason, guard="check_sections(body)")
 
 # ----------------------------------------------------------------------------- names that touch the outside
 CASES.exclude("validate_record", "effectful: reads the record file from disk before it checks anything; it, the sidecar branches and the manifest agreement are checked by tests/test_normalized_record_files.py, which writes the files")
@@ -1568,15 +706,1421 @@ CASES.exclude("validate_record", "effectful: reads the record file from disk bef
 CASES.unreached("def _check_sidecar_file(", "effectful: reads the sidecar file from disk; only the structured-view check calls it, "
                                             "once a declared path names the record's own sidecar")
 CASES.unreached("def _resolved(", "effectful: resolves a path on the file system; only the manifest check calls it, after its argument checks")
-CASES.unreached("def _check_raw_paths(", "excluded: check_manifest_agreement calls it only on a line declared unreached, after it has resolved the record's path on the file system")
-CASES.unreached("def _check_fingerprint(", "excluded: check_manifest_agreement calls it only on a line declared unreached, after it has resolved the record's path on the file system")
-CASES.unreached(("return [", 27), "effectful: reached only when the record's sidecar file exists, which is a question put to the file system")
+CASES.unreached(("return [", 1), "effectful: reached only when the record's sidecar file exists, which is a question put to the file system")
 CASES.unreached("return _check_sidecar_file(expected, block, declared_path, path)",
                 "effectful: every declared path that names the record's own sidecar goes on to read it")
-CASES.unreached(("return None", 12), "effectful: a declared path that names the record's own sidecar is followed at once by reading it")
+CASES.unreached("return None", "effectful: a declared path that names the record's own sidecar is followed at once by reading it")
+CASES.unreached("violations.extend(_core_records.check_manifest_entry(frontmatter, manifest_by_id))", "effectful: follows the resolution of the record's path on the file system")
 CASES.unreached("if _resolved(path) != _resolved(expected_path):", "effectful: resolves the record's path and the expected path on the file system")
-CASES.unreached("record = manifest_by_id.get(source_id)", "effectful: follows the resolution of the record's path on the file system")
-CASES.unreached("if record is None:", "effectful: follows the resolution of the record's path on the file system")
-CASES.unreached("violations.extend(_check_raw_paths(frontmatter, record))", "effectful: follows the resolution of the record's path on the file system")
-CASES.unreached("violations.extend(_check_fingerprint(frontmatter, record))", "effectful: follows the resolution of the record's path on the file system")
-CASES.unreached(("return violations", 8), "effectful: follows the resolution of the record's path on the file system")
+CASES.unreached(("return violations", 2), "effectful: follows the resolution of the record's path on the file system")
+
+# ----------------------------------------------------------------------------- names defined in _core_records
+CASES.exclude("Violation", "defined-in: _core_records")
+CASES.exclude("split_record", "defined-in: _core_records")
+CASES.exclude("effective_format_version", "defined-in: _core_records")
+CASES.exclude("normalizer_name", "defined-in: _core_records")
+CASES.exclude("is_native_record", "defined-in: _core_records")
+CASES.exclude("check_frontmatter", "defined-in: _core_records")
+CASES.exclude("check_format_version", "defined-in: _core_records")
+CASES.exclude("section_order", "defined-in: _core_records")
+CASES.exclude("section_body", "defined-in: _core_records")
+CASES.exclude("check_sections", "defined-in: _core_records")
+CASES.exclude("check_parse_warnings", "defined-in: _core_records")
+CASES.exclude("validate_rendered_coverage_block", "defined-in: _core_records")
+CASES.exclude("check_rendered_coverage", "defined-in: _core_records")
+CASES.exclude("validate_structured_payload", "defined-in: _core_records")
+CASES.exclude("validate_structured_view_block", "defined-in: _core_records")
+CASES.exclude("NORMALIZED_FORMAT_VERSION", "defined-in: _core_records")
+CASES.exclude("ACCEPTED_NORMALIZED_FORMATS", "defined-in: _core_records")
+CASES.exclude("LEGACY_NORMALIZED_FORMAT_VERSION", "defined-in: _core_records")
+CASES.exclude("NATIVE_NORMALIZER_NAMES", "defined-in: _core_records")
+CASES.exclude("RECORD_TYPE", "defined-in: _core_records")
+CASES.exclude("ALLOWED_STATUSES", "defined-in: _core_records")
+CASES.exclude("REQUIRED_SECTIONS", "defined-in: _core_records")
+CASES.exclude("PARSE_WARNINGS_SECTION", "defined-in: _core_records")
+CASES.exclude("FRONTMATTER_MISSING", "defined-in: _core_records")
+CASES.exclude("FRONTMATTER_INVALID", "defined-in: _core_records")
+CASES.exclude("FORMAT_VERSION_UNSUPPORTED", "defined-in: _core_records")
+CASES.exclude("SECTIONS_INVALID", "defined-in: _core_records")
+CASES.exclude("MANIFEST_MISMATCH", "defined-in: _core_records")
+CASES.exclude("WARNINGS_INCONSISTENT", "defined-in: _core_records")
+CASES.exclude("RENDERED_COVERAGE_INVALID", "defined-in: _core_records")
+CASES.exclude("STRUCTURED_VIEW_INVALID", "defined-in: _core_records")
+CASES.exclude("QUALIFIED_PACKET_INVALID", "defined-in: _core_records")
+CASES.exclude("EXECUTION_EVIDENCE_INVALID", "defined-in: _core_records")
+CASES.exclude("MARKET_EVIDENCE_INVALID", "defined-in: _core_records")
+CASES.exclude("USAGE_EVIDENCE_INVALID", "defined-in: _core_records")
+CASES.exclude("HOST_CAPTURE_INVALID", "defined-in: _core_records")
+CASES.exclude("VIOLATION_CODES", "defined-in: _core_records")
+CASES.exclude("ADAPTER_EXTRACTION_METHOD", "defined-in: _core_records")
+CASES.exclude("RENDERED_COVERAGE_KEYS", "defined-in: _core_records")
+CASES.exclude("RENDERED_COVERAGE_SECTION_KEYS", "defined-in: _core_records")
+CASES.exclude("RENDERED_COVERAGE_RATIO_TOLERANCE", "defined-in: _core_records")
+CASES.exclude("STRUCTURED_VIEW_KEYS", "defined-in: _core_records")
+CASES.exclude("STRUCTURED_VIEW_MAX_DEPTH", "defined-in: _core_records")
+CASES.exclude("CONTENT_HASH_RE", "defined-in: _core_records")
+CASES.exclude("CONTRACT_DOCUMENT", "defined-in: _core_records")
+CASES.exclude("DEFAULT_REMEDIATION", "defined-in: _core_records")
+
+# ----------------------------------------------------------------------------- ledger
+# Splitting, frontmatter, format, section, warning, coverage and structured-view checks moved to
+# _core_records. Their vectors went with it, under the same ids.
+MOVED = "moved to _core_records with the code it covers"
+for vector_id in (
+    "NORMALIZED_FORMAT_VERSION:value",
+    "ACCEPTED_NORMALIZED_FORMATS:value",
+    "LEGACY_NORMALIZED_FORMAT_VERSION:value",
+    "NATIVE_NORMALIZER_NAMES:value",
+    "RECORD_TYPE:value",
+    "ALLOWED_STATUSES:value",
+    "REQUIRED_SECTIONS:value",
+    "PARSE_WARNINGS_SECTION:value",
+    "FRONTMATTER_MISSING:value",
+    "FRONTMATTER_INVALID:value",
+    "FORMAT_VERSION_UNSUPPORTED:value",
+    "SECTIONS_INVALID:value",
+    "MANIFEST_MISMATCH:value",
+    "WARNINGS_INCONSISTENT:value",
+    "RENDERED_COVERAGE_INVALID:value",
+    "STRUCTURED_VIEW_INVALID:value",
+    "QUALIFIED_PACKET_INVALID:value",
+    "EXECUTION_EVIDENCE_INVALID:value",
+    "MARKET_EVIDENCE_INVALID:value",
+    "USAGE_EVIDENCE_INVALID:value",
+    "HOST_CAPTURE_INVALID:value",
+    "VIOLATION_CODES:value",
+    "ADAPTER_EXTRACTION_METHOD:value",
+    "RENDERED_COVERAGE_KEYS:value",
+    "RENDERED_COVERAGE_SECTION_KEYS:value",
+    "RENDERED_COVERAGE_RATIO_TOLERANCE:value",
+    "STRUCTURED_VIEW_KEYS:value",
+    "STRUCTURED_VIEW_MAX_DEPTH:value",
+    "CONTENT_HASH_RE:value",
+    "CONTRACT_DOCUMENT:value",
+    "DEFAULT_REMEDIATION:value",
+    "Violation:code-and-message",
+    "Violation:every-field",
+    "Violation:by-keyword",
+    "Violation:fields-are-not-checked",
+    "Violation:non-ascii-and-surrogate",
+    "Violation:default-remediation-is-the-contract-text",
+    "Violation.to_dict:defaults",
+    "Violation.to_dict:every-field",
+    "Violation.to_dict:non-text-fields-are-kept",
+    "Violation.to_dict:non-ascii-and-surrogate",
+    "split_record:empty-text",
+    "split_record:no-frontmatter",
+    "split_record:blank-first-line",
+    "split_record:bom-before-delimiter",
+    "split_record:zero-width-space-before",
+    "split_record:four-dashes-open",
+    "split_record:two-dashes-open",
+    "split_record:dashes-and-text-open",
+    "split_record:yaml-document-start-comment",
+    "split_record:text-before-delimiter",
+    "split_record:space-before-open",
+    "split_record:space-after-open",
+    "split_record:tab-after-open",
+    "split_record:space-around-close",
+    "split_record:no-break-space-after-open",
+    "split_record:line-separator-after-open",
+    "split_record:form-feed-after-close",
+    "split_record:vertical-tab-after-open",
+    "split_record:lf",
+    "split_record:crlf",
+    "split_record:cr",
+    "split_record:mixed-line-ends",
+    "split_record:cr-cr-lf",
+    "split_record:crlf-delimiter-with-spaces",
+    "split_record:lone-cr-in-value",
+    "split_record:crlf-in-quoted-value",
+    "split_record:trailing-cr-only",
+    "split_record:next-line-character",
+    "split_record:unicode-line-separator-in-body",
+    "split_record:close-without-final-newline",
+    "split_record:close-with-final-newline",
+    "split_record:empty-body",
+    "split_record:body-starts-at-once",
+    "split_record:four-dash-line-is-not-closing",
+    "split_record:rule-in-body",
+    "split_record:dash-prefixed-value",
+    "split_record:rule-in-literal-block",
+    "split_record:second-delimiter-is-first-close",
+    "split_record:open-only",
+    "split_record:open-and-lf",
+    "split_record:open-and-crlf",
+    "split_record:open-and-yaml",
+    "split_record:open-and-yaml-no-final-newline",
+    "split_record:only-dash-lines-after-open",
+    "split_record:space-only-closing-lookalike",
+    "split_record:empty-mapping-text",
+    "split_record:whitespace-only",
+    "split_record:comment-only",
+    "split_record:null",
+    "split_record:tilde",
+    "split_record:empty-flow-mapping",
+    "split_record:document-end-marker",
+    "split_record:typical",
+    "split_record:duplicate-keys-last-wins",
+    "split_record:key-order-is-kept",
+    "split_record:date",
+    "split_record:timestamp",
+    "split_record:numbers",
+    "split_record:special-floats",
+    "split_record:booleans-and-null",
+    "split_record:quoted-numbers",
+    "split_record:nested",
+    "split_record:multiline-strings",
+    "split_record:non-string-keys",
+    "split_record:python-tuple-tag",
+    "split_record:space-only-lines",
+    "split_record:tab-inside-quoted-value",
+    "split_record:tab-in-comment",
+    "split_record:anchor-and-alias",
+    "split_record:merge-key",
+    "split_record:binary-and-set",
+    "split_record:ordered-pairs",
+    "split_record:non-ascii",
+    "split_record:escaped-lone-surrogate",
+    "split_record:tab-in-value",
+    "split_record:tab-after-key-indentation",
+    "split_record:yaml-directive-text",
+    "split_record:long-value",
+    "split_record:many-keys",
+    "split_record:long-body",
+    "split_record:sequence",
+    "split_record:flow-sequence",
+    "split_record:scalar",
+    "split_record:integer",
+    "split_record:true",
+    "split_record:empty-string",
+    "split_record:float",
+    "split_record:quoted-scalar",
+    "split_record:date-scalar",
+    "split_record:sequence-of-mappings",
+    "split_record:document-separator-twice-in-text",
+    "split_record:unclosed-flow",
+    "split_record:nested-mapping-on-one-line",
+    "split_record:unterminated-quote",
+    "split_record:missing-key",
+    "split_record:bad-indentation",
+    "split_record:undefined-alias",
+    "split_record:python-object-tag",
+    "split_record:unknown-tag",
+    "split_record:unhashable-key",
+    "split_record:nul-character",
+    "split_record:lone-surrogate-in-body",
+    "split_record:control-character",
+    "split_record:directive-without-document",
+    "split_record:tab-indented-mapping",
+    "split_record:block-mapping-in-flow",
+    "split_record:duplicate-anchor-then-bad",
+    "split_record:invalid-after-long-valid-prefix",
+    "split_record:invalid-body-is-returned",
+    "split_record:non-ascii-in-error-line",
+    "split_record:multiple-lines-in-error-mark",
+    "split_record:tab-and-lone-colon",
+    "split_record:not-text-none",
+    "split_record:not-text-int",
+    "split_record:not-text-list",
+    "split_record:not-text-bytes",
+    "effective_format_version:absent",
+    "effective_format_version:one",
+    "effective_format_version:zero",
+    "effective_format_version:two",
+    "effective_format_version:negative",
+    "effective_format_version:large",
+    "effective_format_version:true",
+    "effective_format_version:false",
+    "effective_format_version:float",
+    "effective_format_version:float-fraction",
+    "effective_format_version:text",
+    "effective_format_version:empty-text",
+    "effective_format_version:none",
+    "effective_format_version:list",
+    "effective_format_version:mapping",
+    "effective_format_version:decimal",
+    "effective_format_version:bytes",
+    "effective_format_version:other-keys-are-ignored",
+    "effective_format_version:similar-key",
+    "effective_format_version:padded-key",
+    "effective_format_version:empty-list-is-not-a-mapping",
+    "effective_format_version:empty-text-is-not-a-mapping",
+    "effective_format_version:empty-tuple",
+    "effective_format_version:not-iterable-none",
+    "effective_format_version:not-iterable-int",
+    "effective_format_version:not-iterable-float",
+    "effective_format_version:not-iterable-bool",
+    "effective_format_version:has-no-get-list",
+    "effective_format_version:has-no-get-text",
+    "effective_format_version:has-no-get-tuple",
+    "effective_format_version:has-no-get-set",
+    "normalizer_name:plain",
+    "normalizer_name:stripped",
+    "normalizer_name:no-break-space-is-stripped",
+    "normalizer_name:inner-space-is-kept",
+    "normalizer_name:native",
+    "normalizer_name:non-ascii",
+    "normalizer_name:surrogate",
+    "normalizer_name:version-is-ignored",
+    "normalizer_name:empty-name",
+    "normalizer_name:blank-name",
+    "normalizer_name:no-break-space-name",
+    "normalizer_name:zero-width-space-name",
+    "normalizer_name:int-name",
+    "normalizer_name:none-name",
+    "normalizer_name:bytes-name",
+    "normalizer_name:list-name",
+    "normalizer_name:no-name",
+    "normalizer_name:empty-normalizer",
+    "normalizer_name:normalizer-text",
+    "normalizer_name:normalizer-list",
+    "normalizer_name:normalizer-none",
+    "normalizer_name:normalizer-int",
+    "normalizer_name:no-normalizer",
+    "normalizer_name:empty-key-name",
+    "normalizer_name:upper-key",
+    "normalizer_name:has-no-get-none",
+    "normalizer_name:has-no-get-list",
+    "normalizer_name:has-no-get-text",
+    "normalizer_name:has-no-get-int",
+    "is_native_record:name-package-normalizer",
+    "is_native_record:name-manual",
+    "is_native_record:name-manual-stripped",
+    "is_native_record:name-manual-upper",
+    "is_native_record:name-package-normalizer-upper",
+    "is_native_record:name-foreign",
+    "is_native_record:name-script-path",
+    "is_native_record:name-empty",
+    "is_native_record:name-blank",
+    "is_native_record:name-non-ascii",
+    "is_native_record:name-surrogate",
+    "is_native_record:name-int",
+    "is_native_record:name-none",
+    "is_native_record:name-list",
+    "is_native_record:name-bytes",
+    "is_native_record:no-normalizer",
+    "is_native_record:normalizer-text",
+    "is_native_record:normalizer-list",
+    "is_native_record:normalizer-none",
+    "is_native_record:no-name",
+    "is_native_record:other-fields",
+    "is_native_record:has-no-get-none",
+    "is_native_record:has-no-get-list",
+    "is_native_record:has-no-get-text",
+    "check_frontmatter:valid",
+    "check_frontmatter:valid-with-every-optional-key",
+    "check_frontmatter:valid-native",
+    "check_frontmatter:empty-mapping",
+    "check_frontmatter:violations-keep-the-field-order",
+    "check_frontmatter:status-stubbed",
+    "check_frontmatter:status-content-extracted",
+    "check_frontmatter:status-partial",
+    "check_frontmatter:status-failed",
+    "check_frontmatter:status-invalid-none",
+    "check_frontmatter:status-invalid-absent",
+    "check_frontmatter:status-invalid-other-word",
+    "check_frontmatter:status-invalid-empty",
+    "check_frontmatter:status-invalid-upper",
+    "check_frontmatter:status-invalid-padded",
+    "check_frontmatter:status-invalid-trailing-lf",
+    "check_frontmatter:status-invalid-int",
+    "check_frontmatter:status-invalid-true",
+    "check_frontmatter:status-invalid-float",
+    "check_frontmatter:status-invalid-bytes",
+    "check_frontmatter:status-invalid-non-ascii",
+    "check_frontmatter:status-invalid-surrogate",
+    "check_frontmatter:status-invalid-hyphenated",
+    "check_frontmatter:status-invalid-set-of-a-valid-status",
+    "check_frontmatter:status-invalid-empty-set",
+    "check_frontmatter:status-invalid-frozenset",
+    "check_frontmatter:status-unhashable-list",
+    "check_frontmatter:status-unhashable-dict",
+    "check_frontmatter:type-matches",
+    "check_frontmatter:type-none",
+    "check_frontmatter:type-absent",
+    "check_frontmatter:type-other",
+    "check_frontmatter:type-upper",
+    "check_frontmatter:type-camel",
+    "check_frontmatter:type-padded",
+    "check_frontmatter:type-trailing-lf",
+    "check_frontmatter:type-hyphenated",
+    "check_frontmatter:type-empty",
+    "check_frontmatter:type-int",
+    "check_frontmatter:type-false",
+    "check_frontmatter:type-list",
+    "check_frontmatter:type-mapping",
+    "check_frontmatter:type-non-ascii",
+    "check_frontmatter:type-surrogate",
+    "check_frontmatter:type-crlf",
+    "check_frontmatter:type-long",
+    "check_frontmatter:source-id-absent",
+    "check_frontmatter:source-id-none",
+    "check_frontmatter:source-id-empty",
+    "check_frontmatter:source-id-space",
+    "check_frontmatter:source-id-whitespace",
+    "check_frontmatter:source-id-no-break-space",
+    "check_frontmatter:source-id-line-separator",
+    "check_frontmatter:source-id-int",
+    "check_frontmatter:source-id-zero",
+    "check_frontmatter:source-id-true",
+    "check_frontmatter:source-id-false",
+    "check_frontmatter:source-id-float",
+    "check_frontmatter:source-id-list",
+    "check_frontmatter:source-id-empty-list",
+    "check_frontmatter:source-id-mapping",
+    "check_frontmatter:source-id-bytes",
+    "check_frontmatter:source-id-decimal",
+    "check_frontmatter:source-id-non-ascii-is-valid",
+    "check_frontmatter:source-id-zero-width-space-is-valid",
+    "check_frontmatter:source-id-padded-is-valid",
+    "check_frontmatter:source-id-surrogate-is-valid",
+    "check_frontmatter:source-id-crlf-is-valid",
+    "check_frontmatter:source-id-long-is-valid",
+    "check_frontmatter:source-kind-absent",
+    "check_frontmatter:source-kind-none",
+    "check_frontmatter:source-kind-empty",
+    "check_frontmatter:source-kind-space",
+    "check_frontmatter:source-kind-whitespace",
+    "check_frontmatter:source-kind-no-break-space",
+    "check_frontmatter:source-kind-line-separator",
+    "check_frontmatter:source-kind-int",
+    "check_frontmatter:source-kind-zero",
+    "check_frontmatter:source-kind-true",
+    "check_frontmatter:source-kind-false",
+    "check_frontmatter:source-kind-float",
+    "check_frontmatter:source-kind-list",
+    "check_frontmatter:source-kind-empty-list",
+    "check_frontmatter:source-kind-mapping",
+    "check_frontmatter:source-kind-bytes",
+    "check_frontmatter:source-kind-decimal",
+    "check_frontmatter:source-kind-non-ascii-is-valid",
+    "check_frontmatter:source-kind-zero-width-space-is-valid",
+    "check_frontmatter:source-kind-padded-is-valid",
+    "check_frontmatter:source-kind-surrogate-is-valid",
+    "check_frontmatter:source-kind-crlf-is-valid",
+    "check_frontmatter:source-kind-long-is-valid",
+    "check_frontmatter:manifest-path-absent",
+    "check_frontmatter:manifest-path-none",
+    "check_frontmatter:manifest-path-empty",
+    "check_frontmatter:manifest-path-space",
+    "check_frontmatter:manifest-path-whitespace",
+    "check_frontmatter:manifest-path-no-break-space",
+    "check_frontmatter:manifest-path-line-separator",
+    "check_frontmatter:manifest-path-int",
+    "check_frontmatter:manifest-path-zero",
+    "check_frontmatter:manifest-path-true",
+    "check_frontmatter:manifest-path-false",
+    "check_frontmatter:manifest-path-float",
+    "check_frontmatter:manifest-path-list",
+    "check_frontmatter:manifest-path-empty-list",
+    "check_frontmatter:manifest-path-mapping",
+    "check_frontmatter:manifest-path-bytes",
+    "check_frontmatter:manifest-path-decimal",
+    "check_frontmatter:manifest-path-non-ascii-is-valid",
+    "check_frontmatter:manifest-path-zero-width-space-is-valid",
+    "check_frontmatter:manifest-path-padded-is-valid",
+    "check_frontmatter:manifest-path-surrogate-is-valid",
+    "check_frontmatter:manifest-path-crlf-is-valid",
+    "check_frontmatter:manifest-path-long-is-valid",
+    "check_frontmatter:created-date",
+    "check_frontmatter:created-datetime",
+    "check_frontmatter:created-aware-datetime",
+    "check_frontmatter:created-text",
+    "check_frontmatter:created-padded-text",
+    "check_frontmatter:created-not-a-date-is-valid",
+    "check_frontmatter:created-non-ascii-is-valid",
+    "check_frontmatter:created-surrogate-is-valid",
+    "check_frontmatter:created-absent",
+    "check_frontmatter:created-none",
+    "check_frontmatter:created-empty",
+    "check_frontmatter:created-space",
+    "check_frontmatter:created-whitespace",
+    "check_frontmatter:created-no-break-space",
+    "check_frontmatter:created-int",
+    "check_frontmatter:created-zero",
+    "check_frontmatter:created-float",
+    "check_frontmatter:created-true",
+    "check_frontmatter:created-list",
+    "check_frontmatter:created-mapping",
+    "check_frontmatter:created-bytes",
+    "check_frontmatter:created-decimal",
+    "check_frontmatter:created-tuple",
+    "check_frontmatter:updated-date",
+    "check_frontmatter:updated-datetime",
+    "check_frontmatter:updated-aware-datetime",
+    "check_frontmatter:updated-text",
+    "check_frontmatter:updated-padded-text",
+    "check_frontmatter:updated-not-a-date-is-valid",
+    "check_frontmatter:updated-non-ascii-is-valid",
+    "check_frontmatter:updated-surrogate-is-valid",
+    "check_frontmatter:updated-absent",
+    "check_frontmatter:updated-none",
+    "check_frontmatter:updated-empty",
+    "check_frontmatter:updated-space",
+    "check_frontmatter:updated-whitespace",
+    "check_frontmatter:updated-no-break-space",
+    "check_frontmatter:updated-int",
+    "check_frontmatter:updated-zero",
+    "check_frontmatter:updated-float",
+    "check_frontmatter:updated-true",
+    "check_frontmatter:updated-list",
+    "check_frontmatter:updated-mapping",
+    "check_frontmatter:updated-bytes",
+    "check_frontmatter:updated-decimal",
+    "check_frontmatter:updated-tuple",
+    "check_frontmatter:created-and-updated-both-bad",
+    "check_frontmatter:evidence-usable-true",
+    "check_frontmatter:evidence-usable-false",
+    "check_frontmatter:evidence-usable-invalid-absent",
+    "check_frontmatter:evidence-usable-invalid-none",
+    "check_frontmatter:evidence-usable-invalid-one",
+    "check_frontmatter:evidence-usable-invalid-zero",
+    "check_frontmatter:evidence-usable-invalid-text-true",
+    "check_frontmatter:evidence-usable-invalid-text-false",
+    "check_frontmatter:evidence-usable-invalid-text-yes",
+    "check_frontmatter:evidence-usable-invalid-empty-text",
+    "check_frontmatter:evidence-usable-invalid-empty-list",
+    "check_frontmatter:evidence-usable-invalid-list-true",
+    "check_frontmatter:evidence-usable-invalid-float",
+    "check_frontmatter:evidence-usable-invalid-bytes",
+    "check_frontmatter:evidence-usable-invalid-mapping",
+    "check_frontmatter:raw-paths-empty",
+    "check_frontmatter:raw-paths-one",
+    "check_frontmatter:raw-paths-empty-strings-are-strings",
+    "check_frontmatter:raw-paths-non-ascii",
+    "check_frontmatter:raw-paths-surrogate",
+    "check_frontmatter:raw-paths-crlf",
+    "check_frontmatter:raw-paths-duplicates",
+    "check_frontmatter:raw-paths-many",
+    "check_frontmatter:raw-paths-absent",
+    "check_frontmatter:raw-paths-none",
+    "check_frontmatter:raw-paths-text",
+    "check_frontmatter:raw-paths-empty-text",
+    "check_frontmatter:raw-paths-tuple",
+    "check_frontmatter:raw-paths-empty-tuple",
+    "check_frontmatter:raw-paths-set",
+    "check_frontmatter:raw-paths-mapping",
+    "check_frontmatter:raw-paths-int",
+    "check_frontmatter:raw-paths-true",
+    "check_frontmatter:raw-paths-bytes",
+    "check_frontmatter:raw-paths-int-item",
+    "check_frontmatter:raw-paths-none-item",
+    "check_frontmatter:raw-paths-nested-list-item",
+    "check_frontmatter:raw-paths-bytes-item",
+    "check_frontmatter:raw-paths-mapping-item",
+    "check_frontmatter:raw-paths-bool-item",
+    "check_frontmatter:raw-paths-late-bad-item",
+    "check_frontmatter:raw-paths-surrogate-text-repr",
+    "check_frontmatter:parse-warnings-empty",
+    "check_frontmatter:parse-warnings-one",
+    "check_frontmatter:parse-warnings-empty-strings-are-strings",
+    "check_frontmatter:parse-warnings-non-ascii",
+    "check_frontmatter:parse-warnings-surrogate",
+    "check_frontmatter:parse-warnings-crlf",
+    "check_frontmatter:parse-warnings-duplicates",
+    "check_frontmatter:parse-warnings-many",
+    "check_frontmatter:parse-warnings-absent",
+    "check_frontmatter:parse-warnings-none",
+    "check_frontmatter:parse-warnings-text",
+    "check_frontmatter:parse-warnings-empty-text",
+    "check_frontmatter:parse-warnings-tuple",
+    "check_frontmatter:parse-warnings-empty-tuple",
+    "check_frontmatter:parse-warnings-set",
+    "check_frontmatter:parse-warnings-mapping",
+    "check_frontmatter:parse-warnings-int",
+    "check_frontmatter:parse-warnings-true",
+    "check_frontmatter:parse-warnings-bytes",
+    "check_frontmatter:parse-warnings-int-item",
+    "check_frontmatter:parse-warnings-none-item",
+    "check_frontmatter:parse-warnings-nested-list-item",
+    "check_frontmatter:parse-warnings-bytes-item",
+    "check_frontmatter:parse-warnings-mapping-item",
+    "check_frontmatter:parse-warnings-bool-item",
+    "check_frontmatter:parse-warnings-late-bad-item",
+    "check_frontmatter:parse-warnings-surrogate-text-repr",
+    "check_frontmatter:raw-paths-and-warnings-both-bad",
+    "check_frontmatter:normalizer-not-a-mapping-absent",
+    "check_frontmatter:normalizer-not-a-mapping-none",
+    "check_frontmatter:normalizer-not-a-mapping-text",
+    "check_frontmatter:normalizer-not-a-mapping-list",
+    "check_frontmatter:normalizer-not-a-mapping-int",
+    "check_frontmatter:normalizer-not-a-mapping-true",
+    "check_frontmatter:normalizer-not-a-mapping-empty-text",
+    "check_frontmatter:normalizer-not-a-mapping-bytes",
+    "check_frontmatter:normalizer-name-and-version-absent",
+    "check_frontmatter:normalizer-version-absent",
+    "check_frontmatter:normalizer-name-absent",
+    "check_frontmatter:normalizer-extra-keys-are-ignored",
+    "check_frontmatter:normalizer-name-plain",
+    "check_frontmatter:normalizer-name-padded",
+    "check_frontmatter:normalizer-name-non-ascii",
+    "check_frontmatter:normalizer-name-surrogate",
+    "check_frontmatter:normalizer-name-manual",
+    "check_frontmatter:normalizer-name-empty",
+    "check_frontmatter:normalizer-name-space",
+    "check_frontmatter:normalizer-name-whitespace",
+    "check_frontmatter:normalizer-name-no-break-space",
+    "check_frontmatter:normalizer-name-none",
+    "check_frontmatter:normalizer-name-int",
+    "check_frontmatter:normalizer-name-true",
+    "check_frontmatter:normalizer-name-list",
+    "check_frontmatter:normalizer-name-bytes",
+    "check_frontmatter:normalizer-name-mapping",
+    "check_frontmatter:normalizer-version-int",
+    "check_frontmatter:normalizer-version-zero",
+    "check_frontmatter:normalizer-version-negative",
+    "check_frontmatter:normalizer-version-huge",
+    "check_frontmatter:normalizer-version-text",
+    "check_frontmatter:normalizer-version-padded-text",
+    "check_frontmatter:normalizer-version-non-ascii",
+    "check_frontmatter:normalizer-version-surrogate",
+    "check_frontmatter:normalizer-version-numeric-text",
+    "check_frontmatter:normalizer-version-empty",
+    "check_frontmatter:normalizer-version-space",
+    "check_frontmatter:normalizer-version-whitespace",
+    "check_frontmatter:normalizer-version-no-break-space",
+    "check_frontmatter:normalizer-version-none",
+    "check_frontmatter:normalizer-version-true",
+    "check_frontmatter:normalizer-version-false",
+    "check_frontmatter:normalizer-version-float",
+    "check_frontmatter:normalizer-version-float-whole",
+    "check_frontmatter:normalizer-version-list",
+    "check_frontmatter:normalizer-version-bytes",
+    "check_frontmatter:normalizer-version-mapping",
+    "check_frontmatter:normalizer-version-decimal",
+    "check_frontmatter:normalizer-version-tuple",
+    "check_frontmatter:html-current-revision",
+    "check_frontmatter:html-older-revision",
+    "check_frontmatter:html-newer-revision",
+    "check_frontmatter:html-huge-revision",
+    "check_frontmatter:html-without-revision",
+    "check_frontmatter:html-revision-invalid-zero",
+    "check_frontmatter:html-revision-invalid-negative",
+    "check_frontmatter:html-revision-invalid-true",
+    "check_frontmatter:html-revision-invalid-false",
+    "check_frontmatter:html-revision-invalid-text",
+    "check_frontmatter:html-revision-invalid-float",
+    "check_frontmatter:html-revision-invalid-none",
+    "check_frontmatter:html-revision-invalid-list",
+    "check_frontmatter:html-revision-invalid-empty-text",
+    "check_frontmatter:html-revision-invalid-mapping",
+    "check_frontmatter:html-revision-invalid-surrogate",
+    "check_frontmatter:html-revision-invalid-bytes",
+    "check_frontmatter:html-manual-normalizer-bad-revision",
+    "check_frontmatter:html-manual-normalizer-without-revision",
+    "check_frontmatter:html-foreign-normalizer-bad-revision",
+    "check_frontmatter:html-not-html-bad-revision",
+    "check_frontmatter:html-other-kind-native-bad-revision",
+    "check_frontmatter:html-method-only-bad-revision",
+    "check_frontmatter:html-without-normalizer-bad-revision",
+    "check_frontmatter:html-wrong-method-bad-revision",
+    "check_frontmatter:html-without-method-bad-revision",
+    "check_frontmatter:html-with-every-other-violation",
+    "check_format_version:accepted",
+    "check_format_version:accepted-foreign",
+    "check_format_version:accepted-native",
+    "check_format_version:absent-native",
+    "check_format_version:absent-manual",
+    "check_format_version:absent-native-padded-name",
+    "check_format_version:absent-foreign",
+    "check_format_version:absent-no-normalizer",
+    "check_format_version:absent-normalizer-text",
+    "check_format_version:absent-normalizer-none",
+    "check_format_version:absent-nameless-normalizer",
+    "check_format_version:absent-blank-name",
+    "check_format_version:absent-name-case",
+    "check_format_version:legacy-native",
+    "check_format_version:legacy-manual",
+    "check_format_version:legacy-foreign",
+    "check_format_version:legacy-no-normalizer",
+    "check_format_version:future",
+    "check_format_version:future-native",
+    "check_format_version:negative",
+    "check_format_version:huge",
+    "check_format_version:true",
+    "check_format_version:false",
+    "check_format_version:text-one",
+    "check_format_version:float-one",
+    "check_format_version:float",
+    "check_format_version:none",
+    "check_format_version:none-foreign",
+    "check_format_version:list",
+    "check_format_version:mapping",
+    "check_format_version:empty-text",
+    "check_format_version:surrogate-text",
+    "check_format_version:non-ascii-text",
+    "check_format_version:bytes",
+    "check_format_version:decimal",
+    "check_format_version:not-iterable-none",
+    "check_format_version:not-iterable-int",
+    "check_format_version:has-no-get-list",
+    "check_format_version:has-no-get-text",
+    "check_format_version:legacy-needs-a-mapping-empty-list",
+    "check_format_version:legacy-needs-a-mapping-empty-text",
+    "check_format_version:legacy-needs-a-mapping-empty-tuple",
+    "section_order:empty",
+    "section_order:no-headings",
+    "section_order:one",
+    "section_order:two",
+    "section_order:no-final-newline",
+    "section_order:level-one-is-not-a-section",
+    "section_order:level-three-is-not-a-section",
+    "section_order:level-three-after-two",
+    "section_order:no-space-after-hashes",
+    "section_order:space-only-title",
+    "section_order:two-spaces-title",
+    "section_order:tab-after-hashes",
+    "section_order:many-spaces-after-hashes",
+    "section_order:title-is-stripped",
+    "section_order:title-keeps-inner-space",
+    "section_order:indented-heading",
+    "section_order:heading-inside-line",
+    "section_order:trailing-hashes-are-kept",
+    "section_order:duplicates-are-kept",
+    "section_order:case-is-kept",
+    "section_order:crlf",
+    "section_order:cr-only",
+    "section_order:cr-before-end-of-line",
+    "section_order:lf-and-cr",
+    "section_order:non-ascii",
+    "section_order:no-break-space-title",
+    "section_order:no-break-space-only",
+    "section_order:zero-width-space",
+    "section_order:surrogate",
+    "section_order:astral",
+    "section_order:line-separator-in-title",
+    "section_order:next-line-in-title",
+    "section_order:form-feed",
+    "section_order:tab-inside",
+    "section_order:hash-in-title",
+    "section_order:code-fence-is-not-special",
+    "section_order:many",
+    "section_order:long-title",
+    "section_order:record-body",
+    "section_order:none",
+    "section_order:bytes",
+    "section_order:list",
+    "section_body:first-section",
+    "section_body:middle-section",
+    "section_body:last-section-runs-to-the-end",
+    "section_body:first-match-wins",
+    "section_body:case-is-ignored",
+    "section_body:heading-is-normalized",
+    "section_body:deeper-heading-stays-inside",
+    "section_body:missing",
+    "section_body:empty-heading-is-missing",
+    "section_body:empty-text",
+    "section_body:no-headings",
+    "section_body:only-heading",
+    "section_body:only-heading-and-newline",
+    "section_body:adjacent-sections",
+    "section_body:section-keeps-its-line-ends",
+    "section_body:cr-only-text",
+    "section_body:heading-with-crlf-matches",
+    "section_body:casefold-sharp-s",
+    "section_body:casefold-sharp-s-reverse",
+    "section_body:casefold-final-sigma",
+    "section_body:dotted-capital-i",
+    "section_body:turkish-i-is-not-special",
+    "section_body:no-break-space-is-whitespace",
+    "section_body:many-whitespace-kinds",
+    "section_body:zero-width-space-is-not",
+    "section_body:non-ascii",
+    "section_body:surrogate",
+    "section_body:target-with-newline",
+    "section_body:level-one-is-not-a-section",
+    "section_body:level-three-is-not-a-section",
+    "section_body:record-parse-warnings",
+    "section_body:record-extracted-text",
+    "section_body:long-section",
+    "section_body:text-is-none",
+    "section_body:heading-is-none",
+    "section_body:heading-is-bytes",
+    "section_body:heading-is-int",
+    "check_sections:all-sections",
+    "check_sections:no-body",
+    "check_sections:no-headings",
+    "check_sections:only-level-three-headings",
+    "check_sections:level-one-headings-do-not-count",
+    "check_sections:case-and-spacing-are-ignored",
+    "check_sections:no-break-space-is-whitespace",
+    "check_sections:trailing-whitespace",
+    "check_sections:unknown-sections-between",
+    "check_sections:unknown-section-first",
+    "check_sections:unknown-section-last",
+    "check_sections:extracted-text-repeats-a-name",
+    "check_sections:duplicate-first-section",
+    "check_sections:duplicate-last-section",
+    "check_sections:every-section-twice",
+    "check_sections:earlier-heading-repeats-at-the-end",
+    "check_sections:missing-citation-metadata",
+    "check_sections:missing-abstract",
+    "check_sections:missing-outline",
+    "check_sections:missing-extracted-text",
+    "check_sections:missing-figures-and-tables",
+    "check_sections:missing-links",
+    "check_sections:missing-raw-source-paths",
+    "check_sections:missing-parse-warnings",
+    "check_sections:missing-two",
+    "check_sections:missing-all-but-one",
+    "check_sections:missing-all-with-unknown-headings",
+    "check_sections:missing-and-out-of-order",
+    "check_sections:missing-lists-the-written-titles-as-written",
+    "check_sections:missing-with-crlf",
+    "check_sections:missing-non-ascii-titles",
+    "check_sections:heading-names-with-trailing-text-are-other-sections",
+    "check_sections:out-of-order-first-two-swapped",
+    "check_sections:out-of-order-last-two-swapped",
+    "check_sections:out-of-order-last-first",
+    "check_sections:out-of-order-first-last",
+    "check_sections:out-of-order-reversed",
+    "check_sections:out-of-order-middle-swapped",
+    "check_sections:out-of-order-links-before-figures",
+    "check_sections:out-of-order-raw-paths-before-links",
+    "check_sections:out-of-order-with-unknown-sections",
+    "check_sections:out-of-order-written-titles",
+    "check_sections:out-of-order-with-lf-crlf",
+    "check_sections:out-of-order-non-ascii",
+    "check_sections:long-body",
+    "check_sections:none",
+    "check_sections:bytes",
+    "check_parse_warnings:all-warnings-restated",
+    "check_parse_warnings:one-restated",
+    "check_parse_warnings:none-restated",
+    "check_parse_warnings:one-of-two-hidden",
+    "check_parse_warnings:first-hidden-is-reported",
+    "check_parse_warnings:three-hidden",
+    "check_parse_warnings:duplicate-hidden-warnings-count-twice",
+    "check_parse_warnings:warning-is-a-substring-match",
+    "check_parse_warnings:case-matters",
+    "check_parse_warnings:warning-is-stripped-before-the-search",
+    "check_parse_warnings:hidden-warning-keeps-its-whitespace",
+    "check_parse_warnings:blank-warnings-are-ignored",
+    "check_parse_warnings:blank-and-hidden",
+    "check_parse_warnings:zero-width-space-is-not-blank",
+    "check_parse_warnings:inner-whitespace-must-match",
+    "check_parse_warnings:warning-spanning-lines",
+    "check_parse_warnings:crlf-warning-against-crlf-body",
+    "check_parse_warnings:crlf-body-lf-warning",
+    "check_parse_warnings:non-ascii-restated",
+    "check_parse_warnings:non-ascii-hidden",
+    "check_parse_warnings:surrogate-restated",
+    "check_parse_warnings:surrogate-hidden",
+    "check_parse_warnings:warning-in-another-section-is-hidden",
+    "check_parse_warnings:warning-after-the-section-ends-is-hidden",
+    "check_parse_warnings:warning-in-a-subsection-is-found",
+    "check_parse_warnings:first-duplicate-heading-is-used",
+    "check_parse_warnings:first-duplicate-heading-holds-it",
+    "check_parse_warnings:heading-case-and-spacing-are-ignored",
+    "check_parse_warnings:heading-with-nothing-below",
+    "check_parse_warnings:empty-section",
+    "check_parse_warnings:warning-in-the-heading-line-is-not-found",
+    "check_parse_warnings:section-is-missing",
+    "check_parse_warnings:section-is-missing-empty-body",
+    "check_parse_warnings:section-is-level-three",
+    "check_parse_warnings:long-warning-list",
+    "check_parse_warnings:long-warning",
+    "check_parse_warnings:unusable-list-empty-list",
+    "check_parse_warnings:unusable-list-none",
+    "check_parse_warnings:unusable-list-text",
+    "check_parse_warnings:unusable-list-empty-text",
+    "check_parse_warnings:unusable-list-tuple",
+    "check_parse_warnings:unusable-list-mapping",
+    "check_parse_warnings:unusable-list-int",
+    "check_parse_warnings:unusable-list-true",
+    "check_parse_warnings:unusable-list-list-with-int",
+    "check_parse_warnings:unusable-list-list-with-none",
+    "check_parse_warnings:unusable-list-list-with-list",
+    "check_parse_warnings:unusable-list-list-with-bytes",
+    "check_parse_warnings:no-parse-warnings-key",
+    "check_parse_warnings:empty-list-needs-no-body",
+    "check_parse_warnings:unusable-list-needs-no-body",
+    "check_parse_warnings:other-keys-are-ignored",
+    "check_parse_warnings:has-no-get-none",
+    "check_parse_warnings:has-no-get-list",
+    "check_parse_warnings:has-no-get-text",
+    "check_parse_warnings:body-is-none",
+    "check_parse_warnings:body-is-bytes",
+    "validate_rendered_coverage_block:valid",
+    "validate_rendered_coverage_block:valid-with-sections",
+    "validate_rendered_coverage_block:valid-nothing-considered",
+    "validate_rendered_coverage_block:valid-everything-rendered",
+    "validate_rendered_coverage_block:valid-custom-field",
+    "validate_rendered_coverage_block:field-is-used-in-every-message",
+    "validate_rendered_coverage_block:field-non-text",
+    "validate_rendered_coverage_block:not-a-mapping-none",
+    "validate_rendered_coverage_block:not-a-mapping-list",
+    "validate_rendered_coverage_block:not-a-mapping-text",
+    "validate_rendered_coverage_block:not-a-mapping-int",
+    "validate_rendered_coverage_block:not-a-mapping-true",
+    "validate_rendered_coverage_block:not-a-mapping-empty-list",
+    "validate_rendered_coverage_block:not-a-mapping-empty-text",
+    "validate_rendered_coverage_block:not-a-mapping-tuple",
+    "validate_rendered_coverage_block:not-a-mapping-bytes",
+    "validate_rendered_coverage_block:not-a-mapping-float",
+    "validate_rendered_coverage_block:not-a-mapping-custom-field",
+    "validate_rendered_coverage_block:unknown-key",
+    "validate_rendered_coverage_block:unknown-keys-are-sorted",
+    "validate_rendered_coverage_block:experiment-keys-are-ignored",
+    "validate_rendered_coverage_block:upper-experiment-prefix-is-unknown",
+    "validate_rendered_coverage_block:non-ascii-unknown-keys",
+    "validate_rendered_coverage_block:key-names-are-case-sensitive",
+    "validate_rendered_coverage_block:every-key-missing",
+    "validate_rendered_coverage_block:total-values-zero",
+    "validate_rendered_coverage_block:total-values-one",
+    "validate_rendered_coverage_block:total-values-large",
+    "validate_rendered_coverage_block:total-values-absent",
+    "validate_rendered_coverage_block:total-values-none",
+    "validate_rendered_coverage_block:total-values-negative",
+    "validate_rendered_coverage_block:total-values-minus-zero-float",
+    "validate_rendered_coverage_block:total-values-float",
+    "validate_rendered_coverage_block:total-values-float-fraction",
+    "validate_rendered_coverage_block:total-values-true",
+    "validate_rendered_coverage_block:total-values-false",
+    "validate_rendered_coverage_block:total-values-text",
+    "validate_rendered_coverage_block:total-values-empty-text",
+    "validate_rendered_coverage_block:total-values-list",
+    "validate_rendered_coverage_block:total-values-mapping",
+    "validate_rendered_coverage_block:total-values-decimal",
+    "validate_rendered_coverage_block:total-values-bytes",
+    "validate_rendered_coverage_block:total-values-nan",
+    "validate_rendered_coverage_block:total-values-inf",
+    "validate_rendered_coverage_block:rendered-values-zero",
+    "validate_rendered_coverage_block:rendered-values-one",
+    "validate_rendered_coverage_block:rendered-values-large",
+    "validate_rendered_coverage_block:rendered-values-absent",
+    "validate_rendered_coverage_block:rendered-values-none",
+    "validate_rendered_coverage_block:rendered-values-negative",
+    "validate_rendered_coverage_block:rendered-values-minus-zero-float",
+    "validate_rendered_coverage_block:rendered-values-float",
+    "validate_rendered_coverage_block:rendered-values-float-fraction",
+    "validate_rendered_coverage_block:rendered-values-true",
+    "validate_rendered_coverage_block:rendered-values-false",
+    "validate_rendered_coverage_block:rendered-values-text",
+    "validate_rendered_coverage_block:rendered-values-empty-text",
+    "validate_rendered_coverage_block:rendered-values-list",
+    "validate_rendered_coverage_block:rendered-values-mapping",
+    "validate_rendered_coverage_block:rendered-values-decimal",
+    "validate_rendered_coverage_block:rendered-values-bytes",
+    "validate_rendered_coverage_block:rendered-values-nan",
+    "validate_rendered_coverage_block:rendered-values-inf",
+    "validate_rendered_coverage_block:both-counts-bad",
+    "validate_rendered_coverage_block:total-bad-rendered-fine-skips-the-ratio",
+    "validate_rendered_coverage_block:rendered-bad-total-fine-skips-the-ratio",
+    "validate_rendered_coverage_block:rendered-below-total",
+    "validate_rendered_coverage_block:rendered-equals-total",
+    "validate_rendered_coverage_block:rendered-one-over-total",
+    "validate_rendered_coverage_block:rendered-far-over-total",
+    "validate_rendered_coverage_block:rendered-over-total-skips-the-ratio",
+    "validate_rendered_coverage_block:huge-counts-at-equality",
+    "validate_rendered_coverage_block:huge-counts-one-below",
+    "validate_rendered_coverage_block:huge-total-small-rendered",
+    "validate_rendered_coverage_block:ratio-absent",
+    "validate_rendered_coverage_block:ratio-none",
+    "validate_rendered_coverage_block:ratio-true",
+    "validate_rendered_coverage_block:ratio-false",
+    "validate_rendered_coverage_block:ratio-text",
+    "validate_rendered_coverage_block:ratio-empty-text",
+    "validate_rendered_coverage_block:ratio-list",
+    "validate_rendered_coverage_block:ratio-mapping",
+    "validate_rendered_coverage_block:ratio-decimal",
+    "validate_rendered_coverage_block:ratio-bytes",
+    "validate_rendered_coverage_block:ratio-value-exact",
+    "validate_rendered_coverage_block:ratio-value-integer-zero-when-half-is-wrong",
+    "validate_rendered_coverage_block:ratio-value-one",
+    "validate_rendered_coverage_block:ratio-value-above-by-point-zero-five",
+    "validate_rendered_coverage_block:ratio-value-below-by-point-zero-five",
+    "validate_rendered_coverage_block:ratio-value-far-above",
+    "validate_rendered_coverage_block:ratio-value-negative",
+    "validate_rendered_coverage_block:ratio-value-huge",
+    "validate_rendered_coverage_block:ratio-value-tiny-negative",
+    "validate_rendered_coverage_block:ratio-value-infinite",
+    "validate_rendered_coverage_block:ratio-value-minus-infinite",
+    "validate_rendered_coverage_block:ratio-value-not-a-number-passes",
+    "validate_rendered_coverage_block:ratio-value-two-decimals",
+    "validate_rendered_coverage_block:ratio-value-float-noise",
+    "validate_rendered_coverage_block:ratio-at-the-tolerance-above",
+    "validate_rendered_coverage_block:ratio-just-over-the-tolerance-above",
+    "validate_rendered_coverage_block:ratio-at-the-tolerance-below",
+    "validate_rendered_coverage_block:ratio-just-over-the-tolerance-below",
+    "validate_rendered_coverage_block:ratio-just-inside-the-tolerance",
+    "validate_rendered_coverage_block:ratio-third-rounded-down",
+    "validate_rendered_coverage_block:ratio-third-rounded-up",
+    "validate_rendered_coverage_block:ratio-third-too-far",
+    "validate_rendered_coverage_block:ratio-third-too-low",
+    "validate_rendered_coverage_block:ratio-two-thirds",
+    "validate_rendered_coverage_block:ratio-half-exact",
+    "validate_rendered_coverage_block:ratio-nothing-considered-is-full",
+    "validate_rendered_coverage_block:ratio-nothing-considered-float-full",
+    "validate_rendered_coverage_block:ratio-nothing-considered-at-tolerance",
+    "validate_rendered_coverage_block:ratio-nothing-considered-over-tolerance",
+    "validate_rendered_coverage_block:ratio-nothing-considered-zero",
+    "validate_rendered_coverage_block:ratio-nothing-considered-half",
+    "validate_rendered_coverage_block:ratio-everything-rendered",
+    "validate_rendered_coverage_block:ratio-everything-rendered-at-tolerance",
+    "validate_rendered_coverage_block:ratio-everything-rendered-over",
+    "validate_rendered_coverage_block:ratio-one-of-a-million",
+    "validate_rendered_coverage_block:ratio-one-of-a-million-at-tolerance",
+    "validate_rendered_coverage_block:ratio-expected-formatted-to-four-places",
+    "validate_rendered_coverage_block:ratio-expected-rounds-up",
+    "validate_rendered_coverage_block:ratio-expected-rounds-down",
+    "validate_rendered_coverage_block:ratio-huge-total",
+    "validate_rendered_coverage_block:ratio-huge-total-wrong",
+    "validate_rendered_coverage_block:ratio-rendered-nothing",
+    "validate_rendered_coverage_block:ratio-rendered-nothing-wrong",
+    "validate_rendered_coverage_block:ratio-tiny-ratio-boundary",
+    "validate_rendered_coverage_block:ratio-bad-in-custom-field",
+    "validate_rendered_coverage_block:sections-none",
+    "validate_rendered_coverage_block:sections-absent",
+    "validate_rendered_coverage_block:sections-empty-list",
+    "validate_rendered_coverage_block:sections-text",
+    "validate_rendered_coverage_block:sections-mapping",
+    "validate_rendered_coverage_block:sections-tuple",
+    "validate_rendered_coverage_block:sections-int",
+    "validate_rendered_coverage_block:sections-false",
+    "validate_rendered_coverage_block:sections-true",
+    "validate_rendered_coverage_block:sections-empty-text",
+    "validate_rendered_coverage_block:sections-bytes",
+    "validate_rendered_coverage_block:section-not-a-mapping-none",
+    "validate_rendered_coverage_block:section-not-a-mapping-text",
+    "validate_rendered_coverage_block:section-not-a-mapping-list",
+    "validate_rendered_coverage_block:section-not-a-mapping-int",
+    "validate_rendered_coverage_block:section-not-a-mapping-true",
+    "validate_rendered_coverage_block:section-not-a-mapping-empty-text",
+    "validate_rendered_coverage_block:section-not-a-mapping-tuple",
+    "validate_rendered_coverage_block:section-not-a-mapping-bytes",
+    "validate_rendered_coverage_block:section-not-a-mapping-float",
+    "validate_rendered_coverage_block:section-not-a-mapping-then-valid",
+    "validate_rendered_coverage_block:section-not-a-mapping-is-not-summed",
+    "validate_rendered_coverage_block:sections-are-indexed",
+    "validate_rendered_coverage_block:section-unknown-key",
+    "validate_rendered_coverage_block:section-unknown-keys-are-sorted",
+    "validate_rendered_coverage_block:section-experiment-keys",
+    "validate_rendered_coverage_block:section-upper-experiment-key",
+    "validate_rendered_coverage_block:section-unknown-key-in-custom-field",
+    "validate_rendered_coverage_block:section-empty",
+    "validate_rendered_coverage_block:section-heading-present",
+    "validate_rendered_coverage_block:section-heading-case-and-spacing-are-ignored",
+    "validate_rendered_coverage_block:section-heading-deeper-level-counts",
+    "validate_rendered_coverage_block:section-heading-level-two-counts",
+    "validate_rendered_coverage_block:section-heading-absent-from-the-body",
+    "validate_rendered_coverage_block:section-heading-absent-but-nothing-rendered",
+    "validate_rendered_coverage_block:section-heading-absent-heading-case",
+    "validate_rendered_coverage_block:section-heading-title-is-absent",
+    "validate_rendered_coverage_block:section-heading-no-break-space-is-whitespace",
+    "validate_rendered_coverage_block:section-heading-zero-width-space-is-not",
+    "validate_rendered_coverage_block:section-heading-non-ascii-absent",
+    "validate_rendered_coverage_block:section-heading-non-ascii-absent-nothing-rendered",
+    "validate_rendered_coverage_block:section-heading-surrogate-absent",
+    "validate_rendered_coverage_block:section-heading-casefold-matches",
+    "validate_rendered_coverage_block:section-heading-heading-with-newline",
+    "validate_rendered_coverage_block:section-heading-one-rendered-is-enough",
+    "validate_rendered_coverage_block:section-heading-huge-rendered",
+    "validate_rendered_coverage_block:section-heading-invalid-absent",
+    "validate_rendered_coverage_block:section-heading-invalid-none",
+    "validate_rendered_coverage_block:section-heading-invalid-empty",
+    "validate_rendered_coverage_block:section-heading-invalid-space",
+    "validate_rendered_coverage_block:section-heading-invalid-whitespace",
+    "validate_rendered_coverage_block:section-heading-invalid-no-break-space",
+    "validate_rendered_coverage_block:section-heading-invalid-int",
+    "validate_rendered_coverage_block:section-heading-invalid-true",
+    "validate_rendered_coverage_block:section-heading-invalid-list",
+    "validate_rendered_coverage_block:section-heading-invalid-mapping",
+    "validate_rendered_coverage_block:section-heading-invalid-bytes",
+    "validate_rendered_coverage_block:section-heading-invalid-and-unrendered",
+    "validate_rendered_coverage_block:section-total-absent",
+    "validate_rendered_coverage_block:section-total-none",
+    "validate_rendered_coverage_block:section-total-negative",
+    "validate_rendered_coverage_block:section-total-float",
+    "validate_rendered_coverage_block:section-total-true",
+    "validate_rendered_coverage_block:section-total-false",
+    "validate_rendered_coverage_block:section-total-text",
+    "validate_rendered_coverage_block:section-total-list",
+    "validate_rendered_coverage_block:section-total-mapping",
+    "validate_rendered_coverage_block:section-total-decimal",
+    "validate_rendered_coverage_block:section-total-bytes",
+    "validate_rendered_coverage_block:section-total-bad-in-custom-field",
+    "validate_rendered_coverage_block:section-rendered-absent",
+    "validate_rendered_coverage_block:section-rendered-none",
+    "validate_rendered_coverage_block:section-rendered-negative",
+    "validate_rendered_coverage_block:section-rendered-float",
+    "validate_rendered_coverage_block:section-rendered-true",
+    "validate_rendered_coverage_block:section-rendered-false",
+    "validate_rendered_coverage_block:section-rendered-text",
+    "validate_rendered_coverage_block:section-rendered-list",
+    "validate_rendered_coverage_block:section-rendered-mapping",
+    "validate_rendered_coverage_block:section-rendered-decimal",
+    "validate_rendered_coverage_block:section-rendered-bytes",
+    "validate_rendered_coverage_block:section-rendered-bad-in-custom-field",
+    "validate_rendered_coverage_block:section-rendered-bad-and-heading-absent",
+    "validate_rendered_coverage_block:section-rendered-bad-and-total-bad",
+    "validate_rendered_coverage_block:section-rendered-below-total",
+    "validate_rendered_coverage_block:section-rendered-equals-total",
+    "validate_rendered_coverage_block:section-rendered-one-over-total",
+    "validate_rendered_coverage_block:section-rendered-over-total-is-still-summed",
+    "validate_rendered_coverage_block:section-zero-total-zero-rendered",
+    "validate_rendered_coverage_block:section-bad-count-is-not-summed",
+    "validate_rendered_coverage_block:section-huge-counts",
+    "validate_rendered_coverage_block:section-note-text",
+    "validate_rendered_coverage_block:section-note-padded-text",
+    "validate_rendered_coverage_block:section-note-non-ascii",
+    "validate_rendered_coverage_block:section-note-surrogate",
+    "validate_rendered_coverage_block:section-note-absent",
+    "validate_rendered_coverage_block:section-note-none-is-fine",
+    "validate_rendered_coverage_block:section-note-empty",
+    "validate_rendered_coverage_block:section-note-space",
+    "validate_rendered_coverage_block:section-note-whitespace",
+    "validate_rendered_coverage_block:section-note-no-break-space",
+    "validate_rendered_coverage_block:section-note-zero-width-space-is-text",
+    "validate_rendered_coverage_block:section-note-int",
+    "validate_rendered_coverage_block:section-note-zero",
+    "validate_rendered_coverage_block:section-note-false",
+    "validate_rendered_coverage_block:section-note-list",
+    "validate_rendered_coverage_block:section-note-mapping",
+    "validate_rendered_coverage_block:section-note-bytes",
+    "validate_rendered_coverage_block:section-note-bad-in-custom-field",
+    "validate_rendered_coverage_block:sections-total-below",
+    "validate_rendered_coverage_block:sections-total-at-the-total",
+    "validate_rendered_coverage_block:sections-total-one-over",
+    "validate_rendered_coverage_block:sections-rendered-at-the-rendered",
+    "validate_rendered_coverage_block:sections-rendered-one-over",
+    "validate_rendered_coverage_block:sections-both-sums-over",
+    "validate_rendered_coverage_block:sections-over-when-total-is-bad",
+    "validate_rendered_coverage_block:sections-over-when-rendered-is-bad",
+    "validate_rendered_coverage_block:sections-over-when-rendered-is-over",
+    "validate_rendered_coverage_block:sections-over-in-custom-field",
+    "validate_rendered_coverage_block:sections-without-counts-are-unconstrained",
+    "validate_rendered_coverage_block:sections-many",
+    "validate_rendered_coverage_block:sections-many-one-over",
+    "validate_rendered_coverage_block:everything-wrong-keeps-the-order",
+    "validate_rendered_coverage_block:body-is-not-read-without-sections",
+    "validate_rendered_coverage_block:body-is-not-read-with-empty-sections",
+    "validate_rendered_coverage_block:body-with-crlf-headings",
+    "validate_rendered_coverage_block:body-with-surrogate-heading",
+    "validate_rendered_coverage_block:body-with-non-ascii-heading",
+    "validate_rendered_coverage_block:body-level-one-heading-counts",
+    "validate_rendered_coverage_block:body-level-one-heading-in-another-case-counts",
+    "validate_rendered_coverage_block:body-heading-inside-text-does-not-count",
+    "validate_rendered_coverage_block:body-hash-without-space-does-not-count",
+    "validate_rendered_coverage_block:body-seven-hashes-do-not-count",
+    "validate_rendered_coverage_block:body-six-hashes-count",
+    "validate_rendered_coverage_block:body-long",
+    "validate_rendered_coverage_block:body-is-none-with-sections",
+    "validate_rendered_coverage_block:body-is-bytes-with-sections",
+    "validate_rendered_coverage_block:unknown-key-is-an-int",
+    "validate_rendered_coverage_block:unknown-keys-of-mixed-types",
+    "validate_rendered_coverage_block:section-unknown-key-is-an-int",
+    "validate_rendered_coverage_block:ratio-is-a-huge-int",
+    "validate_rendered_coverage_block:ratio-is-a-huge-negative-int",
+    "check_rendered_coverage:adapter-without-a-block",
+    "check_rendered_coverage:adapter-with-a-null-block",
+    "check_rendered_coverage:adapter-with-a-valid-block",
+    "check_rendered_coverage:other-method-without-a-block",
+    "check_rendered_coverage:no-method-without-a-block",
+    "check_rendered_coverage:method-upper-without-a-block",
+    "check_rendered_coverage:method-padded-without-a-block",
+    "check_rendered_coverage:method-trailing-lf-without-a-block",
+    "check_rendered_coverage:method-none-without-a-block",
+    "check_rendered_coverage:method-int-without-a-block",
+    "check_rendered_coverage:method-empty-without-a-block",
+    "check_rendered_coverage:method-list-without-a-block",
+    "check_rendered_coverage:method-bytes-without-a-block",
+    "check_rendered_coverage:method-non-ascii-without-a-block",
+    "check_rendered_coverage:method-surrogate-without-a-block",
+    "check_rendered_coverage:other-method-with-a-valid-block",
+    "check_rendered_coverage:other-method-with-a-bad-ratio",
+    "check_rendered_coverage:block-is-checked-against-the-body",
+    "check_rendered_coverage:block-is-checked-against-a-present-heading",
+    "check_rendered_coverage:block-empty-mapping",
+    "check_rendered_coverage:block-text",
+    "check_rendered_coverage:block-empty-text",
+    "check_rendered_coverage:block-list",
+    "check_rendered_coverage:block-zero",
+    "check_rendered_coverage:block-false",
+    "check_rendered_coverage:block-true",
+    "check_rendered_coverage:block-empty-tuple",
+    "check_rendered_coverage:block-float",
+    "check_rendered_coverage:block-uses-the-default-field-name",
+    "check_rendered_coverage:body-is-not-read-when-there-are-no-sections",
+    "check_rendered_coverage:body-is-none-with-sections",
+    "check_rendered_coverage:has-no-get-none",
+    "check_rendered_coverage:has-no-get-list",
+    "check_rendered_coverage:has-no-get-text",
+    "check_rendered_coverage:has-no-get-int",
+    "validate_structured_payload:empty-object",
+    "validate_structured_payload:typical",
+    "validate_structured_payload:every-scalar-kind",
+    "validate_structured_payload:special-keys",
+    "validate_structured_payload:special-values",
+    "validate_structured_payload:empty-containers",
+    "validate_structured_payload:lists-of-lists",
+    "validate_structured_payload:many-members",
+    "validate_structured_payload:long-text",
+    "validate_structured_payload:custom-field",
+    "validate_structured_payload:custom-field-valid",
+    "validate_structured_payload:custom-field-empty",
+    "validate_structured_payload:custom-field-non-text",
+    "validate_structured_payload:not-an-object-none",
+    "validate_structured_payload:not-an-object-list",
+    "validate_structured_payload:not-an-object-empty-list",
+    "validate_structured_payload:not-an-object-text",
+    "validate_structured_payload:not-an-object-empty-text",
+    "validate_structured_payload:not-an-object-int",
+    "validate_structured_payload:not-an-object-zero",
+    "validate_structured_payload:not-an-object-float",
+    "validate_structured_payload:not-an-object-true",
+    "validate_structured_payload:not-an-object-false",
+    "validate_structured_payload:not-an-object-bytes",
+    "validate_structured_payload:not-an-object-tuple",
+    "validate_structured_payload:not-an-object-empty-tuple",
+    "validate_structured_payload:not-an-object-set",
+    "validate_structured_payload:not-an-object-frozenset",
+    "validate_structured_payload:not-an-object-decimal",
+    "validate_structured_payload:not-an-object-date",
+    "validate_structured_payload:not-an-object-path",
+    "validate_structured_payload:not-an-object-exception",
+    "validate_structured_payload:not-an-object-nan",
+    "validate_structured_payload:not-an-object-bytearray",
+    "validate_structured_payload:depth-ok-one-level",
+    "validate_structured_payload:depth-ok-thirty-two-levels",
+    "validate_structured_payload:depth-ok-sixty-three-levels",
+    "validate_structured_payload:depth-ok-sixty-four-levels",
+    "validate_structured_payload:depth-ok-sixty-four-levels-of-lists",
+    "validate_structured_payload:depth-ok-sixty-four-levels-ending-empty",
+    "validate_structured_payload:depth-ok-sixty-three-levels-ending-empty",
+    "validate_structured_payload:depth-ok-sixty-three-levels-ending-empty-list",
+    "validate_structured_payload:depth-ok-sixty-four-levels-wide-at-the-bottom",
+    "validate_structured_payload:depth-ok-wide-and-shallow",
+    "validate_structured_payload:depth-too-deep-sixty-five-levels",
+    "validate_structured_payload:depth-too-deep-sixty-five-levels-of-lists",
+    "validate_structured_payload:depth-too-deep-sixty-five-levels-ending-empty",
+    "validate_structured_payload:depth-too-deep-sixty-four-levels-ending-empty-list",
+    "validate_structured_payload:depth-too-deep-sixty-five-levels-ending-empty-list",
+    "validate_structured_payload:depth-too-deep-sixty-six-levels",
+    "validate_structured_payload:depth-too-deep-hundred-levels",
+    "validate_structured_payload:depth-too-deep-two-hundred-levels",
+    "validate_structured_payload:depth-too-deep-one-deep-branch-among-many",
+    "validate_structured_payload:depth-too-deep-deep-in-a-list",
+    "validate_structured_payload:depth-too-deep-deep-below-wide",
+    "validate_structured_payload:depth-custom-field",
+    "validate_structured_payload:key-not-a-string-int",
+    "validate_structured_payload:key-not-a-string-zero",
+    "validate_structured_payload:key-not-a-string-true",
+    "validate_structured_payload:key-not-a-string-none",
+    "validate_structured_payload:key-not-a-string-float",
+    "validate_structured_payload:key-not-a-string-tuple",
+    "validate_structured_payload:key-not-a-string-bytes",
+    "validate_structured_payload:key-not-a-string-decimal",
+    "validate_structured_payload:key-not-a-string-date",
+    "validate_structured_payload:key-not-a-string-frozenset",
+    "validate_structured_payload:key-not-a-string-negative",
+    "validate_structured_payload:key-not-a-string-huge-int",
+    "validate_structured_payload:key-not-a-string-nan",
+    "validate_structured_payload:key-not-a-string-empty-tuple",
+    "validate_structured_payload:key-not-a-string-surrogate-bytes",
+    "validate_structured_payload:key-not-a-string-nested",
+    "validate_structured_payload:key-not-a-string-in-a-list",
+    "validate_structured_payload:key-not-a-string-after-string-keys",
+    "validate_structured_payload:key-not-a-string-reports-the-first-one",
+    "validate_structured_payload:key-not-a-string-beats-depth-at-the-root",
+    "validate_structured_payload:key-not-a-string-in-the-last-branch-is-found-first",
+    "validate_structured_payload:depth-in-the-last-branch-is-found-first",
+    "validate_structured_payload:key-not-a-string-and-nan",
+    "validate_structured_payload:key-repr-non-ascii",
+    "validate_structured_payload:key-repr-text-like-bytes",
+    "validate_structured_payload:tuple-value-is-not-walked",
+    "validate_structured_payload:tuple-hides-a-non-string-key",
+    "validate_structured_payload:tuple-holds-a-tuple-key",
+    "validate_structured_payload:tuple-holds-a-bytes-key",
+    "validate_structured_payload:tuple-holds-a-nan",
+    "validate_structured_payload:tuple-holds-a-set",
+    "validate_structured_payload:json-nan",
+    "validate_structured_payload:json-nan-nested",
+    "validate_structured_payload:json-infinity",
+    "validate_structured_payload:json-infinity-nested",
+    "validate_structured_payload:json-minus-infinity",
+    "validate_structured_payload:json-minus-infinity-nested",
+    "validate_structured_payload:json-nan-after-a-valid-value",
+    "validate_structured_payload:json-not-serializable-set",
+    "validate_structured_payload:json-not-serializable-empty-set",
+    "validate_structured_payload:json-not-serializable-frozenset",
+    "validate_structured_payload:json-not-serializable-bytes",
+    "validate_structured_payload:json-not-serializable-bytearray",
+    "validate_structured_payload:json-not-serializable-decimal",
+    "validate_structured_payload:json-not-serializable-date",
+    "validate_structured_payload:json-not-serializable-datetime",
+    "validate_structured_payload:json-not-serializable-path",
+    "validate_structured_payload:json-not-serializable-exception",
+    "validate_structured_payload:json-not-serializable-nested-set",
+    "validate_structured_payload:json-unserializable-before-a-nan",
+    "validate_structured_payload:json-nan-before-unserializable",
+    "validate_structured_payload:json-integer-at-the-text-limit",
+    "validate_structured_payload:json-integer-one-digit-over-the-text-limit",
+    "validate_structured_payload:json-negative-integer-at-the-text-limit",
+    "validate_structured_payload:json-negative-integer-one-digit-over-the-text-limit",
+    "validate_structured_payload:json-integer-far-over-the-text-limit",
+    "validate_structured_payload:json-integer-over-the-text-limit-in-a-list",
+    "validate_structured_payload:json-large-integer-below-the-text-limit",
+    "validate_structured_payload:key-integer-at-the-text-limit",
+    "validate_structured_payload:key-integer-one-digit-over-the-text-limit",
+    "validate_structured_payload:json-lone-surrogate-text-is-fine",
+    "validate_structured_payload:json-control-characters-are-fine",
+    "validate_structured_view_block:valid",
+    "validate_structured_view_block:valid-custom-field",
+    "validate_structured_view_block:valid-with-experiment-keys",
+    "validate_structured_view_block:empty-mapping",
+    "validate_structured_view_block:empty-mapping-custom-field",
+    "validate_structured_view_block:not-a-mapping-none",
+    "validate_structured_view_block:not-a-mapping-list",
+    "validate_structured_view_block:not-a-mapping-text",
+    "validate_structured_view_block:not-a-mapping-empty-text",
+    "validate_structured_view_block:not-a-mapping-int",
+    "validate_structured_view_block:not-a-mapping-true",
+    "validate_structured_view_block:not-a-mapping-tuple",
+    "validate_structured_view_block:not-a-mapping-bytes",
+    "validate_structured_view_block:not-a-mapping-float",
+    "validate_structured_view_block:not-a-mapping-set",
+    "validate_structured_view_block:not-a-mapping-decimal",
+    "validate_structured_view_block:not-a-mapping-custom-field",
+    "validate_structured_view_block:unknown-key",
+    "validate_structured_view_block:unknown-keys-are-sorted",
+    "validate_structured_view_block:experiment-prefix-is-ignored",
+    "validate_structured_view_block:upper-experiment-prefix-is-unknown",
+    "validate_structured_view_block:non-ascii-unknown-keys",
+    "validate_structured_view_block:unknown-key-custom-field",
+    "validate_structured_view_block:path-relative",
+    "validate_structured_view_block:path-nested",
+    "validate_structured_view_block:path-padded",
+    "validate_structured_view_block:path-any-text",
+    "validate_structured_view_block:path-non-ascii",
+    "validate_structured_view_block:path-surrogate",
+    "validate_structured_view_block:path-backslashes",
+    "validate_structured_view_block:path-zero-width-space",
+    "validate_structured_view_block:path-absolute",
+    "validate_structured_view_block:path-dot-dot",
+    "validate_structured_view_block:path-crlf-inside",
+    "validate_structured_view_block:path-long",
+    "validate_structured_view_block:path-invalid-absent",
+    "validate_structured_view_block:path-invalid-none",
+    "validate_structured_view_block:path-invalid-empty",
+    "validate_structured_view_block:path-invalid-space",
+    "validate_structured_view_block:path-invalid-whitespace",
+    "validate_structured_view_block:path-invalid-no-break-space",
+    "validate_structured_view_block:path-invalid-line-separator",
+    "validate_structured_view_block:path-invalid-int",
+    "validate_structured_view_block:path-invalid-zero",
+    "validate_structured_view_block:path-invalid-true",
+    "validate_structured_view_block:path-invalid-false",
+    "validate_structured_view_block:path-invalid-float",
+    "validate_structured_view_block:path-invalid-list",
+    "validate_structured_view_block:path-invalid-empty-list",
+    "validate_structured_view_block:path-invalid-mapping",
+    "validate_structured_view_block:path-invalid-bytes",
+    "validate_structured_view_block:path-invalid-decimal",
+    "validate_structured_view_block:path-invalid-custom-field",
+    "validate_structured_view_block:hash-valid-lowercase",
+    "validate_structured_view_block:hash-valid-all-zero",
+    "validate_structured_view_block:hash-valid-all-f",
+    "validate_structured_view_block:hash-valid-padded",
+    "validate_structured_view_block:hash-valid-padded-with-newlines",
+    "validate_structured_view_block:hash-valid-padded-with-no-break-space",
+    "validate_structured_view_block:hash-invalid-absent",
+    "validate_structured_view_block:hash-invalid-none",
+    "validate_structured_view_block:hash-invalid-empty",
+    "validate_structured_view_block:hash-invalid-space",
+    "validate_structured_view_block:hash-invalid-whitespace",
+    "validate_structured_view_block:hash-invalid-int",
+    "validate_structured_view_block:hash-invalid-true",
+    "validate_structured_view_block:hash-invalid-list",
+    "validate_structured_view_block:hash-invalid-mapping",
+    "validate_structured_view_block:hash-invalid-bytes",
+    "validate_structured_view_block:hash-invalid-decimal",
+    "validate_structured_view_block:hash-invalid-uppercase-hex",
+    "validate_structured_view_block:hash-invalid-mixed-case-hex",
+    "validate_structured_view_block:hash-invalid-uppercase-prefix",
+    "validate_structured_view_block:hash-invalid-sixty-three-digits",
+    "validate_structured_view_block:hash-invalid-sixty-five-digits",
+    "validate_structured_view_block:hash-invalid-no-digits",
+    "validate_structured_view_block:hash-invalid-one-digit",
+    "validate_structured_view_block:hash-invalid-no-prefix",
+    "validate_structured_view_block:hash-invalid-other-algorithm",
+    "validate_structured_view_block:hash-invalid-md5",
+    "validate_structured_view_block:hash-invalid-hex-prefix",
+    "validate_structured_view_block:hash-invalid-non-hex-letter",
+    "validate_structured_view_block:hash-invalid-one-non-hex-letter",
+    "validate_structured_view_block:hash-invalid-inner-space",
+    "validate_structured_view_block:hash-invalid-inner-newline",
+    "validate_structured_view_block:hash-invalid-trailing-text",
+    "validate_structured_view_block:hash-invalid-two-digests",
+    "validate_structured_view_block:hash-invalid-fullwidth-digits",
+    "validate_structured_view_block:hash-invalid-arabic-indic-digits",
+    "validate_structured_view_block:hash-invalid-zero-width-space",
+    "validate_structured_view_block:hash-invalid-surrogate",
+    "validate_structured_view_block:hash-invalid-non-ascii",
+    "validate_structured_view_block:hash-invalid-colon-missing",
+    "validate_structured_view_block:hash-invalid-double-colon",
+    "validate_structured_view_block:hash-invalid-long",
+    "validate_structured_view_block:hash-invalid-custom-field",
+    "validate_structured_view_block:everything-wrong-keeps-the-order",
+    "validate_structured_view_block:everything-wrong-custom-field",
+    "validate_structured_view_block:unknown-key-is-an-int",
+    "validate_structured_view_block:unknown-keys-of-mixed-types",
+):
+    CASES.retire(vector_id, MOVED)
+# Text added to _core_records after the status and usability lookups made those two backstops ambiguous there.
+CASES.retire("check_frontmatter:has-no-get-none", MOVED + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", null], [\"frontmatter.get(\\\"evidence_usable\\\")\", null], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.retire("check_frontmatter:has-no-get-list", MOVED + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", null], [\"frontmatter.get(\\\"evidence_usable\\\")\", null], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.retire("check_frontmatter:has-no-get-text", MOVED + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", null], [\"frontmatter.get(\\\"evidence_usable\\\")\", null], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.retire("check_frontmatter:has-no-get-int", MOVED + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", null], [\"frontmatter.get(\\\"evidence_usable\\\")\", null], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+CASES.retire("check_frontmatter:has-no-get-tuple", MOVED + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", null], [\"frontmatter.get(\\\"evidence_usable\\\")\", null], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
+# The applicability tests, the normalizer name and the section scan moved to _core_records, so a refusal from inside
+# them is guarded, or backed up, by this stem's call of the core function.
+MOVED_GUARD = ("guards changed when code moved to _core_records: the guard or backstop named a line that moved, and now "
+               "names this stem's call of the core function")
+CASES.restate("declares_foreign_normalizer:has-no-get-none", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"normalizer\\\")\", 1]]")
+CASES.restate("declares_foreign_normalizer:has-no-get-list", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"normalizer\\\")\", 1]]")
+CASES.restate("declares_foreign_normalizer:has-no-get-int", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"normalizer\\\")\", 1]]")
+CASES.restate("check_host_capture:frontmatter-has-no-get-none", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 3]]; backstops were [[\"frontmatter.get(\\\"extraction_method\\\")\", 2]]")
+CASES.restate("check_host_capture:frontmatter-has-no-get-list", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 3]]; backstops were [[\"frontmatter.get(\\\"extraction_method\\\")\", 2]]")
+CASES.restate("check_host_capture:frontmatter-has-no-get-text", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 3]]; backstops were [[\"frontmatter.get(\\\"extraction_method\\\")\", 2]]")
+CASES.restate("check_host_capture:manifest-entry-has-no-get-none", MOVED_GUARD + "; guards were [[\"record.get(\\\"kind\\\")\", 1]]; backstops were []")
+CASES.restate("check_host_capture:manifest-entry-has-no-get-text", MOVED_GUARD + "; guards were [[\"record.get(\\\"kind\\\")\", 1]]; backstops were []")
+CASES.restate("check_host_capture:manifest-entry-has-no-get-list", MOVED_GUARD + "; guards were [[\"record.get(\\\"kind\\\")\", 1]]; backstops were []")
+CASES.restate("check_host_capture:manifest-entry-has-no-get-int", MOVED_GUARD + "; guards were [[\"record.get(\\\"kind\\\")\", 1]]; backstops were []")
+CASES.restate("check_qualified_packet:config-has-no-get-none", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("check_qualified_packet:config-has-no-get-list", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("check_qualified_packet:config-has-no-get-text", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("check_qualified_packet:config-has-no-get-int", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("check_qualified_packet:config-has-no-get-tuple", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-none", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"frontmatter.get(\\\"qualified_context\\\")\", null]]")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-list", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"frontmatter.get(\\\"qualified_context\\\")\", null]]")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-text", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"frontmatter.get(\\\"qualified_context\\\")\", null]]")
+CASES.restate("check_qualified_packet:frontmatter-has-no-get-int", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 4]]; backstops were [[\"frontmatter.get(\\\"qualified_context\\\")\", null]]")
+CASES.restate("check_qualified_packet:manifest-entry-has-no-get-none", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]; backstops were [[\"record.get(\\\"kind\\\")\", 2]]")
+CASES.restate("check_qualified_packet:manifest-entry-has-no-get-text", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]; backstops were [[\"record.get(\\\"kind\\\")\", 2]]")
+CASES.restate("check_qualified_packet:manifest-entry-has-no-get-list", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]; backstops were [[\"record.get(\\\"kind\\\")\", 2]]")
+CASES.restate("check_qualified_packet:manifest-entry-has-no-get-int", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]; backstops were [[\"record.get(\\\"kind\\\")\", 2]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-none", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"frontmatter.get(\\\"execution_evidence\\\")\", null]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-list", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"frontmatter.get(\\\"execution_evidence\\\")\", null], [\"execution.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-text", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"frontmatter.get(\\\"execution_evidence\\\")\", null], [\"execution.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_execution_evidence:frontmatter-has-no-get-int", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 5]]; backstops were [[\"frontmatter.get(\\\"execution_evidence\\\")\", null], [\"execution.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_execution_evidence:manifest-entry-has-no-get-none", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 2]]; backstops were [[\"record.get(\\\"kind\\\")\", 3]]")
+CASES.restate("check_execution_evidence:manifest-entry-has-no-get-text", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 2]]; backstops were [[\"record.get(\\\"kind\\\")\", 3]]")
+CASES.restate("check_execution_evidence:manifest-entry-has-no-get-list", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 2]]; backstops were [[\"record.get(\\\"kind\\\")\", 3]]")
+CASES.restate("check_execution_evidence:manifest-entry-has-no-get-int", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 2]]; backstops were [[\"record.get(\\\"kind\\\")\", 3]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-none", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"frontmatter.get(\\\"market_evidence\\\")\", null]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-list", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"frontmatter.get(\\\"market_evidence\\\")\", null]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-text", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"frontmatter.get(\\\"market_evidence\\\")\", null], [\"market.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_market_evidence:frontmatter-has-no-get-int", MOVED_GUARD + "; guards were [[\"frontmatter.get(\\\"source_id\\\")\", 6]]; backstops were [[\"frontmatter.get(\\\"market_evidence\\\")\", null], [\"market.normalized_issues(project_root, config, record, frontmatter)\", null]]")
+CASES.restate("check_market_evidence:manifest-entry-has-no-get-none", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 3]]; backstops were [[\"record.get(\\\"kind\\\")\", 4]]")
+CASES.restate("check_market_evidence:manifest-entry-has-no-get-text", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 3]]; backstops were [[\"record.get(\\\"kind\\\")\", 4]]")
+CASES.restate("check_market_evidence:manifest-entry-has-no-get-list", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 3]]; backstops were [[\"record.get(\\\"kind\\\")\", 4]]")
+CASES.restate("check_market_evidence:manifest-entry-has-no-get-int", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 3]]; backstops were [[\"record.get(\\\"kind\\\")\", 4]]")
+CASES.restate("validate_document:configuration-has-no-get-list", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("validate_document:configuration-has-no-get-text", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("validate_document:configuration-has-no-get-int", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("validate_document:configuration-has-no-get-tuple", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("validate_document:configuration-has-no-get-true", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", null]]; backstops were []")
+CASES.restate("validate_document:body-is-none", MOVED_GUARD + "; guards were [[\"_SECTION_HEADING_RE.finditer(body)\", 1]]")
+CASES.restate("validate_document:body-is-bytes", MOVED_GUARD + "; guards were [[\"_SECTION_HEADING_RE.finditer(body)\", 1]]")

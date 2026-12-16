@@ -46,11 +46,8 @@ FUNCTIONS = {
                      "verify_quote": "verify_quote"},
     "_core_structured": {"resolve_pointer": "resolve_pointer", "expected_matches": "anchor_value_matches",
                          "verify_anchor": "verify_anchor"},
-    "_normalized_contract": {"split_record": "split_record"},
+    "_core_records": {"split_record": "split_record", "validate_normalized_record": "validate_normalized_record"},
 }
-
-#: The public functions no stored vector file covers yet. Their own tests call them directly.
-UNVECTORED = frozenset({"validate_normalized_record"})
 
 #: script function name -> how the vectors' call maps onto the public function, given it and the script.
 ADAPTERS: dict[str, Callable] = {
@@ -63,6 +60,9 @@ ADAPTERS: dict[str, Callable] = {
         frontmatter, body, quote=quote, location_hint=location_hint),
     "verify_anchor": lambda public, script: lambda document, pointer, expected: public(document, pointer, expected=expected),
     "split_record": lambda public, script: lambda text: public(text),
+    "validate_normalized_record": lambda public, script: lambda text, *, manifest_by_id=None, config=None, usage_configured: [
+        script.Violation(**violation)
+        for violation in public(text, usage_configured=usage_configured, manifest_by_id=manifest_by_id, config=config)],
 }
 
 
@@ -206,19 +206,13 @@ def test_a_skipped_environment_is_still_run_through_the_public_module(monkeypatc
     for (stem, function), count in run.ran.items():
         by_public[FUNCTIONS[stem][function]] += count
     assert calls == by_public
-    assert sorted(calls) == sorted(set(verification.__all__) - UNVECTORED)
+    assert sorted(calls) == sorted(verification.__all__)
 
 
 def test_every_public_function_runs_vectors():
     covered = {(group.stem, group.function) for group in GROUPS}
     assert covered == {(stem, name) for stem, names in FUNCTIONS.items() for name in names}
-    assert sorted(public for names in FUNCTIONS.values() for public in names.values()) == sorted(
-        set(verification.__all__) - UNVECTORED
-    )
-
-
-def test_functions_awaiting_vectors_are_public():
-    assert UNVECTORED <= set(verification.__all__)
+    assert sorted(public for names in FUNCTIONS.values() for public in names.values()) == sorted(verification.__all__)
     assert all(group.vectors for group in GROUPS)
 
 
@@ -240,7 +234,9 @@ def test_the_target_is_the_public_module_itself():
     ("_core_structured", "expected_matches", lambda target, *, expected: True),
     ("_core_structured", "verify_anchor", lambda document, pointer, *, expected: verification.verify_anchor(
         document, pointer, expected=pointer)),
-    ("_normalized_contract", "split_record", lambda text: (None, text, "missing YAML frontmatter")),
+    ("_core_records", "split_record", lambda text: (None, text, "missing YAML frontmatter")),
+    ("_core_records", "validate_normalized_record", lambda text, *, usage_configured, manifest_by_id=None, config=None:
+     verification.validate_normalized_record(text, usage_configured=usage_configured, config=config)),
 ])
 def test_a_wrong_wrapper_fails_its_vectors(stem, name, wrong):
     """Each kind of function can fail here: swapped arguments or a constant result turns its vectors red."""

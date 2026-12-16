@@ -1,7 +1,10 @@
 """Conformance cases for ``_qualified_packet``: inputs and the intended outcome of each.
 
+The profile test, ``profile_for``, is ``_core_records.packet_profile_for``; its vectors are in that stem's
+file under that name, and the ledger below retires them here.
+
 The stem takes in a deposited qualified-context packet. Everything that decides from its
-arguments alone is covered completely: the profile list and the profile test, the portable
+arguments alone is covered completely: the profile list, the portable
 path rule, the delivery directory name, the strict JSON reader, the validation of a
 delivery's manifest against its files, and the unavailable-validator refusal. The two
 functions that walk and capture a delivery directory read the file system from their first
@@ -32,6 +35,12 @@ VALIDATOR = "llm-wiki-engine/6.2.0:context-packet-validation/v1"
 MANIFEST = "artifact-manifest.json"
 UNSAFE = "unsafe_delivery_path"
 MISSING = object()  # a key a manifest builder leaves out
+PROFILE_CALL = "profile_for(config, record, normalized)"  # normalized_issues' call of the core profile
+
+
+def analysis(**settings):
+    return {"integrations": {"codebase_analysis": settings}}
+
 
 # ----------------------------------------------------------------------------- constants
 for name in ("PROFILE", "VALIDATOR", "SUPERSEDED_VALIDATORS", "MANIFEST", "MAX_FILES", "MAX_ENTRIES", "MAX_BYTES", "MAX_DEPTH"):
@@ -45,100 +54,6 @@ CASES.exclude("capture_delivery", "effectful: observes the delivery directory an
 
 # ----------------------------------------------------------------------------- profiles
 CASES.value("profiles", "list")
-
-# ----------------------------------------------------------------------------- profile_for
-NO_PROFILE = []
-CONFLICT = "unsupported_or_conflicting_intake_profile"
-ANY_DECLARED = "any(value != PROFILE for value in declared)"
-CONFIG_GET = ('config.get("integrations")', 1)
-RECORD_META = ('record.get("metadata")', 1)
-
-
-def analysis(**settings):
-    return {"integrations": {"codebase_analysis": settings}}
-
-
-ARCH = {"kind": "codebase_architecture"}
-for slug, config, record in (
-        ("nothing-declared", {}, {}),
-        ("codebase-setting-of-an-architecture", analysis(intake_profile=PROFILE), ARCH),
-        ("metadata-declaration", {}, {"metadata": {"codebase_intake_profile": PROFILE}}),
-        ("both-declare-the-profile", analysis(intake_profile=PROFILE), {**ARCH, "metadata": {"codebase_intake_profile": PROFILE}}),
-        # The codebase setting counts only for a record of kind codebase_architecture.
-        ("codebase-setting-of-another-kind-is-ignored", analysis(intake_profile="other"), {"kind": "document"}),
-        ("codebase-setting-without-a-kind-is-ignored", analysis(intake_profile="other"), {}),
-        ("codebase-setting-of-another-kind-and-a-valid-metadata", analysis(intake_profile="other"),
-         {"kind": "x", "metadata": {"codebase_intake_profile": PROFILE}}),
-        ("architecture-without-the-setting", analysis(), ARCH),
-        ("architecture-with-no-integrations", {}, ARCH),
-        # Metadata and configuration containers that are falsy or not dicts are treated as empty.
-        ("metadata-none", {}, {"metadata": None}),
-        ("metadata-empty-dict", {}, {"metadata": {}}),
-        ("metadata-empty-list", {}, {"metadata": []}),
-        ("metadata-a-string", {}, {"metadata": "codebase_intake_profile"}),
-        ("metadata-a-list-is-not-searched", {}, {"metadata": ["codebase_intake_profile"]}),
-        ("metadata-a-string-beside-a-codebase-setting", analysis(intake_profile=PROFILE), {**ARCH, "metadata": "x"}),
-        ("integrations-none", {"integrations": None}, ARCH),
-        ("integrations-a-list", {"integrations": [1]}, ARCH),
-        ("integrations-a-string", {"integrations": "codebase_analysis"}, ARCH),
-        ("integrations-a-dict-of-the-wrong-shape", {"integrations": {"codebase_analysis": "intake_profile"}}, ARCH),
-        ("codebase-analysis-a-list", {"integrations": {"codebase_analysis": ["intake_profile"]}}, ARCH),
-        ("codebase-analysis-none", {"integrations": {"codebase_analysis": None}}, ARCH),
-        ("codebase-analysis-empty", {"integrations": {"codebase_analysis": {}}}, ARCH)):
-    CASES.value("profile_for", slug, args=[config, record])
-CASES.value("profile_for", "keyword-arguments", kwargs={"normalized": None, "record": {}, "config": {}})
-for slug, normalized in (
-        ("normalized-report-profile", {"qualified_context": {"profile": PROFILE}}),
-        ("normalized-without-the-section", {}),
-        ("normalized-section-none", {"qualified_context": None}),
-        ("normalized-is-an-empty-list", []),
-        ("normalized-is-none", None)):
-    CASES.value("profile_for", slug, args=[{}, {}, normalized])
-CASES.value("profile_for", "all-three-sources-agree", args=[
-    analysis(intake_profile=PROFILE), {**ARCH, "metadata": {"codebase_intake_profile": PROFILE}}, {"qualified_context": {"profile": PROFILE}}])
-for slug, config, record, normalized in (
-        ("codebase-setting", analysis(intake_profile="other"), ARCH, None),
-        ("codebase-setting-none", analysis(intake_profile=None), ARCH, None),
-        ("codebase-setting-is-compared-exactly", analysis(intake_profile=PROFILE + " "), ARCH, None),
-        ("codebase-setting-case", analysis(intake_profile=PROFILE.upper()), ARCH, None),
-        ("codebase-setting-a-list", analysis(intake_profile=[PROFILE]), ARCH, None),
-        ("metadata", {}, {"metadata": {"codebase_intake_profile": "other"}}, None),
-        ("metadata-none", {}, {"metadata": {"codebase_intake_profile": None}}, None),
-        ("metadata-empty-string", {}, {"metadata": {"codebase_intake_profile": ""}}, None),
-        ("metadata-a-number", {}, {"metadata": {"codebase_intake_profile": 1}}, None),
-        ("normalized-profile", {}, {}, {"qualified_context": {"profile": "other"}}),
-        ("normalized-report-without-a-profile", {}, {}, {"qualified_context": {}}),
-        ("normalized-report-not-a-dict", {}, {}, {"qualified_context": "x"}),
-        ("normalized-report-a-list", {}, {}, {"qualified_context": [PROFILE]}),
-        ("normalized-report-false", {}, {}, {"qualified_context": False}),
-        ("normalized-report-empty-dict", {}, {}, {"qualified_context": {}}),
-        # One valid declaration does not rescue another that is wrong, whichever comes first.
-        ("codebase-wrong-metadata-valid", analysis(intake_profile="other"), {**ARCH, "metadata": {"codebase_intake_profile": PROFILE}}, None),
-        ("codebase-valid-metadata-wrong", analysis(intake_profile=PROFILE), {**ARCH, "metadata": {"codebase_intake_profile": "other"}}, None),
-        ("metadata-valid-normalized-wrong", {}, {"metadata": {"codebase_intake_profile": PROFILE}}, {"qualified_context": {"profile": "other"}}),
-        ("normalized-valid-last-wrong", analysis(intake_profile=PROFILE), {**ARCH, "metadata": {"codebase_intake_profile": PROFILE}},
-         {"qualified_context": {}})):
-    CASES.refusal("profile_for", f"conflict-{slug}", args=[config, record, normalized], raises=INVALID, message=CONFLICT,
-                  guard=ANY_DECLARED)
-# Values of the wrong type for the arguments themselves escape as they are.
-CASES.refusal("profile_for", "record-is-a-list", args=[{}, []], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard=RECORD_META, backstop='record.get("kind")')
-CASES.refusal("profile_for", "record-is-none", args=[{}, None], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard=RECORD_META, backstop='record.get("kind")')
-CASES.refusal("profile_for", "config-is-a-list", args=[[], {}], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard=CONFIG_GET)
-CASES.refusal("profile_for", "config-is-none", args=[None, {}], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard=CONFIG_GET)
-CASES.refusal("profile_for", "normalized-is-a-list-with-the-name", args=[{}, {}, ["qualified_context"]], raises="builtins.TypeError",
-              message="list indices must be integers or slices, not str", guard='normalized["qualified_context"] is not None',
-              backstop=('normalized["qualified_context"]', 2))
-CASES.refusal("profile_for", "normalized-is-a-number", args=[{}, {}, 5], raises="builtins.TypeError",
-              message="argument of type 'int' is not a container or iterable", guard='"qualified_context" in normalized')
-CASES.refusal("profile_for", "normalized-is-a-string-with-the-name", args=[{}, {}, "qualified_context"], raises="builtins.TypeError",
-              message="string indices must be integers, not 'str'", guard='normalized["qualified_context"] is not None',
-              backstop=('normalized["qualified_context"]', 2))
-CASES.refusal("profile_for", "conflict-metadata-a-dict", args=[{}, {"metadata": {"codebase_intake_profile": {}}}],
-              raises=INVALID, message=CONFLICT, guard=ANY_DECLARED)
 
 # ----------------------------------------------------------------------------- portable_path
 PATH_TYPE = "not isinstance(value, str)"
@@ -275,7 +190,7 @@ CASES.refusal("artifact_relative", "id-is-none", args=[{}, {"id": None}], raises
 CASES.refusal("artifact_relative", "record-is-a-list", args=[{}, []], raises="builtins.TypeError",
               message="list indices must be integers or slices, not str", guard=RECORD_ID)
 CASES.refusal("artifact_relative", "config-is-a-list", args=[[], {"id": "x"}], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard=("config.get(\"integrations\")", 2))
+              message="'list' object has no attribute 'get'", guard=("config.get(\"integrations\")", 1))
 CASES.refusal("artifact_relative", "missing-id-with-a-metadata-directory", args=[{}, {"metadata": {"codebase_output_dir": "sources/code_wikis/x"}}],
               raises="builtins.KeyError", message="'id'", guard=RECORD_ID)
 CASES.refusal("artifact_relative", "unsafe-directory-before-missing-id", args=[out(1), {}], raises=INVALID, message=UNSAFE,
@@ -762,13 +677,13 @@ CASES.value("normalized_issues", "stored-report-matches-an-unreadable-record", a
 CASES.value("normalized_issues", "stored-report-of-a-profile-that-is-not-enabled", args=[
     ROOT, {}, {"id": "src-1"}, {"qualified_context": {"profile": PROFILE, **{k: v for k, v in refused_report("intake_profile_not_enabled").items() if k != "profile"}}}])
 CASES.refusal("normalized_issues", "config-is-none", args=[ROOT, None, {"id": "src-1"}, {}], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard=("config.get(\"integrations\")", 1), beyond=BEYOND)
+              message="'NoneType' object has no attribute 'get'", guard=PROFILE_CALL, beyond=BEYOND)
 CASES.refusal("normalized_issues", "record-is-none", args=[ROOT, {}, None, {}], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard=RECORD_META, beyond=BEYOND)
+              message="'NoneType' object has no attribute 'get'", guard=PROFILE_CALL, beyond=BEYOND)
 CASES.refusal("normalized_issues", "normalized-is-none", args=[ROOT, host(), arch(), None],
               raises="builtins.AttributeError", message="'NoneType' object has no attribute 'get'", guard='normalized.get("qualified_context")', beyond=BEYOND)
 CASES.refusal("normalized_issues", "record-is-a-list-when-the-report-is-built", args=[ROOT, host(), [], {}], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard=RECORD_META, beyond=BEYOND)
+              message="'list' object has no attribute 'get'", guard=PROFILE_CALL, beyond=BEYOND)
 AFTER_REPORT = "effectful: reached only with a report whose delivery was read, validated and checked by the installed validator"
 CASES.unreached(("return [str(exc)]", 2), "effectful: raised only by the installed validator's check, which follows the read of the delivery")
 CASES.unreached('if not report["policy_satisfied"]:', AFTER_REPORT)
@@ -777,3 +692,76 @@ CASES.unreached(("return []", 2), AFTER_REPORT)
 # 250,000 nodes pass the strict reader's bound: only the manifest that is not an object is refused.
 CASES.refusal("validate_delivery", "manifest-of-250000-nodes-passes-the-bound", args=[{MANIFEST: b"[" + b",".join([b"0"] * 249_999) + b"]"}, SOURCE],
               raises=INVALID, message=INVALID_MANIFEST, guard="not isinstance(manifest, dict)")
+
+CASES.exclude("profile_for", "defined-in: _core_records")
+
+# ----------------------------------------------------------------------------- ledger
+# profile_for is _core_records.packet_profile_for; its cases went there under that name, with the same slugs.
+RENAMED = "renamed packet_profile_for in _core_records, whose vectors cover it under that name with the same slugs"
+for vector_id in (
+    "profile_for:nothing-declared",
+    "profile_for:codebase-setting-of-an-architecture",
+    "profile_for:metadata-declaration",
+    "profile_for:both-declare-the-profile",
+    "profile_for:codebase-setting-of-another-kind-is-ignored",
+    "profile_for:codebase-setting-without-a-kind-is-ignored",
+    "profile_for:codebase-setting-of-another-kind-and-a-valid-metadata",
+    "profile_for:architecture-without-the-setting",
+    "profile_for:architecture-with-no-integrations",
+    "profile_for:metadata-none",
+    "profile_for:metadata-empty-dict",
+    "profile_for:metadata-empty-list",
+    "profile_for:metadata-a-string",
+    "profile_for:metadata-a-list-is-not-searched",
+    "profile_for:metadata-a-string-beside-a-codebase-setting",
+    "profile_for:integrations-none",
+    "profile_for:integrations-a-list",
+    "profile_for:integrations-a-string",
+    "profile_for:integrations-a-dict-of-the-wrong-shape",
+    "profile_for:codebase-analysis-a-list",
+    "profile_for:codebase-analysis-none",
+    "profile_for:codebase-analysis-empty",
+    "profile_for:keyword-arguments",
+    "profile_for:normalized-report-profile",
+    "profile_for:normalized-without-the-section",
+    "profile_for:normalized-section-none",
+    "profile_for:normalized-is-an-empty-list",
+    "profile_for:normalized-is-none",
+    "profile_for:all-three-sources-agree",
+    "profile_for:conflict-codebase-setting",
+    "profile_for:conflict-codebase-setting-none",
+    "profile_for:conflict-codebase-setting-is-compared-exactly",
+    "profile_for:conflict-codebase-setting-case",
+    "profile_for:conflict-codebase-setting-a-list",
+    "profile_for:conflict-metadata",
+    "profile_for:conflict-metadata-none",
+    "profile_for:conflict-metadata-empty-string",
+    "profile_for:conflict-metadata-a-number",
+    "profile_for:conflict-normalized-profile",
+    "profile_for:conflict-normalized-report-without-a-profile",
+    "profile_for:conflict-normalized-report-not-a-dict",
+    "profile_for:conflict-normalized-report-a-list",
+    "profile_for:conflict-normalized-report-false",
+    "profile_for:conflict-normalized-report-empty-dict",
+    "profile_for:conflict-codebase-wrong-metadata-valid",
+    "profile_for:conflict-codebase-valid-metadata-wrong",
+    "profile_for:conflict-metadata-valid-normalized-wrong",
+    "profile_for:conflict-normalized-valid-last-wrong",
+    "profile_for:record-is-a-list",
+    "profile_for:record-is-none",
+    "profile_for:config-is-a-list",
+    "profile_for:config-is-none",
+    "profile_for:normalized-is-a-list-with-the-name",
+    "profile_for:normalized-is-a-number",
+    "profile_for:normalized-is-a-string-with-the-name",
+    "profile_for:conflict-metadata-a-dict",
+):
+    CASES.retire(vector_id, RENAMED)
+MOVED_GUARD = ("guards changed when code moved to _core_records: the guard named a line that moved, and now names this "
+               "stem's call of the core profile function")
+RENUMBERED = ("guards changed when code moved to _core_records: text before the guard moved out, so its occurrence "
+              "number changed")
+CASES.restate("normalized_issues:config-is-none", MOVED_GUARD + "; guards were [[\"config.get(\\\"integrations\\\")\", 1]]")
+CASES.restate("normalized_issues:record-is-none", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]")
+CASES.restate("normalized_issues:record-is-a-list-when-the-report-is-built", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]")
+CASES.restate("artifact_relative:config-is-a-list", RENUMBERED + "; guards were [[\"config.get(\\\"integrations\\\")\", 2]]")
