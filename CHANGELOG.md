@@ -258,6 +258,17 @@
 
 ### Fixed
 
+- Refuse a normalized record whose `source_id` begins or ends with whitespace.
+  The manifest-entry check looked the source up by the stripped id, while the
+  host-capture, qualified-packet, execution, market and usage checks looked it
+  up by the id as written. A padded id therefore matched its manifest entry for
+  the first check and no entry for the others, so a record of a source those
+  checks cover passed `normalize_verify.py`, the source readiness check and
+  `verification.validate_normalized_record` without them, and lint skipped its
+  packet and execution checks for it. The record is now refused with
+  `NORMALIZED_CONTRACT_FRONTMATTER_INVALID`, and every check reads the same
+  manifest entry.
+
 - Accept the next attempt on the reference subprocess executor as soon as a
   poll reports the previous attempt terminal. Completion was marked only after
   the terminal observation was published, so under CPU contention an

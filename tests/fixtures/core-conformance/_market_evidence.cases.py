@@ -1,5 +1,8 @@
 """Conformance cases for ``_market_evidence``: inputs and the intended outcome of each.
 
+The profile test, ``profile_for``, is ``_core_records.market_profile_for``; its vectors are in that
+stem's file under that name, and the ledger below retires them here.
+
 The stem validates a closure of delivered provider files (a record, the provider's pages, a
 usage policy and a universe) for filing and price evidence, keeping every decimal as text and
 reporting each hole in the delivery as a named gap. Every validator is a function of its
@@ -349,58 +352,6 @@ CASES.refusal("provider_document", "decimal-exponent-beyond-the-decimal-parser",
               raises="stem.InvalidOperation", message="[<class 'decimal.InvalidOperation'>]",
               guard="json.loads(data, parse_float=Decimal, parse_int=int,\n"
                     "                           parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid(\"invalid_market_decimal\")))")
-
-# ----------------------------------------------------------------------------- profile_for
-UNSUPPORTED = "unsupported_market_profile"
-ALL_MATCH = "all(choice == PROFILE for choice in choices)"
-CASES.value("profile_for", "nothing-selects-a-profile", args=[{}])
-CASES.value("profile_for", "record-with-other-fields", args=[{"id": "s", "kind": "other", "metadata": {"x": 1}}])
-CASES.value("profile_for", "kind-selects", args=[{"kind": "market_evidence"}])
-CASES.value("profile_for", "metadata-profile-selects", args=[{"metadata": {"market_profile": PROFILE}}])
-CASES.value("profile_for", "normalized-profile-selects", args=[{}, {"market_evidence": {"profile": PROFILE}}])
-CASES.value("profile_for", "all-three-agree",
-            args=[{"kind": "market_evidence", "metadata": {"market_profile": PROFILE}},
-                  {"market_evidence": {"profile": PROFILE, "other": 1}}])
-CASES.value("profile_for", "metadata-and-kind-agree", args=[{"kind": "market_evidence", "metadata": {"market_profile": PROFILE}}])
-CASES.value("profile_for", "kind-and-normalized-agree", args=[{"kind": "market_evidence"}, {"market_evidence": {"profile": PROFILE}}])
-CASES.value("profile_for", "empty-normalized-selects-nothing", args=[{}, {}])
-CASES.value("profile_for", "normalized-without-the-key-selects-nothing", args=[{}, {"structured_view": {}}])
-CASES.value("profile_for", "normalized-none-selects-nothing", args=[{}, None])
-CASES.value("profile_for", "normalized-market-evidence-none-is-no-choice", args=[{}, {"market_evidence": None}])
-CASES.value("profile_for", "metadata-none-is-empty", args=[{"metadata": None}])
-CASES.value("profile_for", "metadata-empty", args=[{"metadata": {}}])
-CASES.value("profile_for", "metadata-list-is-ignored", args=[{"metadata": ["market_profile"]}])
-CASES.value("profile_for", "metadata-string-is-ignored", args=[{"metadata": "market_profile"}])
-CASES.value("profile_for", "metadata-list-ignored-beside-kind", args=[{"metadata": ["x"], "kind": "market_evidence"}])
-CASES.value("profile_for", "kind-in-another-case-is-not-selected", args=[{"kind": "Market_Evidence"}])
-CASES.value("profile_for", "kind-in-metadata-is-not-selected", args=[{"metadata": {"kind": "market_evidence"}}])
-CASES.value("profile_for", "profile-key-elsewhere-is-not-selected", args=[{"market_profile": "other"}])
-refuse("profile_for", "metadata-profile-other", UNSUPPORTED, ALL_MATCH, {"metadata": {"market_profile": "market_evidence/v2"}})
-refuse("profile_for", "metadata-profile-none", UNSUPPORTED, ALL_MATCH, {"metadata": {"market_profile": None}})
-refuse("profile_for", "metadata-profile-empty", UNSUPPORTED, ALL_MATCH, {"metadata": {"market_profile": ""}})
-refuse("profile_for", "metadata-profile-list", UNSUPPORTED, ALL_MATCH, {"metadata": {"market_profile": [PROFILE]}})
-refuse("profile_for", "metadata-profile-other-beside-kind", UNSUPPORTED, ALL_MATCH,
-       {"kind": "market_evidence", "metadata": {"market_profile": "x"}})
-refuse("profile_for", "normalized-profile-other", UNSUPPORTED, ALL_MATCH, {}, {"market_evidence": {"profile": "x"}})
-refuse("profile_for", "normalized-profile-missing", UNSUPPORTED, ALL_MATCH, {}, {"market_evidence": {}})
-refuse("profile_for", "normalized-market-evidence-not-a-dict", UNSUPPORTED, ALL_MATCH, {}, {"market_evidence": "x"})
-refuse("profile_for", "normalized-market-evidence-false", UNSUPPORTED, ALL_MATCH, {}, {"market_evidence": False})
-refuse("profile_for", "normalized-market-evidence-list", UNSUPPORTED, ALL_MATCH, {}, {"market_evidence": [PROFILE]})
-refuse("profile_for", "kind-agrees-but-normalized-does-not", UNSUPPORTED, ALL_MATCH,
-       {"kind": "market_evidence"}, {"market_evidence": {"profile": "x"}})
-refuse("profile_for", "normalized-agrees-but-metadata-does-not", UNSUPPORTED, ALL_MATCH,
-       {"metadata": {"market_profile": "x"}}, {"market_evidence": {"profile": PROFILE}})
-CASES.refusal("profile_for", "record-is-a-list", args=[[]], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard='record.get("metadata")',
-              backstop='record.get("kind") == "market_evidence"')
-CASES.refusal("profile_for", "record-is-none", args=[None], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard='record.get("metadata")',
-              backstop='record.get("kind") == "market_evidence"')
-CASES.refusal("profile_for", "normalized-is-a-non-empty-list", args=[{}, [1]], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard='normalized.get("market_evidence") is not None')
-CASES.refusal("profile_for", "normalized-is-a-non-empty-string", args=[{}, "x"], raises="builtins.AttributeError",
-              message="'str' object has no attribute 'get'", guard='normalized.get("market_evidence") is not None')
-CASES.value("profile_for", "normalized-is-an-empty-list-and-falsy", args=[{}, []])
 
 # ----------------------------------------------------------------------------- reference
 MISSING_PATH = "path in members"
@@ -1675,10 +1626,10 @@ CASES.value("normalized_issues", "report-with-another-reason-differs",
 CASES.value("normalized_issues", "report-with-another-source-id-differs",
             args=[ROOT, HOST, {"id": "s"}, {"market_evidence": {**NO_REPORT, "source_id": "t"}}])
 CASES.refusal("normalized_issues", "normalized-record-is-a-non-empty-list", args=[ROOT, HOST, {"id": "s"}, [1]], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard='normalized.get("market_evidence") is not None',
+              message="'list' object has no attribute 'get'", guard="profile_for(record, normalized)",
               beyond="effectful: a selected record goes on to inspect_market, which reads the workspace or the host state directory")
 CASES.refusal("normalized_issues", "record-is-a-list", args=[ROOT, HOST, [], {}], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard='record.get("metadata")',
+              message="'list' object has no attribute 'get'", guard="profile_for(record, normalized)",
               beyond="effectful: a selected record goes on to inspect_market, which reads the workspace or the host state directory")
 
 # ----------------------------------------------------------------------------- consumer_issues
@@ -1720,3 +1671,53 @@ CASES.value("price_observations", "delay-unknown-is-a-gap", args=priced(delay="u
 CASES.value("price_observations", "universe-observed-a-second-after-the-request-start-is-a-gap",
             args=priced(prov=provenance(universe={"as_of": "2024-01-02T00:00:01Z", "coverage": "complete", "listing_ids": ["lst"], "artifact": None})))
 CASES.value("price_observations", "bar-ends-a-second-after-the-retrieval", args=priced(prov=provenance(retrieved_at=at(14, 30, 59))))
+
+CASES.exclude("profile_for", "defined-in: _core_records")
+
+# ----------------------------------------------------------------------------- ledger
+# profile_for is _core_records.market_profile_for; its cases went there under that name, with the same slugs.
+RENAMED = "renamed market_profile_for in _core_records, whose vectors cover it under that name with the same slugs"
+for vector_id in (
+    "profile_for:nothing-selects-a-profile",
+    "profile_for:record-with-other-fields",
+    "profile_for:kind-selects",
+    "profile_for:metadata-profile-selects",
+    "profile_for:normalized-profile-selects",
+    "profile_for:all-three-agree",
+    "profile_for:metadata-and-kind-agree",
+    "profile_for:kind-and-normalized-agree",
+    "profile_for:empty-normalized-selects-nothing",
+    "profile_for:normalized-without-the-key-selects-nothing",
+    "profile_for:normalized-none-selects-nothing",
+    "profile_for:normalized-market-evidence-none-is-no-choice",
+    "profile_for:metadata-none-is-empty",
+    "profile_for:metadata-empty",
+    "profile_for:metadata-list-is-ignored",
+    "profile_for:metadata-string-is-ignored",
+    "profile_for:metadata-list-ignored-beside-kind",
+    "profile_for:kind-in-another-case-is-not-selected",
+    "profile_for:kind-in-metadata-is-not-selected",
+    "profile_for:profile-key-elsewhere-is-not-selected",
+    "profile_for:metadata-profile-other",
+    "profile_for:metadata-profile-none",
+    "profile_for:metadata-profile-empty",
+    "profile_for:metadata-profile-list",
+    "profile_for:metadata-profile-other-beside-kind",
+    "profile_for:normalized-profile-other",
+    "profile_for:normalized-profile-missing",
+    "profile_for:normalized-market-evidence-not-a-dict",
+    "profile_for:normalized-market-evidence-false",
+    "profile_for:normalized-market-evidence-list",
+    "profile_for:kind-agrees-but-normalized-does-not",
+    "profile_for:normalized-agrees-but-metadata-does-not",
+    "profile_for:record-is-a-list",
+    "profile_for:record-is-none",
+    "profile_for:normalized-is-a-non-empty-list",
+    "profile_for:normalized-is-a-non-empty-string",
+    "profile_for:normalized-is-an-empty-list-and-falsy",
+):
+    CASES.retire(vector_id, RENAMED)
+MOVED_GUARD = ("guards changed when code moved to _core_records: the guard named a line that moved, and now names this "
+               "stem's call of the core profile function")
+CASES.restate("normalized_issues:normalized-record-is-a-non-empty-list", MOVED_GUARD + "; guards were [[\"normalized.get(\\\"market_evidence\\\") is not None\", null]]")
+CASES.restate("normalized_issues:record-is-a-list", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", null]]")

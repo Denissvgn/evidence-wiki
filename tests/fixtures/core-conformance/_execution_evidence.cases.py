@@ -1,5 +1,8 @@
 """Conformance cases for ``_execution_evidence``: inputs and the intended outcome of each.
 
+The profile test, ``profile_for``, is ``_core_records.execution_profile_for``; its vectors are in that
+stem's file under that name, and the ledger below retires them here.
+
 The stem validates inert execution records: the shape of a generation record and of a
 verification receipt, the closure of artifacts that holds them, and the assessment of
 authenticated evaluation. The validators read only their arguments and sibling scripts, so
@@ -148,55 +151,6 @@ def gen(edits=None, **more):
 
 # ----------------------------------------------------------------------------- profile_description
 CASES.value("profile_description", "description")
-
-# ----------------------------------------------------------------------------- profile_for
-CONFLICT = "unsupported_or_conflicting_execution_profile"
-ANY_DECLARED = "any(value != PROFILE for value in declarations)"
-for slug, record, normalized in (
-        ("nothing-declared", {}, None), ("kind", {"kind": "execution_evidence"}, None),
-        ("kind-and-metadata", {"kind": "execution_evidence", "metadata": {"execution_profile": PROFILE}}, None),
-        ("metadata-only", {"metadata": {"execution_profile": PROFILE}}, None),
-        ("normalized-only", {}, {"execution_evidence": {"profile": PROFILE}}),
-        ("all-three", {"kind": "execution_evidence", "metadata": {"execution_profile": PROFILE}}, {"execution_evidence": {"profile": PROFILE}}),
-        ("another-kind", {"kind": "document"}, None), ("kind-none", {"kind": None}, None),
-        ("metadata-none", {"metadata": None}, None), ("metadata-empty", {"metadata": {}}, None), ("metadata-without-the-key", {"metadata": {"a": 1}}, None),
-        ("normalized-without-the-section", {}, {}), ("normalized-section-none", {}, {"execution_evidence": None}),
-        ("normalized-empty", {"kind": "execution_evidence"}, {}), ("normalized-section-false-is-not-none", {"kind": "execution_evidence"}, None)):
-    CASES.value("profile_for", slug, args=[record, normalized])
-CASES.value("profile_for", "record-only", args=[{"kind": "execution_evidence"}])
-CASES.value("profile_for", "keyword-arguments", kwargs={"normalized": None, "record": {"kind": "execution_evidence"}})
-for slug, record, normalized in (
-        ("metadata", {"metadata": {"execution_profile": "other"}}, None),
-        ("metadata-none", {"metadata": {"execution_profile": None}}, None),
-        ("metadata-empty", {"metadata": {"execution_profile": ""}}, None),
-        ("metadata-a-list", {"metadata": {"execution_profile": [PROFILE]}}, None),
-        ("metadata-case", {"metadata": {"execution_profile": PROFILE.upper()}}, None),
-        ("metadata-padded", {"metadata": {"execution_profile": PROFILE + " "}}, None),
-        ("kind-with-another-metadata", {"kind": "execution_evidence", "metadata": {"execution_profile": "other"}}, None),
-        ("normalized", {}, {"execution_evidence": {"profile": "other"}}),
-        ("normalized-without-a-profile", {}, {"execution_evidence": {}}),
-        ("normalized-not-a-dict", {}, {"execution_evidence": "x"}),
-        ("normalized-a-list", {}, {"execution_evidence": [PROFILE]}),
-        ("normalized-false", {}, {"execution_evidence": False}),
-        ("normalized-zero", {}, {"execution_evidence": 0}),
-        ("normalized-empty-dict", {}, {"execution_evidence": {}}),
-        ("kind-then-normalized", {"kind": "execution_evidence"}, {"execution_evidence": {"profile": "other"}}),
-        ("metadata-valid-normalized-wrong", {"metadata": {"execution_profile": PROFILE}}, {"execution_evidence": {"profile": "x"}}),
-        ("kind-and-normalized-without-profile", {"kind": "execution_evidence"}, {"execution_evidence": {}})):
-    CASES.refusal("profile_for", f"conflict-{slug}", args=[record, normalized], raises=INVALID, message=CONFLICT, guard=ANY_DECLARED)
-for slug, metadata in (("a-string", "execution_profile"), ("a-list", ["execution_profile"]), ("a-number", 1), ("true", True)):
-    CASES.refusal("profile_for", f"metadata-{slug}", args=[{"metadata": metadata}], raises=INVALID, message="invalid_source_metadata",
-                  guard='isinstance(metadata, dict)')
-CASES.refusal("profile_for", "metadata-a-string-before-the-kind", args=[{"kind": "execution_evidence", "metadata": "x"}], raises=INVALID,
-              message="invalid_source_metadata", guard="isinstance(metadata, dict)")
-CASES.refusal("profile_for", "record-is-a-list", args=[[]], raises="builtins.AttributeError", message="'list' object has no attribute 'get'",
-              guard='record.get("metadata")')
-CASES.refusal("profile_for", "record-is-none", args=[None], raises="builtins.AttributeError", message="'NoneType' object has no attribute 'get'",
-              guard='record.get("metadata")')
-CASES.refusal("profile_for", "normalized-is-a-number", args=[{}, 5], raises="builtins.AttributeError",
-              message="'int' object has no attribute 'get'", guard=('normalized.get("execution_evidence")', 1))
-CASES.refusal("profile_for", "normalized-is-a-list", args=[{}, []], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard=('normalized.get("execution_evidence")', 1))
 
 # ----------------------------------------------------------------------------- text_list
 TEXT_BOUND = "invalid_list_bound"
@@ -626,7 +580,7 @@ V("market-simulation-null-is-not-asked", {"parameters": {"market_simulation": No
 
 # A context packet is qualified by the installed validator, which these vectors need (``needs``). The one line they cannot
 # reach hands on a validator that is not usable; the installation they run against is.
-CASES.unreached(("raise", 22), "effectful: re-raises a validator that is not usable, which only another installation of the engine can cause")
+CASES.unreached(("raise", 20), "effectful: re-raises a validator that is not usable, which only another installation of the engine can cause")
 
 ENGINE = "llm-wiki-engine"
 PACKET_GUARD = "validate_context_packet(files[path])"
@@ -1212,7 +1166,7 @@ CASES.refusal("inspect_execution", "record-is-none", args=[ROOT, HOST, None], ra
               message="'NoneType' object has no attribute 'get'", guard='record.get("id")', beyond=INSPECT_BEYOND)
 CASES.unreached("if files is None:", "effectful: reads the evidence directory when the usage gate has no files to give")
 CASES.unreached("return validate_closure(record[\"id\"], files)", "effectful: reached only with the closure's files, which are read from the workspace or the evidence directory")
-CASES.unreached(("raise", 46), "effectful: raised only by the installed validator, whose use follows the read of the closure")
+CASES.unreached(("raise", 44), "effectful: raised only by the installed validator, whose use follows the read of the closure")
 
 # ----------------------------------------------------------------------------- assess_verification
 # The clock is always passed. No configuration here selects a trust policy that could be read, so the host
@@ -1367,9 +1321,68 @@ CASES.value("normalized_issues", "stored-report-of-a-profile-that-is-not-selecte
 CASES.value("normalized_issues", "stored-report-of-a-conflicting-profile-in-the-record", args=[
     ROOT, HOST, claim(metadata={"execution_profile": PROFILE, **DENIED}), {"execution_evidence": DENIAL}])
 CASES.refusal("normalized_issues", "record-is-none", args=[ROOT, {}, None, {}], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard='record.get("metadata")', beyond=NORMALIZED_BEYOND)
+              message="'NoneType' object has no attribute 'get'", guard="profile_for(record, normalized)", beyond=NORMALIZED_BEYOND)
 CASES.refusal("normalized_issues", "normalized-is-none", args=[ROOT, HOST, claim(), None], raises="builtins.AttributeError",
-              message="'NoneType' object has no attribute 'get'", guard=('normalized.get("execution_evidence")', 2), beyond=NORMALIZED_BEYOND)
+              message="'NoneType' object has no attribute 'get'", guard='normalized.get("execution_evidence")', beyond=NORMALIZED_BEYOND)
 CASES.refusal("normalized_issues", "record-is-a-list-when-the-report-is-built", args=[ROOT, HOST, [], {}], raises="builtins.AttributeError",
-              message="'list' object has no attribute 'get'", guard='record.get("metadata")', beyond=NORMALIZED_BEYOND)
+              message="'list' object has no attribute 'get'", guard="profile_for(record, normalized)", beyond=NORMALIZED_BEYOND)
 CASES.unreached(("return [str(exc)]", 2), "effectful: raised only by the installed validator, whose use follows the read of the closure")
+
+CASES.exclude("profile_for", "defined-in: _core_records")
+
+# ----------------------------------------------------------------------------- ledger
+# profile_for is _core_records.execution_profile_for; its cases went there under that name, with the same slugs.
+RENAMED = "renamed execution_profile_for in _core_records, whose vectors cover it under that name with the same slugs"
+for vector_id in (
+    "profile_for:nothing-declared",
+    "profile_for:kind",
+    "profile_for:kind-and-metadata",
+    "profile_for:metadata-only",
+    "profile_for:normalized-only",
+    "profile_for:all-three",
+    "profile_for:another-kind",
+    "profile_for:kind-none",
+    "profile_for:metadata-none",
+    "profile_for:metadata-empty",
+    "profile_for:metadata-without-the-key",
+    "profile_for:normalized-without-the-section",
+    "profile_for:normalized-section-none",
+    "profile_for:normalized-empty",
+    "profile_for:normalized-section-false-is-not-none",
+    "profile_for:record-only",
+    "profile_for:keyword-arguments",
+    "profile_for:conflict-metadata",
+    "profile_for:conflict-metadata-none",
+    "profile_for:conflict-metadata-empty",
+    "profile_for:conflict-metadata-a-list",
+    "profile_for:conflict-metadata-case",
+    "profile_for:conflict-metadata-padded",
+    "profile_for:conflict-kind-with-another-metadata",
+    "profile_for:conflict-normalized",
+    "profile_for:conflict-normalized-without-a-profile",
+    "profile_for:conflict-normalized-not-a-dict",
+    "profile_for:conflict-normalized-a-list",
+    "profile_for:conflict-normalized-false",
+    "profile_for:conflict-normalized-zero",
+    "profile_for:conflict-normalized-empty-dict",
+    "profile_for:conflict-kind-then-normalized",
+    "profile_for:conflict-metadata-valid-normalized-wrong",
+    "profile_for:conflict-kind-and-normalized-without-profile",
+    "profile_for:metadata-a-string",
+    "profile_for:metadata-a-list",
+    "profile_for:metadata-a-number",
+    "profile_for:metadata-true",
+    "profile_for:metadata-a-string-before-the-kind",
+    "profile_for:record-is-a-list",
+    "profile_for:record-is-none",
+    "profile_for:normalized-is-a-number",
+    "profile_for:normalized-is-a-list",
+):
+    CASES.retire(vector_id, RENAMED)
+MOVED_GUARD = ("guards changed when code moved to _core_records: the guard named a line that moved, and now names this "
+               "stem's call of the core profile function")
+RENUMBERED = ("guards changed when code moved to _core_records: text before the guard moved out, so its occurrence "
+              "number changed")
+CASES.restate("normalized_issues:record-is-none", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", null]]")
+CASES.restate("normalized_issues:record-is-a-list-when-the-report-is-built", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", null]]")
+CASES.restate("normalized_issues:normalized-is-none", RENUMBERED + "; guards were [[\"normalized.get(\\\"execution_evidence\\\")\", 2]]")

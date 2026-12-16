@@ -251,6 +251,19 @@ def check_frontmatter(frontmatter: dict[str, Any]) -> list[Violation]:
                 )
             )
 
+    source_id = frontmatter.get("source_id")
+    if isinstance(source_id, str) and source_id.strip() and source_id != source_id.strip():
+        # The manifest and every tool that follows a record to its source match the id
+        # exactly; an id with surrounding whitespace names no source they know.
+        violations.append(
+            _invalid(
+                "`source_id` must not begin or end with whitespace.",
+                field="source_id",
+                expected="the manifest source id exactly, with no surrounding whitespace",
+                actual=source_id,
+            )
+        )
+
     status = frontmatter.get("status")
     if status not in ALLOWED_STATUSES:
         violations.append(
@@ -1077,6 +1090,19 @@ def _check_fingerprint(frontmatter: dict[str, Any], record: dict[str, Any]) -> l
     ]
 
 
+def _manifest_entry(manifest_by_id: Mapping[str, dict[str, Any]], frontmatter: dict[str, Any]) -> dict[str, Any]:
+    """The manifest entry the profile checks read: the one the manifest-entry check resolves.
+
+    The id is stripped as ``check_manifest_entry`` strips it, so a record cannot be matched
+    to its entry by one check and to none by another; the frontmatter check refuses the
+    padding itself. A record with no usable id reads as having no entry.
+    """
+    source_id = frontmatter.get("source_id")
+    if not isinstance(source_id, str) or not source_id.strip():
+        return {}
+    return manifest_by_id.get(source_id.strip(), {})
+
+
 # Whether a record is held to a profile check at all. Broader than the profile functions:
 # a record these select is checked even when its declaration turns out to be unsupported,
 # so that it is refused for the declaration rather than passed for the lack of one.
@@ -1192,8 +1218,7 @@ def validate_normalized_record(
         ]
     manifest_by_id = manifest_by_id or {}
     config = config or {}
-    source_id = frontmatter.get("source_id")
-    record = manifest_by_id.get(source_id, {}) if isinstance(source_id, str) else {}
+    record = _manifest_entry(manifest_by_id, frontmatter)
 
     violations = check_frontmatter(frontmatter)
     if declares_host_capture(record, frontmatter):
