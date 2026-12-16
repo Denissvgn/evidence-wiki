@@ -299,7 +299,6 @@ CASES.value("check_host_capture", "unknown-source-id", args=[None, {"b": {"kind"
 CASES.value("check_host_capture", "source-id-is-not-text-so-the-manifest-is-not-read", args=[None, None, {"source_id": 5}, ""])
 CASES.value("check_host_capture", "source-id-is-bytes", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": b"a"}, ""])
 CASES.value("check_host_capture", "source-id-is-none", args=[None, [], {"source_id": None}, ""])
-CASES.value("check_host_capture", "source-id-is-padded-so-it-misses-the-entry", args=[None, {"a": {"kind": "host_capture"}}, {"source_id": " a"}, ""])
 CASES.value("check_host_capture", "source-id-non-ascii", args=[None, {"é": {"kind": "pdf"}}, {"source_id": "é"}, ""])
 CASES.value("check_host_capture", "source-id-surrogate", args=[None, {"\ud800": {}}, {"source_id": "\ud800"}, ""])
 CASES.value("check_host_capture", "other-keys-do-not-matter", args=[None, {}, {"host_capture_note": 1, "extraction": "host_text", "x": None}, ""])
@@ -353,7 +352,8 @@ def hook_rows(prefix, *, profile, kind, settings=False):
         ("kind-is-not-text", {}, {"a": {"kind": [kind]}}, {"source_id": "a"}),
         ("kind-is-none", {}, {"a": {"kind": None}}, {"source_id": "a"}),
         ("unknown-source-id", {}, {"b": {"kind": kind}}, {"source_id": "a"}),
-        ("source-id-is-padded", {}, {"a": {"kind": kind}}, {"source_id": " a"}),
+        # A padded id now resolves to its entry: kept only where that entry declares no profile without the setting.
+        *([("source-id-is-padded", {}, {"a": {"kind": kind}}, {"source_id": " a"})] if settings else []),
         ("source-id-is-not-text", {}, {"5": {"kind": kind}}, {"source_id": 5}),
         ("source-id-is-bytes", {}, {"a": {"kind": kind}}, {"source_id": b"a"}),
         ("source-id-is-none", {}, {"None": {"kind": kind}}, {"source_id": None}),
@@ -1073,7 +1073,6 @@ for vector_id in (
     "check_frontmatter:source-id-decimal",
     "check_frontmatter:source-id-non-ascii-is-valid",
     "check_frontmatter:source-id-zero-width-space-is-valid",
-    "check_frontmatter:source-id-padded-is-valid",
     "check_frontmatter:source-id-surrogate-is-valid",
     "check_frontmatter:source-id-crlf-is-valid",
     "check_frontmatter:source-id-long-is-valid",
@@ -2068,6 +2067,12 @@ for vector_id in (
     "validate_structured_view_block:unknown-keys-of-mixed-types",
 ):
     CASES.retire(vector_id, MOVED)
+# A source_id padded with whitespace is now refused by the frontmatter check, and every check resolves the manifest
+# entry by the stripped id. These vectors froze the padded id passing; the new outcome is captured once it is on main.
+PADDED = "withdrawn: a padded source_id is now refused and its manifest entry resolved stripped, so the frozen outcome no longer holds"
+for vector_id in ("check_frontmatter:source-id-padded-is-valid", "check_host_capture:source-id-is-padded-so-it-misses-the-entry",
+                  "check_execution_evidence:source-id-is-padded", "check_market_evidence:source-id-is-padded"):
+    CASES.retire(vector_id, PADDED)
 # Text added to _core_records after the status and usability lookups made those two backstops ambiguous there.
 CASES.retire("check_frontmatter:has-no-get-none", MOVED + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", null], [\"frontmatter.get(\\\"evidence_usable\\\")\", null], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")
 CASES.retire("check_frontmatter:has-no-get-list", MOVED + "; guards were [[\"frontmatter.get(\\\"type\\\")\", null]]; backstops were [[\"frontmatter.get(name)\", 1], [\"frontmatter.get(\\\"status\\\")\", null], [\"frontmatter.get(\\\"evidence_usable\\\")\", null], [\"frontmatter.get(name)\", 2], [\"frontmatter.get(name)\", 3], [\"frontmatter.get(name)\", 4], [\"frontmatter.get(\\\"normalizer\\\")\", 2], [\"evaluate_html_usability(frontmatter)\", null]]")

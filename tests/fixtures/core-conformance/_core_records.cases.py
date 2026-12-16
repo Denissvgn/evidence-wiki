@@ -265,6 +265,8 @@ for name in ("source_id", "source_kind", "manifest_path"):
                         ("bytes", b"a"), ("decimal", Decimal("1.0")), ("non-ascii-is-valid", "é日本"),
                         ("zero-width-space-is-valid", "​"), ("padded-is-valid", "  a\n"), ("surrogate-is-valid", "\ud800"),
                         ("crlf-is-valid", "a\r\nb"), ("long-is-valid", "a" * 500)):
+        if (name, slug) == ("source_id", "padded-is-valid"):
+            continue  # a padded source id is refused; its vector is withdrawn in _normalized_contract's ledger
         CASES.value("check_frontmatter", f"{name.replace('_', '-')}-{slug}", args=[frontmatter(**{name: value})])
 for name in ("created", "updated"):
     for slug, value in (("date", datetime.date(2026, 5, 9)), ("datetime", datetime.datetime(2026, 5, 9, 10, 11, 12)),
@@ -1178,12 +1180,6 @@ vn("everything-at-once", record(frontmatter(qualified_context={"profile": "x"}, 
 # A structured-view block is checked whenever it is present, falsy or not.
 for slug, value in (("empty-mapping", {}), ("empty-text", ""), ("zero", 0), ("false", False)):
     vn(f"structured-block-{slug}", record(frontmatter(structured_view=value)))
-# The manifest entry that decides the profile checks is looked up by the id exactly as written; the manifest-entry
-# check strips it first. A padded id therefore finds its entry for the second and not for the first.
-vn("padded-source-id-of-a-host-capture-entry", record(frontmatter(source_id=" " + MANIFEST_ID + " ")),
-   manifest={MANIFEST_ID: {**ENTRY, "kind": "host_capture"}})
-vn("padded-source-id-entry-under-the-padded-id", record(frontmatter(source_id=" " + MANIFEST_ID + " ")),
-   manifest={" " + MANIFEST_ID + " ": {**ENTRY, "kind": "host_capture"}})
 CASES.value(VN, "keyword-arguments-in-another-order", kwargs={"usage_configured": False, "config": {}, "manifest_by_id": MANIFEST,
                                                              "text": record()})
 for slug, value in (("none", None), ("int", 1), ("text", "true"), ("zero", 0)):
