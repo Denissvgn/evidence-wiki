@@ -148,6 +148,19 @@
   still verify, and a snapshot registered but not yet exported before an upgrade must
   be prepared and registered again. Run `evidence-wiki upgrade` to refresh a
   workspace.
+- The qualified-context packet delivery checks that read only the delivered bytes
+  (`portable_path`, `strict_json`, `validate_delivery` and the bounds and manifest
+  name they reach), the validator identity `VALIDATOR` and `SUPERSEDED_VALIDATORS`
+  move from `scripts/_qualified_packet.py` to the new starter script
+  `scripts/_core_packets.py`, which imports neither the `llm-wiki-engine` package nor
+  `scripts/_packet_engine.py`. The old script still provides every moved name, bound
+  to the same objects, so intake reports, reasons and refusals are unchanged.
+  Capturing the delivery directory and running the pinned validator stay in the old
+  scripts. Both implementation identities bind the new script through the `_core_*`
+  files, so identities differ again from earlier ones, with the same consequences as
+  above: earlier snapshots still verify, and a snapshot registered but not yet
+  exported before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper
