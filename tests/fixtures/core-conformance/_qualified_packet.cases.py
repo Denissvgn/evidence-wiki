@@ -1,14 +1,17 @@
 """Conformance cases for ``_qualified_packet``: inputs and the intended outcome of each.
 
 The profile test, ``profile_for``, is ``_core_records.packet_profile_for``; its vectors are in that stem's
-file under that name, and the ledger below retires them here.
+file under that name, and the ledger below retires them here. The portable path rule, the strict
+JSON reader, the validation of a delivery's manifest against its files and the constants
+``VALIDATOR``, ``SUPERSEDED_VALIDATORS``, ``MANIFEST``, ``MAX_FILES`` and ``MAX_DEPTH`` are
+``_core_packets``'s; their vectors moved there with that code, and the ledger below retires
+them here.
 
 The stem takes in a deposited qualified-context packet. Everything that decides from its
-arguments alone is covered completely: the profile list, the portable
-path rule, the delivery directory name, the strict JSON reader, the validation of a
-delivery's manifest against its files, and the unavailable-validator refusal. The two
-functions that walk and capture a delivery directory read the file system from their first
-statement and are excluded, and the opener of that directory returns a context manager.
+arguments alone is covered completely: the profile list, the delivery directory name and the
+unavailable-validator refusal. The two functions that walk and capture a delivery directory
+read the file system from their first statement and are excluded, and the opener of that
+directory returns a context manager.
 
 ``inspect_packet`` and ``normalized_issues`` are covered up to the point where a delivery
 is read. A configuration that names ``evidence_usage`` makes the sibling usage gate decide
@@ -17,24 +20,19 @@ every vector ends in a report built from the arguments. What follows the read --
 validation of the delivery, the call of the installed validator, and the policy -- is
 declared unreached as effectful. A value case names no value; capture stores what the
 basis returns. A refusal case names the class reference and message it expects and, as
-``guard``, the expression or statement of the stem the exception comes from. Digests are
-built here from literals with the standard library. Comments say why an input was chosen.
+``guard``, the expression or statement of the stem the exception comes from. Comments say why
+an input was chosen.
 """
 
-import hashlib
-import json
 from pathlib import Path
 
-from tests import _packet_inputs as packets
 from tests._conformance_cases import Cases, obj
 
 CASES = Cases("_qualified_packet")
 INVALID = "stem.IntakeInvalid"
 PROFILE = "qualified_context_packet/v1"
 VALIDATOR = "llm-wiki-engine/6.2.0:context-packet-validation/v1"
-MANIFEST = "artifact-manifest.json"
 UNSAFE = "unsafe_delivery_path"
-MISSING = object()  # a key a manifest builder leaves out
 PROFILE_CALL = "profile_for(config, record, normalized)"  # normalized_issues' call of the core profile
 
 
@@ -43,7 +41,7 @@ def analysis(**settings):
 
 
 # ----------------------------------------------------------------------------- constants
-for name in ("PROFILE", "VALIDATOR", "SUPERSEDED_VALIDATORS", "MANIFEST", "MAX_FILES", "MAX_ENTRIES", "MAX_BYTES", "MAX_DEPTH"):
+for name in ("PROFILE", "MAX_ENTRIES", "MAX_BYTES"):
     CASES.constant(name)
 CASES.exclude("IntakeInvalid", "exception-class: every refusal vector of this stem raises it, and each records its attributes")
 
@@ -54,66 +52,6 @@ CASES.exclude("capture_delivery", "effectful: observes the delivery directory an
 
 # ----------------------------------------------------------------------------- profiles
 CASES.value("profiles", "list")
-
-# ----------------------------------------------------------------------------- portable_path
-PATH_TYPE = "not isinstance(value, str)"
-PATH_EMPTY = "not value"
-PATH_LONG = "len(value) > 4096"
-PATH_EMPTY_PART = "not part"
-PATH_DOT = 'part.startswith(".")'
-PATH_END = 'part.endswith((".", " "))'
-PATH_CHARS = "any(character in part for character in '\\\\:<>\"|?*')"
-PATH_CONTROL = "ord(character) < 32"
-PATH_DELETE = "ord(character) == 127"
-PATH_RESERVED = 're.fullmatch(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\..*)?", part)'
-for slug, text in (
-        ("one-letter", "a"), ("nested", "a/b/c.json"), ("spaces-inside", "a b/c d"), ("dash-underscore-digits", "a-b_c/0.1"),
-        ("non-ascii", "é/ü.md"), ("emoji", "\U0001f600"), ("lone-surrogate", "a\ud800b"), ("two-dots-inside", "a..b"),
-        ("tilde-and-plus-and-equals", "a~+=b"), ("hash-percent-at", "#a%/@b"), ("brackets-braces-parens", "[a]{b}(c)"),
-        ("comma-semicolon-quote", "a,b;c'd"), ("exclamation-ampersand-caret", "a!&^b"),
-        ("the-first-printable-character", "a b"), ("the-last-ascii-character-before-delete", "a~"),
-        ("the-first-non-control-above-delete", "a\x80b"), ("latin-one-no-break-space", "a\xa0b"),
-        ("com-zero", "com0"), ("com-ten", "com10"), ("lpt-zero", "lpt0"), ("console", "console"), ("prefixed-reserved-name", "xcon"),
-        ("reserved-name-with-a-suffix-letter", "cona"), ("reserved-name-inside-a-longer-first-part", "nulx.txt"),
-        ("reserved-name-as-a-directory-prefix-in-a-longer-name", "auxiliary/x"), ("leading-space-before-a-reserved-name", " nul"),
-        ("com-one-with-a-letter-after", "com1a"), ("hidden-in-the-middle-of-a-name", "a.b.c"),
-        ("manifest-name", MANIFEST), ("4096-characters", "a" * 4096)):
-    CASES.value("portable_path", slug, args=[text])
-CASES.value("portable_path", "keyword-argument", kwargs={"value": "a/b"})
-for slug, item in (("none", None), ("int", 1), ("zero", 0), ("true", True), ("false", False), ("float", 1.5), ("bytes", b"a"),
-                   ("bytearray", bytearray(b"a")), ("list", ["a"]), ("tuple", ("a",)), ("dict", {"a": 1}), ("empty-list", []),
-                   ("path", Path("a/b")), ("set", {"a"})):
-    CASES.refusal("portable_path", f"type-{slug}", args=[item], raises=INVALID, message=UNSAFE, guard=PATH_TYPE,
-                  backstop=PATH_EMPTY if slug in ("none", "zero", "false", "empty-list") else [])
-CASES.refusal("portable_path", "empty", args=[""], raises=INVALID, message=UNSAFE, guard=PATH_EMPTY, backstop=PATH_EMPTY_PART)
-CASES.refusal("portable_path", "4097-characters", args=["a" * 4097], raises=INVALID, message=UNSAFE, guard=PATH_LONG)
-CASES.refusal("portable_path", "very-long-in-parts", args=["/".join(["a" * 63] * 66)], raises=INVALID, message=UNSAFE, guard=PATH_LONG)
-for slug, text in (("leading-slash", "/a"), ("trailing-slash", "a/"), ("double-slash", "a//b"), ("only-a-slash", "/"), ("two-slashes", "//")):
-    CASES.refusal("portable_path", f"empty-part-{slug}", args=[text], raises=INVALID, message=UNSAFE, guard=PATH_EMPTY_PART)
-for slug, text in (("hidden-file", ".a"), ("current-directory", "a/./b"), ("parent-directory", "a/../b"), ("single-dot", "."),
-                   ("hidden-last-part", "a/.git"), ("hidden-first-part", ".git/a"), ("only-dots", "...")):
-    CASES.refusal("portable_path", f"dot-{slug}", args=[text], raises=INVALID, message=UNSAFE, guard=PATH_DOT,
-                  backstop=PATH_END if slug in ("current-directory", "parent-directory", "single-dot", "only-dots") else [])
-for slug, text in (("trailing-dot", "a."), ("trailing-dot-in-the-middle", "a./b"), ("trailing-space", "a "), ("trailing-space-in-the-middle", "a /b"),
-                   ("trailing-dot-after-extension", "a.json."), ("trailing-space-last", "a/b ")):
-    CASES.refusal("portable_path", f"end-{slug}", args=[text], raises=INVALID, message=UNSAFE, guard=PATH_END)
-for slug, character in (("backslash", "\\"), ("colon", ":"), ("less-than", "<"), ("greater-than", ">"), ("double-quote", '"'),
-                        ("pipe", "|"), ("question-mark", "?"), ("asterisk", "*")):
-    CASES.refusal("portable_path", f"character-{slug}", args=[f"a/b{character}c"], raises=INVALID, message=UNSAFE, guard=PATH_CHARS)
-    CASES.refusal("portable_path", f"character-{slug}-alone", args=[character], raises=INVALID, message=UNSAFE, guard=PATH_CHARS)
-for slug, character in (("nul", "\x00"), ("start-of-heading", "\x01"), ("tab", "\t"), ("lf", "\n"), ("vertical-tab", "\x0b"),
-                        ("form-feed", "\x0c"), ("cr", "\r"), ("escape", "\x1b"), ("unit-separator", "\x1f")):
-    CASES.refusal("portable_path", f"control-{slug}", args=[f"a/b{character}c"], raises=INVALID, message=UNSAFE, guard=PATH_CONTROL)
-CASES.refusal("portable_path", "control-crlf", args=["a\r\nb"], raises=INVALID, message=UNSAFE, guard=PATH_CONTROL)
-CASES.refusal("portable_path", "control-trailing-lf", args=["a\n"], raises=INVALID, message=UNSAFE, guard=PATH_CONTROL)
-CASES.refusal("portable_path", "delete", args=["a\x7fb"], raises=INVALID, message=UNSAFE, guard=PATH_DELETE)
-for slug, text in (("con", "con"), ("upper", "CON"), ("mixed-case", "Con"), ("prn", "prn"), ("aux", "aux"), ("nul", "nul"),
-                   ("com1", "com1"), ("com9", "com9"), ("com5-upper", "COM5"), ("lpt1", "lpt1"), ("lpt9", "lpt9"), ("lpt3-mixed", "Lpt3"),
-                   ("with-an-extension", "con.txt"), ("with-a-long-extension", "nul.tar.gz"), ("with-an-empty-extension-then-text", "aux.x"),
-                   ("with-an-extension-of-dots", "prn.a.b"), ("in-a-directory", "a/con"), ("as-a-directory", "con/a"),
-                   ("in-the-middle", "a/nul/b"), ("com-with-an-extension", "com2.json"), ("extension-with-a-space", "con.a b"),
-                   ("extension-with-non-ascii", "con.é"), ("extension-with-a-dash", "lpt1.-")):
-    CASES.refusal("portable_path", f"reserved-{slug}", args=[text], raises=INVALID, message=UNSAFE, guard=PATH_RESERVED)
 
 # ----------------------------------------------------------------------------- artifact_relative
 DIR_MISMATCH = "delivery_directory_mismatch"
@@ -195,329 +133,6 @@ CASES.refusal("artifact_relative", "missing-id-with-a-metadata-directory", args=
               raises="builtins.KeyError", message="'id'", guard=RECORD_ID)
 CASES.refusal("artifact_relative", "unsafe-directory-before-missing-id", args=[out(1), {}], raises=INVALID, message=UNSAFE,
               guard=OUTPUT_PORTABLE)
-
-# ----------------------------------------------------------------------------- strict_json
-JSON_PARSE = 'json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=nonfinite)'
-BAD_JSON = "invalid_delivery_json"
-BOUND = "delivery_json_bound_exceeded"
-DUPLICATE_KEY = 'raise IntakeInvalid("duplicate_delivery_key")'
-NONFINITE = 'raise IntakeInvalid("nonfinite_delivery_number")'
-NODE_BOUND = "count > 250_000"
-DEPTH_BOUND = ("depth > MAX_DEPTH", 2)
-
-
-def nest_lists(levels, leaf="0"):
-    return ("[" * levels + leaf + "]" * levels).encode()
-
-
-def nest_dicts(levels, leaf="0"):
-    return ('{"a":' * levels + leaf + "}" * levels).encode()
-
-
-for slug, data in (
-        ("object", b'{"a": 1}'), ("empty-object", b"{}"), ("empty-array", b"[]"), ("array", b"[1, 2.5, true, null, \"x\"]"),
-        ("string", b'"x"'), ("integer", b"7"), ("negative-zero", b"-0"), ("float-negative-zero", b"-0.0"), ("float", b"1.5"),
-        ("true", b"true"), ("null", b"null"), ("padded-with-whitespace", b" \t\r\n{\"a\":1} \n"),
-        ("overflowing-float-is-infinity", b"1e999"), ("huge-exponent-negative", b"-1e999"), ("tiny-float", b"1e-999"),
-        ("big-integer", b"1" + b"0" * 300), ("integer-4300-digits", b"1" + b"0" * 4299),
-        ("keys-keep-their-order", b'{"b":1,"a":2,"c":{"z":1,"y":2}}'),
-        ("same-key-in-sibling-objects", b'[{"a":1},{"a":2}]'), ("keys-differing-in-case", b'{"a":1,"A":2}'),
-        ("non-ascii-text", "{\"é\": \"ü\"}".encode()), ("escaped-text", b'{"a":"\\u00e9\\n\\t"}'), ("escaped-lone-surrogate", b'"\\ud800"'),
-        ("escaped-surrogate-pair", b'"\\ud83d\\ude00"'), ("raw-astral-character", "\"\U0001f600\"".encode()),
-        ("bytearray-input", bytearray(b'{"a":1}')), ("nan-as-a-string", b'"NaN"'), ("nan-as-a-key", b'{"NaN":1}'),
-        ("depth-limit-lists", nest_lists(64)), ("depth-limit-dicts", nest_dicts(64)), ("depth-limit-mixed", b'[{"a":[{"a":' * 8 + b'0' + b'}]}]' * 8),
-        ("depth-limit-empty-containers", b"[" * 64 + b"]" * 64),
-        ("object-with-nested-containers-at-depth", b'{"a":' + nest_lists(63) + b"}"),
-        ("wide-and-shallow", b"[" + b",".join([b"[]"] * 50) + b"]")):
-    CASES.value("strict_json", slug, args=[data])
-CASES.value("strict_json", "keyword-argument", kwargs={"data": b"[1]"})
-# The count of nodes is the root plus every element and value; 250,000 are accepted and one more is not. The accepted
-# document is given to ``validate_delivery`` below, where it is refused for not being an object, so no 750 kB result is stored.
-CASES.refusal("strict_json", "node-limit-plus-one", args=[b"[" + b",".join([b"0"] * 250_000) + b"]"], raises=INVALID, message=BOUND,
-              guard=NODE_BOUND)
-for slug, data in (("lists-65-deep-with-a-leaf", nest_lists(65)), ("lists-66-empty", b"[" * 66 + b"]" * 66),
-                   ("dicts-65-deep-with-a-leaf", nest_dicts(65)), ("mixed-65-deep", b'[{"a":' * 32 + b"[0]" + b"}]" * 32),
-                   ("lists-1000-deep", nest_lists(1000)), ("lists-2000-deep-empty", b"[" * 2000 + b"]" * 2000)):
-    CASES.refusal("strict_json", f"depth-{slug}", args=[data], raises=INVALID, message=BOUND, guard=DEPTH_BOUND)
-# Far past the depth the parser itself runs out of stack, and the error is reported as invalid JSON.
-CASES.refusal("strict_json", "parser-recursion-lists", args=[b"[" * 150_000], raises=INVALID, message=BAD_JSON,
-              guard=JSON_PARSE)
-for slug, data in (("empty", b""), ("whitespace-only", b" \n"), ("truncated-object", b'{"a":'), ("unterminated-string", b'"a'),
-                   ("trailing-comma", b"[1,]"), ("single-quotes", b"{'a':1}"), ("two-values", b"1 2"), ("trailing-text", b"{} x"),
-                   ("leading-zero", b"01"), ("bare-word", b"nothing"), ("capital-true", b"True"), ("comment", b"[1] // x"),
-                   ("unquoted-key", b"{a:1}"), ("plus-sign", b"+1"), ("hex-number", b"0x1"), ("lone-minus", b"-"),
-                   ("raw-control-in-string", b'"a\nb"'), ("raw-tab-in-string", b'"a\tb"'), ("bad-escape", b'"\\x"'),
-                   ("short-unicode-escape", b'"\\u12"'), ("byte-order-mark", b'\xef\xbb\xbf{"a":1}'),
-                   ("integer-4301-digits", b"1" + b"0" * 4300), ("lone-open-bracket", b"["), ("only-a-comma", b","),
-                   ("array-without-commas", b"[1 2]"), ("colon-without-a-key", b'{:1}')):
-    CASES.refusal("strict_json", f"invalid-{slug}", args=[data], raises=INVALID, message=BAD_JSON, guard=JSON_PARSE)
-for slug, data in (("invalid-start-byte", b"\xff"), ("truncated-sequence", b'"\xc3"'), ("overlong-nul", b"\xc0\x80"),
-                   ("encoded-surrogate", b'"\xed\xa0\x80"'), ("latin-one-text", "\"é\"".encode("latin-1")),
-                   ("utf-16-text", '{"a":1}'.encode("utf-16")), ("continuation-byte-alone", b"\x80"), ("beyond-unicode", b'"\xf4\x90\x80\x80"')):
-    CASES.refusal("strict_json", f"undecodable-{slug}", args=[data], raises=INVALID, message=BAD_JSON, guard=JSON_PARSE)
-# A repeated key and a non-finite constant are refused by hooks that raise inside the parser; the
-# parser's caller treats that as invalid JSON, so the stable reason is the same.
-for slug, data in (("top-level", b'{"a":1,"a":2}'), ("same-value", b'{"a":1,"a":1}'), ("nested", b'{"x":{"a":1,"a":2}}'),
-                   ("inside-an-array", b'[{"a":1,"a":2}]'), ("deep", b'{"a":[{"b":{"c":1,"c":2}}]}'),
-                   ("escaped-spelling", b'{"a":1,"\\u0061":2}'), ("empty-key", b'{"":1,"":2}'), ("three-times", b'{"a":1,"b":2,"a":3}')):
-    CASES.refusal("strict_json", f"duplicate-{slug}", args=[data], raises=INVALID, message=BAD_JSON, guard=DUPLICATE_KEY)
-for slug, data in (("nan", b"NaN"), ("infinity", b"Infinity"), ("negative-infinity", b"-Infinity"), ("nan-in-an-array", b"[NaN]"),
-                   ("infinity-in-an-object", b'{"a":Infinity}'), ("nested-negative-infinity", b'{"a":[[-Infinity]]}')):
-    CASES.refusal("strict_json", f"nonfinite-{slug}", args=[data], raises=INVALID, message=BAD_JSON, guard=NONFINITE)
-# Arguments that are not bytes escape from the decode call.
-for slug, item, kind in (("string", '{"a":1}', "str"), ("none", None, "NoneType"), ("int", 1, "int"), ("list", [b"{}"], "list"),
-                         ("dict", {}, "dict")):
-    CASES.refusal("strict_json", f"argument-{slug}", args=[item], raises="builtins.AttributeError",
-                  message=f"'{kind}' object has no attribute 'decode'", guard='data.decode("utf-8")')
-
-# ----------------------------------------------------------------------------- validate_delivery
-SOURCE = "src-1"
-PACKET = b'{"packet":1}'
-INVALID_MANIFEST = "delivery_manifest_invalid"
-INVALID_PROVENANCE = "delivery_provenance_invalid"
-INVALID_MEMBERS = "delivery_members_invalid"
-MEMBERS_MISMATCH = "delivery_members_mismatch"
-CHECKSUM = "delivery_checksum_mismatch"
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def entry(name_, data, **changes):
-    value = {"path": name_, "size_bytes": len(data), "sha256": sha(data)}
-    for key, new in changes.items():
-        if new is MISSING:
-            del value[key]
-        else:
-            value[key] = new
-    return value
-
-
-def invocation(**changes):
-    value = {"executed_by": "external_worker", "argv": ["run"], "plugins_enabled": False, "hooks_enabled": False,
-             "network_access": False}
-    for key, new in changes.items():
-        if new is MISSING:
-            del value[key]
-        else:
-            value[key] = new
-    return value
-
-
-def manifest(**changes):
-    value = {"schema_version": "1", "artifact_kind": "codebase_evidence", "source_id": SOURCE, "intake_profile": PROFILE,
-             "generated_at": "2026-01-01T00:00:00Z", "producer": {"name": "p", "version": "1"}, "invocation": invocation(),
-             "files": [entry("packet.json", PACKET)], "packet_path": "packet.json"}
-    for key, new in changes.items():
-        if new is MISSING:
-            del value[key]
-        else:
-            value[key] = new
-    return value
-
-
-def render(value):
-    return json.dumps(value).encode()
-
-
-def files_of(value=None, **members):
-    """A delivery: the manifest bytes and the packet, plus any named members."""
-    result = {MANIFEST: render(manifest() if value is None else value), "packet.json": PACKET}
-    result.update(members)
-    return result
-
-
-def refuse(slug, reason, guard, value=None, source=SOURCE, backstop=(), **members):
-    CASES.refusal("validate_delivery", slug, args=[files_of(value, **members), source], raises=INVALID, message=reason, guard=guard,
-                  backstop=backstop)
-
-
-def accept(slug, value=None, source=SOURCE, **members):
-    CASES.value("validate_delivery", slug, args=[files_of(value, **members), source])
-
-
-accept("minimal-delivery")
-CASES.value("validate_delivery", "keyword-arguments", kwargs={"source_id": SOURCE, "files": files_of()})
-accept("extra-manifest-fields-are-kept", manifest(extra={"k": [1, 2]}, note="x"))
-accept("another-source-id", manifest(source_id="other:id/1"), source="other:id/1")
-accept("source-id-absent-from-the-manifest-and-none", {k: v for k, v in manifest().items() if k != "source_id"}, source=None)
-accept("padded-provenance-text", manifest(generated_at="  t  ", producer={"name": " n ", "version": " v "}, invocation=invocation(argv=[" a "])))
-accept("several-arguments", manifest(invocation=invocation(argv=["a", "b", "--c"])))
-accept("producer-with-extra-fields", manifest(producer={"name": "p", "version": "1", "extra": 1}))
-accept("invocation-with-extra-fields", manifest(invocation=invocation(extra=True)))
-two = {"a/b.json": b"[1]", "c.md": b"# x", "d.txt": b""}
-accept("three-nested-members", manifest(files=[entry("a/b.json", two["a/b.json"]), entry("c.md", two["c.md"]), entry("d.txt", two["d.txt"]),
-                                               entry("packet.json", PACKET)]), **two)
-accept("members-declared-in-any-order", manifest(files=[entry("d.txt", b""), entry("packet.json", PACKET)]), **{"d.txt": b""})
-# Deliveries of the packets the validator itself publishes as conformance documents: the delivery's checks go by the bytes,
-# and a packet that the validator refuses is delivered as well as one it accepts.
-for slug, name in (("a-v1-packet", "v1-json-without-knowledge"), ("a-v2-packet", "v2-json-without-knowledge"),
-                   ("a-v2-packet-with-markdown-content", "v2-markdown-without-knowledge"), ("a-packet-the-validator-refuses", "v1-uppercase-packet-id")):
-    data = packets.packet(name)
-    accept(f"delivery-of-{slug}", manifest(files=[entry("packet.json", data)]), **{"packet.json": data})
-data = packets.packet("v1-json-without-knowledge")
-refuse("packet-changed-by-one-byte-after-it-was-summed", CHECKSUM, 'item.get("sha256") != hashlib.sha256(files[path]).hexdigest()',
-       manifest(files=[entry("packet.json", data)]), **{"packet.json": data[:-2] + b" \n"})
-refuse("packet-with-a-lf-added-after-it-was-summed", CHECKSUM, 'item["size_bytes"] != len(files[path])',
-       manifest(files=[entry("packet.json", data)]), backstop='item.get("sha256") != hashlib.sha256(files[path]).hexdigest()',
-       **{"packet.json": data + b"\n"})
-CASES.value("validate_delivery", "packet-is-a-nested-member", args=[
-    {MANIFEST: render(manifest(files=[entry("a/p.json", b"{}")], packet_path="a/p.json")), "a/p.json": b"{}"}, SOURCE])
-CASES.value("validate_delivery", "member-with-non-ascii-bytes", args=[
-    {MANIFEST: render(manifest(files=[entry("packet.json", b"\xff\x00\xfe")])), "packet.json": b"\xff\x00\xfe"}, SOURCE])
-CASES.value("validate_delivery", "member-is-a-bytearray", args=[
-    {MANIFEST: render(manifest()), "packet.json": bytearray(PACKET)}, SOURCE])
-CASES.value("validate_delivery", "files-128-entries", args=[
-    {MANIFEST: render(manifest(files=[entry(f"f{i}.json", b"") for i in range(127)] + [entry("packet.json", PACKET)])),
-     "packet.json": PACKET, **{f"f{i}.json": b"" for i in range(127)}}, SOURCE])
-
-# The manifest itself.
-CASES.refusal("validate_delivery", "no-files-at-all", args=[{}, SOURCE], raises=INVALID, message="delivery_manifest_missing",
-              guard="MANIFEST not in files")
-CASES.refusal("validate_delivery", "only-the-packet", args=[{"packet.json": PACKET}, SOURCE], raises=INVALID,
-              message="delivery_manifest_missing", guard="MANIFEST not in files")
-CASES.refusal("validate_delivery", "manifest-named-with-another-case", args=[{"Artifact-Manifest.json": render(manifest()), "packet.json": PACKET}, SOURCE],
-              raises=INVALID, message="delivery_manifest_missing", guard="MANIFEST not in files")
-for slug, data in (("invalid-json", b"{"), ("empty", b""), ("duplicate-key", b'{"a":1,"a":2}'), ("nan", b'{"a":NaN}'),
-                   ("undecodable", b"\xff"), ("deep", nest_lists(65))):
-    CASES.refusal("validate_delivery", f"manifest-{slug}", args=[{MANIFEST: data}, SOURCE], raises=INVALID,
-                  message={"deep": BOUND}.get(slug, BAD_JSON), guard={"deep": DEPTH_BOUND}.get(slug, {"duplicate-key": DUPLICATE_KEY, "nan": NONFINITE}.get(slug, JSON_PARSE)))
-for slug, data in (("array", b"[]"), ("string", b'"x"'), ("number", b"1"), ("null", b"null"), ("true", b"true"), ("empty-array-of-manifests", b"[{}]")):
-    CASES.refusal("validate_delivery", f"manifest-is-{slug}", args=[{MANIFEST: data}, SOURCE], raises=INVALID, message=INVALID_MANIFEST,
-                  guard="not isinstance(manifest, dict)")
-CASES.refusal("validate_delivery", "manifest-is-a-string", args=[{MANIFEST: "{}"}, SOURCE], raises="builtins.AttributeError",
-              message="'str' object has no attribute 'decode'", guard='data.decode("utf-8")')
-CASES.refusal("validate_delivery", "files-is-none", args=[None, SOURCE], raises="builtins.TypeError",
-              message="argument of type 'NoneType' is not a container or iterable", guard="MANIFEST not in files")
-for slug, field, value in (("schema-missing", "schema_version", MISSING), ("schema-two", "schema_version", "2"), ("schema-number", "schema_version", 1),
-                           ("schema-float", "schema_version", 1.0), ("schema-true", "schema_version", True)):
-    refuse(slug, INVALID_MANIFEST, 'manifest.get("schema_version") != "1"', manifest(**{field: value}))
-for slug, value in (("missing", MISSING), ("other", "document"), ("case", "Codebase_Evidence")):
-    refuse(f"kind-{slug}", INVALID_MANIFEST, 'manifest.get("artifact_kind") != "codebase_evidence"', manifest(artifact_kind=value))
-for slug, value, source in (("other", "other", SOURCE), ("case", "SRC-1", SOURCE), ("none-against-a-source", None, SOURCE),
-                            ("missing-against-a-source", MISSING, SOURCE)):
-    refuse(f"source-{slug}", INVALID_MANIFEST, 'manifest.get("source_id") != source_id', manifest(source_id=value), source=source)
-refuse("source-argument-differs", INVALID_MANIFEST, 'manifest.get("source_id") != source_id', source="src-2")
-refuse("source-argument-is-none-and-the-manifest-names-one", INVALID_MANIFEST, 'manifest.get("source_id") != source_id', source=None)
-for slug, value in (("missing", MISSING), ("other", "other_profile/v1"), ("padded", PROFILE + " "), ("previous-version", "qualified_context_packet/v0")):
-    refuse(f"profile-{slug}", INVALID_MANIFEST, 'manifest.get("intake_profile") != PROFILE', manifest(intake_profile=value))
-# The checks of the first group run in this order; each case also breaks the next group, which is not reached.
-refuse("manifest-checks-come-before-the-provenance-checks", INVALID_MANIFEST, 'manifest.get("schema_version") != "1"',
-       manifest(schema_version="2", generated_at=MISSING, producer=None))
-refuse("manifest-checks-come-before-the-members-checks", INVALID_MANIFEST, 'manifest.get("intake_profile") != PROFILE',
-       manifest(intake_profile="x", files=[]))
-
-# The provenance.
-PROV_TIME_TYPE = 'not isinstance(manifest.get("generated_at"), str)'
-PROV_TIME_BLANK = 'not manifest["generated_at"].strip()'
-PROV_PRODUCER = "not isinstance(producer, dict)"
-PROV_PRODUCER_TEXT = 'not all(isinstance(producer.get(key), str) and producer[key].strip() for key in ("name", "version"))'
-PROV_INVOCATION = "not isinstance(invocation, dict)"
-PROV_EXECUTED = 'invocation.get("executed_by") != "external_worker"'
-PROV_ARGV_TYPE = 'not isinstance(invocation.get("argv"), list)'
-PROV_ARGV_EMPTY = 'not invocation["argv"]'
-PROV_ARGV_TEXT = "not all(isinstance(item, str) and item.strip() for item in invocation[\"argv\"])"
-PROV_FLAGS = 'any(invocation.get(key) is not False for key in ("plugins_enabled", "hooks_enabled", "network_access"))'
-for slug, value in (("missing", MISSING), ("a-number", 5)):
-    refuse(f"generated-at-{slug}", INVALID_PROVENANCE, PROV_TIME_TYPE, manifest(generated_at=value))
-for slug, value in (("empty", ""), ("tab-and-newline", "\t\n"), ("no-break-space", "\xa0")):
-    refuse(f"generated-at-blank-{slug}", INVALID_PROVENANCE, PROV_TIME_BLANK, manifest(generated_at=value))
-for slug, value in (("missing", MISSING), ("a-string", "p")):
-    refuse(f"producer-{slug}", INVALID_PROVENANCE, PROV_PRODUCER, manifest(producer=value))
-for slug, producer in (("no-name", {"version": "1"}), ("no-version", {"name": "p"}), ("blank-version", {"name": "p", "version": "\t"}),
-                       ("name-a-number", {"name": 1, "version": "1"}), ("version-none", {"name": "p", "version": None})):
-    refuse(f"producer-fields-{slug}", INVALID_PROVENANCE, PROV_PRODUCER_TEXT, manifest(producer=producer))
-for slug, value in (("missing", MISSING), ("a-list", [invocation()])):
-    refuse(f"invocation-{slug}", INVALID_PROVENANCE, PROV_INVOCATION, manifest(invocation=value))
-for slug, value in (("missing", MISSING), ("other", "internal"), ("case", "External_Worker")):
-    refuse(f"executed-by-{slug}", INVALID_PROVENANCE, PROV_EXECUTED, manifest(invocation=invocation(executed_by=value)))
-for slug, value in (("missing", MISSING), ("none", None), ("a-string", "run")):
-    refuse(f"argv-{slug}", INVALID_PROVENANCE, PROV_ARGV_TYPE, manifest(invocation=invocation(argv=value)),
-           backstop=PROV_ARGV_EMPTY if slug == "none" else [])
-refuse("argv-empty", INVALID_PROVENANCE, PROV_ARGV_EMPTY, manifest(invocation=invocation(argv=[])))
-for slug, argv in (("a-number", [1]), ("blank", [" "]), ("second-blank", ["a", " "]), ("second-a-number", ["a", 2])):
-    refuse(f"argv-item-{slug}", INVALID_PROVENANCE, PROV_ARGV_TEXT, manifest(invocation=invocation(argv=argv)))
-for flag in ("plugins_enabled", "hooks_enabled", "network_access"):
-    for slug, value in (("true", True), ("missing", MISSING), ("zero", 0)):
-        refuse(f"{flag.replace('_', '-')}-{slug}", INVALID_PROVENANCE, PROV_FLAGS, manifest(invocation=invocation(**{flag: value})))
-# Ordering inside the provenance: the first failing check names nothing different, so only the later ones are pinned by acceptance above;
-# a wrong provenance is reported before the members are looked at.
-refuse("provenance-comes-before-the-members-checks", INVALID_PROVENANCE, PROV_TIME_TYPE, manifest(generated_at=None, files=[], packet_path=None))
-refuse("provenance-type-error-order-producer-before-invocation", INVALID_PROVENANCE, PROV_PRODUCER, manifest(producer=None, invocation=None))
-
-# The declared members.
-MEMBER_LIST = "not isinstance(declared, list)"
-MEMBER_COUNT = "not 1 <= len(declared) <= MAX_FILES"
-MEMBER_ITEM = "not isinstance(item, dict)"
-MEMBER_IS_MANIFEST = "path == MANIFEST"
-MEMBER_DUPLICATE = "path in paths"
-MEMBER_ABSENT = "path not in files"
-SIZE_TYPE = 'type(item.get("size_bytes")) is not int'
-SIZE_VALUE = 'item["size_bytes"] != len(files[path])'
-DIGEST = 'item.get("sha256") != hashlib.sha256(files[path]).hexdigest()'
-UNDECLARED = "paths != set(files) - {MANIFEST}"
-for slug, value in (("missing", MISSING), ("none", None), ("a-dict", {"packet.json": 1}), ("a-string", "packet.json"), ("a-tuple-like", 1)):
-    refuse(f"files-{slug}", INVALID_MEMBERS, MEMBER_LIST, manifest(files=value),
-           backstop=MEMBER_ITEM if slug in ("a-dict", "a-string") else [])
-refuse("files-empty", INVALID_MEMBERS, MEMBER_COUNT, manifest(files=[]))
-CASES.refusal("validate_delivery", "files-129-entries", args=[files_of(manifest(files=[None] * 129)), SOURCE], raises=INVALID,
-              message=INVALID_MEMBERS, guard=MEMBER_COUNT, backstop=MEMBER_ITEM)
-for slug, item in (("none", None), ("a-string", "packet.json")):
-    refuse(f"member-{slug}", INVALID_MEMBERS, MEMBER_ITEM, manifest(files=[item]))
-refuse("member-after-a-valid-one-is-not-an-object", INVALID_MEMBERS, MEMBER_ITEM, manifest(files=[entry("packet.json", PACKET), 5]))
-PATH_OF_MEMBER = 'portable_path(item.get("path"))'
-for slug, value in (("missing", MISSING), ("empty", ""), ("absolute", "/packet.json"), ("hidden", ".packet.json"),
-                    ("reserved", "con.json"), ("4097-characters", "a" * 4097)):
-    refuse(f"member-path-{slug}", UNSAFE, PATH_OF_MEMBER, manifest(files=[entry("packet.json", PACKET, path=value)]))
-refuse("member-path-unsafe-before-the-other-fields", UNSAFE, PATH_OF_MEMBER,
-       manifest(files=[entry("packet.json", PACKET, path="..", size_bytes=1, sha256="x")]))
-refuse("member-is-the-manifest", MEMBERS_MISMATCH, MEMBER_IS_MANIFEST, manifest(files=[entry(MANIFEST, b"x"), entry("packet.json", PACKET)]))
-refuse("member-is-the-manifest-first-and-alone", MEMBERS_MISMATCH, MEMBER_IS_MANIFEST, manifest(files=[entry(MANIFEST, files_of()[MANIFEST])]))
-refuse("member-listed-twice", MEMBERS_MISMATCH, MEMBER_DUPLICATE, manifest(files=[entry("packet.json", PACKET), entry("packet.json", PACKET)]))
-refuse("member-listed-twice-not-adjacent", MEMBERS_MISMATCH, MEMBER_DUPLICATE,
-       manifest(files=[entry("packet.json", PACKET), entry("a.txt", b"a"), entry("packet.json", PACKET)]), **{"a.txt": b"a"})
-refuse("member-not-among-the-files", MEMBERS_MISMATCH, MEMBER_ABSENT, manifest(files=[entry("packet.json", PACKET), entry("gone.txt", b"")]))
-refuse("member-path-differs-in-case", MEMBERS_MISMATCH, MEMBER_ABSENT, manifest(files=[entry("Packet.json", PACKET)]))
-refuse("an-absent-member-before-a-bad-checksum", MEMBERS_MISMATCH, MEMBER_ABSENT,
-       manifest(files=[entry("gone.txt", b""), entry("packet.json", PACKET, size_bytes=99)]))
-refuse("a-bad-checksum-before-an-absent-member", CHECKSUM, SIZE_VALUE,
-       manifest(files=[entry("packet.json", PACKET, size_bytes=99), entry("gone.txt", b"")]))
-refuse("a-duplicate-before-a-bad-checksum", MEMBERS_MISMATCH, MEMBER_DUPLICATE,
-       manifest(files=[entry("packet.json", PACKET), entry("packet.json", PACKET, size_bytes=1)]))
-for slug, value in (("missing", MISSING), ("none", None), ("a-string", str(len(PACKET))), ("a-float", float(len(PACKET))), ("true", True),
-                    ("false", False)):
-    refuse(f"size-{slug}", CHECKSUM, SIZE_TYPE, manifest(files=[entry("packet.json", PACKET, size_bytes=value)]),
-           backstop=SIZE_VALUE if slug in ("none", "a-string", "true", "false") else [])
-# A boolean equals the integers 0 and 1, so only the exact type check refuses a one-byte and an empty member that declare it.
-for slug, data, value in (("true-for-a-one-byte-member", b"x", True), ("false-for-an-empty-member", b"", False)):
-    refuse(f"size-{slug}", CHECKSUM, SIZE_TYPE, manifest(files=[entry("packet.json", PACKET), entry("one.txt", data, size_bytes=value)]),
-           backstop=[], **{"one.txt": data})
-for slug, value in (("one-more", len(PACKET) + 1), ("one-less", len(PACKET) - 1), ("zero", 0)):
-    refuse(f"size-{slug}", CHECKSUM, SIZE_VALUE, manifest(files=[entry("packet.json", PACKET, size_bytes=value)]))
-for slug, value in (("missing", MISSING), ("upper-case", sha(PACKET).upper()), ("of-other-bytes", sha(PACKET + b" ")),
-                    ("with-a-prefix", "sha256:" + sha(PACKET)), ("truncated", sha(PACKET)[:-1]), ("a-number", 5)):
-    refuse(f"sha256-{slug}", CHECKSUM, DIGEST, manifest(files=[entry("packet.json", PACKET, sha256=value)]))
-refuse("the-second-member-has-the-bad-digest", CHECKSUM, DIGEST,
-       manifest(files=[entry("a.txt", b"a"), entry("packet.json", PACKET, sha256="0" * 64)]), **{"a.txt": b"a"})
-refuse("size-is-checked-before-the-digest-but-both-give-one-reason", CHECKSUM, SIZE_VALUE,
-       manifest(files=[entry("packet.json", PACKET, size_bytes=1, sha256="x")]), backstop=DIGEST)
-CASES.refusal("validate_delivery", "a-file-the-manifest-does-not-declare", args=[files_of(**{"extra.txt": b"x"}), SOURCE], raises=INVALID,
-              message=MEMBERS_MISMATCH, guard=UNDECLARED)
-CASES.refusal("validate_delivery", "an-undeclared-file-after-a-bad-checksum-is-not-reached", args=[
-    files_of(manifest(files=[entry("packet.json", PACKET, size_bytes=1)]), **{"extra.txt": b"x"}), SOURCE], raises=INVALID, message=CHECKSUM,
-    guard=SIZE_VALUE)
-CASES.refusal("validate_delivery", "an-undeclared-file-before-the-packet-path-is-checked", args=[
-    files_of(manifest(packet_path=None), **{"extra.txt": b"x"}), SOURCE], raises=INVALID, message=MEMBERS_MISMATCH, guard=UNDECLARED)
-
-# The packet path.
-PACKET_PATH = 'portable_path(manifest.get("packet_path"))'
-for slug, value in (("missing", MISSING), ("empty", ""), ("hidden", ".packet.json"), ("reserved", "nul")):
-    refuse(f"packet-path-{slug}", UNSAFE, PACKET_PATH, manifest(packet_path=value))
-refuse("packet-path-is-not-a-declared-member", "delivery_packet_missing", "packet_path not in paths", manifest(packet_path="other.json"))
-refuse("packet-path-differs-in-case", "delivery_packet_missing", "packet_path not in paths", manifest(packet_path="PACKET.json"))
-refuse("packet-path-is-the-manifest", "delivery_packet_missing", "packet_path not in paths", manifest(packet_path=MANIFEST))
-refuse("packet-path-with-a-trailing-slash", UNSAFE, PACKET_PATH, manifest(packet_path="packet.json/"))
 
 # ----------------------------------------------------------------------------- validator_refusal
 CASES.value("validator_refusal", "reason-only", args=[obj("PacketValidatorUnavailable", reason="packet_validator_missing")])
@@ -689,11 +304,15 @@ CASES.unreached(("return [str(exc)]", 2), "effectful: raised only by the install
 CASES.unreached('if not report["policy_satisfied"]:', AFTER_REPORT)
 CASES.unreached(("return []", 2), AFTER_REPORT)
 
-# 250,000 nodes pass the strict reader's bound: only the manifest that is not an object is refused.
-CASES.refusal("validate_delivery", "manifest-of-250000-nodes-passes-the-bound", args=[{MANIFEST: b"[" + b",".join([b"0"] * 249_999) + b"]"}, SOURCE],
-              raises=INVALID, message=INVALID_MANIFEST, guard="not isinstance(manifest, dict)")
-
 CASES.exclude("profile_for", "defined-in: _core_records")
+CASES.exclude("VALIDATOR", "defined-in: _core_packets")
+CASES.exclude("SUPERSEDED_VALIDATORS", "defined-in: _core_packets")
+CASES.exclude("MANIFEST", "defined-in: _core_packets")
+CASES.exclude("MAX_FILES", "defined-in: _core_packets")
+CASES.exclude("MAX_DEPTH", "defined-in: _core_packets")
+CASES.exclude("portable_path", "defined-in: _core_packets")
+CASES.exclude("strict_json", "defined-in: _core_packets")
+CASES.exclude("validate_delivery", "defined-in: _core_packets")
 
 # ----------------------------------------------------------------------------- ledger
 # profile_for is _core_records.packet_profile_for; its cases went there under that name, with the same slugs.
@@ -765,3 +384,381 @@ CASES.restate("normalized_issues:config-is-none", MOVED_GUARD + "; guards were [
 CASES.restate("normalized_issues:record-is-none", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]")
 CASES.restate("normalized_issues:record-is-a-list-when-the-report-is-built", MOVED_GUARD + "; guards were [[\"record.get(\\\"metadata\\\")\", 1]]")
 CASES.restate("artifact_relative:config-is-a-list", RENUMBERED + "; guards were [[\"config.get(\\\"integrations\\\")\", 2]]")
+# The delivery checks moved to _core_packets; their cases went there with the same ids.
+MOVED = "moved to _core_packets with the code it covers"
+for vector_id in (
+    "VALIDATOR:value",
+    "SUPERSEDED_VALIDATORS:value",
+    "MANIFEST:value",
+    "MAX_FILES:value",
+    "MAX_DEPTH:value",
+    "portable_path:one-letter",
+    "portable_path:nested",
+    "portable_path:spaces-inside",
+    "portable_path:dash-underscore-digits",
+    "portable_path:non-ascii",
+    "portable_path:emoji",
+    "portable_path:lone-surrogate",
+    "portable_path:two-dots-inside",
+    "portable_path:tilde-and-plus-and-equals",
+    "portable_path:hash-percent-at",
+    "portable_path:brackets-braces-parens",
+    "portable_path:comma-semicolon-quote",
+    "portable_path:exclamation-ampersand-caret",
+    "portable_path:the-first-printable-character",
+    "portable_path:the-last-ascii-character-before-delete",
+    "portable_path:the-first-non-control-above-delete",
+    "portable_path:latin-one-no-break-space",
+    "portable_path:com-zero",
+    "portable_path:com-ten",
+    "portable_path:lpt-zero",
+    "portable_path:console",
+    "portable_path:prefixed-reserved-name",
+    "portable_path:reserved-name-with-a-suffix-letter",
+    "portable_path:reserved-name-inside-a-longer-first-part",
+    "portable_path:reserved-name-as-a-directory-prefix-in-a-longer-name",
+    "portable_path:leading-space-before-a-reserved-name",
+    "portable_path:com-one-with-a-letter-after",
+    "portable_path:hidden-in-the-middle-of-a-name",
+    "portable_path:manifest-name",
+    "portable_path:4096-characters",
+    "portable_path:keyword-argument",
+    "portable_path:type-none",
+    "portable_path:type-int",
+    "portable_path:type-zero",
+    "portable_path:type-true",
+    "portable_path:type-false",
+    "portable_path:type-float",
+    "portable_path:type-bytes",
+    "portable_path:type-bytearray",
+    "portable_path:type-list",
+    "portable_path:type-tuple",
+    "portable_path:type-dict",
+    "portable_path:type-empty-list",
+    "portable_path:type-path",
+    "portable_path:type-set",
+    "portable_path:empty",
+    "portable_path:4097-characters",
+    "portable_path:very-long-in-parts",
+    "portable_path:empty-part-leading-slash",
+    "portable_path:empty-part-trailing-slash",
+    "portable_path:empty-part-double-slash",
+    "portable_path:empty-part-only-a-slash",
+    "portable_path:empty-part-two-slashes",
+    "portable_path:dot-hidden-file",
+    "portable_path:dot-current-directory",
+    "portable_path:dot-parent-directory",
+    "portable_path:dot-single-dot",
+    "portable_path:dot-hidden-last-part",
+    "portable_path:dot-hidden-first-part",
+    "portable_path:dot-only-dots",
+    "portable_path:end-trailing-dot",
+    "portable_path:end-trailing-dot-in-the-middle",
+    "portable_path:end-trailing-space",
+    "portable_path:end-trailing-space-in-the-middle",
+    "portable_path:end-trailing-dot-after-extension",
+    "portable_path:end-trailing-space-last",
+    "portable_path:character-backslash",
+    "portable_path:character-backslash-alone",
+    "portable_path:character-colon",
+    "portable_path:character-colon-alone",
+    "portable_path:character-less-than",
+    "portable_path:character-less-than-alone",
+    "portable_path:character-greater-than",
+    "portable_path:character-greater-than-alone",
+    "portable_path:character-double-quote",
+    "portable_path:character-double-quote-alone",
+    "portable_path:character-pipe",
+    "portable_path:character-pipe-alone",
+    "portable_path:character-question-mark",
+    "portable_path:character-question-mark-alone",
+    "portable_path:character-asterisk",
+    "portable_path:character-asterisk-alone",
+    "portable_path:control-nul",
+    "portable_path:control-start-of-heading",
+    "portable_path:control-tab",
+    "portable_path:control-lf",
+    "portable_path:control-vertical-tab",
+    "portable_path:control-form-feed",
+    "portable_path:control-cr",
+    "portable_path:control-escape",
+    "portable_path:control-unit-separator",
+    "portable_path:control-crlf",
+    "portable_path:control-trailing-lf",
+    "portable_path:delete",
+    "portable_path:reserved-con",
+    "portable_path:reserved-upper",
+    "portable_path:reserved-mixed-case",
+    "portable_path:reserved-prn",
+    "portable_path:reserved-aux",
+    "portable_path:reserved-nul",
+    "portable_path:reserved-com1",
+    "portable_path:reserved-com9",
+    "portable_path:reserved-com5-upper",
+    "portable_path:reserved-lpt1",
+    "portable_path:reserved-lpt9",
+    "portable_path:reserved-lpt3-mixed",
+    "portable_path:reserved-with-an-extension",
+    "portable_path:reserved-with-a-long-extension",
+    "portable_path:reserved-with-an-empty-extension-then-text",
+    "portable_path:reserved-with-an-extension-of-dots",
+    "portable_path:reserved-in-a-directory",
+    "portable_path:reserved-as-a-directory",
+    "portable_path:reserved-in-the-middle",
+    "portable_path:reserved-com-with-an-extension",
+    "portable_path:reserved-extension-with-a-space",
+    "portable_path:reserved-extension-with-non-ascii",
+    "portable_path:reserved-extension-with-a-dash",
+    "strict_json:object",
+    "strict_json:empty-object",
+    "strict_json:empty-array",
+    "strict_json:array",
+    "strict_json:string",
+    "strict_json:integer",
+    "strict_json:negative-zero",
+    "strict_json:float-negative-zero",
+    "strict_json:float",
+    "strict_json:true",
+    "strict_json:null",
+    "strict_json:padded-with-whitespace",
+    "strict_json:overflowing-float-is-infinity",
+    "strict_json:huge-exponent-negative",
+    "strict_json:tiny-float",
+    "strict_json:big-integer",
+    "strict_json:integer-4300-digits",
+    "strict_json:keys-keep-their-order",
+    "strict_json:same-key-in-sibling-objects",
+    "strict_json:keys-differing-in-case",
+    "strict_json:non-ascii-text",
+    "strict_json:escaped-text",
+    "strict_json:escaped-lone-surrogate",
+    "strict_json:escaped-surrogate-pair",
+    "strict_json:raw-astral-character",
+    "strict_json:bytearray-input",
+    "strict_json:nan-as-a-string",
+    "strict_json:nan-as-a-key",
+    "strict_json:depth-limit-lists",
+    "strict_json:depth-limit-dicts",
+    "strict_json:depth-limit-mixed",
+    "strict_json:depth-limit-empty-containers",
+    "strict_json:object-with-nested-containers-at-depth",
+    "strict_json:wide-and-shallow",
+    "strict_json:keyword-argument",
+    "strict_json:node-limit-plus-one",
+    "strict_json:parser-recursion-lists",
+    "strict_json:invalid-empty",
+    "strict_json:invalid-whitespace-only",
+    "strict_json:invalid-truncated-object",
+    "strict_json:invalid-unterminated-string",
+    "strict_json:invalid-trailing-comma",
+    "strict_json:invalid-single-quotes",
+    "strict_json:invalid-two-values",
+    "strict_json:invalid-trailing-text",
+    "strict_json:invalid-leading-zero",
+    "strict_json:invalid-bare-word",
+    "strict_json:invalid-capital-true",
+    "strict_json:invalid-comment",
+    "strict_json:invalid-unquoted-key",
+    "strict_json:invalid-plus-sign",
+    "strict_json:invalid-hex-number",
+    "strict_json:invalid-lone-minus",
+    "strict_json:invalid-raw-control-in-string",
+    "strict_json:invalid-raw-tab-in-string",
+    "strict_json:invalid-bad-escape",
+    "strict_json:invalid-short-unicode-escape",
+    "strict_json:invalid-byte-order-mark",
+    "strict_json:invalid-integer-4301-digits",
+    "strict_json:invalid-lone-open-bracket",
+    "strict_json:invalid-only-a-comma",
+    "strict_json:invalid-array-without-commas",
+    "strict_json:invalid-colon-without-a-key",
+    "strict_json:undecodable-invalid-start-byte",
+    "strict_json:undecodable-truncated-sequence",
+    "strict_json:undecodable-overlong-nul",
+    "strict_json:undecodable-encoded-surrogate",
+    "strict_json:undecodable-latin-one-text",
+    "strict_json:undecodable-utf-16-text",
+    "strict_json:undecodable-continuation-byte-alone",
+    "strict_json:undecodable-beyond-unicode",
+    "strict_json:duplicate-top-level",
+    "strict_json:duplicate-same-value",
+    "strict_json:duplicate-nested",
+    "strict_json:duplicate-inside-an-array",
+    "strict_json:duplicate-deep",
+    "strict_json:duplicate-escaped-spelling",
+    "strict_json:duplicate-empty-key",
+    "strict_json:duplicate-three-times",
+    "strict_json:nonfinite-nan",
+    "strict_json:nonfinite-infinity",
+    "strict_json:nonfinite-negative-infinity",
+    "strict_json:nonfinite-nan-in-an-array",
+    "strict_json:nonfinite-infinity-in-an-object",
+    "strict_json:nonfinite-nested-negative-infinity",
+    "strict_json:argument-string",
+    "strict_json:argument-none",
+    "strict_json:argument-int",
+    "strict_json:argument-list",
+    "strict_json:argument-dict",
+    "validate_delivery:minimal-delivery",
+    "validate_delivery:keyword-arguments",
+    "validate_delivery:extra-manifest-fields-are-kept",
+    "validate_delivery:another-source-id",
+    "validate_delivery:source-id-absent-from-the-manifest-and-none",
+    "validate_delivery:padded-provenance-text",
+    "validate_delivery:several-arguments",
+    "validate_delivery:producer-with-extra-fields",
+    "validate_delivery:invocation-with-extra-fields",
+    "validate_delivery:three-nested-members",
+    "validate_delivery:members-declared-in-any-order",
+    "validate_delivery:delivery-of-a-v1-packet",
+    "validate_delivery:delivery-of-a-v2-packet",
+    "validate_delivery:delivery-of-a-v2-packet-with-markdown-content",
+    "validate_delivery:delivery-of-a-packet-the-validator-refuses",
+    "validate_delivery:packet-changed-by-one-byte-after-it-was-summed",
+    "validate_delivery:packet-with-a-lf-added-after-it-was-summed",
+    "validate_delivery:packet-is-a-nested-member",
+    "validate_delivery:member-with-non-ascii-bytes",
+    "validate_delivery:member-is-a-bytearray",
+    "validate_delivery:files-128-entries",
+    "validate_delivery:no-files-at-all",
+    "validate_delivery:only-the-packet",
+    "validate_delivery:manifest-named-with-another-case",
+    "validate_delivery:manifest-invalid-json",
+    "validate_delivery:manifest-empty",
+    "validate_delivery:manifest-duplicate-key",
+    "validate_delivery:manifest-nan",
+    "validate_delivery:manifest-undecodable",
+    "validate_delivery:manifest-is-array",
+    "validate_delivery:manifest-is-string",
+    "validate_delivery:manifest-is-number",
+    "validate_delivery:manifest-is-null",
+    "validate_delivery:manifest-is-true",
+    "validate_delivery:manifest-is-empty-array-of-manifests",
+    "validate_delivery:manifest-is-a-string",
+    "validate_delivery:files-is-none",
+    "validate_delivery:schema-missing",
+    "validate_delivery:schema-two",
+    "validate_delivery:schema-number",
+    "validate_delivery:schema-float",
+    "validate_delivery:schema-true",
+    "validate_delivery:kind-missing",
+    "validate_delivery:kind-other",
+    "validate_delivery:kind-case",
+    "validate_delivery:source-other",
+    "validate_delivery:source-case",
+    "validate_delivery:source-none-against-a-source",
+    "validate_delivery:source-missing-against-a-source",
+    "validate_delivery:source-argument-differs",
+    "validate_delivery:source-argument-is-none-and-the-manifest-names-one",
+    "validate_delivery:profile-missing",
+    "validate_delivery:profile-other",
+    "validate_delivery:profile-padded",
+    "validate_delivery:profile-previous-version",
+    "validate_delivery:manifest-checks-come-before-the-provenance-checks",
+    "validate_delivery:manifest-checks-come-before-the-members-checks",
+    "validate_delivery:generated-at-missing",
+    "validate_delivery:generated-at-a-number",
+    "validate_delivery:generated-at-blank-empty",
+    "validate_delivery:generated-at-blank-tab-and-newline",
+    "validate_delivery:generated-at-blank-no-break-space",
+    "validate_delivery:producer-missing",
+    "validate_delivery:producer-a-string",
+    "validate_delivery:producer-fields-no-name",
+    "validate_delivery:producer-fields-no-version",
+    "validate_delivery:producer-fields-blank-version",
+    "validate_delivery:producer-fields-name-a-number",
+    "validate_delivery:producer-fields-version-none",
+    "validate_delivery:invocation-missing",
+    "validate_delivery:invocation-a-list",
+    "validate_delivery:executed-by-missing",
+    "validate_delivery:executed-by-other",
+    "validate_delivery:executed-by-case",
+    "validate_delivery:argv-missing",
+    "validate_delivery:argv-none",
+    "validate_delivery:argv-a-string",
+    "validate_delivery:argv-empty",
+    "validate_delivery:argv-item-a-number",
+    "validate_delivery:argv-item-blank",
+    "validate_delivery:argv-item-second-blank",
+    "validate_delivery:argv-item-second-a-number",
+    "validate_delivery:plugins-enabled-true",
+    "validate_delivery:plugins-enabled-missing",
+    "validate_delivery:plugins-enabled-zero",
+    "validate_delivery:hooks-enabled-true",
+    "validate_delivery:hooks-enabled-missing",
+    "validate_delivery:hooks-enabled-zero",
+    "validate_delivery:network-access-true",
+    "validate_delivery:network-access-missing",
+    "validate_delivery:network-access-zero",
+    "validate_delivery:provenance-comes-before-the-members-checks",
+    "validate_delivery:provenance-type-error-order-producer-before-invocation",
+    "validate_delivery:files-missing",
+    "validate_delivery:files-none",
+    "validate_delivery:files-a-dict",
+    "validate_delivery:files-a-string",
+    "validate_delivery:files-a-tuple-like",
+    "validate_delivery:files-empty",
+    "validate_delivery:files-129-entries",
+    "validate_delivery:member-none",
+    "validate_delivery:member-a-string",
+    "validate_delivery:member-after-a-valid-one-is-not-an-object",
+    "validate_delivery:member-path-missing",
+    "validate_delivery:member-path-empty",
+    "validate_delivery:member-path-absolute",
+    "validate_delivery:member-path-hidden",
+    "validate_delivery:member-path-reserved",
+    "validate_delivery:member-path-4097-characters",
+    "validate_delivery:member-path-unsafe-before-the-other-fields",
+    "validate_delivery:member-is-the-manifest",
+    "validate_delivery:member-is-the-manifest-first-and-alone",
+    "validate_delivery:member-listed-twice",
+    "validate_delivery:member-listed-twice-not-adjacent",
+    "validate_delivery:member-not-among-the-files",
+    "validate_delivery:member-path-differs-in-case",
+    "validate_delivery:an-absent-member-before-a-bad-checksum",
+    "validate_delivery:a-bad-checksum-before-an-absent-member",
+    "validate_delivery:a-duplicate-before-a-bad-checksum",
+    "validate_delivery:size-missing",
+    "validate_delivery:size-none",
+    "validate_delivery:size-a-string",
+    "validate_delivery:size-a-float",
+    "validate_delivery:size-true",
+    "validate_delivery:size-false",
+    "validate_delivery:size-true-for-a-one-byte-member",
+    "validate_delivery:size-false-for-an-empty-member",
+    "validate_delivery:size-one-more",
+    "validate_delivery:size-one-less",
+    "validate_delivery:size-zero",
+    "validate_delivery:sha256-missing",
+    "validate_delivery:sha256-upper-case",
+    "validate_delivery:sha256-of-other-bytes",
+    "validate_delivery:sha256-with-a-prefix",
+    "validate_delivery:sha256-truncated",
+    "validate_delivery:sha256-a-number",
+    "validate_delivery:the-second-member-has-the-bad-digest",
+    "validate_delivery:size-is-checked-before-the-digest-but-both-give-one-reason",
+    "validate_delivery:a-file-the-manifest-does-not-declare",
+    "validate_delivery:an-undeclared-file-after-a-bad-checksum-is-not-reached",
+    "validate_delivery:an-undeclared-file-before-the-packet-path-is-checked",
+    "validate_delivery:packet-path-missing",
+    "validate_delivery:packet-path-empty",
+    "validate_delivery:packet-path-hidden",
+    "validate_delivery:packet-path-reserved",
+    "validate_delivery:packet-path-is-not-a-declared-member",
+    "validate_delivery:packet-path-differs-in-case",
+    "validate_delivery:packet-path-is-the-manifest",
+    "validate_delivery:packet-path-with-a-trailing-slash",
+    "validate_delivery:manifest-of-250000-nodes-passes-the-bound",
+):
+    CASES.retire(vector_id, MOVED)
+# The depth bound's text occurred twice in this stem and occurs once in _core_packets, so its guard lost the occurrence number.
+for vector_id in (
+    "strict_json:depth-lists-65-deep-with-a-leaf",
+    "strict_json:depth-lists-66-empty",
+    "strict_json:depth-dicts-65-deep-with-a-leaf",
+    "strict_json:depth-mixed-65-deep",
+    "strict_json:depth-lists-1000-deep",
+    "strict_json:depth-lists-2000-deep-empty",
+    "validate_delivery:manifest-deep",
+):
+    CASES.retire(vector_id, MOVED + '; guards were [["depth > MAX_DEPTH", 2]]')
