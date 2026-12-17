@@ -13,8 +13,6 @@
     ["_normalized_contract", "pathlib.Path(__file__).resolve().parent in _SCRIPT_DIR"],
     ["_normalized_contract", "sys.path in <module>"],
     ["_normalized_contract", "sys.path.insert(0, str(_SCRIPT_DIR)) in <module>"],
-    ["_qualified_packet", "_packet_engine.ENGINE_DISTRIBUTION"],
-    ["_qualified_packet", "_packet_engine.ENGINE_VERSION"],
     ["_record_artifacts", "_qualified_packet.IntakeInvalid"],
     ["_record_artifacts", "_qualified_packet.portable_path"],
     ["_record_artifacts", "_qualified_packet.strict_json"],
