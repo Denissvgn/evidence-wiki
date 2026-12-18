@@ -83,6 +83,21 @@ def test_the_core_refuses_with_the_evidence_class(tree):
 
 
 @each_tree
+def test_the_core_refuses_one_byte_over_the_file_and_byte_total_bounds(tree):
+    """A vector holds bytes as hex text and cannot carry 16 MiB, so both byte bounds are checked here."""
+    core = fresh(tree, "_core_artifacts")
+    largest = bytes(core.MAX_FILE_BYTES)  # one object shared by every file, so the test holds 16 MiB
+    count, remainder = divmod(core.MAX_BYTES, core.MAX_FILE_BYTES)
+    assert remainder == 0
+    at_the_bound = {f"f{index}": largest for index in range(count)}
+    core.validate_file_bounds(at_the_bound)
+    with pytest.raises(core.EvidenceInvalid, match="artifact_bound_exceeded"):
+        core.validate_file_bounds({**at_the_bound, "g": b"x"})
+    with pytest.raises(core.EvidenceInvalid, match="artifact_bound_exceeded"):
+        core.validate_file_bounds({"f": largest + b"x"})
+
+
+@each_tree
 def test_the_core_stem_imports_no_engine_stem(tree):
     source = (REPO_ROOT / tree / "_core_artifacts.py").read_text(encoding="utf-8")
     imported = {line.split()[1] for line in source.splitlines() if line.startswith(("import ", "from "))}
