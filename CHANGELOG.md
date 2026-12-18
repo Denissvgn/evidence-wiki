@@ -161,6 +161,19 @@
   above: earlier snapshots still verify, and a snapshot registered but not yet
   exported before an upgrade must be prepared and registered again. Run
   `evidence-wiki upgrade` to refresh a workspace.
+- The evidence artifact closure checks that read only the bytes handed in
+  (`artifact_path`, `file_binding`, `closure_identity`, `json_document`,
+  `validate_file_bounds`, `validate_members` and the closure bounds `MAX_FILES`,
+  `MAX_ENTRIES`, `MAX_BYTES`, `MAX_FILE_BYTES` and `MAX_DEPTH`) move from
+  `scripts/_record_artifacts.py` to the new starter script
+  `scripts/_core_artifacts.py`. The old script still provides every moved name,
+  bound to the same objects, so closure identities, reasons and refusals are
+  unchanged. Observing and capturing a closure from the workspace stay in the old
+  script. Both implementation identities bind the new script through the `_core_*`
+  files, so identities differ again from earlier ones, with the same consequences as
+  above: earlier snapshots still verify, and a snapshot registered but not yet
+  exported before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

@@ -3,30 +3,28 @@
 
 from __future__ import annotations
 
-import hashlib
 import stat
 from pathlib import Path
-from typing import Any
 
-from _core_bounds import EvidenceInvalid, bounded_list, digest, exact_object
-from _core_canonical import content_id
+import _core_artifacts
+from _core_bounds import EvidenceInvalid, bounded_list, digest, exact_object  # noqa: F401 -- also read via this stem
 from _evidence_revision import observation, read_observed_file
 from _native_fs import os
-from _qualified_packet import IntakeInvalid, open_directory, portable_path, strict_json
+from _qualified_packet import IntakeInvalid, open_directory, strict_json  # noqa: F401 -- also read via this stem
 from _script_errors import ScriptRefusal
 
-MAX_FILES = 256
-MAX_ENTRIES = 512
-MAX_BYTES = 64 * 1024 * 1024
-MAX_FILE_BYTES = 16 * 1024 * 1024
-MAX_DEPTH = 32
+MAX_FILES = _core_artifacts.MAX_FILES
+MAX_ENTRIES = _core_artifacts.MAX_ENTRIES
+MAX_BYTES = _core_artifacts.MAX_BYTES
+MAX_FILE_BYTES = _core_artifacts.MAX_FILE_BYTES
+MAX_DEPTH = _core_artifacts.MAX_DEPTH
 
-
-def artifact_path(value: Any) -> str:
-    try:
-        return portable_path(value)
-    except IntakeInvalid as exc:
-        raise EvidenceInvalid("unsafe_artifact_path") from exc
+artifact_path = _core_artifacts.artifact_path
+file_binding = _core_artifacts.file_binding
+closure_identity = _core_artifacts.closure_identity
+json_document = _core_artifacts.json_document
+validate_file_bounds = _core_artifacts.validate_file_bounds
+validate_members = _core_artifacts.validate_members
 
 
 def observe_artifacts(root: Path, relative: str) -> dict[str, tuple[int, ...]]:
@@ -92,68 +90,3 @@ def capture_artifacts(root: Path, relative: str) -> dict[str, bytes]:
         except OSError as exc:
             raise EvidenceInvalid("artifact_unreadable") from exc
     raise EvidenceInvalid("artifact_revision_changed")
-
-
-def file_binding(data: bytes) -> dict[str, Any]:
-    return {"content_hash": "sha256:" + hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
-
-
-def closure_identity(files: dict[str, bytes]) -> str:
-    return content_id("evidence-artifact-closure/v1", {path: file_binding(data) for path, data in sorted(files.items())})
-
-
-def json_document(data: bytes) -> dict[str, Any]:
-    try:
-        result = strict_json(data)
-    except ValueError as exc:
-        raise EvidenceInvalid("invalid_evidence_json") from exc
-    if not isinstance(result, dict):
-        raise EvidenceInvalid("invalid_evidence_document")
-    return result
-
-
-def validate_file_bounds(files: dict[str, bytes]) -> None:
-    """Apply the same closure limits to captured and caller-supplied bytes."""
-    if not isinstance(files, dict) or not 1 <= len(files) <= MAX_FILES:
-        raise EvidenceInvalid("artifact_bound_exceeded")
-    total = 0
-    entries: set[str] = set()
-    folded: dict[str, str] = {}
-    for path, data in files.items():
-        parts = artifact_path(path).split("/")
-        if len(parts) > MAX_DEPTH + 1 or not isinstance(data, bytes) or len(data) > MAX_FILE_BYTES:
-            raise EvidenceInvalid("artifact_bound_exceeded")
-        total += len(data)
-        if total > MAX_BYTES:
-            raise EvidenceInvalid("artifact_bound_exceeded")
-        for end in range(1, len(parts) + 1):
-            entry = "/".join(parts[:end])
-            if entry.casefold() in folded and folded[entry.casefold()] != entry:
-                raise EvidenceInvalid("artifact_path_collision")
-            if end < len(parts) and entry in files:
-                raise EvidenceInvalid("artifact_path_collision")
-            entries.add(entry)
-            folded[entry.casefold()] = entry
-            if len(entries) > MAX_ENTRIES:
-                raise EvidenceInvalid("artifact_bound_exceeded")
-
-
-def validate_members(declared: Any, files: dict[str, bytes], record_name: str) -> dict[str, dict[str, Any]]:
-    validate_file_bounds(files)
-    members: dict[str, dict[str, Any]] = {}
-    for member in bounded_list(declared, maximum=MAX_FILES - 1):
-        exact_object(member, {"path", "content_hash", "size_bytes", "role"})
-        path = artifact_path(member["path"])
-        digest(member["content_hash"])
-        if type(member["size_bytes"]) is not int or not 0 <= member["size_bytes"] <= MAX_FILE_BYTES:
-            raise EvidenceInvalid("invalid_artifact_size")
-        if member["role"] not in {"input", "patch", "environment", "dependency", "tool", "suite", "log", "output", "context", "context-packet", "provenance"}:
-            raise EvidenceInvalid("invalid_artifact_role")
-        if path == record_name or path in members or path not in files:
-            raise EvidenceInvalid("artifact_membership_mismatch")
-        if file_binding(files[path]) != {key: member[key] for key in ("content_hash", "size_bytes")}:
-            raise EvidenceInvalid("artifact_content_mismatch")
-        members[path] = member
-    if set(files) != {record_name, *members}:
-        raise EvidenceInvalid("artifact_closure_incomplete")
-    return members
