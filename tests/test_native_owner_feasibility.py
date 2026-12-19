@@ -498,3 +498,51 @@ def test_changed_group_identity_is_rejected_without_signal(monkeypatch):
     with pytest.raises(ValueError, match="native_child_group_identity"):
         runner._signal_owned_group(process, signal.SIGTERM)
     assert not process._waitpid_lock.locked()
+
+
+def _deny_while_leader_exits(monkeypatch, process):
+    """Deny repeated group signals to an unreaped leader that exits during the last one."""
+    actual, asked = os.killpg, []
+
+    def killpg(group, selected_signal):
+        if not selected_signal or len(asked) >= 5:
+            return actual(group, selected_signal)
+        asked.append(selected_signal)
+        assert process.returncode is None and process._waitpid_lock.locked()
+        if len(asked) == 5:
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return asked
+
+
+def _deny_every_signal(monkeypatch):
+    actual, asked = os.killpg, []
+
+    def killpg(_group, selected_signal):
+        asked.append(selected_signal)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return actual, asked
+
+
+def test_owned_stop_waits_out_repeated_denials_while_its_unreaped_leader_exits(monkeypatch):
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
+    asked = _deny_while_leader_exits(monkeypatch, process)
+    runner._stop_owned_group(process)
+    assert asked == [signal.SIGTERM] * 5 and process.returncode == 0
+
+
+def test_owned_stop_reports_a_lasting_denial_while_its_leader_keeps_running(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    send, asked = _deny_every_signal(monkeypatch)
+    try:
+        with pytest.raises(PermissionError):
+            runner._stop_owned_group(process)
+        assert process.returncode is None and len(asked) > 1 and not process._waitpid_lock.locked()
+    finally:
+        send(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)

@@ -688,3 +688,13 @@ def test_stop_group_reports_a_denial_when_a_member_outlives_the_exited_leader(mo
         assert process.returncode == 0 and owners._group_alive(process)
     finally:
         actual(process.pid, signal.SIGKILL)
+
+
+def test_stop_group_waits_for_an_exiting_member_still_listed_after_the_leader(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    process.wait(timeout=5)
+    _deny_group_signals(monkeypatch, lambda: True)
+    listed = [True] * 6
+    monkeypatch.setattr(owners, "_group_alive", lambda _process: bool(listed) and listed.pop())
+    owners._stop_group(process)
+    assert not listed

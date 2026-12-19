@@ -213,3 +213,51 @@ def test_actual_reaped_group_unknown_retains_failure_without_completion(tmp_path
     checked = read(plan, argv, options, result, native_child_scope=SCOPE)
     with pytest.raises(ValueError, match="producer_completion_invalid"):
         observer.producer_cleanup_proof(checked, worker_pid=12345, **SCOPE)
+
+
+def _deny_while_leader_exits(monkeypatch, process):
+    """Deny repeated group signals to an unreaped leader that exits during the last one."""
+    actual, asked = os.killpg, []
+
+    def killpg(group, selected_signal):
+        if not selected_signal or len(asked) >= 5:
+            return actual(group, selected_signal)
+        asked.append(selected_signal)
+        assert process.returncode is None and process._waitpid_lock.locked()
+        if len(asked) == 5:
+            process.stdin.close()
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return asked
+
+
+def _deny_every_signal(monkeypatch):
+    actual, asked = os.killpg, []
+
+    def killpg(_group, selected_signal):
+        asked.append(selected_signal)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return actual, asked
+
+
+def test_completion_waits_out_repeated_denials_while_its_unreaped_leader_exits(monkeypatch):
+    process = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, start_new_session=True)  # noqa: S603 -- fixed test child.
+    asked = _deny_while_leader_exits(monkeypatch, process)
+    certificate = CommandCompletion(process, SCOPE, "b" * 64).close()
+    assert asked == [signal.SIGKILL] * 5
+    assert certificate is not None and certificate["returncode"] == process.returncode == 0
+
+
+def test_completion_certifies_nothing_under_a_lasting_denial(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    send, asked = _deny_every_signal(monkeypatch)
+    try:
+        assert CommandCompletion(process, SCOPE, "b" * 64).close() is None
+        assert process.returncode is None and len(asked) > 1
+    finally:
+        send(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)

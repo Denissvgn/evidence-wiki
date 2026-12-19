@@ -31,6 +31,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from evidence_wiki._process_groups import signal_unreaped_group  # noqa: E402
 from tools._integration_costs import freeze_cost_plan, validate_cost_plan  # noqa: E402
 from tools._integration_improvement import validate_plan  # noqa: E402
 from tools._integration_improvement_owners import evidence_pins  # noqa: E402
@@ -185,8 +186,7 @@ def _signal_owned_group(process, selected_signal):
         if process.returncode is not None:
             return
         try:
-            require(os.getpgid(process.pid) == process.pid, "native_child_group_identity")
-            os.killpg(process.pid, selected_signal)
+            require(signal_unreaped_group(process, selected_signal), "native_child_group_identity")
         except ProcessLookupError:
             # The actual owned leader may have exited without being reaped.
             # Its next wait and read-only group check still must confirm close.
