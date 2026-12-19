@@ -6,7 +6,8 @@ use and the error they raise. Each is a pure function of its arguments. A value 
 value; capture stores what the basis returns. A refusal case names the class reference and
 message it expects and, as ``guard``, the expression or statement of the stem the exception
 comes from. The vectors of every name but ``require`` were first captured from
-``_evidence_authority``, which defined them before they moved here; each keeps its id, and that
+``_evidence_authority``, which defined them before they moved here, and part of those of
+``require`` from ``_temporal_contract``, which had its own copy; each keeps its id, and that
 stem's ledger retires it there. Comments say why an input was chosen.
 """
 
@@ -302,7 +303,6 @@ REQUIRE = "not condition"
 for slug, condition in (("true", True), ("one", 1), ("text", "x"), ("non-empty-list", [0]), ("non-empty-dict", {"a": None}),
                         ("negative-one", -1), ("nan-is-true", float("nan"))):
     CASES.value("require", f"holds-{slug}", args=[condition, "strict_schema_shape_invalid"])
-CASES.value("require", "keyword-arguments", kwargs={"condition": True, "reason": "invalid_digest"})
 CASES.value("require", "reason-is-not-looked-at-when-the-condition-holds", args=[True, None])
 for slug, condition in (("false", False), ("zero", 0), ("negative-zero", -0.0), ("empty-text", ""), ("empty-list", []),
                         ("empty-dict", {}), ("none", None), ("empty-tuple", ()), ("decimal-zero", Decimal("0"))):
@@ -315,3 +315,22 @@ for slug, reason, message in (("empty", "", ""), ("crlf", "a\r\nb", "a\r\nb"), (
                               ("lone-surrogate", "a\ud800", "a\ud800"), ("number", 7, "7"), ("none", None, "None"),
                               ("list", ["a", 1], "['a', 1]")):
     CASES.refusal("require", f"reason-{slug}", args=[False, reason], raises=INVALID, message=message, guard=REQUIRE)
+# The vectors below were first captured from _temporal_contract, whose own copy of require had the same body.
+for slug, condition in (("true", True), ("one", 1), ("text", "x"), ("list", [0]), ("dict", {"": 0}), ("tuple", (None,)),
+                        ("minus-one", -1), ("float", 0.5), ("bytes", b"0"), ("object-instance", ValueError("x")),
+                        ("false-text", "False")):
+    CASES.value("require", f"truthy-{slug}", args=[condition, "reason"])
+for slug, condition in (("false", False), ("zero", 0), ("none", None), ("empty-text", ""), ("empty-list", []), ("empty-dict", {}),
+                        ("empty-tuple", ()), ("zero-float", 0.0), ("negative-zero", -0.0), ("empty-bytes", b""), ("empty-set", set())):
+    CASES.refusal("require", f"falsy-{slug}", args=[condition, "named_reason"], raises=INVALID, message="named_reason", guard=REQUIRE)
+CASES.refusal("require", "reason-with-text-of-every-kind", args=[False, "café\r\n\t\U0001f600\ud800"], raises=INVALID,
+              message="café\r\n\t\U0001f600\ud800", guard=REQUIRE)
+CASES.refusal("require", "empty-reason", args=[False, ""], raises=INVALID, message="", guard=REQUIRE)
+CASES.refusal("require", "reason-is-not-text", args=[False, 5], raises=INVALID, message="5", guard=REQUIRE)
+CASES.refusal("require", "reason-is-none", args=[False, None], raises=INVALID, message="None", guard=REQUIRE)
+CASES.value("require", "keyword-arguments", kwargs={"condition": True, "reason": "x"})
+CASES.refusal("require", "keyword-arguments-refused", kwargs={"condition": False, "reason": "x"}, raises=INVALID, message="x", guard=REQUIRE)
+
+CASES.restate("require:keyword-arguments",
+              "two vectors had this id: it now has the input of the one that moved here from _temporal_contract, whose reason is x "
+              "where this stem's was invalid_digest; the condition holds in both, so neither reason is read")
