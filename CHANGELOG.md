@@ -174,6 +174,18 @@
   above: earlier snapshots still verify, and a snapshot registered but not yet
   exported before an upgrade must be prepared and registered again. Run
   `evidence-wiki upgrade` to refresh a workspace.
+- The temporal checks that read only the values handed in (`claim`, `interval`,
+  `source_times`, `availability_receipt`, `request_document`, `qualify_time` and the
+  constants `SOURCE_SCHEMA`, `AVAILABILITY_SCHEMA`, `REQUEST_SCHEMA`, `MODES` and
+  `BOUNDS`) move from `scripts/_temporal_contract.py` to the new starter script
+  `scripts/_core_temporal.py`. The old script still provides every moved name,
+  bound to the same objects, so reasons and refusals are unchanged.
+  Authenticating an availability receipt against the host trust policy stays in the
+  old script. Both implementation identities bind the new script through the `_core_*`
+  files, so identities differ again from earlier ones, with the same consequences as
+  above: earlier snapshots still verify, and a snapshot registered but not yet
+  exported before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper
