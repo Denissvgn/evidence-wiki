@@ -29,23 +29,36 @@ jobs:
     uses: ./.github/workflows/check-compatibility.yml
 
   test:
-    name: ${{ matrix.platform.name }} / shard ${{ matrix.shard }}
+    name: ${{ matrix.name }} / shard ${{ matrix.shard }}
     needs: compatibility
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft && vars.LOCAL_CI_ENABLED != 'true'
     env:
-      EVIDENCE_WIKI_EXPECTED_PYTHON: ${{ matrix.platform.python-version }}
-    runs-on: ${{ matrix.platform.os }}
+      EVIDENCE_WIKI_EXPECTED_PYTHON: ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # GitHub runs at most five macOS jobs at once, so macOS uses five shards. Both runners
+      # work on two groups at a time: that matches the physical cores of a Linux runner and
+      # leaves one of the three macOS cores to the processes the tests start themselves.
+      # `shards` must equal the number of shard cells its platform keeps after `exclude`.
       matrix:
-        shard: [1, 2, 3]
-        platform:
-          - name: Ubuntu / Python 3.14
-            os: ubuntu-latest
+        os: [ubuntu-latest, macos-latest]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        exclude:
+          - {os: macos-latest, shard: 6}
+          - {os: macos-latest, shard: 7}
+          - {os: macos-latest, shard: 8}
+        include:
+          - os: ubuntu-latest
+            name: Ubuntu / Python 3.14
             python-version: "3.14.7"
-          - name: macOS / Python 3.14
-            os: macos-latest
+            shards: 8
+            workers: 2
+          - os: macos-latest
+            name: macOS / Python 3.14
             python-version: "3.14.7"
+            shards: 5
+            workers: 2
 
     steps:
       - name: Check out repository
@@ -54,12 +67,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: ${{ matrix.platform.python-version }}
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
 
       - name: Install and verify optional Poppler compatibility backend
-        if: matrix.platform.name == 'Ubuntu / Python 3.14'
+        if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           sudo apt-get update
@@ -81,7 +94,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-compatibility-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ runner.os }}-${{ matrix.platform.python-version }}-cell-${{ matrix.shard }}
+          name: ci-compatibility-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ runner.os }}-${{ matrix.python-version }}-cell-${{ matrix.shard }}
           path: compatibility-evidence/
           if-no-files-found: warn
           retention-days: 90
@@ -89,7 +102,8 @@ jobs:
       - name: Run tests and quality checks
         shell: bash
         run: |
-          .venv/bin/python tools/run_test_groups.py --group-size 48 --shard-count 3 --shard-index ${{ matrix.shard }}
+          .venv/bin/python tools/run_test_groups.py --group-size 48 --assignment balanced --workers ${{ matrix.workers }} \
+            --shard-count ${{ matrix.shards }} --shard-index ${{ matrix.shard }}
           .venv/bin/python -m ruff check .
           .venv/bin/python tools/sync_vendored_scripts.py --check
 
@@ -98,7 +112,7 @@ jobs:
       - name: Store the successful shard manifest
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: suite-${{ github.sha }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.platform.python-version }}-shard-${{ matrix.shard }}
+          name: suite-${{ github.sha }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.python-version }}-shard-${{ matrix.shard }}
           path: suite-evidence/manifest.json
           if-no-files-found: error
           overwrite: true
@@ -108,7 +122,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: suite-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.platform.python-version }}-shard-${{ matrix.shard }}
+          name: suite-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.python-version }}-shard-${{ matrix.shard }}
           path: suite-evidence/
           if-no-files-found: warn
           retention-days: 90
@@ -213,11 +227,17 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install --editable ".[dev]"
 
-      - name: Download all suite shards from this run
+      - name: Download all Linux suite shards from this run
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
-          pattern: suite-${{ github.sha }}-*-shard-*
-          path: suite-shards/
+          pattern: suite-${{ github.sha }}-Linux-*-shard-*
+          path: suite-shards/linux/
+
+      - name: Download all macOS suite shards from this run
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          pattern: suite-${{ github.sha }}-macOS-*-shard-*
+          path: suite-shards/macos/
 
       - name: Verify complete execution on every platform
         shell: bash
@@ -225,10 +245,12 @@ jobs:
           SUITE_COMMIT: ${{ github.sha }}
           SUITE_RUN_ID: ${{ github.run_id }}
         run: |
-          .venv/bin/python -m tools.verify_test_shards --evidence suite-shards \
-            --commit "$SUITE_COMMIT" --run-id "$SUITE_RUN_ID" --shard-count 3 --group-size 48 \
-            --platform Linux/X64/3.14 --platform macOS/ARM64/3.14 \
-            --python-patch Linux/X64/3.14=3.14.7 --python-patch macOS/ARM64/3.14=3.14.7
+          .venv/bin/python -m tools.verify_test_shards --evidence suite-shards/linux \
+            --commit "$SUITE_COMMIT" --run-id "$SUITE_RUN_ID" --shard-count 8 --group-size 48 --assignment balanced \
+            --platform Linux/X64/3.14 --python-patch Linux/X64/3.14=3.14.7
+          .venv/bin/python -m tools.verify_test_shards --evidence suite-shards/macos \
+            --commit "$SUITE_COMMIT" --run-id "$SUITE_RUN_ID" --shard-count 5 --group-size 48 --assignment balanced \
+            --platform macOS/ARM64/3.14 --python-patch macOS/ARM64/3.14=3.14.7
 
       - name: Download this run's candidate distributions
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0

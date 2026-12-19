@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from tools.run_test_groups import COMBINED_MODULES, groups, source_identity
+from tools.run_test_groups import ASSIGNMENTS, COMBINED_MODULES, assign, groups, source_identity
 
 
 def check_run(row: dict, label: str, expected: list[str], *, collect: bool = False) -> None:
@@ -22,7 +22,8 @@ def check_run(row: dict, label: str, expected: list[str], *, collect: bool = Fal
 
 
 def verify(root: Path, evidence: Path, *, commit: str, run_id: str, platforms: list[str],
-           shard_count: int, group_size: int = 160, python_patches: dict[str, str] | None = None) -> dict:
+           shard_count: int, group_size: int = 160, python_patches: dict[str, str] | None = None,
+           assignment: str = "round-robin") -> dict:
     """Compare each platform's full collection with every expected shard and order."""
     if not commit or not run_id or not platforms or len(set(platforms)) != len(platforms):
         raise ValueError("commit, run ID and unique expected platforms are required")
@@ -56,7 +57,8 @@ def verify(root: Path, evidence: Path, *, commit: str, run_id: str, platforms: l
                 or report["source_sha256"] != identity or report["sources_unchanged"] is not True):
             raise ValueError(f"{platform} shard {index}: source or workflow run identity differs")
         if (report["status"] != "passed" or shard["count"] != shard_count
-                or report["group_size"] != group_size or report["targets"] != ["tests"]):
+                or report["group_size"] != group_size or report["targets"] != ["tests"]
+                or report.get("assignment", "round-robin") != assignment):
             raise ValueError(f"{platform} shard {index}: failed or incompatible suite plan")
         reports[platform][index] = report
 
@@ -73,10 +75,10 @@ def verify(root: Path, evidence: Path, *, commit: str, run_id: str, platforms: l
             raise ValueError(f"{platform}: shard count exceeds the number of test groups")
         modules = [module for module in COMBINED_MODULES if any(node.startswith(module + "::") for node in nodes)]
         orders = [("combined-forward", modules), ("combined-reverse", modules[::-1])] if len(modules) >= 2 else []
+        assigned = assign(root, planned, shard_count, assignment)
         for index, report in shards.items():
             check_run(report["collection"], "collection", nodes, collect=True)
-            selected = [(f"group-{number:03}", members) for number, members in enumerate(planned, 1)
-                        if (number - 1) % shard_count == index - 1]
+            selected = [(f"group-{number:03}", planned[number - 1]) for number in assigned[index - 1]]
             if len(report["groups"]) != len(selected):
                 raise ValueError(f"{platform} shard {index}: missing or extra groups")
             for row, (label, members) in zip(report["groups"], selected, strict=True):
@@ -101,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", action="append", required=True, dest="platforms", metavar="OS/ARCH/PYTHON")
     parser.add_argument("--shard-count", type=int, required=True)
     parser.add_argument("--group-size", type=int, default=160)
+    parser.add_argument("--assignment", choices=ASSIGNMENTS, default="round-robin")
     parser.add_argument("--python-patch", action="append", metavar="OS/ARCH/PYTHON=PATCH")
     args = parser.parse_args(argv)
     try:
@@ -114,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
                 patches[platform] = patch
         summary = verify(args.root.resolve(), args.evidence.resolve(), commit=args.commit, run_id=args.run_id,
                          platforms=args.platforms, shard_count=args.shard_count, group_size=args.group_size,
-                         python_patches=patches)
+                         python_patches=patches, assignment=args.assignment)
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         print(f"Suite shard verification failed: {error}")
         return 1

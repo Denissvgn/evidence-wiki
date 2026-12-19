@@ -45,6 +45,20 @@ def conditional_matrix(value, *, local=False):
     return json.loads(choices[0 if local else 1])
 
 
+def expanded_matrix(matrix: dict) -> list[dict]:
+    """Expand a matrix as GitHub does: cross the axes, drop exclusions, then extend matching cells."""
+    axes = {name: values for name, values in matrix.items() if name not in {"include", "exclude"}}
+    cells = [dict(zip(axes, values, strict=True)) for values in itertools.product(*axes.values())]
+    cells = [cell for cell in cells
+             if not any(all(cell[key] == value for key, value in row.items()) for row in matrix.get("exclude", []))]
+    for row in matrix.get("include", []):
+        matching = [cell for cell in cells if all(cell[key] == row[key] for key in axes if key in row)]
+        assert matching, "an unmatched include row would add a cell of its own"
+        for cell in matching:
+            cell.update(row)
+    return cells
+
+
 FALLBACK_CONDITION = ("github.event_name != 'pull_request' || !github.event.pull_request.draft"
                       " && vars.LOCAL_CI_ENABLED != 'true'")
 CONDITION_TOKEN = re.compile(r"\s+|&&|\|\||!=|==|!|\(|\)|'[^']*'|always\(\)|cancelled\(\)|[A-Za-z_][A-Za-z_.]*")
@@ -314,13 +328,18 @@ def test_ci_shards_cover_every_platform_and_gate_packaging_on_complete_results()
     workflow = yaml.safe_load(CI_WORKFLOW_PATH.read_text(encoding="utf-8"))
     test, package = workflow["jobs"]["test"], workflow["jobs"]["package"]
     build, installed = workflow["jobs"]["build"], workflow["jobs"]["installed"]
-    matrix = test["strategy"]["matrix"]
-    assert set(matrix) == {"platform", "shard"}
-    assert matrix["shard"] == [1, 2, 3]
-    expected = {("ubuntu-latest", "3.14.7"), ("macos-latest", "3.14.7")}
-    fallback = conditional_matrix(matrix["platform"])
-    assert {(cell["os"], cell["python-version"]) for cell in fallback} == expected
-    assert len(list(itertools.product(fallback, matrix["shard"]))) == 6
+    cells = expanded_matrix(test["strategy"]["matrix"])
+    assert {(cell["os"], cell["python-version"]) for cell in cells} == {("ubuntu-latest", "3.14.7"), ("macos-latest", "3.14.7")}
+    plans = {}
+    for cell in cells:
+        assert set(cell) == {"os", "shard", "name", "python-version", "shards", "workers"}
+        plans.setdefault(cell["os"], []).append((cell["shard"], cell["shards"], cell["workers"]))
+    # Every platform runs each shard of its own plan exactly once.
+    for rows in plans.values():
+        assert sorted(shard for shard, _, _ in rows) == list(range(1, rows[0][1] + 1))
+        assert len({(shards, workers) for _, shards, workers in rows}) == 1 and rows[0][2] >= 1
+    # The account runs at most five macOS jobs at once; a sixth shard would only wait.
+    assert len(plans["macos-latest"]) <= 5
     for job in (test, workflow["jobs"]["compatibility"]):
         assert job["if"] == FALLBACK_CONDITION
     assert test["strategy"]["fail-fast"] is False
@@ -337,7 +356,8 @@ def test_ci_shards_cover_every_platform_and_gate_packaging_on_complete_results()
     commands = [step["run"] for step in test["steps"] if "tools/run_test_groups.py" in step.get("run", "")]
     assert len(commands) == 1
     command = commands[0]
-    assert "--shard-count 3 --shard-index ${{ matrix.shard }}" in command and "--group-size 48" in command
+    assert "--shard-count ${{ matrix.shards }} --shard-index ${{ matrix.shard }}" in command and "--group-size 48" in command
+    assert "--assignment balanced" in command and "--workers ${{ matrix.workers }}" in command
     assert ".venv/bin/python" in command and "--timeout" not in command
     assert "-m ruff check ." in command and "sync_vendored_scripts.py --check" in command
     assert all("runner.os" not in step.get("if", "") for step in test["steps"])
@@ -352,19 +372,26 @@ def test_ci_shards_cover_every_platform_and_gate_packaging_on_complete_results()
     assert manifest["with"]["if-no-files-found"] == "error" and "github.run_attempt" not in manifest["with"]["name"]
     assert test["steps"].index(manifest) < test["steps"].index(upload)
     steps = package["steps"]
-    download = next(step for step in steps if "actions/download-artifact@" in step.get("uses", ""))
+    downloads = [step for step in steps if step.get("with", {}).get("pattern", "").startswith("suite-")]
     gate = next(step for step in steps if "-m tools.verify_test_shards" in step.get("run", ""))
     artifact_gate = next(step for step in steps if "tools.verify_installed_artifacts" in step.get("run", ""))
-    assert steps.index(download) < steps.index(gate) < steps.index(artifact_gate)
-    assert download["with"] == {"pattern": "suite-${{ github.sha }}-*-shard-*", "path": "suite-shards/"}
-    assert fnmatch.fnmatchcase(manifest["with"]["name"], download["with"]["pattern"])
-    assert not fnmatch.fnmatchcase(upload["with"]["name"], download["with"]["pattern"])
+    assert all(steps.index(download) < steps.index(gate) < steps.index(artifact_gate) for download in downloads)
+    assert [download["with"] for download in downloads] == [
+        {"pattern": "suite-${{ github.sha }}-" + system + "-*-shard-*", "path": "suite-shards/" + system.lower() + "/"}
+        for system in ("Linux", "macOS")]
+    for system, download in zip(("Linux", "macOS"), downloads, strict=True):
+        stored, kept = (step["with"]["name"].replace("${{ runner.os }}", system) for step in (manifest, upload))
+        assert [fnmatch.fnmatchcase(stored, row["with"]["pattern"]) for row in downloads] == [row is download for row in downloads]
+        assert not any(fnmatch.fnmatchcase(kept, row["with"]["pattern"]) for row in downloads)
     assert gate["env"] == {"SUITE_COMMIT": "${{ github.sha }}", "SUITE_RUN_ID": "${{ github.run_id }}"}
-    command = shlex.split(gate["run"].replace("\\\n", " "))
-    assert command[command.index("--shard-count") + 1] == "3"
-    assert command[command.index("--group-size") + 1] == "48"
-    assert {command[i + 1] for i, arg in enumerate(command) if arg == "--platform"} == {
-        "Linux/X64/3.14", "macOS/ARM64/3.14"}
+    commands = [shlex.split(line) for line in gate["run"].replace("\\\n", " ").splitlines()]
+    assert [(command[command.index("--platform") + 1], command[command.index("--evidence") + 1],
+             int(command[command.index("--shard-count") + 1])) for command in commands] == [
+        ("Linux/X64/3.14", "suite-shards/linux", len(plans["ubuntu-latest"])),
+        ("macOS/ARM64/3.14", "suite-shards/macos", len(plans["macos-latest"]))]
+    for command in commands:
+        assert command[command.index("--group-size") + 1] == "48" and command.count("--platform") == 1
+        assert command[command.index("--assignment") + 1] == "balanced"
 
 
 def test_local_mode_keeps_required_native_peer_and_authenticated_evidence():

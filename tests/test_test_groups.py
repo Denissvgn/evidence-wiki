@@ -86,6 +86,172 @@ def test_every_isolated_module_is_a_collected_test_module():
         assert (ROOT / name).is_file() and Path(name).name.startswith("test_"), name
 
 
+def test_every_solo_module_is_a_collected_test_module():
+    assert GROUPS.SOLO_MODULES
+    for name in GROUPS.SOLO_MODULES:
+        assert (ROOT / name).is_file() and Path(name).name.startswith("test_"), name
+
+
+def measured(root, modules, per_test=1.0):
+    path = root / GROUPS.DURATIONS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema_version": "suite-durations/v1", "unmeasured_test_seconds": per_test,
+                                "modules": modules}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("assignment", GROUPS.ASSIGNMENTS)
+@pytest.mark.parametrize("count", [1, 2, 3, 7])
+def test_every_group_belongs_to_exactly_one_shard(tmp_path, assignment, count):
+    planned = [[f"tests/test_{index}.py::test"] for index in range(7)]
+    measured(tmp_path, {f"tests/test_{index}.py": 0 if index % 2 else index * 10 for index in range(6)})
+    shards = GROUPS.assign(tmp_path, planned, count, assignment)
+    assert len(shards) == count and all(shards) and all(shard == sorted(shard) for shard in shards)
+    assert sorted(number for shard in shards for number in shard) == list(range(1, 8))
+    assert GROUPS.assign(tmp_path, planned, count, assignment) == shards
+
+
+def test_round_robin_remains_the_default_order_and_needs_no_measurement(tmp_path):
+    planned = [[f"{name}.py::test"] for name in "abcde"]
+    assert GROUPS.assign(tmp_path, planned, 2, "round-robin") == [[1, 3, 5], [2, 4]]
+    with pytest.raises(ValueError, match="unknown shard assignment"):
+        GROUPS.assign(tmp_path, planned, 2, "random")
+
+
+def test_balanced_shards_separate_the_long_groups_and_count_new_tests(tmp_path):
+    planned = [["a.py::t"], ["b.py::t"], ["c.py::t"], ["new.py::t1", "new.py::t2", "d.py::t"]]
+    measured(tmp_path, {"a.py": 100, "b.py": 1, "c.py": 90, "d.py": 4, "deleted.py": 1000}, per_test=3)
+    assert GROUPS.group_seconds(tmp_path, planned) == [100, 1, 90, 10]
+    # Round-robin would give both long groups to the first shard.
+    assert GROUPS.assign(tmp_path, planned, 2, "balanced") == [[1, 2], [3, 4]]
+
+
+def test_a_solo_group_weighs_for_the_workers_it_idles(tmp_path, monkeypatch):
+    planned = [["a.py::t"], ["solo.py::t"], ["c.py::t"], ["d.py::t"]]
+    measured(tmp_path, {"a.py": 60, "solo.py": 50, "c.py": 30, "d.py": 20})
+    assert GROUPS.assign(tmp_path, planned, 2, "balanced") == [[1, 4], [2, 3]]
+    monkeypatch.setattr(GROUPS, "SOLO_MODULES", frozenset({"solo.py"}))
+    assert GROUPS.assign(tmp_path, planned, 2, "balanced") == [[2], [1, 3, 4]]
+
+
+@pytest.mark.parametrize("value", [-1, float("nan"), float("inf"), True, "10", None])
+def test_balancing_refuses_unusable_durations(tmp_path, value):
+    measured(tmp_path, {"a.py": value})
+    with pytest.raises(ValueError, match="finite"):
+        GROUPS.assign(tmp_path, [["a.py::t"]], 1, "balanced")
+
+
+def test_committed_durations_plan_the_real_suite():
+    document = json.loads((ROOT / GROUPS.DURATIONS).read_text(encoding="utf-8"))
+    assert set(document) == {"schema_version", "unmeasured_test_seconds", "modules"}
+    assert document["unmeasured_test_seconds"] > 0 and document["modules"]
+    planned = [[name + "::test"] for name in sorted(document["modules"])]
+    assert sum(map(len, GROUPS.assign(ROOT, planned, 5, "balanced"))) == len(planned)
+
+
+def parallel_repo(tmp_path, modules):
+    root = tmp_path / "repo"
+    (root / "tools").mkdir(parents=True)
+    (root / "tests").mkdir()
+    shutil.copyfile(ROOT / "tools/_suite_plugin.py", root / "tools/_suite_plugin.py")
+    for name, source in modules.items():
+        (root / f"tests/test_{name}.py").write_text(source, encoding="utf-8")
+    return root
+
+
+# Each case enters, then waits until every expected neighbour has entered as well.
+MEETING = """import time
+from pathlib import Path
+ROOM = Path(__file__).parents[1]
+def test_meet():
+    (ROOM / "entered-{name}").touch()
+    deadline = time.monotonic() + 60
+    while not all((ROOM / f"entered-{{other}}").exists() for other in {others!r}):
+        assert time.monotonic() < deadline, "no group ran beside this one"
+        time.sleep(0.01)
+"""
+
+
+def test_workers_run_groups_side_by_side_and_keep_results_in_order(tmp_path):
+    root = parallel_repo(tmp_path, {
+        "a": MEETING.format(name="a", others=["b"]), "b": MEETING.format(name="b", others=["a"]),
+        "c": "def test_failure():\n    assert False, 'a real failure'\n", "d": "def test_after():\n    pass\n"})
+    output = tmp_path / "evidence"
+    assert GROUPS.main(["--root", str(root), "--output", str(output), "--group-size", "1", "--workers", "2"]) == 1
+    report = json.loads((output / "manifest.json").read_text())
+    assert report["status"] == "failed" and report["workers"] == 2 and report["sources_unchanged"]
+    assert [row["label"] for row in report["groups"]] == ["group-001", "group-002", "group-003", "group-004"]
+    assert [row["exit_code"] for row in report["groups"]] == [0, 0, 1, 0]
+    assert all(row["selection_matches"] and row["execution_complete"] for row in report["groups"])
+
+
+def test_a_solo_group_never_has_a_neighbour(tmp_path, monkeypatch):
+    monkeypatch.setattr(GROUPS, "SOLO_MODULES", frozenset({"tests/test_b.py"}))
+    body = """import os, time
+from pathlib import Path
+ROOM = Path(__file__).parents[1]
+def test_presence():
+    mine = ROOM / "running-{name}"
+    mine.touch()
+    time.sleep(1)
+    seen = sorted(path.name for path in ROOM.glob("running-*"))
+    (ROOM / "seen-{name}").write_text(",".join(seen))
+    mine.unlink()
+"""
+    root = parallel_repo(tmp_path, {name: body.format(name=name) for name in "abc"})
+    output = tmp_path / "evidence"
+    assert GROUPS.main(["--root", str(root), "--output", str(output), "--group-size", "1", "--workers", "3"]) == 0
+    assert (root / "seen-b").read_text() == "running-b"
+    report = json.loads((output / "manifest.json").read_text())
+    assert [row["label"] for row in report["groups"]] == ["group-001", "group-002", "group-003"]
+
+
+def test_parallel_groups_keep_their_own_limit(tmp_path):
+    root = parallel_repo(tmp_path, {"held": "import time\ndef test_held():\n    time.sleep(120)\n",
+                                    "quick": "def test_quick():\n    pass\n"})
+    output = tmp_path / "evidence"
+    assert GROUPS.main(["--root", str(root), "--output", str(output), "--group-size", "1", "--workers", "2",
+                        "--timeout", "10"]) == 1
+    held, quick = json.loads((output / "manifest.json").read_text())["groups"]
+    assert held["exit_code"] == 124 and 10 <= held["seconds"] < 10 + GROUPS.TIMEOUT_GRACE
+    assert held["timeout_cleanup"]["survivors"] == [] and not held["execution_complete"]
+    assert quick["exit_code"] == 0 and quick["execution_complete"] and "timeout_cleanup" not in quick
+
+
+def test_interrupting_parallel_groups_stops_every_process_and_claims_no_pass(tmp_path, monkeypatch):
+    """The interrupt reaches the main thread only; the other group's owner must still stop its tree."""
+    held = ("import os, time\nfrom pathlib import Path\ndef test_held():\n"
+            "    (Path(__file__).parents[1] / 'pid-{name}').write_text(str(os.getpid()))\n    time.sleep(300)\n")
+    root = parallel_repo(tmp_path, {"a": held.format(name="a"), "b": held.format(name="b"), "c": held.format(name="c")})
+    output = tmp_path / "evidence"
+    pids = []
+
+    def interrupted(_pending):
+        deadline = time.monotonic() + 60
+        files = [root / "pid-a", root / "pid-b"]
+        while not all(path.exists() and path.read_text() for path in files):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        pids.extend(int(path.read_text()) for path in files)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(GROUPS, "as_completed", interrupted)
+    started = time.monotonic()
+    assert GROUPS.main(["--root", str(root), "--output", str(output), "--group-size", "1", "--workers", "2"]) == 130
+    assert time.monotonic() - started < 120
+    assert len(pids) == 2 and not (root / "pid-c").exists()
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    assert json.loads((output / "manifest.json").read_text())["status"] == "interrupted"
+
+
+@pytest.mark.parametrize("workers", ["0", "-1"])
+def test_worker_count_must_be_positive(tmp_path, workers):
+    with pytest.raises(SystemExit):
+        GROUPS.main(["--output", str(tmp_path / "evidence"), "--workers", workers])
+    assert not (tmp_path / "evidence").exists()
+
+
 def test_source_identity_includes_frozen_data_and_ignores_interpreter_caches(tmp_path):
     fixture = tmp_path / "tests/fixtures/cases.json"
     fixture.parent.mkdir(parents=True)
