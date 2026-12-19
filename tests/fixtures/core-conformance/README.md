@@ -223,8 +223,13 @@ the code:
   reason starts with `guards changed when code moved to <core stem>: ` and ends with
   `; guards were <JSON>`, the guards the line held, as stored, and, if the backstops changed
   too, `; backstops were <JSON>`;
-- a moved vector whose guarded line itself changed in the move records its old guards the
-  same way at the end of its retire reason;
+- a moved vector whose guarded line itself changed in the move, or whose guard's occurrence
+  number changed because text stayed behind, records its old guards the same way at the end
+  of its retire reason;
+- a moved refusal of a class the old stem has as a name and the core stem does not is named
+  by the script the class is recorded under (`_evidence_authority.EvidenceInvalid`) instead
+  of `stem.EvidenceInvalid`. Its retire reason ends with `; raises was "stem.X"`, the
+  reference the line had. Nothing is imported into a core stem only to keep the reference;
 - both stems are captured at the tip of `origin/main`. Every other line of the old stem
   comes out byte for byte as it was.
 
@@ -233,17 +238,22 @@ a move when its reason starts with `moved to <core stem> with the code it covers
 core stem is `_core_` followed by lowercase letters, digits and underscores, and that text is
 the whole reason or is followed by `; `. A restate entry is a restated guard when its reason
 starts with `guards changed when code moved to <core stem>: `. In either, `; guards were `
-and, directly after its JSON, `; backstops were ` record the replaced line's fields; nothing
-may follow them. For each such entry the check takes the current line (from the core stem's
-file for a move, from the stem's own for a restatement), puts back exactly the recorded
-guards and backstops and nothing else, and fails unless the result hashes to the entry's
-`previous_sha256`. A move that records nothing must be the retired line byte for byte; a
+and, directly after its JSON, `; backstops were ` record the replaced line's fields, and a
+move may record `; raises was ` last; nothing may follow them. For each such entry the check
+takes the current line (from the core stem's file for a move, from the stem's own for a
+restatement), puts back exactly the recorded guards, backstops and class reference and
+nothing else, and fails unless the result hashes to the entry's `previous_sha256`. A class
+reference is put back only where the line names a class of the same name that is neither the
+stem's nor a builtin. A move that records nothing must be the retired line byte for byte; a
 restatement must record what it replaced.
 
 An entry is checked only while its line is the current one. Once the file that holds the
 vector now has a later ledger entry for the same id (for a move, any restate or retire of
 that id in the core stem's file; for a restatement, a restate or retire of that id after it
-in the same file), that later entry answers for the line and the earlier one is skipped.
+in the same file), that later entry answers for the line and the earlier one is skipped. If
+the core stem had a vector of its own under the id of one that moves in, its vector is
+restated to the moved line. That entry replaced another line, so a move that records nothing
+stays checked until an entry of the core stem replaces the line that moved.
 
 So that no moved vector escapes the check, a retire entry is held to the move format when
 its vector moved: its stem excludes the vector's target (the id before the first `:`) as
