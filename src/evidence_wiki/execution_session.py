@@ -757,7 +757,8 @@ def _owner_action(session, view, records, *, resuming=False):
         if pending["state"] in {"cancelled", "expired", "unknown", "unavailable"}:
             return _terminal_action(session, view, "blocked_external", "executor_unavailable")
         if pending["state"] == "failed":
-            if (view["usage"]["retry_attempts"] < frozen["continuation_limits"]["retry_attempts"]
+            if (not pending["cancellation_requested"]
+                    and view["usage"]["retry_attempts"] < frozen["continuation_limits"]["retry_attempts"]
                     and "retry" in frozen["allowed_effects"] and frozen["host_capability_refs"]["retry"] is not None):
                 prior = _attempt_rows(records)[pending["attempt_id"]]
                 purpose = prior.get("retry_purpose", prior.get("purpose", prior["attempt"]["job"]["operation"]))

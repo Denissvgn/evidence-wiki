@@ -66,6 +66,42 @@ def test_bundled_delivery_failure_cannot_retain_early_child_success(tmp_path, mo
     assert host.poll(value)["state"] == "unknown"
 
 
+@pytest.mark.parametrize("finished", [True, False])
+def test_denied_stop_after_a_refused_custody_close_leaves_the_handoff_unknown(tmp_path, monkeypatch, finished):
+    """Exercise only executor ordering; this stub establishes no source-use custody."""
+    import os
+    import time
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    host = executor(tmp_path, "print('{}')" if finished else "import time; time.sleep(20)", meter=LocalMeter())
+    value = attempt()
+
+    def denied(_group, _signal):
+        raise PermissionError(1, "Operation not permitted")
+
+    with monkeypatch.context() as patch:
+        @contextmanager
+        def custody(_payload):
+            yield
+            if finished:
+                assert final(host, value)["state"] == "succeeded"
+            patch.setattr(os, "killpg", denied)
+            raise ExecutionError("protected_handoff_material_changed")
+
+        patch.setattr(host, "_write_guarded", lambda *_args: None)
+        with pytest.raises(PermissionError):
+            host._invoke_owned_lease(value, SimpleNamespace(custody=custody, _deadline=time.monotonic() + 1))
+    if not finished:
+        assert host.poll(value)["state"] == "running"
+    host.cancel(value)
+    observed = final(host, value)
+    assert observed["state"] == "unknown" and observed["reason"] == "protected_handoff_unknown"
+    assert observed["output"] is None and not observed["final_accounting"]
+    assert not observed["cancellation_confirmed"]
+    assert host.authenticate(observed, value) == observed
+
+
 def test_native_manager_closing_refusal_never_publishes_delivery_fact(monkeypatch):
     """Controlled owner sequencing only; these stubs confer no native permission."""
     import hashlib
