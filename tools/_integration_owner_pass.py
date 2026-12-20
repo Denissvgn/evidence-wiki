@@ -180,14 +180,22 @@ def _denied_group_alive(process):
     macOS answers EPERM, not ESRCH, for a group whose only member is its
     exiting or exited, unreaped leader, and the read-only listing still counts
     that leader. Reaping it first leaves the listing to answer for real
-    members; a denial while the leader keeps running is never treated as
-    absence.
+    members. Members that are exiting too stay listed for some milliseconds, so
+    the group gets a short bound to disappear. A denial while the leader keeps
+    running is never treated as absence.
     """
+    from evidence_wiki._process_groups import GROUP_TEARDOWN_SECONDS
+
     try:
         process.wait(timeout=1)
     except subprocess.TimeoutExpired:
         return True
-    return _group_alive(process)
+    limit = time.monotonic() + GROUP_TEARDOWN_SECONDS
+    while _group_alive(process):
+        if time.monotonic() >= limit:
+            return True
+        time.sleep(0.001)
+    return False
 
 
 def _stop_group(process):

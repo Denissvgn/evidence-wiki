@@ -3,6 +3,7 @@
 import copy
 import errno
 import hashlib
+import math
 import os
 import sys
 from pathlib import Path
@@ -297,3 +298,26 @@ def test_mutable_script_bytes_cannot_change_after_freeze(tmp_path):
     with pytest.raises(ValueError, match="command_changed"):
         owner.dispatch(owner.plan["schedule"][0]["slot_id"], command)
     assert owner.attempts() == []
+
+
+@pytest.mark.parametrize("denials", [5, math.inf])
+def test_a_denied_stop_never_leaves_a_finished_attempt_running(tmp_path, monkeypatch, denials):
+    owner = ledger(tmp_path)
+    slot, command = owner.plan["schedule"][0]["slot_id"], [sys.executable, "-c", PROGRAM]
+    actual, asked = os.killpg, []
+
+    def killpg(group, selected_signal):
+        asked.append(selected_signal)
+        if len(asked) <= denials:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    if denials == 5:
+        assert owner.dispatch(slot, command)["status"] == "succeeded"
+    else:
+        # The denial is still reported, after the attempt's end is retained.
+        with pytest.raises(PermissionError):
+            owner.dispatch(slot, command)
+        row, = owner.attempts()
+        assert row["status"] == "failed" and row["finished_at"] is not None

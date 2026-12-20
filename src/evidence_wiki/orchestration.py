@@ -42,6 +42,8 @@ DEFAULT_MAX_ACTIONS = 12
 DEFAULT_ACTION_TIMEOUT_SECONDS = 30 * 60
 DEFAULT_TOTAL_TIMEOUT_SECONDS = 2 * 60 * 60
 MAX_CAPTURE_BYTES = 128 * 1024
+# How long macOS may keep denying a signal to a group whose leader has been reaped.
+GROUP_TEARDOWN_SECONDS = 0.5
 MAX_WORK_ORDER_BYTES = 256 * 1024
 MAX_RESULT_BYTES = 64 * 1024
 MAX_RESULT_ARTIFACTS = 256
@@ -757,14 +759,24 @@ def _terminate_process_group(process: subprocess.Popen[bytes], *, force: bool) -
             # Darwin can report EPERM when a reaped leader leaves a zombie-only
             # group, and while the leader itself is exiting or exited but not
             # yet reaped. EPERM also covers unsignalable live processes. Treat
-            # it as complete only after the leader has exited and an
-            # independent process-table check.
-            if (
-                sys.platform != "darwin"
-                or not _leader_exited(process)
-                or not _darwin_process_group_is_quiescent(process.pid)
-            ):
+            # it as complete only after the leader has exited and either the
+            # group is gone or an independent process-table check finds no live
+            # member. Members that are exiting too may take some milliseconds,
+            # so ask again within a short bound.
+            if sys.platform != "darwin" or not _leader_exited(process):
                 raise
+            limit = time.monotonic() + GROUP_TEARDOWN_SECONDS
+            while not _darwin_process_group_is_quiescent(process.pid):
+                if time.monotonic() >= limit:
+                    raise
+                time.sleep(0.001)
+                try:
+                    os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+                except ProcessLookupError:
+                    return
+                except PermissionError:
+                    continue
+                return
         return
     if os.name == "nt":  # pragma: no cover - exercised on Windows CI
         if force:

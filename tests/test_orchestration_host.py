@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1856,6 +1857,27 @@ class OrchestrationHostTests(unittest.TestCase):
             return_value=False,
         ), self.assertRaises(PermissionError):
             orchestration._terminate_process_group(process, force=True)
+
+    @unittest.skipUnless(os.name == "posix", "process-group signaling is POSIX-specific")
+    def test_process_group_cleanup_waits_for_members_that_are_still_exiting(self):
+        denied = PermissionError("denied")
+        for signals, checks in (
+            # The group disappears, or its last members become zombies, while it is asked again.
+            ([denied] * 5 + [ProcessLookupError()], [False] * 5),
+            ([denied] * 6, [False] * 5 + [True]),
+        ):
+            process = mock.Mock(pid=1234)
+            process.poll.return_value = -1
+            with self.subTest(signals=len(signals)), mock.patch.object(
+                orchestration.sys, "platform", "darwin"
+            ), mock.patch.object(
+                orchestration.os, "killpg", side_effect=signals
+            ) as killpg, mock.patch.object(
+                orchestration, "_darwin_process_group_is_quiescent", side_effect=checks
+            ) as quiescent:
+                orchestration._terminate_process_group(process, force=True)
+                self.assertEqual([mock.call(1234, signal.SIGKILL)] * 6, killpg.call_args_list)
+                self.assertEqual(len(checks), quiescent.call_count)
 
     @unittest.skipUnless(os.name == "posix", "process-group signaling is POSIX-specific")
     def test_process_group_cleanup_propagates_post_exit_permission_error_off_macos(self):

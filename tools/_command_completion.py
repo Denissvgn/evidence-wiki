@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import signal
 import subprocess
@@ -77,6 +76,8 @@ class CommandCompletion:
         if self.closed:
             return self.certificate
         self.closed = True
+        from evidence_wiki._process_groups import signal_unreaped_group
+
         process = self.process
         deadline = time.monotonic() + 5
         # A reaped leader never authorizes a signal, even if its old group is
@@ -84,9 +85,8 @@ class CommandCompletion:
         with process._waitpid_lock:
             if process.returncode is None:
                 try:
-                    if os.getpgid(process.pid) != process.pid:
+                    if not signal_unreaped_group(process, signal.SIGKILL):
                         return None
-                    os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 except OSError:
