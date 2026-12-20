@@ -185,22 +185,24 @@ def test_workers_run_groups_side_by_side_and_keep_results_in_order(tmp_path):
 
 
 def test_a_solo_group_never_has_a_neighbour(tmp_path, monkeypatch):
+    """Spans cover each whole process; unequal lengths leave one running when another ends."""
     monkeypatch.setattr(GROUPS, "SOLO_MODULES", frozenset({"tests/test_b.py"}))
-    body = """import os, time
-from pathlib import Path
-ROOM = Path(__file__).parents[1]
-def test_presence():
-    mine = ROOM / "running-{name}"
-    mine.touch()
-    time.sleep(1)
-    seen = sorted(path.name for path in ROOM.glob("running-*"))
-    (ROOM / "seen-{name}").write_text(",".join(seen))
-    mine.unlink()
-"""
-    root = parallel_repo(tmp_path, {name: body.format(name=name) for name in "abc"})
+    body = "import time\ndef test_presence():\n    time.sleep({seconds})\n"
+    root = parallel_repo(tmp_path, {"a": body.format(seconds=0), "b": body.format(seconds=0), "c": body.format(seconds=3)})
+    spans, actual = {}, GROUPS.run
+
+    def timed(root, output, label, *arguments, **options):
+        started = time.monotonic()
+        try:
+            return actual(root, output, label, *arguments, **options)
+        finally:
+            spans[label] = (started, time.monotonic())
+
+    monkeypatch.setattr(GROUPS, "run", timed)
     output = tmp_path / "evidence"
     assert GROUPS.main(["--root", str(root), "--output", str(output), "--group-size", "1", "--workers", "3"]) == 0
-    assert (root / "seen-b").read_text() == "running-b"
+    started, ended = spans["group-002"]
+    assert all(end <= started or start >= ended for start, end in (spans["group-001"], spans["group-003"]))
     report = json.loads((output / "manifest.json").read_text())
     assert [row["label"] for row in report["groups"]] == ["group-001", "group-002", "group-003"]
 

@@ -197,6 +197,23 @@ def test_verifier_refuses_a_different_balanced_plan(measured_shards, tmp_path, d
         verify(measured_shards[0], tmp_path / "evidence", **options, assignment=assignment)
 
 
+@pytest.mark.parametrize("defect", ["omitted", "repeated"])
+@pytest.mark.parametrize("assignment", ["round-robin", "balanced"])
+def test_verifier_refuses_a_plan_that_the_shards_share_but_that_misplaces_a_group(
+        measured_shards, tmp_path, monkeypatch, assignment, defect):
+    """The runner and the verifier plan with one function; agreeing with each other is no evidence."""
+    options, assigned, reports = balanced_shards(measured_shards, tmp_path / "evidence")
+    assert assigned == [[1], [2, 3]]
+    plan = [[1], [2]] if defect == "omitted" else [[1], [1, 2, 3]]
+    rows = {row["label"]: row for report in reports for row in report["groups"]}
+    for report, numbers in zip(reports, plan, strict=True):
+        report.update(assignment=assignment, groups=[rows[f"group-{number:03}"] for number in numbers])
+        (tmp_path / "evidence" / str(report["shard"]["index"]) / "manifest.json").write_text(json.dumps(report))
+    monkeypatch.setattr("tools.verify_test_shards.assign", lambda *_arguments: plan)
+    with pytest.raises(ValueError, match="does not place every group exactly once"):
+        verify(measured_shards[0], tmp_path / "evidence", **options, assignment=assignment)
+
+
 def test_verifier_requires_every_expected_platform(completed_shards):
     root, evidence, options, _ = completed_shards
     with pytest.raises(ValueError, match="missing shards"):

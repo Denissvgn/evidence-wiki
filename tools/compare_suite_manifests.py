@@ -3,8 +3,8 @@
 
 Each set is a directory holding the ``manifest.json`` files written by
 ``tools/run_test_groups.py``. A cell is one (system, architecture, Python major.minor)
-runtime; every cell must carry every shard of one shared plan. Every check is fixed and
-nothing here can relax a failure. A group must finish in under GROUP_TIME_LIMIT seconds; a
+runtime; every cell must carry every shard of its own plan, and cells may use different shard
+counts. Every check is fixed and nothing here can relax a failure. A group must finish in under GROUP_TIME_LIMIT seconds; a
 manifest that records a shorter timeout is held to that, and a candidate cell is held to the
 shortest limit among itself, its baseline cell and the constant (a candidate that records a
 longer timeout than its baseline fails). A node removed from some cells only always fails:
@@ -170,9 +170,11 @@ def load_set(directory: Path) -> dict:
     for key, label in (("commit", "commit"), ("group_size", "group size")):
         values = sorted({str(manifest[key]) for manifest in every})
         need(len(values) == 1, f"{directory}: more than one {label} in the set ({', '.join(values)})")
-    counts = sorted({manifest["shard"]["count"] for manifest in every})
-    need(len(counts) == 1, f"{directory}: more than one shard count in the set ({counts})")
-    for name, shards in cells.items():
+    shard_counts = {}
+    for name, shards in sorted(cells.items()):
+        counts = sorted({shard["shard"]["count"] for shard in shards.values()})
+        need(len(counts) == 1, f"{directory}: {name} shards record more than one shard count ({counts})")
+        shard_counts[name] = counts[0]
         # Indexes are unique and within 1..count, so the cell is complete exactly when it holds count manifests.
         missing = [number for number in range(1, len(shards) + 11) if number <= counts[0] and number not in shards][:10]
         need(len(shards) == counts[0], f"{directory}: {name} has {len(shards)} of {counts[0]} shards (missing {missing})")
@@ -180,7 +182,7 @@ def load_set(directory: Path) -> dict:
         need(len(lists) == 1, f"{directory}: {name} shards collected different node lists")
         limits = {shard["timeout"] for shard in shards.values()}
         need(len(limits) == 1, f"{directory}: {name} shards record different timeouts")
-    return {"directory": str(directory), "commit": every[0]["commit"], "shard_count": counts[0],
+    return {"directory": str(directory), "commit": every[0]["commit"], "shard_counts": shard_counts,
             "group_size": every[0]["group_size"], "manifests": len(every),
             "cells": {name: cells[name] for name in sorted(cells)}}
 
@@ -328,7 +330,11 @@ def summarize(directory: Path) -> dict:
 
 
 def _set_header(loaded: dict) -> dict:
-    return {key: loaded[key] for key in ("directory", "commit", "shard_count", "group_size", "manifests")}
+    return {key: loaded[key] for key in ("directory", "commit", "shard_counts", "group_size", "manifests")}
+
+
+def _shard_text(header: dict) -> str:
+    return ", ".join(f"{count} {name}" for name, count in header["shard_counts"].items())
 
 
 def load_removals(path: Path) -> dict[str, str]:
@@ -422,13 +428,13 @@ def render_text(report: dict) -> str:
     lines = []
     if report["command"] == "summarize":
         header = report["set"]
-        lines.append(f"Suite {header['commit']}: {header['manifests']} manifests, {header['shard_count']} shards, "
+        lines.append(f"Suite {header['commit']}: {header['manifests']} manifests, shards: {_shard_text(header)}; "
                      f"group size {header['group_size']}")
     else:
         for key in ("baseline", "candidate"):
             header = report[key]
             lines.append(f"{key.capitalize()} {header['commit']}: {header['manifests']} manifests, "
-                         f"{header['shard_count']} shards, group size {header['group_size']}")
+                         f"shards: {_shard_text(header)}; group size {header['group_size']}")
         for entry in report["removals"]:
             lines.append(f"Removal listed: {entry['node']} ({entry['reason']})")
     for name, cell in report["cells"].items():

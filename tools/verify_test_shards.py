@@ -76,6 +76,10 @@ def verify(root: Path, evidence: Path, *, commit: str, run_id: str, platforms: l
         modules = [module for module in COMBINED_MODULES if any(node.startswith(module + "::") for node in nodes)]
         orders = [("combined-forward", modules), ("combined-reverse", modules[::-1])] if len(modules) >= 2 else []
         assigned = assign(root, planned, shard_count, assignment)
+        # The shards used the same function, so its result is checked here: a group that the
+        # plan omits would be missing from the shards and from the expectation alike.
+        if len(assigned) != shard_count or sorted(sum(assigned, [])) != list(range(1, len(planned) + 1)):
+            raise ValueError(f"{platform}: the shard plan does not place every group exactly once")
         for index, report in shards.items():
             check_run(report["collection"], "collection", nodes, collect=True)
             selected = [(f"group-{number:03}", planned[number - 1]) for number in assigned[index - 1]]
