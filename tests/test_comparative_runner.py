@@ -3,7 +3,10 @@
 import copy
 import errno
 import hashlib
+import math
 import os
+import signal
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -297,3 +300,59 @@ def test_mutable_script_bytes_cannot_change_after_freeze(tmp_path):
     with pytest.raises(ValueError, match="command_changed"):
         owner.dispatch(owner.plan["schedule"][0]["slot_id"], command)
     assert owner.attempts() == []
+
+
+@pytest.mark.parametrize("denials", [5, math.inf])
+def test_only_a_lasting_denial_leaves_the_attempt_unsettled(tmp_path, monkeypatch, denials):
+    owner = ledger(tmp_path)
+    slot, command = owner.plan["schedule"][0]["slot_id"], [sys.executable, "-c", PROGRAM]
+    actual, asked = os.killpg, []
+
+    def killpg(group, selected_signal):
+        asked.append(selected_signal)
+        if len(asked) <= denials:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    if denials == 5:
+        assert owner.dispatch(slot, command)["status"] == "succeeded"
+    else:
+        # Nothing confirms that the worker's group is gone, so no further slot may start.
+        with pytest.raises(PermissionError):
+            owner.dispatch(slot, command)
+        row, = owner.attempts()
+        assert row["status"] == "running" and row["finished_at"] is None
+        with pytest.raises(ValueError, match="trial_active_attempt_unsettled"):
+            owner.reserve(owner.plan["schedule"][1]["slot_id"])
+
+
+def test_a_worker_that_outlives_a_denied_stop_keeps_its_attempt_unsettled(tmp_path, monkeypatch):
+    command = [sys.executable, "-c", "import time; time.sleep(60)"]
+    owner = ledger(tmp_path, plan(command, seconds=2))
+    workers, launch, actual = [], subprocess.Popen, os.killpg
+
+    def popen(*arguments, **options):
+        process = launch(*arguments, **options)
+        if options.get("start_new_session"):
+            workers.append(process)
+        return process
+
+    def killpg(_group, _signal):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(os, "killpg", killpg)
+    try:
+        with pytest.raises(PermissionError):
+            owner.dispatch(owner.plan["schedule"][0]["slot_id"], command)
+        worker, = workers
+        assert worker.poll() is None
+        row, = owner.attempts()
+        assert row["status"] == "running" and row["finished_at"] is None
+        with pytest.raises(ValueError, match="trial_active_attempt_unsettled"):
+            owner.reserve(owner.plan["schedule"][1]["slot_id"])
+    finally:
+        for process in workers:
+            actual(process.pid, signal.SIGKILL)
+            process.wait()

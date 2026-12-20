@@ -1977,7 +1977,7 @@ class OptionalSectionFooterTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             starter = Path(tmpdir) / "starter"
-            shutil.copytree(self.STARTER, starter)
+            shutil.copytree(self.STARTER, starter, ignore=shutil.ignore_patterns("__pycache__"))
             config = starter / "research.yml"
             config.write_text(
                 config.read_text(encoding="utf-8")

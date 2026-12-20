@@ -17,6 +17,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+# How long macOS may keep denying a signal to a group whose leader has been reaped.
+GROUP_TEARDOWN_SECONDS = 0.5
+
 
 def positive_seconds(value):
     seconds = float(value)
@@ -55,15 +58,25 @@ def _signal_group(process, selected_signal):
         pass
     except PermissionError:
         # macOS answers EPERM, not ESRCH, for a group whose only member is its
-        # exiting or exited, unreaped leader. Only an exited leader may explain
-        # a denial: reap it and ask again, so a group that still has members
-        # answers for itself and a denial with a running leader is reported.
+        # exiting or exited, unreaped leader, and may keep answering it for some
+        # milliseconds after the leader is reaped. Only an exited leader may
+        # explain a denial: reap it and ask again within a short bound, so a
+        # group that still has members answers for itself and a denial with a
+        # running leader, or one that lasts, is reported.
         if not _leader_exited(process):
             raise
-        try:
-            os.killpg(process.pid, selected_signal)
-        except ProcessLookupError:
-            pass
+        limit = time.monotonic() + GROUP_TEARDOWN_SECONDS
+        while True:
+            try:
+                os.killpg(process.pid, selected_signal)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                if time.monotonic() >= limit:
+                    raise
+                time.sleep(0.001)
+                continue
+            return
 
 
 def stop_process(process):
@@ -199,19 +212,23 @@ class CommandRunner:
                 finally:
                     completed_late = (effective_deadline is not None and record["status"] == "passed"
                                       and time.monotonic() >= effective_deadline)
-                    if completed_late:
-                        record["status"] = "timed_out"
-                        if process is not None:
-                            stop_process(process)
-                    record["completed_monotonic"] = time.monotonic()
-                    record["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
-                    record["seconds"] = round(time.monotonic() - started, 3)
-                    for channel, path in (("stdout", stdout_path), ("stderr", stderr_path)):
-                        record[channel + "_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-                        record[channel + "_bytes"] = path.stat().st_size
-                    self.event(record["status"], label, **{key: value for key, value in record.items() if key not in {"stage", "status"}})
-                    if self.output is not None:
-                        (directory / (name + ".json")).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
+                    try:
+                        if completed_late:
+                            record["status"] = "timed_out"
+                            if process is not None:
+                                stop_process(process)
+                    finally:
+                        # A stop that fails is still raised, but only after the
+                        # command's end is on record.
+                        record["completed_monotonic"] = time.monotonic()
+                        record["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
+                        record["seconds"] = round(time.monotonic() - started, 3)
+                        for channel, path in (("stdout", stdout_path), ("stderr", stderr_path)):
+                            record[channel + "_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+                            record[channel + "_bytes"] = path.stat().st_size
+                        self.event(record["status"], label, **{key: value for key, value in record.items() if key not in {"stage", "status"}})
+                        if self.output is not None:
+                            (directory / (name + ".json")).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
                     if completed_late:
                         raise subprocess.TimeoutExpired(label, timeout)
             return subprocess.CompletedProcess(argv, process.returncode,

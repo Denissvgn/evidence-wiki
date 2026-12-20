@@ -11,10 +11,36 @@ import time
 _POPEN_TYPE = subprocess.Popen
 _MARKER = "_evidence_wiki_process_group_ownership"
 _MISSING = object()
+# How long macOS may keep denying a signal to a group that is being torn down.
+GROUP_TEARDOWN_SECONDS = 0.5
 
 
 class ProcessGroupOwnershipError(RuntimeError):
     """The original process group's completion or ownership is unknown."""
+
+
+def signal_unreaped_group(process, selected_signal):
+    """Signal the group an unreaped leader pins; the caller holds Popen's wait lock.
+
+    Return False, without a signal, when the process no longer leads its group.
+    macOS denies the signal with EPERM from the start of the leader's exit until
+    the exit is complete; the identity lookup then raises ProcessLookupError.
+    Asking again is safe because an unreaped leader keeps its number. A denial
+    that outlasts the bound, as under a running leader, is raised.
+    """
+    limit = None
+    while True:
+        if os.getpgid(process.pid) != process.pid:
+            return False
+        try:
+            os.killpg(process.pid, selected_signal)
+            return True
+        except PermissionError:
+            now = time.monotonic()
+            limit = now + GROUP_TEARDOWN_SECONDS if limit is None else limit
+            if now >= limit:
+                raise
+            time.sleep(0.001)
 
 
 def ownership_for(process):
@@ -80,9 +106,8 @@ class ProcessGroupOwnership:
                         raise ProcessGroupOwnershipError("process_group_ownership_unknown")
                     return
                 try:
-                    if os.getpgid(self.pid) != self.pid:
+                    if not signal_unreaped_group(process, selected_signal):
                         raise ProcessGroupOwnershipError("process_group_ownership_unknown")
-                    os.killpg(self.pid, selected_signal)
                 except ProcessLookupError:
                     # Only a later waited leader plus actual group absence can
                     # establish completion, even when a live signal finds none.

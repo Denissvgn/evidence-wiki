@@ -96,7 +96,9 @@ def test_each_owner_read_observes_changed_config_without_retaining_views(owners,
 
 def test_caller_capture_keeps_fresh_configuration_bytes_in_binding(owners, tmp_path):
     root = tmp_path / "workspace"
-    shutil.copytree(Path(__file__).resolve().parents[1] / "workspace-template", root)
+    # Another process may be writing the interpreter caches while this copy reads the tree.
+    shutil.copytree(Path(__file__).resolve().parents[1] / "workspace-template", root,
+                    ignore=shutil.ignore_patterns("__pycache__"))
     caller = owners["_caller_context"]
     before = caller.capture(root)
     path = root / "research.yml"

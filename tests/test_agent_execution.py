@@ -429,3 +429,47 @@ def test_kill_reports_a_denial_that_outlives_its_exited_leader(monkeypatch):
     with pytest.raises(PermissionError):
         _kill_group(process)
     assert process.returncode == 0
+
+
+def _deny_after_exit(monkeypatch, denials):
+    """Deny group signals that follow a reaped leader, as a kernel tearing the group down does."""
+    actual, asked = os.killpg, []
+
+    def killpg(group, selected_signal):
+        asked.append(group)
+        if denials is None or len(asked) <= denials:
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return asked
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_kill_waits_out_repeated_denials_while_an_exited_leaders_group_disappears(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    process.wait(timeout=5)
+    asked = _deny_after_exit(monkeypatch, 5)
+    _kill_group(process)
+    assert asked == [process.pid] * 6
+
+
+def test_a_finished_worker_keeps_its_result_through_repeated_denials(tmp_path, monkeypatch):
+    host = executor(tmp_path, "print('{}')")
+    selected = attempt(host.profile)
+    asked = _deny_after_exit(monkeypatch, 5)
+    host.invoke(selected)
+    observed = final(host, selected)
+    assert observed["state"] == "succeeded" and observed["reason"] == "completed"
+    assert len(asked) == 6
+
+
+def test_a_lasting_denial_settles_the_attempt_as_unknown_instead_of_running(tmp_path, monkeypatch):
+    host = executor(tmp_path, "print('{}')")
+    selected = attempt(host.profile)
+    _deny_after_exit(monkeypatch, None)
+    host.invoke(selected)
+    observed = final(host, selected)
+    assert observed["state"] == "unknown" and observed["reason"] == "executor_observation_unknown"
+    assert observed["output"] is None and not observed["final_accounting"]
+    assert host._attempts[selected.attempt_id].finished.is_set()

@@ -996,3 +996,51 @@ def test_stop_process_reports_a_denial_that_outlives_its_exited_leader(monkeypat
     with pytest.raises(PermissionError):
         stop_process(process)
     assert process.returncode == 0
+
+
+def _deny_after_exit(monkeypatch, denials):
+    """Deny the first group signals after a reaped leader, as a kernel removing its group does."""
+    actual, asked = os.killpg, []
+
+    def killpg(group, selected_signal):
+        asked.append(selected_signal)
+        if len(asked) <= denials:
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return asked
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX-only")
+def test_stop_process_waits_out_repeated_denials_after_its_leader_is_reaped(monkeypatch):
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    process.wait(timeout=5)
+    asked = _deny_after_exit(monkeypatch, 5)
+    stop_process(process)
+    assert asked == [signal.SIGTERM] * 6 + [signal.SIGKILL]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX-only")
+def test_a_denied_stop_after_a_late_completion_still_records_the_commands_end(tmp_path, monkeypatch):
+    # The command finishes in time, the runner notices after the deadline, and
+    # the stop is then denied for good: the retained log must not end at "started".
+    runner = CommandRunner(tmp_path)
+    real_popen, shift = subprocess.Popen, []
+
+    class FinishedLate(real_popen):
+        def poll(self):
+            self.wait(timeout=10)
+            shift.append(3600)
+            return self.returncode
+
+    actual = time.monotonic
+    monkeypatch.setattr(subprocess, "Popen", FinishedLate)
+    _deny_group_signals(monkeypatch, lambda: True)
+    monkeypatch.setattr(time, "monotonic", lambda: actual() + sum(shift[:1]))
+    with pytest.raises(PermissionError):
+        runner.run([sys.executable, "-c", "pass"], label="late", deadline_monotonic=actual() + 60)
+    assert runner.records[0]["status"] == "timed_out" and "completed_at_utc" in runner.records[0]
+    events = [json.loads(line)["event"] for line in (tmp_path / "progress.jsonl").read_text().splitlines()]
+    assert events == ["started", "timed_out"]
+    assert json.loads((tmp_path / runner.records[0]["receipt"]).read_text())["status"] == "timed_out"

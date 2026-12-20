@@ -252,8 +252,10 @@ class CrossPlatformBehaviorTests(unittest.TestCase):
 
     def test_ci_declares_macos_and_ubuntu_jobs_without_native_windows(self):
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-        platforms = yaml.safe_load(workflow)["jobs"]["test"]["strategy"]["matrix"]["platform"]
+        matrix = yaml.safe_load(workflow)["jobs"]["test"]["strategy"]["matrix"]
+        platforms = matrix["include"]
 
+        self.assertEqual(["ubuntu-latest", "macos-latest"], matrix["os"])
         self.assertEqual({"ubuntu-latest", "macos-latest"}, {platform["os"] for platform in platforms})
         self.assertNotIn("windows-latest", workflow)
         self.assertEqual({"3.14.7"}, {platform["python-version"] for platform in platforms})

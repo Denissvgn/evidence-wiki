@@ -16,6 +16,9 @@ from datetime import datetime, timezone
 
 from _script_errors import ScriptRefusal
 
+# How long macOS may keep denying a signal to a group whose leader has been reaped.
+GROUP_TEARDOWN_SECONDS = 0.5
+
 
 class OperationControl:
     """Keep the original allowance across checkpoints and bounded child work.
@@ -160,23 +163,34 @@ class OperationControl:
             pass
         except PermissionError as denied:
             # macOS answers EPERM, not ESRCH, for a group whose only member is
-            # its exiting or exited, unreaped leader. Only an exited leader may
-            # explain a denial: reap it and ask again, so a group that still
-            # has members answers for itself.
+            # its exiting or exited, unreaped leader, and may keep answering it
+            # for some milliseconds after the leader is reaped. Only an exited
+            # leader may explain a denial: reap it and ask again within a short
+            # bound, so a group that still has members answers for itself.
             try:
                 process.wait(timeout=0.2)
             except subprocess.TimeoutExpired:
                 raise denied from None
-            try:
-                os.killpg(process.pid, sig)
-            except ProcessLookupError:
-                pass
+            limit = time.monotonic() + GROUP_TEARDOWN_SECONDS
+            while True:
+                try:
+                    os.killpg(process.pid, sig)
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    if time.monotonic() >= limit:
+                        raise
+                    time.sleep(0.001)
+                    continue
+                return
 
     def run(self, command: Sequence[str]) -> int:
         """Wait for a local isolated worker and stop its process group on exit.
 
-        Cleanup has a separate finite one-second allowance after the original
-        work deadline; it never authorizes another work attempt.
+        Cleanup has a separate finite allowance after the original work
+        deadline: one second for the worker to exit, and half a second for a
+        denied signal while macOS removes the exited worker's group. It never
+        authorizes another work attempt.
         """
         if os.name != "posix" or not callable(getattr(os, "killpg", None)):
             self._refuse("OPERATION_PROCESS_BOUNDARY_UNSUPPORTED", "worker_start")

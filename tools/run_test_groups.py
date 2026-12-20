@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run the complete collection in bounded fresh processes and selected combined orders."""
+"""Run the complete collection in bounded fresh processes and selected combined orders.
+
+One shard normally runs its groups one after another. ``--workers`` runs that many group
+processes side by side; every group keeps its own process, limit, log and record.
+"""
 
 from __future__ import annotations
 
@@ -12,17 +16,22 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
 COMBINED_MODULES = (
     "tests/test_script_loader.py", "tests/test_script_host.py", "tests/test_library_workspace.py",
     "tests/test_provider_contract.py", "tests/test_provider_plugins.py",
 )
-# Each of these runs one or more complete native research drives per test, so its runtime
-# alone approaches a group's process limit. Each forms a group of its own.
+# Each of these runs complete native research drives or builds a native session for every case,
+# so its runtime alone approaches a group's process limit. Each forms a group of its own.
 ISOLATED_MODULES = frozenset({
+    "tests/test_calculation_session_drive.py",
     "tests/test_coverage_session_drive.py",
+    "tests/test_current_host_observation_changes.py",
     "tests/test_readability_execution.py",
     "tests/test_readability_execution_material.py",
     "tests/test_refresh_changed_source_cycles.py",
@@ -33,8 +42,20 @@ ISOLATED_MODULES = frozenset({
     "tests/test_semantic_judging.py",
     "tests/test_semantic_judging_unknown_advisory.py",
 })
+# Each of these holds real work against a wall-clock bound of its own, so a busy neighbour could
+# fail it without a defect. A group with one of them runs with no other group beside it.
+SOLO_MODULES = frozenset({
+    "tests/test_review_dependency_workload.py",
+})
+# A solo group idles the other workers, so it weighs as if a second group ran beside it.
+SOLO_WEIGHT = 2
+# Measured seconds per module. They choose a shard and an order, never a selection or a limit.
+# tools/measure_suite_durations.py refreshes them when the shards drift apart.
+DURATIONS = Path("tools/suite_durations.json")
+ASSIGNMENTS = ("round-robin", "balanced")
 TIMEOUT_GRACE = 30.0
 KILL_CONFIRMATION = 5.0
+CANCEL_POLL = 0.5
 
 
 def source_identity(root: Path) -> dict:
@@ -71,6 +92,52 @@ def groups(nodes: list[str], limit: int) -> list[list[str]]:
     if current:
         result.append(current)
     return result
+
+
+def modules_of(members: list[str]) -> set[str]:
+    return {node.split("::", 1)[0] for node in members}
+
+
+def is_solo(members: list[str]) -> bool:
+    return not SOLO_MODULES.isdisjoint(modules_of(members))
+
+
+def group_seconds(root: Path, planned: list[list[str]]) -> list[float]:
+    """Estimate each group from the measured modules; a new module counts by its tests."""
+    measured = json.loads((root / DURATIONS).read_text(encoding="utf-8"))
+    modules, per_test = measured["modules"], measured["unmeasured_test_seconds"]
+    if not all(type(value) in (int, float) and 0 <= value < float("inf") for value in (*modules.values(), per_test)):
+        raise ValueError("suite durations must be finite and not negative")
+    result = []
+    for members in planned:
+        names = modules_of(members)
+        unmeasured = sum(node.split("::", 1)[0] not in modules for node in members)
+        result.append(float(sum(modules.get(name, 0) for name in sorted(names)) + unmeasured * per_test))
+    return result
+
+
+def assign(root: Path, planned: list[list[str]], shard_count: int, assignment: str) -> list[list[int]]:
+    """Give every one-based group number to exactly one shard.
+
+    The balanced plan places the heaviest group first, each on the shard with the least
+    work so far. It is a function of committed files and the collection alone, so every
+    shard and the verifier derive the same plan.
+    """
+    if assignment not in ASSIGNMENTS:
+        raise ValueError("unknown shard assignment")
+    numbers = range(1, len(planned) + 1)
+    if assignment == "round-robin":
+        return [[number for number in numbers if (number - 1) % shard_count == shard] for shard in range(shard_count)]
+    weights = [seconds * (SOLO_WEIGHT if is_solo(members) else 1)
+               for seconds, members in zip(group_seconds(root, planned), planned, strict=True)]
+    shards: list[list[int]] = [[] for _ in range(shard_count)]
+    loads = [0.0] * shard_count
+    for number in sorted(numbers, key=lambda number: (-weights[number - 1], number)):
+        # The group count breaks ties, so no shard stays empty while groups remain.
+        shard = min(range(shard_count), key=lambda index: (loads[index], len(shards[index]), index))
+        shards[shard].append(number)
+        loads[shard] += weights[number - 1]
+    return [sorted(shard) for shard in shards]
 
 
 def process_table() -> dict[int, dict] | None:
@@ -177,6 +244,24 @@ def stop_process_tree(process: subprocess.Popen, grace: float) -> dict:
             "forced": _described(forced), "survivors": None if survivors is None else _described(survivors)}
 
 
+def _wait(process: subprocess.Popen, timeout: float, cancelled: threading.Event) -> int:
+    """Wait within the same limit, and stop early when the run is interrupted.
+
+    An interrupt reaches the main thread only, so the threads that own the other
+    processes learn of it here and stop their own trees.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        if cancelled.is_set():
+            raise KeyboardInterrupt
+        remaining = deadline - time.monotonic()
+        try:
+            return process.wait(timeout=max(0.0, min(CANCEL_POLL, remaining)))
+        except subprocess.TimeoutExpired:
+            if remaining <= CANCEL_POLL:
+                raise
+
+
 def _send(pid: int, number: int) -> None:
     try:
         os.kill(pid, number)
@@ -189,7 +274,8 @@ def _described(rows: dict[int, dict]) -> list[dict]:
 
 
 def run(root: Path, output: Path, label: str, targets: list[str], *, coverage: bool = False,
-        collect: bool = False, timeout: float = 1800, grace: float = TIMEOUT_GRACE) -> dict:
+        collect: bool = False, timeout: float = 1800, grace: float = TIMEOUT_GRACE,
+        cancelled: threading.Event | None = None) -> dict:
     log, record = output / f"{label}.log", output / f"{label}.json"
     command = [sys.executable, "-m"]
     command += ["coverage", "run", "-m", "pytest"] if coverage else ["pytest"]
@@ -209,7 +295,7 @@ def run(root: Path, output: Path, label: str, targets: list[str], *, coverage: b
         process = subprocess.Popen(command, cwd=root, env=environment, stdout=stream,  # noqa: S603 - explicit pytest argv.
                                    stderr=subprocess.STDOUT)
         try:
-            code = process.wait(timeout=timeout)
+            code = process.wait(timeout=timeout) if cancelled is None else _wait(process, timeout, cancelled)
         except subprocess.TimeoutExpired:
             code = 124
             cleanup = stop_process_tree(process, grace)
@@ -226,8 +312,39 @@ def run(root: Path, output: Path, label: str, targets: list[str], *, coverage: b
         result["result"] = json.loads(record.read_text(encoding="utf-8"))
     else:
         result["missing_record"] = "process did not finish; inspect retained log"
-    print(f"{label}: exit {code}, {result['seconds']:.2f}s", flush=True)
+    print(f"{label}: exit {code}, {result['seconds']:.2f}s\n", end="", flush=True)
     return result
+
+
+def run_selected(root: Path, output: Path, planned: list[list[str]], selected: list[int], finished, *,
+                 workers: int, assignment: str, coverage: bool, timeout: float) -> None:
+    """Run the selected groups and hand every result to ``finished`` on this thread."""
+    def one(number, cancelled=None):
+        return run(root, output, f"group-{number:03}", planned[number - 1], coverage=coverage, timeout=timeout,
+                   cancelled=cancelled)
+
+    if workers == 1:
+        for number in selected:
+            finished(number, one(number))
+        return
+    order = selected
+    if assignment == "balanced":
+        seconds = group_seconds(root, planned)
+        order = sorted(selected, key=lambda number: (-seconds[number - 1], number))
+    solo = [number for number in order if is_solo(planned[number - 1])]
+    cancelled = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        pending = {pool.submit(one, number, cancelled): number for number in order if number not in solo}
+        for future in as_completed(pending):
+            finished(pending[future], future.result())
+    except BaseException:
+        cancelled.set()
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+    for number in solo:
+        finished(number, one(number))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -238,7 +355,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--group-size", type=int, default=160)
     parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--shard-index", type=int, default=1,
-                        help="One-based shard; whole groups are distributed round-robin.")
+                        help="One-based shard; every group belongs to exactly one shard.")
+    parser.add_argument("--assignment", choices=ASSIGNMENTS, default="round-robin",
+                        help="Place groups on shards in turn, or balance their measured durations.")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="Groups of this shard that may run side by side; a solo group never has a neighbour.")
     parser.add_argument("--timeout", type=float, default=1800)
     parser.add_argument("targets", nargs="*", default=["tests"])
     args = parser.parse_args(argv)
@@ -246,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("group size and timeout must be positive")
     if not 1 <= args.shard_index <= args.shard_count:
         parser.error("shard index must be between 1 and shard count")
+    if args.workers < 1:
+        parser.error("workers must be positive")
     root, output = args.root.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     identity = source_identity(root)
@@ -255,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
               "limits": ["No complete-suite single-interpreter claim.",
                          "Two combined module orders cover selected shared caches and registries only.",
                          "A module larger than the target runs alone; timeout is per process.",
-                         "Listed long-running modules each run alone."],
+                         "Listed long-running modules each run alone.",
+                         "With several workers, groups of one shard share the machine but no process."],
               "python": sys.version, "platform": platform.platform(), "source_sha256": identity,
               "runtime": {"system": platform.system(), "machine": platform.machine(),
                           "architecture": "ARM64" if platform.machine().lower() in {"arm64", "aarch64"}
@@ -263,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
                           "python": platform.python_version(), "implementation": platform.python_implementation()},
               "expected_python": os.environ.get("EVIDENCE_WIKI_EXPECTED_PYTHON"),
               "shard": {"index": args.shard_index, "count": args.shard_count},
+              "assignment": args.assignment, "workers": args.workers,
               "group_size": args.group_size, "targets": args.targets,
               "timeout": args.timeout,
               "commit": commit.stdout.strip() if commit is not None and commit.returncode == 0 else None,
@@ -288,17 +413,21 @@ def main(argv: list[str] | None = None) -> int:
         planned = groups(nodes, args.group_size)
         if args.shard_count > len(planned):
             raise ValueError("shard count exceeds the number of test groups")
-        failed = False
-        for number, selected in enumerate(planned, 1):
-            if (number - 1) % args.shard_count != args.shard_index - 1:
-                continue
-            row = run(root, output, f"group-{number:03}", selected, coverage=args.coverage, timeout=args.timeout)
+        failed, rows = False, {}
+
+        def finished(number, row):
+            nonlocal failed
             observed = row.get("result", {})
-            row["selection_matches"] = observed.get("collected") == selected
-            row["execution_complete"] = observed.get("executed") == selected
+            row["selection_matches"] = observed.get("collected") == planned[number - 1]
+            row["execution_complete"] = observed.get("executed") == planned[number - 1]
             failed |= bool(row["exit_code"] or not row["selection_matches"] or not row["execution_complete"])
-            report["groups"].append(row)
+            rows[number] = row
+            report["groups"] = [rows[key] for key in sorted(rows)]
             save()
+
+        selected = assign(root, planned, args.shard_count, args.assignment)[args.shard_index - 1]
+        run_selected(root, output, planned, selected, finished, workers=args.workers, assignment=args.assignment,
+                     coverage=args.coverage, timeout=args.timeout)
         modules = [name for name in COMBINED_MODULES if any(node.startswith(name + "::") for node in nodes)]
         if args.shard_index == 1 and len(modules) >= 2:
             for label, order in (("combined-forward", modules), ("combined-reverse", modules[::-1])):

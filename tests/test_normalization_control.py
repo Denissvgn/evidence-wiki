@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import queue
 import signal
@@ -390,3 +391,39 @@ def test_group_signal_reports_a_denial_while_the_leader_keeps_running(owners, mo
     finally:
         actual(process.pid, signal.SIGKILL)
         process.wait(timeout=5)
+
+
+def _deny_after_exit(monkeypatch, denials):
+    """Deny the first group signals after a reaped leader, as a kernel removing its group does."""
+    actual, asked = os.killpg, []
+
+    def killpg(group, selected_signal):
+        asked.append(selected_signal)
+        if len(asked) <= denials:
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return asked
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native worker control requires POSIX process groups.")
+def test_group_signal_waits_out_repeated_denials_after_its_leader_is_reaped(owners, monkeypatch):
+    _, normalizer = owners
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    process.wait(timeout=5)
+    asked = _deny_after_exit(monkeypatch, 5)
+    normalizer.OperationControl._signal_group(process, signal.SIGKILL)
+    assert asked == [signal.SIGKILL] * 6
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native worker control requires POSIX process groups.")
+def test_group_signal_reports_a_denial_that_outlives_its_exited_leader(owners, monkeypatch):
+    _, normalizer = owners
+    process = subprocess.Popen(["/bin/sleep", "0"], start_new_session=True)  # noqa: S603 -- fixed test child.
+    asked = _deny_after_exit(monkeypatch, math.inf)
+    started = time.monotonic()
+    with pytest.raises(PermissionError):
+        normalizer.OperationControl._signal_group(process, signal.SIGKILL)
+    assert process.returncode == 0 and len(asked) > 2
+    assert time.monotonic() - started < 5

@@ -63,6 +63,8 @@ OBSERVATION = "research-execution-observation/v1"
 _REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$")
 _COST = re.compile(r"^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,12})?$")
 _HASH = re.compile(r"^[a-f0-9]{64}$")
+# How long a group signal may stay denied once the group's leader has been reaped.
+GROUP_TEARDOWN_SECONDS = 0.5
 _TERMINAL = frozenset({"succeeded", "failed", "cancelled", "expired", "unknown", "unavailable"})
 _OBSERVATION_FIELDS = frozenset({
     "schema_version", "run_id", "binding_id", "profile_sha256", "attempt_id", "nonce", "job_id",
@@ -942,17 +944,26 @@ class BoundedSubprocessExecutor:
             pass
         except PermissionError as denied:
             # macOS answers EPERM, not ESRCH, for a group whose only member is
-            # its exiting or exited, unreaped leader. Only an exited leader may
-            # explain a denial: reap it and ask again, so a group that still
-            # has members answers for itself.
+            # its exiting or exited, unreaped leader, and keeps answering it for
+            # some milliseconds after the leader is reaped. Only an exited leader
+            # may explain a denial: reap it and ask again within a short bound, so
+            # a group that still has members answers for itself.
             try:
                 running.process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 raise denied from None
-            try:
-                os.killpg(running.process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            until = time.monotonic() + GROUP_TEARDOWN_SECONDS
+            while True:
+                try:
+                    os.killpg(running.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    if time.monotonic() >= until:
+                        raise
+                    time.sleep(0.001)
+                    continue
+                return
 
     def _read(self, running: _Running) -> None:
         try:
@@ -1050,7 +1061,9 @@ class BoundedSubprocessExecutor:
             with running.lock:
                 try:
                     self._kill(running)
-                except ProcessGroupOwnershipError:
+                except (OSError, ProcessGroupOwnershipError):
+                    # An unconfirmed stop is part of the unknown state recorded
+                    # below; leaving here would keep the attempt running forever.
                     pass
                 running.snapshot = {"state": "unknown", "reason": "executor_observation_unknown",
                                     "completed_utc": None, "output": None,

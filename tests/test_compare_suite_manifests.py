@@ -317,7 +317,7 @@ def test_only_the_ten_slowest_groups_are_listed(tmp_path, capsys):
 def test_json_output_shape(tmp_path, clean, capsys):
     code, report = checks(capsys, "summarize", clean)
     assert code == 0 and list(report) == ["command", "ok", "set", "cells", "failures"]
-    assert report["set"] == {"directory": str(clean), "commit": COMMIT, "shard_count": 2, "group_size": 2, "manifests": 2}
+    assert report["set"] == {"directory": str(clean), "commit": COMMIT, "shard_counts": {"Linux/X64/3.14": 2}, "group_size": 2, "manifests": 2}
     cell = report["cells"]["Linux/X64/3.14"]
     assert list(cell) == ["totals", "slowest_groups", "failures"]
     assert cell["totals"]["outcomes"] == {"passed": 5} and cell["totals"]["nodes"] == 5
@@ -373,6 +373,27 @@ def test_mixed_shard_counts_group_sizes_and_collections_are_invalid_input(tmp_pa
     def lists(manifests):
         manifests[(LINUX, 2)]["collection"]["result"]["collected"].reverse()
     invalid(tmp_path, capsys, "different node lists", edit=lists)
+
+
+def test_cells_may_use_different_shard_counts_but_each_stays_complete(tmp_path, capsys):
+    def two_for_macos(manifests):
+        for index in (1, 2):
+            manifests[(MACOS, index)] = manifest(MACOS, index, 2, GROUPS)
+        del manifests[(MACOS, 3)]
+
+    baseline = make_set(tmp_path, "old", cells=(LINUX, MACOS), count=2)
+    mixed = make_set(tmp_path, "new", cells=(LINUX, MACOS), count=3, edit=two_for_macos)
+    code, report = checks(capsys, "compare", baseline, mixed)
+    assert code == 0 and report["candidate"]["shard_counts"] == {"Darwin/ARM64/3.14": 2, "Linux/X64/3.14": 3}
+    code, out, _ = run(capsys, "summarize", mixed)
+    assert code == 0 and "5 manifests, shards: 2 Darwin/ARM64/3.14, 3 Linux/X64/3.14; group size 2" in out
+
+    def incomplete(manifests):
+        two_for_macos(manifests)
+        del manifests[(LINUX, 3)]
+    broken = make_set(tmp_path, "broken", cells=(LINUX, MACOS), count=3, edit=incomplete)
+    code, _, error = run(capsys, "summarize", broken)
+    assert code == 2 and "Linux/X64/3.14 has 2 of 3 shards (missing [3])" in error
 
 
 def test_the_two_sets_may_have_different_commits(tmp_path, clean, capsys):
