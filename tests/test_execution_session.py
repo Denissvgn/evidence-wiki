@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import sys
 import time
 from contextlib import nullcontext
@@ -555,6 +556,49 @@ def test_public_cancelled_work_that_failed_by_itself_is_not_retried(fixture, mon
             step = session.advance(request_id="next", expected_basis_id=before["basis_id"])
             assert step["terminal"] and step["outcome"] == "blocked_external"
             assert len([row for row in execution.records(session) if row["kind"] == "execution_attempt"]) == 1
+
+
+@pytest.mark.parametrize("again", ["caller", "closing_run"])
+def test_public_denied_cancel_can_be_repeated(fixture, monkeypatch, again):
+    root, policy, execution, context = fixture
+    host = execution.executor
+    monkeypatch.setitem(host._commands, "researcher", (sys.executable, "-c", "import time; time.sleep(600)"))
+    with context.activate(), Workspace.open(root) as workspace:
+        with workspace.research.session(policy, run_id="denied-cancel", execution=execution) as session:
+            before = session.current()
+            session.advance(request_id="prepare", expected_basis_id=before["basis_id"])
+            original = session.current()["accounting"]["original_outcomes"][0]["original_text"]
+            session.host_job(request_id="external", operation="generate", payload={"question": original})
+            row = next(row for row in execution.records(session) if row["kind"] == "execution_attempt")
+            attempt = execution.attempt(row["data"]["attempt"])
+            session.intake_observation(host.invoke(attempt), request_id="started")
+            process = host._attempts[attempt.attempt_id].process
+
+            def denied(_running):
+                raise PermissionError(1, "Operation not permitted")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(host, "_kill", denied)
+                pending = session.cancel_pending(request_id="cancel")
+            assert pending["state"] == "running" and pending["cancellation_requested"]
+            assert not pending["cancellation_confirmed"] and process.poll() is None
+            # A replayed request stays historical and asks the host for nothing.
+            count = len(execution.records(session))
+            assert session.cancel_pending(request_id="cancel") == pending
+            assert len(execution.records(session)) == count and process.poll() is None
+            if again == "caller":
+                session.cancel_pending(request_id="cancel-again")
+            else:
+                before = session.current()
+                step = session.advance(request_id="next", expected_basis_id=before["basis_id"])
+                assert step["terminal"] and step["outcome"] == "blocked_external"
+            assert process.wait(timeout=5) == -signal.SIGKILL
+            pending = session.current()["execution"]["pending"]
+            assert pending["state"] == "cancelled" and pending["cancellation_confirmed"]
+            # A settled attempt needs no further request.
+            count = len(execution.records(session))
+            assert session.cancel_pending(request_id="cancel-settled")["state"] == "cancelled"
+            assert len(execution.records(session)) == count
 
 
 def test_public_invalid_qualification_has_finite_replayable_outcome(fixture, monkeypatch):

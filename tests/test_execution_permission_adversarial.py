@@ -232,6 +232,34 @@ def test_failed_cancellation_authentication_cannot_prevent_terminal_persistence(
     assert any(row["kind"] == "execution_host_unknown" for row in isolated.records)
 
 
+@pytest.mark.parametrize("state,repeats", [
+    ("running", True), ("unknown", True), (None, True), ("succeeded", False), ("failed", False), ("cancelled", False),
+])
+def test_only_unsettled_work_is_asked_to_stop_again(monkeypatch, state, repeats):
+    isolated = isolated_boundaries(monkeypatch, RunPolicy(native_policy_document()))
+    isolated.session.execution.attempt = lambda document: SimpleNamespace(attempt_id=document["attempt_id"], job=document["job"])
+    attempt = {"attempt_id": "pending", "job": {"id": "pending-job",
+        "deadline_utc": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat()}}
+    isolated.append(isolated.session, "execution_attempt", "pending-intent", {"attempt": attempt})
+    if state is not None:
+        isolated.append(isolated.session, "execution_observation", "pending-seen", {"attempt_id": "pending",
+            "observation": {"state": state, "sequence": 1, "final_accounting": False, "cancellation_confirmed": state == "cancelled"}})
+    isolated.append(isolated.session, "execution_cancel", execution_session.child_id("first", "cancel"),
+        {"attempt_id": "pending", "reason": "cancellation_requested"})
+    asked = []
+
+    def unavailable_host(_session, method, *_args, **_kwargs):
+        asked.append(method)
+        return None, "host_observation_failed"
+
+    monkeypatch.setattr(execution_session, "_external", unavailable_host)
+    execution_session.control_pending(isolated.session, request_id="first", cancel=True)
+    assert asked == []
+    pending = execution_session.control_pending(isolated.session, request_id="second", cancel=True)
+    assert asked == (["cancel"] if repeats else [])
+    assert pending["state"] == (state or "dispatch_unknown") and pending["cancellation_requested"]
+
+
 @pytest.mark.parametrize("operation", ["question_claim.run_claim", "question_resolve.run_answer"])
 @pytest.mark.parametrize("matching", [True, False])
 def test_question_recovery_requires_exact_current_owned_postconditions(monkeypatch, operation, matching):
