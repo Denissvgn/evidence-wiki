@@ -549,10 +549,7 @@ class TrialLedger:
                 return self.observe(row["attempt_id"], status="succeeded", answer=answer, receipt=receipt)
         except BaseException as error:
             if process is not None:
-                # An unconfirmed stop must not leave the attempt recorded as
-                # running; the closing stop below asks again and reports it.
-                with contextlib.suppress(OSError, subprocess.SubprocessError):
-                    stop_process(process)
+                stop_process(process)
             receipt.update(elapsed_seconds=time.monotonic() - started,
                 exit_code=None if process is None else process.returncode)
             status = "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "failed"

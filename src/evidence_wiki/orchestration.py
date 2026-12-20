@@ -767,14 +767,16 @@ def _terminate_process_group(process: subprocess.Popen[bytes], *, force: bool) -
                 raise
             limit = time.monotonic() + GROUP_TEARDOWN_SECONDS
             while not _darwin_process_group_is_quiescent(process.pid):
-                if time.monotonic() >= limit:
-                    raise
+                # The check itself can outlast the bound, so ask once more after it.
+                expired = time.monotonic() >= limit
                 time.sleep(0.001)
                 try:
                     os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
                 except ProcessLookupError:
                     return
                 except PermissionError:
+                    if expired:
+                        raise
                     continue
                 return
         return
