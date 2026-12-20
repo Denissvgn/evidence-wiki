@@ -312,6 +312,19 @@
   the terminal observation was published, so under CPU contention an
   immediate next invoke could be refused with `execution_attempt_pending`.
 
+- Report what a worker did when the reference subprocess executor could not
+  stop it. When the operating system denied the stop, `cancel` raised, but the
+  attempt was later recorded as `cancelled` with `cancellation_confirmed`
+  although the worker had run to its own end, and its output was dropped. Such
+  an attempt now keeps the worker's own result, or `expired` if the deadline
+  stops it, or `unknown` if that stop is denied too. `cancelled` is reported
+  only when the stop was sent and the worker's exit status shows that it was
+  killed. `cancel` still raises the denial, and a later `cancel` on the executor
+  can stop the worker, also after the attempt was recorded as `unknown`. A
+  protected handoff that failed after delivery now also stays `unknown` when its
+  stop is denied. A research session no longer retries work that failed by
+  itself after its cancellation was requested.
+
 - Return a consistent semantic report when a calibration probe expires while
   the report is built. The report compares the qualification it opened with a
   fresh read at its close. A probe expires at most 30 s after it was observed,

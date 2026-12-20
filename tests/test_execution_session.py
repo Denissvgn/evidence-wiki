@@ -523,6 +523,40 @@ def test_public_host_job_replay_and_cancel_keep_expected_inventory(fixture):
             assert retained["accounting"]["accepted_count"] == 0
 
 
+def test_public_cancelled_work_that_failed_by_itself_is_not_retried(fixture, monkeypatch):
+    root, policy, execution, context = fixture
+    host, release = execution.executor, root.parent / "release"
+    monkeypatch.setitem(host._commands, "researcher", (sys.executable, "-c",
+        f"import pathlib,time\nwhile not pathlib.Path({str(release)!r}).exists(): time.sleep(0.01)\nraise SystemExit(1)"))
+    with context.activate(), Workspace.open(root) as workspace:
+        with workspace.research.session(policy, run_id="cancelled-failure", execution=execution) as session:
+            before = session.current()
+            session.advance(request_id="prepare", expected_basis_id=before["basis_id"])
+            original = session.current()["accounting"]["original_outcomes"][0]["original_text"]
+            session.host_job(request_id="external", operation="generate", payload={"question": original})
+            row = next(row for row in execution.records(session) if row["kind"] == "execution_attempt")
+            attempt = execution.attempt(row["data"]["attempt"])
+            session.intake_observation(host.invoke(attempt), request_id="started")
+            process, actual = host._attempts[attempt.attempt_id].process, os.killpg
+
+            def killpg(group, selected_signal):
+                # The worker fails by itself as the requested stop arrives.
+                if process.returncode is None:
+                    release.touch()
+                    process.wait(timeout=5)
+                    raise PermissionError(1, "Operation not permitted")
+                actual(group, selected_signal)
+
+            monkeypatch.setattr(os, "killpg", killpg)
+            cancelled = session.cancel_pending(request_id="cancel")
+            assert cancelled["state"] == "failed" and cancelled["cancellation_requested"]
+            assert not cancelled["cancellation_confirmed"] and not cancelled["reservation_occupied"]
+            before = session.current()
+            step = session.advance(request_id="next", expected_basis_id=before["basis_id"])
+            assert step["terminal"] and step["outcome"] == "blocked_external"
+            assert len([row for row in execution.records(session) if row["kind"] == "execution_attempt"]) == 1
+
+
 def test_public_invalid_qualification_has_finite_replayable_outcome(fixture, monkeypatch):
     root, policy, execution, context = fixture
     def unavailable(*_args, **_kwargs):

@@ -672,6 +672,8 @@ class _Running:
     handoff_decided: Any = field(default_factory=threading.Event)
     handoff_deadline: float | None = None
     dispatch_observation: bytes | None = None
+    # A requested stop was not denied. The exit status tells whether it came in time.
+    cancel_signalled: bool = False
 
 
 def _usage(value: Any) -> dict[str, Any]:
@@ -852,11 +854,12 @@ class BoundedSubprocessExecutor:
                 if running is not None:
                     with running.lock:
                         running.reason = "protected_handoff_unknown"
-                        self._kill(running)
+                        # Withdraw a retained result first: the stop can be denied.
                         if running.snapshot is not None:
                             running.snapshot.update(state="unknown", reason="protected_handoff_unknown", output=None,
                                 observed_usage={name: None for name in ("seconds", "model_calls", "tool_calls", "tokens", "cost")},
                                 final_accounting=False, cancellation_confirmed=False)
+                        self._kill(running)
             raise
 
     def _invoke(self, attempt: ExecutionAttempt, lease=None) -> dict[str, Any]:
@@ -1028,8 +1031,10 @@ class BoundedSubprocessExecutor:
                 reason = running.reason
                 if not running.process.stdout.closed:
                     state, reason = "unknown", "output_boundary_unknown"
-                elif reason == "cancellation_requested":
-                    state = "cancelled"
+                elif running.cancel_signalled and code == -signal.SIGKILL:
+                    # A worker that was already ending by itself when the stop
+                    # came has another exit status and keeps its own result.
+                    state, reason = "cancelled", "cancellation_requested"
                 elif reason == "deadline_expired":
                     state = "expired"
                 elif reason is not None or code != 0:
@@ -1154,9 +1159,13 @@ class BoundedSubprocessExecutor:
             if running is None:
                 return self._unavailable(attempt, "dispatch_not_observed")
             with running.lock:
-                if running.snapshot is None and running.process.poll() is None:
-                    running.reason = "cancellation_requested"
+                # An attempt settled as unknown after a denied stop can still have a
+                # running worker. Stopping it now does not change what was recorded.
+                if running.process is not None and running.process.poll() is None:
+                    # A denied stop is raised to the caller and leaves no trace
+                    # here: the worker still runs to its own end or its deadline.
                     self._kill(running)
+                    running.cancel_signalled = True
         running.finished.wait(timeout=2 * self.profile.cleanup_timeout_seconds + 0.1)
         return self._observe(running)
 

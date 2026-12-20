@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from evidence_wiki import agent_execution
+from evidence_wiki._process_groups import ProcessGroupOwnership, ProcessGroupOwnershipError
 from evidence_wiki.agent_execution import (
     BoundedSubprocessExecutor,
     ExecutionAttempt,
@@ -473,3 +474,136 @@ def test_a_lasting_denial_settles_the_attempt_as_unknown_instead_of_running(tmp_
     assert observed["state"] == "unknown" and observed["reason"] == "executor_observation_unknown"
     assert observed["output"] is None and not observed["final_accounting"]
     assert host._attempts[selected.attempt_id].finished.is_set()
+
+
+def _waiting_worker(tmp_path, ending="print('{}')", **changes):
+    """A worker that runs until the returned file exists and then ends by itself."""
+    release = tmp_path / "release"
+    script = f"import pathlib,sys,time\nwhile not pathlib.Path({str(release)!r}).exists(): time.sleep(0.01)\n{ending}"
+    return executor(tmp_path, script, **changes), release
+
+
+def _deny_own_group_signals(monkeypatch):
+    """Deny every group signal of the calling thread; the host's own threads keep theirs."""
+    actual, caller = os.killpg, threading.get_ident()
+
+    def killpg(group, selected_signal):
+        if threading.get_ident() == caller:
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+
+
+@pytest.mark.parametrize("owned", [False, True])
+@pytest.mark.parametrize("ending,state,reason,output", [
+    ("print('{}')", "succeeded", "completed", {}), ("sys.exit(3)", "failed", "worker_failed", None),
+])
+def test_a_denied_cancel_leaves_the_worker_its_own_result(tmp_path, monkeypatch, owned, ending, state, reason, output):
+    host, release = _waiting_worker(tmp_path, ending)
+    selected = attempt(host.profile)
+    host.invoke(selected)
+    if owned:
+        ProcessGroupOwnership(host._attempts[selected.attempt_id].process, lambda _process: False)
+    with monkeypatch.context() as denied:
+        _deny_own_group_signals(denied)
+        with pytest.raises(ProcessGroupOwnershipError if owned else PermissionError):
+            host.cancel(selected)
+    assert host.poll(selected)["state"] == "running"
+    release.touch()
+    observed = final(host, selected)
+    assert (observed["state"], observed["reason"], observed["output"]) == (state, reason, output)
+    assert not observed["cancellation_confirmed"]
+    assert host.authenticate(observed, selected) == observed
+
+
+def test_a_worker_that_ends_by_itself_during_a_denied_cancel_is_not_cancelled(tmp_path, monkeypatch):
+    host, release = _waiting_worker(tmp_path)
+    selected = attempt(host.profile)
+    host.invoke(selected)
+    process, actual = host._attempts[selected.attempt_id].process, os.killpg
+
+    def killpg(group, selected_signal):
+        if process.returncode is None:
+            release.touch()
+            process.wait(timeout=5)
+            raise PermissionError(1, "Operation not permitted")
+        actual(group, selected_signal)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    host.cancel(selected)
+    observed = final(host, selected)
+    assert process.returncode == 0
+    assert observed["state"] == "succeeded" and observed["output"] == {}
+    assert not observed["cancellation_confirmed"]
+
+
+def test_a_cancel_after_a_denied_one_still_stops_and_confirms(tmp_path, monkeypatch):
+    host, _release = _waiting_worker(tmp_path)
+    selected = attempt(host.profile)
+    host.invoke(selected)
+    with monkeypatch.context() as denied:
+        _deny_own_group_signals(denied)
+        with pytest.raises(PermissionError):
+            host.cancel(selected)
+    host.cancel(selected)
+    observed = final(host, selected)
+    assert observed["state"] == "cancelled" and observed["reason"] == "cancellation_requested"
+    assert observed["cancellation_confirmed"] and observed["output"] is None
+    assert host._attempts[selected.attempt_id].process.returncode == -signal.SIGKILL
+
+
+def test_a_denied_cancel_leaves_the_deadline_in_charge(tmp_path, monkeypatch):
+    host, _release = _waiting_worker(tmp_path, selected=profile(cleanup_timeout_seconds=2))
+    selected = attempt(host.profile, timeout=3)
+    host.invoke(selected)
+    _deny_own_group_signals(monkeypatch)
+    with pytest.raises(PermissionError):
+        host.cancel(selected)
+    observed = final(host, selected, timeout=8)
+    assert observed["state"] == "expired" and observed["reason"] == "deadline_expired"
+    assert not observed["cancellation_confirmed"]
+
+
+def test_a_worker_left_running_by_a_denied_deadline_can_still_be_stopped(tmp_path, monkeypatch):
+    host, _release = _waiting_worker(tmp_path)
+    selected = attempt(host.profile, timeout=1)
+    with monkeypatch.context() as patch:
+        _deny_group_signals(patch, lambda: True)
+        host.invoke(selected)
+        observed = final(host, selected, timeout=8)
+        process = host._attempts[selected.attempt_id].process
+        assert observed["state"] == "unknown" and process.poll() is None
+        with pytest.raises(PermissionError):
+            host.cancel(selected)
+    observed = host.cancel(selected)
+    assert process.wait(timeout=5) == -signal.SIGKILL
+    assert observed["state"] == "unknown" and not observed["cancellation_confirmed"]
+
+
+def test_an_exceeded_output_limit_outlives_denied_stops(tmp_path, monkeypatch):
+    # The retained prefix is valid JSON, so only the kept reason refuses it.
+    release = tmp_path / "release"
+    host = executor(tmp_path, "import pathlib,time\nprint('{}' + ' ' * 20000, flush=True)\n"
+                    f"while not pathlib.Path({str(release)!r}).exists(): time.sleep(0.01)", max_output_bytes=10)
+    selected = attempt(host.profile)
+    actual, denied = os.killpg, threading.Event()
+
+    def killpg(group, selected_signal):
+        process = host._attempts[selected.attempt_id].process
+        if process.returncode is not None:
+            return actual(group, selected_signal)
+        if denied.is_set():
+            release.touch()
+            process.wait(timeout=5)
+        denied.set()
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    host.invoke(selected)
+    assert denied.wait(5)
+    host.cancel(selected)
+    observed = final(host, selected)
+    assert host._attempts[selected.attempt_id].process.returncode == 0
+    assert observed["state"] == "failed" and observed["reason"] == "output_limit"
+    assert observed["output"] is None and not observed["cancellation_confirmed"]
