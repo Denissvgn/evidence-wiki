@@ -581,6 +581,77 @@ def test_a_worker_left_running_by_a_denied_deadline_can_still_be_stopped(tmp_pat
     assert observed["state"] == "unknown" and not observed["cancellation_confirmed"]
 
 
+def _first_stop_in_flight(monkeypatch):
+    """Let the first group signal take effect only when the next one is sent."""
+    actual, sent = os.killpg, threading.Event()
+
+    def killpg(group, selected_signal):
+        if sent.is_set():
+            return actual(group, selected_signal)
+        sent.set()
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return sent
+
+
+@pytest.mark.parametrize("stop,state", [("output_limit", "failed"), ("deadline_expired", "expired")])
+def test_a_cancel_that_follows_another_stop_does_not_take_its_credit(tmp_path, monkeypatch, stop, state):
+    script = "print('x' * 20000, flush=True)\n" if stop == "output_limit" else ""
+    host = executor(tmp_path, f"import time\n{script}time.sleep(30)", profile(cleanup_timeout_seconds=5), max_output_bytes=10)
+    selected = attempt(host.profile, timeout=1 if stop == "deadline_expired" else 8)
+    sent = _first_stop_in_flight(monkeypatch)
+    host.invoke(selected)
+    assert sent.wait(5)
+    observed = host.cancel(selected)
+    assert host._attempts[selected.attempt_id].process.returncode == -signal.SIGKILL
+    assert (observed["state"], observed["reason"]) == (state, stop)
+    assert not observed["cancellation_confirmed"]
+
+
+def test_a_cancel_keeps_its_credit_when_the_deadline_follows(tmp_path, monkeypatch):
+    host, _release = _waiting_worker(tmp_path, selected=profile(cleanup_timeout_seconds=5))
+    selected = attempt(host.profile, timeout=2)
+    _first_stop_in_flight(monkeypatch)
+    host.invoke(selected)
+    observed = host.cancel(selected)
+    assert host._attempts[selected.attempt_id].process.returncode == -signal.SIGKILL
+    assert observed["state"] == "cancelled" and observed["cancellation_confirmed"]
+
+
+@pytest.mark.parametrize("stop,state", [("cancellation_requested", "cancelled"), ("deadline_expired", "expired")])
+def test_the_stop_that_follows_a_denied_output_limit_stop_names_the_end(tmp_path, monkeypatch, stop, state):
+    host = executor(tmp_path, "import time\nprint('x' * 20000, flush=True)\ntime.sleep(30)",
+                    profile(cleanup_timeout_seconds=5), max_output_bytes=10)
+    selected = attempt(host.profile, timeout=3 if stop == "deadline_expired" else 8)
+    actual, denied = os.killpg, threading.Event()
+
+    def killpg(group, selected_signal):
+        if denied.is_set():
+            return actual(group, selected_signal)
+        denied.set()
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    host.invoke(selected)
+    assert denied.wait(5)
+    if state == "cancelled":
+        host.cancel(selected)
+    observed = final(host, selected, timeout=12)
+    assert (observed["state"], observed["reason"]) == (state, stop)
+    assert observed["cancellation_confirmed"] == (state == "cancelled")
+
+
+def test_output_past_the_limit_read_after_the_deadline_stop_leaves_it_expired(tmp_path):
+    # So little output is read only once the stopped worker's pipe has closed.
+    host = executor(tmp_path, "import time\nprint('x' * 60, flush=True)\ntime.sleep(30)",
+                    profile(cleanup_timeout_seconds=5), max_output_bytes=10)
+    selected = attempt(host.profile, timeout=2)
+    host.invoke(selected)
+    observed = final(host, selected, timeout=12)
+    assert len(host._attempts[selected.attempt_id].data) == 10
+    assert observed["state"] == "expired" and observed["reason"] == "deadline_expired"
+
+
 def test_an_exceeded_output_limit_outlives_denied_stops(tmp_path, monkeypatch):
     # The retained prefix is valid JSON, so only the kept reason refuses it.
     release = tmp_path / "release"

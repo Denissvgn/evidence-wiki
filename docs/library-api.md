@@ -1394,7 +1394,11 @@ multi-origin mappings refuse explicitly. Inspect
 Pending reads never renew a lease. Under explicit execution, reconciliation and
 cancellation use bounded host operations outside canonical locks. A requested
 cancellation, confirmed stop, racing completion and unknown external effect have
-distinct observations. Stopping never implies rollback. Unknown completion or
+distinct observations. A host can fail to carry out a cancellation. While the work
+is `running`, `dispatch_unknown` or `unknown`, `cancel_pending` with a new
+`request_id` asks again, and so does closing the run with the cancellation grant,
+so a host's `cancel` must accept more than one call for an attempt. Stopping never
+implies rollback. Unknown completion or
 usage keeps the reservation occupied. Authenticated late intake records history
 and actual charges without reopening a terminal run or accepting stale results.
 Request replay returns historical receipts and does not grant new work.

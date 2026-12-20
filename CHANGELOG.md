@@ -325,6 +325,25 @@
   stop is denied. A research session no longer retries work that failed by
   itself after its cancellation was requested.
 
+- Name the stop that ended a worker when several were asked for. A cancel that
+  arrived while the reference subprocess executor was already stopping the worker
+  for its output limit or deadline turned the attempt into `cancelled`. It is now
+  `failed` with `output_limit`, or `expired`. Output over the limit that was read
+  only after the deadline had stopped the worker turned `expired` into `failed`,
+  and an `unknown` protected handoff into `failed` with final accounting. Both
+  now stay as they are. A stop that was denied names nothing: a cancel or
+  deadline that gets through after a denied output-limit stop is recorded as
+  `cancelled` or `expired`.
+
+- Let a research session repeat a cancellation that the host did not carry out.
+  `cancel_pending` returned early once a request was retained, so the worker ran
+  on until its deadline, also when the run closed. While the work is `running`,
+  `dispatch_unknown` or `unknown`, a new `request_id` now asks the host again. So
+  does closing the run, when the caller holds the cancellation grant. A replayed
+  `request_id` still returns the retained state without asking. A host's `cancel`
+  can therefore be called more than once for an attempt, and the report counts
+  each request in `cancel_requests`.
+
 - Return a consistent semantic report when a calibration probe expires while
   the report is built. The report compares the qualification it opened with a
   fresh read at its close. A probe expires at most 30 s after it was observed,

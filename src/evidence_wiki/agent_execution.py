@@ -650,7 +650,9 @@ class AgentExecutor(Protocol):
 
     def invoke(self, attempt: ExecutionAttempt) -> dict[str, Any]: ...
     def poll(self, attempt: ExecutionAttempt) -> dict[str, Any]: ...
-    def cancel(self, attempt: ExecutionAttempt) -> dict[str, Any]: ...
+    def cancel(self, attempt: ExecutionAttempt) -> dict[str, Any]:
+        """Stop the attempt. The host can be asked again while it is unsettled."""
+        ...
     def authenticate(self, observation: dict[str, Any], attempt: ExecutionAttempt) -> dict[str, Any]: ...
 
 
@@ -672,8 +674,9 @@ class _Running:
     handoff_decided: Any = field(default_factory=threading.Event)
     handoff_deadline: float | None = None
     dispatch_observation: bytes | None = None
-    # A requested stop was not denied. The exit status tells whether it came in time.
-    cancel_signalled: bool = False
+    # Why the first stop that was not denied was asked for. The exit status tells
+    # whether it came in time.
+    stopped_for: str | None = None
 
 
 def _usage(value: Any) -> dict[str, Any]:
@@ -968,6 +971,12 @@ class BoundedSubprocessExecutor:
                     continue
                 return
 
+    def _stop(self, running: _Running, reason: str) -> None:
+        """Stop the worker; the first stop that is not denied names why it ended."""
+        self._kill(running)
+        if running.stopped_for is None:
+            running.stopped_for = reason
+
     def _read(self, running: _Running) -> None:
         try:
             while chunk := running.process.stdout.read(8192):
@@ -975,8 +984,11 @@ class BoundedSubprocessExecutor:
                     available = self._max_output - len(running.data)
                     running.data.extend(chunk[:available])
                     if len(chunk) > available:
-                        running.reason = "output_limit"
-                        self._kill(running)
+                        # A stopped worker's last output can arrive after the
+                        # reason for its stop was recorded.
+                        if running.reason is None:
+                            running.reason = "output_limit"
+                        self._stop(running, "output_limit")
                         break
         except (OSError, ValueError):
             pass
@@ -1014,7 +1026,7 @@ class BoundedSubprocessExecutor:
                 with running.lock:
                     if running.reason is None:
                         running.reason = "deadline_expired"
-                    self._kill(running)
+                    self._stop(running, "deadline_expired")
                 code = running.process.wait(timeout=self.profile.cleanup_timeout_seconds)
             # A successful leader cannot leave continuing work in its group.
             self._kill(running)
@@ -1031,12 +1043,12 @@ class BoundedSubprocessExecutor:
                 reason = running.reason
                 if not running.process.stdout.closed:
                     state, reason = "unknown", "output_boundary_unknown"
-                elif running.cancel_signalled and code == -signal.SIGKILL:
+                elif running.stopped_for == "cancellation_requested" and code == -signal.SIGKILL:
                     # A worker that was already ending by itself when the stop
                     # came has another exit status and keeps its own result.
                     state, reason = "cancelled", "cancellation_requested"
-                elif reason == "deadline_expired":
-                    state = "expired"
+                elif "deadline_expired" in (reason, running.stopped_for):
+                    state, reason = "expired", "deadline_expired"
                 elif reason is not None or code != 0:
                     state, reason = "failed", reason or "worker_failed"
                 else:
@@ -1164,8 +1176,7 @@ class BoundedSubprocessExecutor:
                 if running.process is not None and running.process.poll() is None:
                     # A denied stop is raised to the caller and leaves no trace
                     # here: the worker still runs to its own end or its deadline.
-                    self._kill(running)
-                    running.cancel_signalled = True
+                    self._stop(running, "cancellation_requested")
         running.finished.wait(timeout=2 * self.profile.cleanup_timeout_seconds + 0.1)
         return self._observe(running)
 

@@ -102,6 +102,35 @@ def test_denied_stop_after_a_refused_custody_close_leaves_the_handoff_unknown(tm
     assert host.authenticate(observed, value) == observed
 
 
+def test_output_past_the_limit_does_not_settle_an_unknown_handoff(tmp_path, monkeypatch):
+    """Exercise only executor ordering; this stub establishes no source-use custody."""
+    import time
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    # The short output is read only once the stopped worker's pipe has closed.
+    printed = tmp_path / "printed"
+    host = executor(tmp_path, f"import pathlib,time\nprint('x' * 60, flush=True)\npathlib.Path({str(printed)!r}).touch()\n"
+                    "time.sleep(30)", meter=LocalMeter(), max_output_bytes=10)
+    value = attempt()
+
+    @contextmanager
+    def custody(_payload):
+        yield
+        until = time.monotonic() + 4
+        while not printed.exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        raise ExecutionError("protected_handoff_material_changed")
+
+    monkeypatch.setattr(host, "_write_guarded", lambda *_args: None)
+    with pytest.raises(ExecutionError, match="protected_handoff_material_changed"):
+        host._invoke_owned_lease(value, SimpleNamespace(custody=custody, _deadline=time.monotonic() + 1))
+    observed = final(host, value)
+    assert len(host._attempts[value.attempt_id].data) == 10
+    assert observed["state"] == "unknown" and observed["reason"] == "protected_handoff_unknown"
+    assert not observed["final_accounting"]
+
+
 def test_native_manager_closing_refusal_never_publishes_delivery_fact(monkeypatch):
     """Controlled owner sequencing only; these stubs confer no native permission."""
     import hashlib
