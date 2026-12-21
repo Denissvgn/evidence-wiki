@@ -3,10 +3,6 @@
   "version": 2,
   "basis": "a5882a9a082e80f4224c25d64338d6d58f02107a",
   "edges": [
-    ["_market_evidence", "_record_artifacts.closure_identity"],
-    ["_market_evidence", "_record_artifacts.file_binding"],
-    ["_market_evidence", "_record_artifacts.json_document"],
-    ["_market_evidence", "_record_artifacts.validate_members"],
     ["_market_simulation", "_record_artifacts.file_binding"],
     ["_market_simulation", "_record_artifacts.json_document"],
     ["_normalized_contract", "builtins.SystemExit('PyYAML is required to read normalized records') in <module>"],
