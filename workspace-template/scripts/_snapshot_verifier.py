@@ -17,10 +17,10 @@ from typing import Any
 
 import yaml
 from _core_bounds import EvidenceInvalid
-from _market_evidence import qualify_cutoff as qualify_market_cutoff
-from _market_evidence import validate_closure as validate_market
+from _core_market import qualify_cutoff as qualify_market_cutoff
+from _core_market import validate_closure as validate_market
+from _core_temporal import availability_receipt, qualify_time, source_times
 from _market_simulation import inspect as inspect_market_simulation
-from _temporal_contract import availability_receipt, qualify_time, source_times
 from _yaml_safe import _LOADER_FAILURES
 
 SCHEMA = "evidence-snapshot/v1"

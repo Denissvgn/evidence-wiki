@@ -11,9 +11,9 @@ from __future__ import annotations
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
 from typing import Any
 
+from _core_artifacts import file_binding, json_document
 from _core_bounds import EvidenceInvalid, bounded_list, exact_object, name, timestamp
 from _core_canonical import canonical_bytes, content_id
-from _record_artifacts import file_binding, json_document
 
 SCHEMA = "market-simulation/v1"
 MAX_BARS = 4096
