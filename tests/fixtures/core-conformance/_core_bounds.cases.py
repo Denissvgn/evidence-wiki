@@ -7,8 +7,8 @@ value; capture stores what the basis returns. A refusal case names the class ref
 message it expects and, as ``guard``, the expression or statement of the stem the exception
 comes from. The vectors of every name but ``require`` were first captured from
 ``_evidence_authority``, which defined them before they moved here, and part of those of
-``require`` from ``_temporal_contract``, which had its own copy; each keeps its id, and that
-stem's ledger retires it there. Comments say why an input was chosen.
+``require`` from ``_temporal_contract`` and ``_market_evidence``, which had their own copies;
+each keeps its id, and that stem's ledger retires it there. Comments say why an input was chosen.
 """
 
 from datetime import datetime, timezone
@@ -334,3 +334,11 @@ CASES.refusal("require", "keyword-arguments-refused", kwargs={"condition": False
 CASES.restate("require:keyword-arguments",
               "two vectors had this id: it now has the input of the one that moved here from _temporal_contract, whose reason is x "
               "where this stem's was invalid_digest; the condition holds in both, so neither reason is read")
+# The vectors below were first captured from _market_evidence, whose own copy of require had the same body.
+CASES.value("require", "true-passes", args=[True, "r"])
+CASES.value("require", "truthy-int-passes", args=[1, "r"])
+CASES.value("require", "empty-reason-is-not-checked", args=[True, ""])
+CASES.refusal("require", "false-refuses-with-the-reason", args=[False, "some_reason"], raises=INVALID, message="some_reason", guard="raise EvidenceInvalid(reason)")
+CASES.refusal("require", "zero-refuses", args=[0, "zero"], raises=INVALID, message="zero", guard="raise EvidenceInvalid(reason)")
+CASES.refusal("require", "none-refuses", args=[None, "none"], raises=INVALID, message="none", guard="raise EvidenceInvalid(reason)")
+CASES.refusal("require", "empty-string-refuses", args=["", "empty"], raises=INVALID, message="empty", guard="raise EvidenceInvalid(reason)")
