@@ -184,6 +184,49 @@ def test_workers_run_groups_side_by_side_and_keep_results_in_order(tmp_path):
     assert all(row["selection_matches"] and row["execution_complete"] for row in report["groups"])
 
 
+# Each case records its temporary paths and the shared parent of every worker's tree, then waits
+# until its neighbour has recorded too, so the two groups are known to overlap.
+PLACED = """import json, os, tempfile, time
+from pathlib import Path
+ROOM = Path(__file__).parents[1]
+def test_placed(tmp_path):
+    parent = os.stat(Path(tempfile.gettempdir()).parents[1])
+    (ROOM / "placed-{name}.json").write_text(json.dumps({{
+        "tmp_path": str(tmp_path), "temp": tempfile.gettempdir(),
+        "parent": [parent.st_ino, parent.st_nlink, parent.st_mtime_ns, parent.st_ctime_ns]}}))
+    deadline = time.monotonic() + 60
+    while not (ROOM / "placed-{other}.json").exists():
+        assert time.monotonic() < deadline, "no group ran beside this one"
+        time.sleep(0.01)
+"""
+
+
+def test_each_worker_keeps_its_own_temporary_tree_for_the_whole_run(tmp_path):
+    """A group's start or end must not change any ancestor of a path its neighbour is opening."""
+    pairs = (("a", "b"), ("b", "a"), ("c", "d"), ("d", "c"))
+    root = parallel_repo(tmp_path, {name: PLACED.format(name=name, other=other) for name, other in pairs})
+    output = tmp_path / "evidence"
+    assert GROUPS.main(["--root", str(root), "--output", str(output), "--group-size", "1", "--workers", "2"]) == 0
+    report = json.loads((output / "manifest.json").read_text())
+    slots = [Path(slot) for slot in report["temp_slots"]]
+    parent = slots[0].parent
+    assert [slot.name for slot in slots] == ["1", "2"] and {slot.parent for slot in slots} == {parent}
+    assert parent == parent.resolve() and parent.name.startswith("evidence-wiki-groups-")
+    assert not parent.exists()
+    placed = {name: json.loads((root / f"placed-{name}.json").read_text()) for name, _ in pairs}
+    used = {}
+    for name, record in placed.items():
+        slot = Path(record["temp"]).parent
+        assert slot in slots and Path(record["temp"]) == slot / "tmp"
+        assert Path(record["tmp_path"]).parent == slot / "run"
+        used[name] = slot
+    assert used["a"] != used["b"] and used["c"] != used["d"]
+    # Later groups started after the first records were taken; the parent never changed.
+    assert len({tuple(record["parent"]) for record in placed.values()}) == 1
+    assert all(f"--basetemp={used[name] / 'run'}" in row["command"]
+               for name, row in zip("abcd", report["groups"], strict=True))
+
+
 def test_a_solo_group_never_has_a_neighbour(tmp_path, monkeypatch):
     """Spans cover each whole process; unequal lengths leave one running when another ends."""
     monkeypatch.setattr(GROUPS, "SOLO_MODULES", frozenset({"tests/test_b.py"}))

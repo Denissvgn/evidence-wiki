@@ -3,11 +3,16 @@
 
 One shard normally runs its groups one after another. ``--workers`` runs that many group
 processes side by side; every group keeps its own process, limit, log and record.
+
+Every worker owns one temporary tree for the whole run, holding pytest's base and the temporary
+directory of each group it runs. Code under test may refuse a path whose ancestors change while
+it opens them, so no group creates or removes entries along another group's paths.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -16,10 +21,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from queue import SimpleQueue
 
 ROOT = Path(__file__).resolve().parents[1]
 COMBINED_MODULES = (
@@ -273,13 +280,47 @@ def _described(rows: dict[int, dict]) -> list[dict]:
     return [{"pid": pid, "command": row["command"]} for pid, row in sorted(rows.items())]
 
 
+def temp_slots(count: int) -> list[Path]:
+    """Make every worker's temporary tree before any group starts.
+
+    Nothing adds to or removes from the shared parent afterwards. A slot changes only when its
+    own group starts, because pytest replaces ``run`` there; groups of one slot never overlap.
+    The parent is resolved, so no symbolic link (such as macOS's ``/var``) stays in the path.
+    """
+    parent = Path(tempfile.mkdtemp(prefix="evidence-wiki-groups-")).resolve()
+    slots = [parent / str(number) for number in range(1, count + 1)]
+    for slot in slots:
+        (slot / "tmp").mkdir(parents=True)
+    return slots
+
+
+def discard(parent: Path) -> None:
+    """Remove the temporary trees, including directories a test left without write or search permission."""
+    def permit(function, path, _error):
+        for target in (os.path.dirname(path), path):
+            if not os.path.islink(target):
+                with contextlib.suppress(OSError):
+                    os.chmod(target, 0o700)
+        if function in (os.rmdir, os.unlink):
+            with contextlib.suppress(OSError):
+                function(path)
+
+    # Each pass can open one more level of directories that were not searchable.
+    for _ in range(3):
+        if not parent.exists():
+            return
+        shutil.rmtree(parent, onexc=permit)
+
+
 def run(root: Path, output: Path, label: str, targets: list[str], *, coverage: bool = False,
         collect: bool = False, timeout: float = 1800, grace: float = TIMEOUT_GRACE,
-        cancelled: threading.Event | None = None) -> dict:
+        cancelled: threading.Event | None = None, slot: Path | None = None) -> dict:
     log, record = output / f"{label}.log", output / f"{label}.json"
     command = [sys.executable, "-m"]
     command += ["coverage", "run", "-m", "pytest"] if coverage else ["pytest"]
     command += ["-q", "--tb=short", "-p", "tools._suite_plugin"]
+    if slot is not None:
+        command.append(f"--basetemp={slot / 'run'}")
     if collect:
         command.append("--collect-only")
     else:
@@ -289,6 +330,8 @@ def run(root: Path, output: Path, label: str, targets: list[str], *, coverage: b
     command.append("@" + str(arguments))
     environment = dict(os.environ, EVIDENCE_WIKI_SUITE_RECORD=str(record))
     environment["PYTHONPATH"] = os.pathsep.join((str(root), str(root / "src"), environment.get("PYTHONPATH", "")))
+    if slot is not None:
+        environment["TMPDIR"] = str(slot / "tmp")
     started = time.perf_counter()
     cleanup = None
     with log.open("w", encoding="utf-8", newline="\n") as stream:
@@ -317,11 +360,22 @@ def run(root: Path, output: Path, label: str, targets: list[str], *, coverage: b
 
 
 def run_selected(root: Path, output: Path, planned: list[list[str]], selected: list[int], finished, *,
-                 workers: int, assignment: str, coverage: bool, timeout: float) -> None:
-    """Run the selected groups and hand every result to ``finished`` on this thread."""
+                 workers: int, assignment: str, coverage: bool, timeout: float, slots: list[Path]) -> None:
+    """Run the selected groups and hand every result to ``finished`` on this thread.
+
+    A group takes a free slot for its whole process; at most ``workers`` run, so one is free.
+    """
+    free: SimpleQueue[Path] = SimpleQueue()
+    for slot in slots:
+        free.put(slot)
+
     def one(number, cancelled=None):
-        return run(root, output, f"group-{number:03}", planned[number - 1], coverage=coverage, timeout=timeout,
-                   cancelled=cancelled)
+        slot = free.get_nowait()
+        try:
+            return run(root, output, f"group-{number:03}", planned[number - 1], coverage=coverage, timeout=timeout,
+                       cancelled=cancelled, slot=slot)
+        finally:
+            free.put(slot)
 
     if workers == 1:
         for number in selected:
@@ -371,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("workers must be positive")
     root, output = args.root.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
+    slots = temp_slots(args.workers)
     identity = source_identity(root)
     git = shutil.which("git")
     commit = subprocess.run([git, "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, encoding="utf-8", check=False) if git else None  # noqa: S603
@@ -379,7 +434,8 @@ def main(argv: list[str] | None = None) -> int:
                          "Two combined module orders cover selected shared caches and registries only.",
                          "A module larger than the target runs alone; timeout is per process.",
                          "Listed long-running modules each run alone.",
-                         "With several workers, groups of one shard share the machine but no process."],
+                         "With several workers, groups of one shard share the machine but no process.",
+                         "Each worker keeps its own pytest base and temporary directory."],
               "python": sys.version, "platform": platform.platform(), "source_sha256": identity,
               "runtime": {"system": platform.system(), "machine": platform.machine(),
                           "architecture": "ARM64" if platform.machine().lower() in {"arm64", "aarch64"}
@@ -389,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
               "shard": {"index": args.shard_index, "count": args.shard_count},
               "assignment": args.assignment, "workers": args.workers,
               "group_size": args.group_size, "targets": args.targets,
-              "timeout": args.timeout,
+              "timeout": args.timeout, "temp_slots": [str(slot) for slot in slots],
               "commit": commit.stdout.strip() if commit is not None and commit.returncode == 0 else None,
               "runner": {key: os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
                          "RUNNER_OS", "RUNNER_ARCH", "RUNNER_NAME") if key in os.environ},
@@ -403,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if report["expected_python"] and report["expected_python"] != ".".join(map(str, sys.version_info[:3])):
             raise ValueError("Resolved Python patch differs from the expected qualification runtime")
-        collected = run(root, output, "collection", args.targets, collect=True, timeout=args.timeout)
+        collected = run(root, output, "collection", args.targets, collect=True, timeout=args.timeout, slot=slots[0])
         report["collection"] = collected
         if collected["exit_code"] or "result" not in collected:
             raise ValueError("collection did not complete")
@@ -427,11 +483,11 @@ def main(argv: list[str] | None = None) -> int:
 
         selected = assign(root, planned, args.shard_count, args.assignment)[args.shard_index - 1]
         run_selected(root, output, planned, selected, finished, workers=args.workers, assignment=args.assignment,
-                     coverage=args.coverage, timeout=args.timeout)
+                     coverage=args.coverage, timeout=args.timeout, slots=slots)
         modules = [name for name in COMBINED_MODULES if any(node.startswith(name + "::") for node in nodes)]
         if args.shard_index == 1 and len(modules) >= 2:
             for label, order in (("combined-forward", modules), ("combined-reverse", modules[::-1])):
-                row = run(root, output, label, order, coverage=args.coverage, timeout=args.timeout)
+                row = run(root, output, label, order, coverage=args.coverage, timeout=args.timeout, slot=slots[0])
                 expected = [node for module in order for node in nodes if node.startswith(module + "::")]
                 row["selection_matches"] = row.get("result", {}).get("collected") == expected
                 row["execution_complete"] = row.get("result", {}).get("executed") == expected
@@ -449,6 +505,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         save()
+        discard(slots[0].parent)
 
 
 if __name__ == "__main__":
