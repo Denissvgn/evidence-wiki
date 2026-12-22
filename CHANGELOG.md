@@ -324,6 +324,15 @@
 
 ### Fixed
 
+- Place a source excerpt on the passage that matches the query best. The excerpt
+  read by `sources.search`, the counter-evidence search and the planning, drafting
+  and repair jobs of a research session started at the first place any query word
+  occurred. A whole question therefore usually got the opening of a long source,
+  and a source that fit could lose its beginning. The excerpt now shows the part
+  where the most telling query words occur together, and a source that fits is
+  shown whole. For 62 questions about this repository's own documents, a
+  4,096-character excerpt holds the answer 42 times instead of 8.
+
 - Refuse a normalized record whose `source_id` begins or ends with whitespace.
   The manifest-entry check looked the source up by the stripped id, while the
   host-capture, qualified-packet, execution, market and usage checks looked it

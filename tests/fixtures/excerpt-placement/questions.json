@@ -1,0 +1,315 @@
+{
+  "schema_version": "excerpt-placement-questions/v1",
+  "questions": [
+    {
+      "document": "workspace-template/docs/workspace-init-profile.md",
+      "question": "What happens when a discovery provider is passed as a command-line flag and also listed in the setup profile?",
+      "answer": "replace the corresponding profile list"
+    },
+    {
+      "document": "workspace-template/docs/workspace-init-profile.md",
+      "question": "What status do seeded questions have when a workspace is created, and can they be assigned before evidence exists?",
+      "answer": "so a parent agent can assign work before any evidence exists"
+    },
+    {
+      "document": "workspace-template/docs/orchestration.md",
+      "question": "Which files does the Codex preflight make readable to the managed runner when it was installed with npm?",
+      "answer": "grants only the canonical native target tree"
+    },
+    {
+      "document": "workspace-template/docs/orchestration.md",
+      "question": "What happens if a cleanup of old claim ledgers is interrupted and then run again?",
+      "answer": "already absent ledgers are reported, and no ledger is recreated"
+    },
+    {
+      "document": "workspace-template/docs/coverage-manifest.md",
+      "question": "How should the limitation be worded when a method was not found by the bounded searches?",
+      "answer": "not found in configured providers for this bounded run; not a global nonexistence claim`. If the facet"
+    },
+    {
+      "document": "workspace-template/docs/coverage-manifest.md",
+      "question": "Does setting a coverage profile name also create the facets?",
+      "answer": "records the profile label only; it does not populate facets"
+    },
+    {
+      "document": "workspace-template/docs/workspace-status.md",
+      "question": "Why does appending to the log skip the status cache?",
+      "answer": "because it mutates `log.md`"
+    },
+    {
+      "document": "workspace-template/docs/workspace-status.md",
+      "question": "Which command repairs an interrupted domain pack transaction?",
+      "answer": "restores a recoverable interrupted transaction before replanning"
+    },
+    {
+      "document": "workspace-template/docs/provider-registration.md",
+      "question": "Which error is returned when a registered provider is not in the allowed provider list?",
+      "answer": "`ACQUISITION_PROVIDER_DISABLED` when the ID is not in"
+    },
+    {
+      "document": "workspace-template/docs/question-api.md",
+      "question": "Where should a reviewer record the reason for rejecting an answer?",
+      "answer": "The rejection reason belongs in the entry's `note`"
+    },
+    {
+      "document": "workspace-template/docs/question-api.md",
+      "question": "Why do failed anchors have a separate error code from failed quotes?",
+      "answer": "an anchor failure gets its own code rather than being folded into a name"
+    },
+    {
+      "document": "workspace-template/docs/source-manifest.md",
+      "question": "Are hidden files such as .gitkeep treated as sources?",
+      "answer": "No dot-prefixed file is classified as a source of its own"
+    },
+    {
+      "document": "workspace-template/docs/source-manifest.md",
+      "question": "Are the individual files of a local code repository registered as separate sources?",
+      "answer": "are suppressed as separate raw records"
+    },
+    {
+      "document": "workspace-template/docs/workspace-initialization.md",
+      "question": "When does refreshing a domain pack report a conflict with local edits?",
+      "answer": "conflicts only when the incoming pack changed the same ownership unit differently"
+    },
+    {
+      "document": "workspace-template/docs/workspace-initialization.md",
+      "question": "Do I need to restart the MCP server after upgrading a workspace?",
+      "answer": "restart any active MCP server subprocesses after upgrade completes"
+    },
+    {
+      "document": "workspace-template/docs/research-yml.md",
+      "question": "Can a domain pack rename the wiki folders?",
+      "answer": "Domain packs may add, remove, or rename wiki directories"
+    },
+    {
+      "document": "workspace-template/docs/research-yml.md",
+      "question": "Does a domain pack's acquisition recommendation turn on fetching?",
+      "answer": "it never enables fetching"
+    },
+    {
+      "document": "docs/evidence-snapshots.md",
+      "question": "What does a snapshot check return when a source has been revoked since the export?",
+      "answer": "`eligible: false` and `current_use: denied`"
+    },
+    {
+      "document": "workspace-template/docs/agent-contracts.md",
+      "question": "Which library API version introduced the choice between provider and delegated acquisition at setup?",
+      "answer": "Library API `14` adds the typed setup decision"
+    },
+    {
+      "document": "workspace-template/docs/agent-contracts.md",
+      "question": "What should I do when setup says the target directory conflicts?",
+      "answer": "choose an empty target or inspect the existing workspace"
+    },
+    {
+      "document": "workspace-template/docs/retrieval-upgrades.md",
+      "question": "When does search fall back to the in-memory path?",
+      "answer": "remains the fallback when the SQLite index is absent"
+    },
+    {
+      "document": "workspace-template/docs/retrieval-upgrades.md",
+      "question": "What does the index builder do if files keep changing while it reads them?",
+      "answer": "after three consecutive changed reads it aborts"
+    },
+    {
+      "document": "workspace-template/docs/strict-evidence.md",
+      "question": "Which review features are not supported together with dependency-based reviews?",
+      "answer": "adjudication, semantic judging, retained counterevidence receipts"
+    },
+    {
+      "document": "workspace-template/docs/strict-evidence.md",
+      "question": "Which changes invalidate every existing review?",
+      "answer": "change to any of them can invalidate every review"
+    },
+    {
+      "document": "workspace-template/docs/evidence-policies.md",
+      "question": "How does a policy rule read a number in a record path such as price_history/0/close?",
+      "answer": "is a mapping key, never an array index"
+    },
+    {
+      "document": "workspace-template/docs/evidence-policies.md",
+      "question": "Which field names the rule about how current a source must be?",
+      "answer": "`freshness_policy`: the currentness, release, or publication-age rule"
+    },
+    {
+      "document": "workspace-template/docs/run-controller.md",
+      "question": "What happens if a worker attempt is still running when the run is resumed?",
+      "answer": "fails with `ORCHESTRATION_LEASE_ACTIVE`"
+    },
+    {
+      "document": "workspace-template/docs/run-controller.md",
+      "question": "Which folders is the sandboxed worker not allowed to write to?",
+      "answer": "worker writes to `.git/`, `.codex/`, `.claude/`"
+    },
+    {
+      "document": "domain-packs/README.md",
+      "question": "What happens to a file I edited myself when a pack update also changed it differently?",
+      "answer": "If both changed differently, refresh reports a conflict"
+    },
+    {
+      "document": "workspace-template/docs/workspace-initialization.md",
+      "question": "If the same setting is given in several places of a setup profile, which one wins?",
+      "answer": "Precedence is starter, domain-pack overlay, direct profile sections"
+    },
+    {
+      "document": "workspace-template/docs/question-api.md",
+      "question": "Why isn't the check for ambiguous requests on the same facet switched on by default?",
+      "answer": "only the host knows whether its requests are interchangeable or merely under-scoped"
+    },
+    {
+      "document": "docs/unattended-qualification.md",
+      "question": "What can I still find out about a qualification phase that failed before the process timed out?",
+      "answer": "These bounded diagnostics remain available after a later process timeout"
+    },
+    {
+      "document": "workspace-template/docs/new-project-guide.md",
+      "question": "What should I do when none of the ready-made domain packs fits my topic?",
+      "answer": "to generate lightweight project-local guidance during initialization"
+    },
+    {
+      "document": "workspace-template/docs/run-controller.md",
+      "question": "Is cleaning up the process group enough to run programs I don't trust?",
+      "answer": "Initial process group cleanup is not hostile-process containment"
+    },
+    {
+      "document": "workspace-template/skills/research-acquire.md",
+      "question": "If a submission gets refused, does the change I made to the candidate's status get rolled back?",
+      "answer": "the lifecycle write lands immediately and survives a refused submission"
+    },
+    {
+      "document": "docs/repeated-integrations.md",
+      "question": "When several problems occur at once, which decision takes priority over the others?",
+      "answer": "Frozen precedence is `stop`, `revise`, `narrow`, `continue`"
+    },
+    {
+      "document": "docs/temporal-evidence.md",
+      "question": "What does it mean when the temporal selection command returns exit code 1?",
+      "answer": "exit 1 means selection gaps"
+    },
+    {
+      "document": "workspace-template/docs/production-readiness-checklist.md",
+      "question": "What should we do if an API key might have leaked into a report?",
+      "answer": "rotate `OPENALEX_API_KEY` or `GITHUB_TOKEN` if a key may have been exposed"
+    },
+    {
+      "document": "workspace-template/docs/orchestration.md",
+      "question": "Do the domain allow-lists protect me like a firewall if an agent has been manipulated?",
+      "answer": "they are not a host-level domain firewall"
+    },
+    {
+      "document": "workspace-template/docs/integration.md",
+      "question": "Are signing keys ever stored inside backup references?",
+      "answer": "Opaque backup references never carry signing keys, credentials or backup bytes"
+    },
+    {
+      "document": "workspace-template/docs/codebase-analysis.md",
+      "question": "Where do generated architecture files have to be saved?",
+      "answer": "The output directory must be under `sources/`"
+    },
+    {
+      "document": "workspace-template/docs/workspace-init-profile.md",
+      "question": "Does naming a host in the profile prove that it is able to fetch evidence?",
+      "answer": "Declaring a host does not verify its capability or confer permission to fetch evidence"
+    },
+    {
+      "document": "workspace-template/docs/declarative-computation.md",
+      "question": "If several scheduled runs were missed, are all of them executed later?",
+      "answer": "missed runs use latest-only catch-up"
+    },
+    {
+      "document": "workspace-template/docs/provider-registration.md",
+      "question": "Who actually downloads the file when acquisition is delegated?",
+      "answer": "an external acquirer fetches out of process"
+    },
+    {
+      "document": "workspace-template/docs/source-discovery.md",
+      "question": "Does a high position in the search engine's results make a source safe to fetch?",
+      "answer": "The provider's rank is an input feature, never the final authority"
+    },
+    {
+      "document": "workspace-template/docs/normalized-source-format.md",
+      "question": "Is a page with a password field automatically treated as a login page?",
+      "answer": "A password input alone, a link label"
+    },
+    {
+      "document": "workspace-template/docs/source-discovery.md",
+      "question": "Can a discovery command download the documents it finds?",
+      "answer": "no discovery command downloads, scrapes, clones, or ingests candidate contents as evidence"
+    },
+    {
+      "document": "workspace-template/docs/declarative-computation.md",
+      "question": "What happens if I edited a generated block by hand before the next write?",
+      "answer": "edited generated blocks refuse"
+    },
+    {
+      "document": "docs/evidence-usage.md",
+      "question": "Do protected searches use the saved index on disk?",
+      "answer": "bypass persistent indexes, external retrieval providers, and enrichment"
+    },
+    {
+      "document": "docs/library-api.md",
+      "question": "If a receipt is missing, does that prove the operation never ran?",
+      "answer": "absence of a receipt does not prove non-execution"
+    },
+    {
+      "document": "orchestrator/skills/research-orchestrate.md",
+      "question": "Why does a plain Markdown file I put into raw never show up in search?",
+      "answer": "by the normalizer (no content extracted, no per-source warning)"
+    },
+    {
+      "document": "workspace-template/docs/strict-evidence.md",
+      "question": "Can this host be started with a work order from a parent orchestration?",
+      "answer": "this host explicitly refuses supplied parent work orders"
+    },
+    {
+      "document": "workspace-template/docs/agent-contracts.md",
+      "question": "What do I have to provide for identifiers that a new catalog version has removed?",
+      "answer": "Map every removed ID to a valid unique replacement or `null` retirement"
+    },
+    {
+      "document": "domain-packs/README.md",
+      "question": "What else must I rename when I turn a pack into a specialised version?",
+      "answer": "rename its policy/request IDs and references together"
+    },
+    {
+      "document": "workspace-template/docs/research-yml.md",
+      "question": "How do a pack's own settings end up in the workspace configuration?",
+      "answer": "from the pack overlay (`research.overlay.yml`) at `evidence-wiki init` through the generic deep-merge"
+    },
+    {
+      "document": "workspace-template/docs/codebase-analysis.md",
+      "question": "Does EvidenceWiki download Git repositories by itself?",
+      "answer": "EvidenceWiki neither clones repositories nor launches"
+    },
+    {
+      "document": "docs/evidence-assessments.md",
+      "question": "How many questions can a single assessment cover?",
+      "answer": "An assessment accepts up to 32 questions"
+    },
+    {
+      "document": "workspace-template/docs/acquisition.md",
+      "question": "What result do I get when the metadata is fine but did not come from a provider?",
+      "answer": "returns `skipped_no_live`"
+    },
+    {
+      "document": "workspace-template/docs/orchestrator-handoff.md",
+      "question": "Can a search that found nothing be cited as proof that a paper does not exist?",
+      "answer": "it must not be treated as a delivered source, citation, or global nonexistence finding"
+    },
+    {
+      "document": "workspace-template/docs/integration.md",
+      "question": "Does reconnecting give me a fresh budget or undo a write?",
+      "answer": "Reconnect cannot roll back a write or renew budgets"
+    },
+    {
+      "document": "workspace-template/docs/evidence-policies.md",
+      "question": "Can a rule be set to pass when the field it needs is missing?",
+      "answer": "`pass` is deliberately unsupported"
+    },
+    {
+      "document": "workspace-template/docs/source-usability.md",
+      "question": "Are missing tools installed automatically while the workspace is being checked?",
+      "answer": "No installation occurs during inspection"
+    }
+  ]
+}

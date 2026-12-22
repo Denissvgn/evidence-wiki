@@ -33,6 +33,12 @@ fixtures:
     shipped_paths:
       - tests/fixtures/installed-public/terminal-caller-result.json
   - <<: *synthetic_defaults
+    stable_id: excerpt-placement-questions
+    source_work: Project-authored questions with short answer strings from this repository's own documentation
+    created_at: 2026-12-22
+    shipped_paths:
+      - tests/fixtures/excerpt-placement/questions.json
+  - <<: *synthetic_defaults
     stable_id: native-review-material
     source_work: Project-authored minimal review material with placeholder identities and sample claim text
     created_at: 2026-10-19
