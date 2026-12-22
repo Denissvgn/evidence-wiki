@@ -115,6 +115,7 @@ jobs:
         run: |
           .venv/bin/python -m ruff check .
           .venv/bin/python tools/sync_vendored_scripts.py --check
+          .venv/bin/python tools/build_core.py --check
           .venv/bin/python tools/sync_agent_resources.py --check
           git diff --check
 

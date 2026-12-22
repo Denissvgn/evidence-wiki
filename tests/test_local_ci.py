@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -184,3 +186,16 @@ def test_real_local_suite_reconciles_original_records_without_github_ids(tmp_pat
         altered[field] = changed
         with pytest.raises(ValueError):
             suite_result(altered, commit=report["commit"], source=source_identity(root), targets=["tests"], runtime=selected)
+
+
+def test_every_unconditional_stage_is_required_of_a_profile_record():
+    source = ast.parse((Path(__file__).resolve().parents[1] / "tools/local_ci.py").read_text(encoding="utf-8"))
+    functions = {node.name: node for node in source.body if isinstance(node, ast.FunctionDef)}
+    # The stages that run for every profile are the calls directly in the body of the function's one ``try``.
+    body = next(node for node in functions["execute_profile"].body if isinstance(node, ast.Try)).body
+    stages = {node.value.args[0].value for node in body
+              if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+              and isinstance(node.value.func, ast.Name) and node.value.func.id == "stage"}
+    assert {"inventory", "ruff", "vendored", "core"} <= stages
+    required = next(ast.literal_eval(node.iter) for node in functions["audit_profile"].body if isinstance(node, ast.For))
+    assert set(required) == stages | {"source-unchanged"}

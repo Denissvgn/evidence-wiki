@@ -301,6 +301,7 @@ def test_release_gate_checks_identity_quality_and_runs_the_shared_artifact_gate(
         "tools/run_test_groups.py",
         "-m ruff check .",
         "tools/sync_vendored_scripts.py --check",
+        "tools/build_core.py --check",
         "git diff --check",
         "-m twine check",
         "tools/validate_installed_artifacts.py",
@@ -360,6 +361,7 @@ def test_ci_shards_cover_every_platform_and_gate_packaging_on_complete_results()
     assert "--assignment balanced" in command and "--workers ${{ matrix.workers }}" in command
     assert ".venv/bin/python" in command and "--timeout" not in command
     assert "-m ruff check ." in command and "sync_vendored_scripts.py --check" in command
+    assert "build_core.py --check" in command
     assert all("runner.os" not in step.get("if", "") for step in test["steps"])
     upload = next(step for step in test["steps"] if step.get("with", {}).get("path") == "suite-evidence/")
     assert upload["if"] == "always()"
