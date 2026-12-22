@@ -13,7 +13,7 @@ import stat
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import _GeneratorContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -59,6 +59,17 @@ COMPACT_CLAIM_IDS = {"observed-capacity", "margin", "independent-note"}
 
 _DEADLINES = ContextVar("review_workload_deadlines", default=())
 _POPEN_TYPE = subprocess.Popen
+# The process has one alarm: whether it is armed, or fired and not yet handled.
+_ALARM = {"outstanding": False}
+# A phase that ends this close to its deadline lets the alarm arrive before it restores the
+# prior handler. It looks for the alarm this many times, a millisecond apart.
+ALARM_DUE_SECONDS = 0.005
+ALARM_DELIVERY_POLLS = 1000
+
+
+def _arm(seconds):
+    _ALARM["outstanding"] = True
+    signal.setitimer(signal.ITIMER_REAL, max(0.000001, seconds))
 
 
 @contextmanager
@@ -75,26 +86,56 @@ def workload_deadline(seconds):
     if target <= started:
         raise _HostDeadline()
     prior = signal.getsignal(signal.SIGALRM)
-    def expired(_signum, _frame):
+    closing = False
+    def expired(_signum, frame):
+        _ALARM["outstanding"] = False
+        if closing:
+            return  # The exit below reads the clock itself.
+        # Another thread can receive an earlier phase's alarm late; it is not this deadline.
+        remaining = target - time.monotonic()
+        if remaining <= 0 and frame is not None and frame.f_code in _PHASE_BOUNDARY:
+            remaining = 0.001  # Raising here would skip the exit below, so raise just after.
+        if remaining > 0:
+            _arm(remaining)
+            return
         raise _HostDeadline()
-    token = _DEADLINES.set((*parents, target))
-    signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, max(0.000001, target - time.monotonic()))
     deadline_escaping = False
     try:
+        _DEADLINES.set((*parents, target))
+        signal.signal(signal.SIGALRM, expired)
+        _arm(target - time.monotonic())
         yield
     except _HostDeadline:
         deadline_escaping = True
         raise
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        _DEADLINES.reset(token)
-        signal.signal(signal.SIGALRM, prior)
-        closing = time.monotonic()
-        if parents and min(parents) > closing:
-            signal.setitimer(signal.ITIMER_REAL, min(parents) - closing)
-        if target <= closing and not deadline_escaping:
+        closing = True  # First, so that no alarm can interrupt the restoration.
+        ended = time.monotonic()
+        _DEADLINES.set(parents)
+        # The prior handler, or the default action that ends the process, must not receive
+        # this alarm. Cancelling one that is due leaves open whether it fired.
+        due, cancelled = target - ended < ALARM_DUE_SECONDS, False
+        try:
+            if not due:
+                due, cancelled = signal.setitimer(signal.ITIMER_REAL, 0)[0] == 0, True
+            for _poll in range(ALARM_DELIVERY_POLLS if due else 0):
+                if not _ALARM["outstanding"]:
+                    break
+                time.sleep(0.001)
+        finally:
+            if not cancelled:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+            _ALARM["outstanding"] = False
+            signal.signal(signal.SIGALRM, prior)
+        if parents and min(parents) > ended:
+            _arm(min(parents) - time.monotonic())
+        if target <= ended and not deadline_escaping:
             raise _HostDeadline()
+
+
+# The code that enters and leaves a phase around its body.
+_PHASE_BOUNDARY = frozenset({workload_deadline.__wrapped__.__code__,
+    _GeneratorContextManager.__enter__.__code__, _GeneratorContextManager.__exit__.__code__})
 
 
 def digest_bytes(raw):

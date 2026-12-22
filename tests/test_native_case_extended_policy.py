@@ -605,6 +605,147 @@ def test_pending_timeout_finishes_finite_owned_cleanup_then_retains_unqualified_
     assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == original_mask
 
 
+def workload_timeout():
+    from tools.decide_release import _HostDeadline
+    return _HostDeadline
+
+
+@pytest.fixture
+def alarm():
+    """The signal module, with the process alarm checked to be as it was found."""
+    from tests._usage_fixture import require_posix_signals
+    require_posix_signals()
+    import signal
+    handler = signal.getsignal(signal.SIGALRM)
+    yield signal
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0) and signal.getsignal(signal.SIGALRM) is handler
+    assert workload._DEADLINES.get() == () and not workload._ALARM["outstanding"]
+
+
+def test_a_late_alarm_of_an_earlier_phase_does_not_end_the_current_one(alarm):
+    import time
+    # The phase's own deadline still ends it after a late alarm.
+    started = time.monotonic()
+    with pytest.raises(workload_timeout()):
+        with workload.workload_deadline(0.05):
+            alarm.raise_signal(alarm.SIGALRM)
+            time.sleep(30)
+    assert 0.05 <= time.monotonic() - started < 25
+    with workload.workload_deadline(300):
+        alarm.raise_signal(alarm.SIGALRM)
+        assert 100 < alarm.getitimer(alarm.ITIMER_REAL)[0] <= 300
+        with workload.workload_deadline(100):
+            alarm.raise_signal(alarm.SIGALRM)
+            assert 0 < alarm.getitimer(alarm.ITIMER_REAL)[0] <= 100
+        assert 100 < alarm.getitimer(alarm.ITIMER_REAL)[0] <= 300
+
+
+def test_a_phase_waits_for_its_due_alarm_before_restoring_the_prior_handler(alarm, monkeypatch):
+    import time
+    stray = []
+    prior = alarm.signal(alarm.SIGALRM, lambda *_args: stray.append(True))
+    real = alarm.setitimer
+    # The alarm arrives 50 ms after it is due.
+    monkeypatch.setattr(workload.signal, "setitimer",
+        lambda which, seconds: real(which, seconds + 0.05 if seconds else 0))
+    try:
+        started = time.monotonic()
+        with pytest.raises(workload_timeout()):
+            with workload.workload_deadline(0.01):
+                time.sleep(0.02)
+        assert time.monotonic() - started >= 0.05
+        time.sleep(0.1)
+        assert stray == []
+    finally:
+        alarm.signal(alarm.SIGALRM, prior)
+
+
+def test_an_expired_outer_phase_does_not_wait_for_an_alarm_its_inner_phase_replaced(alarm, monkeypatch):
+    import time
+    monkeypatch.setattr(workload, "ALARM_DELIVERY_POLLS", 30_000)
+    started = time.monotonic()
+    with pytest.raises(workload_timeout()):
+        with workload.workload_deadline(0.02):
+            with workload.workload_deadline(10):
+                time.sleep(30)
+    assert time.monotonic() - started < 25
+
+
+def test_an_alarm_at_a_phase_boundary_is_raised_just_after_it(alarm, monkeypatch):
+    import time
+    ahead = []
+    monkeypatch.setattr(workload, "time", SimpleNamespace(
+        monotonic=lambda: time.monotonic() + sum(ahead), sleep=time.sleep))
+    entered = []
+    started = time.monotonic()
+    with pytest.raises(workload_timeout()):
+        with workload.workload_deadline(300):
+            handler = alarm.getsignal(alarm.SIGALRM)
+            ahead.append(301)
+            for code in workload._PHASE_BOUNDARY:
+                # Raising while the interpreter runs this code would skip the phase's exit.
+                handler(alarm.SIGALRM, SimpleNamespace(f_code=code))
+                alarm.setitimer(alarm.ITIMER_REAL, 0)
+            entered.append(True)
+            handler(alarm.SIGALRM, SimpleNamespace(f_code=next(iter(workload._PHASE_BOUNDARY))))
+            time.sleep(30)
+    assert entered == [True] and time.monotonic() - started < 25
+
+
+def test_an_alarm_while_a_phase_ends_does_not_interrupt_the_restoration(alarm, monkeypatch):
+    import time
+    ahead, restored, real = [], [], workload._DEADLINES
+    monkeypatch.setattr(workload, "time", SimpleNamespace(
+        monotonic=lambda: time.monotonic() + sum(ahead), sleep=time.sleep))
+    def restore(value):
+        if not value:
+            alarm.raise_signal(alarm.SIGALRM)
+            restored.append(True)
+        return real.set(value)
+    monkeypatch.setattr(workload, "_DEADLINES", SimpleNamespace(get=real.get, set=restore))
+    with pytest.raises(workload_timeout()):
+        with workload.workload_deadline(300):
+            ahead.append(301)
+    assert restored == [True]
+
+
+def test_waiting_for_a_due_alarm_does_not_fail_a_phase_that_ended_in_time(alarm, monkeypatch):
+    now, waited = [1000.0], []
+    def sleep(_seconds):
+        waited.append(True)
+        now[0] += 1
+    monkeypatch.setattr(workload, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    monkeypatch.setattr(workload, "ALARM_DELIVERY_POLLS", 3)
+    with workload.workload_deadline(300):
+        now[0] += 299.998
+    assert len(waited) == 3
+
+
+def test_an_interrupted_wait_still_cancels_the_alarm(alarm, monkeypatch):
+    now = [1000.0]
+    def sleep(_seconds):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(workload, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    with pytest.raises(KeyboardInterrupt):
+        with workload.workload_deadline(300):
+            now[0] += 299.998
+
+
+def test_an_alarm_that_fires_while_it_is_cancelled_is_waited_for(alarm, monkeypatch):
+    import time
+    real, polls = alarm.setitimer, []
+    # The system reports no time left when the alarm fired just before the cancellation.
+    monkeypatch.setattr(workload.signal, "setitimer",
+        lambda which, seconds: real(which, seconds) if seconds else (real(which, 0), (0.0, 0.0))[1])
+    def sleep(seconds):
+        polls.append(seconds)
+        alarm.raise_signal(alarm.SIGALRM)
+    monkeypatch.setattr(workload, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    with workload.workload_deadline(300):
+        pass
+    assert len(polls) == 1
+
+
 def test_already_expired_terminal_phase_still_closes_owned_children_once(selected, tmp_path, monkeypatch):
     from tests._usage_fixture import require_posix_signals
     require_posix_signals()
