@@ -204,7 +204,7 @@ BASIS_COMMIT = "a5882a9a082e80f4224c25d64338d6d58f02107a"
 #: The reference the in-suite history test compares with. It must be a remote-tracking ref.
 DEFAULT_REF = "origin/main"
 #: The baseline never holds more entries than this. Lower it when entries are deleted.
-BASELINE_CEILING = 13
+BASELINE_CEILING = 0
 #: First 16 hex digits of SHA-256 over each entry's fields joined by U+001F.
 FROZEN_ENTRY_DIGESTS = frozenset({
     "017afe671f39d8b5", "0abe7114e9644ef9", "0b4d1299815cca80", "0e56ffdb7e145556", "113e4d41bf95a113", "1395d98510c1fa95",
@@ -222,8 +222,8 @@ FROZEN_ENTRY_DIGESTS = frozenset({
     "f1124c88f2107385", "f27c75e0378a71de", "f6e62b61023051e0", "f8f33c9de5633b57", "fa8f6cb1d6bc52f7", "fc108549f9d4d1c6",
 })
 #: How many stems and names the core membership lists, and a digest of the list.
-CORE_MEMBER_COUNT = 87
-MEMBERSHIP_DIGEST = "674a2756fab334eb"
+CORE_MEMBER_COUNT = 22
+MEMBERSHIP_DIGEST = "4429e2a96fa189bb"
 
 # ---------------------------------------------------------------------------------------
 # Membership of the verification core
@@ -269,211 +269,25 @@ WHOLE_CORE_STEMS = (
 #: Mixed stems. ``core``: names that move to a ``_core_*`` stem. ``engine``: names that stay,
 #: so a core name referring to one is an edge. Any other top-level name joins the core when a
 #: core name reaches it. ``packet``: core names bound for the packet stem.
-SPLIT_STEMS = {
-    "_evidence_authority": {
-        "core": ("EvidenceInvalid", "bounded_list", "digest", "exact_object", "name", "timestamp"),
-        "engine": ("authority_basis", "load_trust", "observed_execution", "read_host_policy", "verify_attestation"),
-        "packet": (),
-    },
-    "_evidence_revision": {
-        "core": ("canonical_bytes", "content_id"),
-        "engine": (
-            "WorkspaceRevision",
-            "capture_windows_files",
-            "capture_workspace",
-            "observation",
-            "observe_tree",
-            "read_observed_file",
-            "windows_refusal",
-        ),
-        "packet": (),
-    },
-    "_evidence_usage": {
-        "core": ("CLAIM_KEYS",),
-        "engine": (
-            "UsageState",
-            "UsageView",
-            "authenticated",
-            "command_role",
-            "configured",
-            "current_view",
-            "decode_files",
-            "qualify_revision",
-            "references",
-            "selection",
-            "source_descriptor",
-            "transact",
-            "unique_names",
-            "validate_command",
-            "validate_grant",
-            "validate_scrub",
-            "workspace_binding",
-        ),
-        "packet": (),
-    },
-    "_execution_evidence": {
-        "core": ("profile_for",),
-        "engine": (
-            "assess_verification",
-            "bound_artifact",
-            "inspect_execution",
-            "normalized_issues",
-            "optional_artifact",
-            "profile_description",
-            "text_list",
-            "validate_closure",
-            "validate_generation",
-            "validate_receipt",
-        ),
-        "packet": (),
-    },
-    "_handoff_signature": {
-        "core": (
-            "HandoffSignatureVerification",
-            "canonical_handoff_payload",
-            "sign_handoff",
-            "signature_details",
-            "verify_handoff_signature",
-        ),
-        "engine": ("handoff_secret", "project_handoff_verification"),
-        "packet": (),
-    },
-    "_market_evidence": {
-        "core": ("profile_for", "qualify_cutoff", "validate_captured", "validate_closure"),
-        "engine": ("consumer_issues", "inspect_market", "normalized_issues"),
-        "packet": (),
-    },
-    "_normalized_contract": {
-        "core": (
-            "check_format_version",
-            "check_frontmatter",
-            "check_parse_warnings",
-            "check_rendered_coverage",
-            "check_sections",
-            "split_record",
-            "validate_rendered_coverage_block",
-            "validate_structured_payload",
-            "validate_structured_view_block",
-        ),
-        "engine": (
-            "_CAPTURE_VALIDATION_MODULES",
-            "_check_sidecar_file",
-            "check_execution_evidence",
-            "check_host_capture",
-            "check_manifest_agreement",
-            "check_market_evidence",
-            "check_qualified_packet",
-            "check_structured_view",
-            "check_usage_evidence",
-            "validate_document",
-            "validate_record",
-        ),
-        "packet": (),
-    },
-    "_qualified_packet": {
-        "core": (
-            "IntakeInvalid",
-            "SUPERSEDED_VALIDATORS",
-            "VALIDATOR",
-            "portable_path",
-            "profile_for",
-            "strict_json",
-            "validate_delivery",
-        ),
-        "engine": ("capture_delivery", "inspect_packet", "normalized_issues", "observe_delivery", "open_directory"),
-        "packet": ("SUPERSEDED_VALIDATORS", "VALIDATOR", "portable_path", "strict_json", "validate_delivery"),
-    },
-    "_record_artifacts": {
-        "core": (
-            "artifact_path",
-            "closure_identity",
-            "file_binding",
-            "json_document",
-            "validate_file_bounds",
-            "validate_members",
-        ),
-        "engine": ("capture_artifacts", "observe_artifacts"),
-        "packet": (),
-    },
-    "_strict_contract": {
-        "core": ("validate_shape",),
-        "engine": (
-            "_VALIDATION_SHAPES",
-            "claims_document",
-            "dependency_contract",
-            "document",
-            "policy_document",
-            "review_document",
-            "schema_documents",
-            "validate_document_shape",
-        ),
-        "packet": (),
-    },
-    "_structured_view": {
-        "core": (
-            "PointerFailureKind",
-            "PointerResolution",
-            "canonical_scalar",
-            "expected_matches",
-            "is_array_index_token",
-            "is_scalar",
-            "normalize_pointer",
-            "parse_decimal",
-            "resolve_pointer",
-            "unescape_token",
-        ),
-        "engine": ("load_sidecar", "resolve_anchor", "sidecar_path"),
-        "packet": (),
-    },
-    "_temporal_contract": {
-        "core": ("availability_receipt", "qualify_time", "request_document", "require", "source_times"),
-        "engine": ("authenticate_availability",),
-        "packet": (),
-    },
-    "_usage_gate": {
-        "core": ("claims", "documents_with_metadata", "requires_authority"),
-        "engine": (
-            "UsageRefusal",
-            "bytes_have_claims",
-            "normalized_issues",
-            "normalized_relative",
-            "original_artifacts",
-            "read_workspace_file",
-            "refusal",
-            "require_host_intake",
-            "require_legacy_export",
-            "require_unrestricted_legacy",
-            "resolve_revision",
-            "source_decision",
-            "workspace_has_claims",
-        ),
-        "packet": (),
-    },
-    "verify_quotes": {
-        "core": ("normalize_quote_text", "page_anchor", "quote_match", "resolve_anchor", "section_anchor"),
-        "engine": (
-            "load_config",
-            "load_sibling_module",
-            "main",
-            "normalized_record_path",
-            "normalized_root",
-            "parse_args",
-            "question_path",
-            "run_verify",
-            "stamp_question_verification",
-            "structured_view_path",
-            "timestamp_utc",
-            "verify_anchor_entry",
-            "verify_entry",
-            "verify_question",
-            "workspace_relative",
-        ),
-        "packet": (),
-    },
-}
+SPLIT_STEMS = {}
 
-#: Stems with conformance vectors that stay with the engine.
-ENGINE_SIDE_VECTORED_STEMS = ("_packet_engine",)
+#: Stems with conformance vectors that stay with the engine. Those that held core names now bind them from ``_core_*`` stems.
+ENGINE_SIDE_VECTORED_STEMS = (
+    "_evidence_authority",
+    "_evidence_revision",
+    "_execution_evidence",
+    "_handoff_signature",
+    "_market_evidence",
+    "_normalized_contract",
+    "_packet_engine",
+    "_qualified_packet",
+    "_record_artifacts",
+    "_strict_contract",
+    "_structured_view",
+    "_temporal_contract",
+    "_usage_gate",
+    "verify_quotes",
+)
 
 # ---------------------------------------------------------------------------------------
 # What core code may use
@@ -4287,15 +4101,15 @@ def test_self_removing_a_core_stem_from_the_membership_shows_up():
 
 
 def test_self_membership_pin_moves_with_every_demotion():
-    pin = membership_pin(WHOLE_CORE_STEMS, SPLIT_STEMS)
-    assert membership_pin(WHOLE_CORE_STEMS[1:], SPLIT_STEMS) != pin
-    stem = next(iter(SPLIT_STEMS))
-    fewer = {**SPLIT_STEMS, stem: {**SPLIT_STEMS[stem], "core": SPLIT_STEMS[stem]["core"][1:]}}
+    mixed = {"_mixed": {"core": ("pure", "other"), "engine": ("heavy",), "packet": ("other",)}}
+    pin = membership_pin(WHOLE_CORE_STEMS, mixed)
+    assert membership_pin(WHOLE_CORE_STEMS[1:], mixed) != pin
+    fewer = {"_mixed": {**mixed["_mixed"], "core": ("other",)}}
     assert membership_pin(WHOLE_CORE_STEMS, fewer) != pin
-    wider = {**SPLIT_STEMS, stem: {**SPLIT_STEMS[stem], "packet": SPLIT_STEMS[stem]["core"]}}
+    wider = {"_mixed": {**mixed["_mixed"], "packet": mixed["_mixed"]["core"]}}
     assert membership_pin(WHOLE_CORE_STEMS, wider) != pin
-    assert membership_pin(WHOLE_CORE_STEMS, {k: v for k, v in SPLIT_STEMS.items() if k != stem}) != pin
-    engine_only = {**SPLIT_STEMS, stem: {**SPLIT_STEMS[stem], "engine": ()}}
+    assert membership_pin(WHOLE_CORE_STEMS, {}) != pin
+    engine_only = {"_mixed": {**mixed["_mixed"], "engine": ()}}
     assert membership_pin(WHOLE_CORE_STEMS, engine_only) == pin
 
 

@@ -2,19 +2,5 @@
   "format": "evidence-wiki-core-layering-baseline",
   "version": 2,
   "basis": "a5882a9a082e80f4224c25d64338d6d58f02107a",
-  "edges": [
-    ["_normalized_contract", "builtins.SystemExit('PyYAML is required to read normalized records') in <module>"],
-    ["_normalized_contract", "pathlib.Path(__file__).resolve().parent in _SCRIPT_DIR"],
-    ["_normalized_contract", "sys.path in <module>"],
-    ["_normalized_contract", "sys.path.insert(0, str(_SCRIPT_DIR)) in <module>"],
-    ["_structured_view", "pathlib.Path(__file__).resolve().parent in _SCRIPT_DIR"],
-    ["_structured_view", "sys.path in <module>"],
-    ["_structured_view", "sys.path.insert(0, str(_SCRIPT_DIR)) in <module>"],
-    ["verify_quotes", "builtins.SystemExit('PyYAML is required to verify grounding quotes') in <module>"],
-    ["verify_quotes", "builtins.SystemExit('refused (PLATFORM_UNSUPPORTED): EvidenceWiki runs on Linux and macOS; nati...) in <module>"],
-    ["verify_quotes", "os.name in <module>"],
-    ["verify_quotes", "pathlib.Path(__file__).resolve().parent in _SCRIPT_DIR"],
-    ["verify_quotes", "sys.path in <module>"],
-    ["verify_quotes", "sys.path.insert(0, str(_SCRIPT_DIR)) in <module>"]
-  ]
+  "edges": []
 }
