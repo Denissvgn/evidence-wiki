@@ -35,6 +35,17 @@ python3 -m venv .venv
   .venv/bin/python tools/sync_vendored_scripts.py --check
   ```
 
+  Some starter scripts also ship as the `evidence-wiki-core` distribution, which
+  `tools/core-distribution/module-map.json` lists with its public modules. After
+  changing one of those scripts or their imports, check that the distribution can
+  still be generated:
+
+  ```bash
+  .venv/bin/python tools/build_core.py --check
+  ```
+
+  `--outdir DIR` builds its wheel and source archive.
+
   After adding, renaming or removing a starter script, also regenerate the record
   of every script version that shipped, which `evidence-wiki upgrade` uses to remove
   retired scripts. It reads the complete git history, so it needs a full clone:

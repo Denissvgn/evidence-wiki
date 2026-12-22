@@ -206,6 +206,14 @@
   as above: earlier snapshots still verify, and a snapshot registered but not yet
   exported before an upgrade must be prepared and registered again. Run
   `evidence-wiki upgrade` to refresh a workspace.
+- `scripts/_snapshot_qualifications.py` imports the market, packet delivery and
+  usage claim checks from the `scripts/_core_*.py` scripts that define them, not
+  from the scripts that pass them on. They are the same objects, so results and
+  refusals are unchanged. Both implementation identities bind the script, so
+  identities differ again from earlier ones, with the same consequences as above:
+  earlier snapshots still verify, and a snapshot registered but not yet exported
+  before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

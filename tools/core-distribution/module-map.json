@@ -1,0 +1,189 @@
+{
+  "schema_version": "evidence-core-module-map/v1",
+  "scripts": [
+    "_computation_contract",
+    "_computation_expression",
+    "_core_artifacts",
+    "_core_bounds",
+    "_core_canonical",
+    "_core_market",
+    "_core_packets",
+    "_core_quotes",
+    "_core_records",
+    "_core_shapes",
+    "_core_signatures",
+    "_core_structured",
+    "_core_temporal",
+    "_html_usability_profile",
+    "_market_simulation",
+    "_packet_engine",
+    "_review_dependency_contract",
+    "_review_dependency_shapes",
+    "_snapshot_qualifications",
+    "_snapshot_verifier",
+    "_yaml_safe"
+  ],
+  "modules": {
+    "artifacts": {
+      "summary": "Bounded artifact closures and their file bindings.",
+      "extra": "records",
+      "names": {
+        "closure_identity": ["_core_artifacts", "closure_identity"],
+        "file_binding": ["_core_artifacts", "file_binding"],
+        "json_document": ["_core_artifacts", "json_document"],
+        "validate_file_bounds": ["_core_artifacts", "validate_file_bounds"],
+        "validate_members": ["_core_artifacts", "validate_members"]
+      }
+    },
+    "canonical": {
+      "summary": "Canonical JSON bytes and content identifiers.",
+      "extra": null,
+      "names": {
+        "canonical_bytes": ["_core_canonical", "canonical_bytes"],
+        "content_id": ["_core_canonical", "content_id"]
+      }
+    },
+    "computation": {
+      "summary": "Computation declarations, results and their identities.",
+      "extra": "records",
+      "names": {
+        "ComputationInvalid": ["_computation_expression", "ComputationInvalid"],
+        "MAX_BYTES": ["_computation_contract", "MAX_BYTES"],
+        "MAX_GROUPS": ["_computation_contract", "MAX_GROUPS"],
+        "MAX_RECORDS": ["_computation_contract", "MAX_RECORDS"],
+        "MAX_SOURCES": ["_computation_contract", "MAX_SOURCES"],
+        "RESULT_SCHEMA": ["_computation_contract", "RESULT_SCHEMA"],
+        "SCHEMA": ["_computation_contract", "SCHEMA"],
+        "configuration_id": ["_computation_contract", "configuration_id"],
+        "declaration": ["_computation_contract", "declaration"],
+        "definition_id": ["_computation_contract", "definition_id"],
+        "schemas": ["_computation_contract", "schemas"],
+        "validate_result": ["_computation_contract", "validate_result"],
+        "validate_yaml": ["_computation_contract", "validate_yaml"]
+      }
+    },
+    "errors": {
+      "summary": "The refusal raised by the bounded checks.",
+      "extra": null,
+      "names": {
+        "EvidenceInvalid": ["_core_bounds", "EvidenceInvalid"]
+      }
+    },
+    "expressions": {
+      "summary": "Bounded decimal arithmetic expressions.",
+      "extra": null,
+      "names": {
+        "Budget": ["_computation_expression", "Budget"],
+        "ComputationInvalid": ["_computation_expression", "ComputationInvalid"],
+        "Evaluator": ["_computation_expression", "Evaluator"],
+        "FUNCTIONS": ["_computation_expression", "FUNCTIONS"],
+        "MAX_AST_DEPTH": ["_computation_expression", "MAX_AST_DEPTH"],
+        "MAX_AST_NODES": ["_computation_expression", "MAX_AST_NODES"],
+        "MAX_DIGITS": ["_computation_expression", "MAX_DIGITS"],
+        "MAX_EXPONENT": ["_computation_expression", "MAX_EXPONENT"],
+        "MAX_EXPRESSION_BYTES": ["_computation_expression", "MAX_EXPRESSION_BYTES"],
+        "MAX_OPERATIONS": ["_computation_expression", "MAX_OPERATIONS"],
+        "ROUNDINGS": ["_computation_expression", "ROUNDINGS"],
+        "Value": ["_computation_expression", "Value"],
+        "arithmetic_policy": ["_computation_expression", "arithmetic_policy"],
+        "decimal_text": ["_computation_expression", "decimal_text"],
+        "number": ["_computation_expression", "number"],
+        "parse": ["_computation_expression", "parse"],
+        "references": ["_computation_expression", "references"]
+      }
+    },
+    "market": {
+      "summary": "Checks on captured market evidence.",
+      "extra": "snapshots",
+      "names": {
+        "qualify_cutoff": ["_core_market", "qualify_cutoff"],
+        "validate_captured": ["_core_market", "validate_captured"],
+        "validate_closure": ["_core_market", "validate_closure"]
+      }
+    },
+    "packets": {
+      "summary": "Delivery checks for qualified context packets.",
+      "extra": "records",
+      "names": {
+        "IntakeInvalid": ["_core_records", "IntakeInvalid"],
+        "SUPERSEDED_VALIDATORS": ["_core_packets", "SUPERSEDED_VALIDATORS"],
+        "VALIDATOR": ["_core_packets", "VALIDATOR"],
+        "validate_delivery": ["_core_packets", "validate_delivery"]
+      }
+    },
+    "quotes": {
+      "summary": "Quote matching, location selection and the verdict on one quote.",
+      "extra": null,
+      "names": {
+        "RESULT_ANCHOR_NOT_FOUND": ["_core_quotes", "RESULT_ANCHOR_NOT_FOUND"],
+        "RESULT_QUOTE_AMBIGUOUS": ["_core_quotes", "RESULT_QUOTE_AMBIGUOUS"],
+        "RESULT_QUOTE_NOT_AT_ANCHOR": ["_core_quotes", "RESULT_QUOTE_NOT_AT_ANCHOR"],
+        "RESULT_QUOTE_NOT_FOUND": ["_core_quotes", "RESULT_QUOTE_NOT_FOUND"],
+        "RESULT_VERIFIED": ["_core_quotes", "RESULT_VERIFIED"],
+        "normalize_quote_text": ["_core_quotes", "normalize_quote_text"],
+        "quote_match": ["_core_quotes", "quote_match"],
+        "resolve_location_hint": ["_core_quotes", "resolve_anchor"],
+        "verify_quote": ["_core_quotes", "verify_quote"]
+      }
+    },
+    "records": {
+      "summary": "Contract violations of one normalized record.",
+      "extra": "records",
+      "names": {
+        "Violation": ["_core_records", "Violation"],
+        "split_record": ["_core_records", "split_record"],
+        "validate_normalized_record": ["_core_records", "validate_normalized_record"]
+      }
+    },
+    "signatures": {
+      "summary": "Signing and verification of handoffs.",
+      "extra": null,
+      "names": {
+        "HandoffSignatureVerification": ["_core_signatures", "HandoffSignatureVerification"],
+        "STATUS_INVALID": ["_core_signatures", "STATUS_INVALID"],
+        "STATUS_UNCONFIGURED": ["_core_signatures", "STATUS_UNCONFIGURED"],
+        "STATUS_UNSIGNED": ["_core_signatures", "STATUS_UNSIGNED"],
+        "STATUS_VERIFIED": ["_core_signatures", "STATUS_VERIFIED"],
+        "canonical_handoff_payload": ["_core_signatures", "canonical_handoff_payload"],
+        "sign_handoff": ["_core_signatures", "sign_handoff"],
+        "signature_details": ["_core_signatures", "signature_details"],
+        "verify_handoff_signature": ["_core_signatures", "verify_handoff_signature"]
+      }
+    },
+    "snapshots": {
+      "summary": "Offline verification of evidence snapshots.",
+      "extra": "snapshots",
+      "names": {
+        "SnapshotInvalid": ["_snapshot_verifier", "SnapshotInvalid"],
+        "verify_snapshot": ["_snapshot_verifier", "verify_snapshot"],
+        "qualify_source": ["_snapshot_qualifications", "qualify_source"],
+        "SUPERSEDED_VALIDATORS": ["_core_packets", "SUPERSEDED_VALIDATORS"]
+      }
+    },
+    "structured": {
+      "summary": "JSON pointers, scalar comparison and the verdict on one anchor.",
+      "extra": null,
+      "names": {
+        "PointerFailureKind": ["_core_structured", "PointerFailureKind"],
+        "PointerResolution": ["_core_structured", "PointerResolution"],
+        "RESULT_ANCHOR_POINTER_NOT_FOUND": ["_core_structured", "RESULT_ANCHOR_POINTER_NOT_FOUND"],
+        "RESULT_ANCHOR_TARGET_NOT_SCALAR": ["_core_structured", "RESULT_ANCHOR_TARGET_NOT_SCALAR"],
+        "RESULT_ANCHOR_VALUE_MISMATCH": ["_core_structured", "RESULT_ANCHOR_VALUE_MISMATCH"],
+        "RESULT_VERIFIED": ["_core_structured", "RESULT_VERIFIED"],
+        "resolve_pointer": ["_core_structured", "resolve_pointer"],
+        "anchor_value_matches": ["_core_structured", "expected_matches"],
+        "verify_anchor": ["_core_structured", "verify_anchor"]
+      }
+    },
+    "temporal": {
+      "summary": "Binding of availability receipts and time qualification of sources; authenticates nothing.",
+      "extra": "records",
+      "names": {
+        "availability_receipt": ["_core_temporal", "availability_receipt"],
+        "qualify_time": ["_core_temporal", "qualify_time"],
+        "request_document": ["_core_temporal", "request_document"],
+        "source_times": ["_core_temporal", "source_times"]
+      }
+    }
+  }
+}

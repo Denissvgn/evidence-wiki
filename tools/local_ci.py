@@ -139,7 +139,7 @@ def audit_profile(directory, *, commit, tree, source):
             artifact = directory / "dist" / verified[kind]["name"]
             if file_hash(artifact) != row[kind + "_sha256"]:
                 raise ValueError("retained local archive differs")
-    for name in ("inventory", "resources", "compatibility", "ruff", "vendored", "source-unchanged"):
+    for name in ("inventory", "resources", "compatibility", "ruff", "vendored", "core", "source-unchanged"):
         log = directory / (name + ".log")
         if (not log.is_file() or row.get("stages", {}).get(name, {}).get("exit_code") != 0
                 or row["stages"][name]["log_sha256"] != file_hash(log)):
@@ -224,6 +224,7 @@ def execute_profile(name, output, commit, tree):
             row.update(wheel_sha256=file_hash(wheel[0]), sdist_sha256=file_hash(sdist[0]))
         stage("ruff", ["-m", "ruff", "check", "."])
         stage("vendored", ["tools/sync_vendored_scripts.py", "--check"])
+        stage("core", ["tools/build_core.py", "--check"])
         command(["git", "diff", "--exit-code"], cwd=ROOT, log=output / "source-unchanged.log")
         row["stages"]["source-unchanged"] = {"exit_code": 0, "log_sha256": file_hash(output / "source-unchanged.log"),
                                              "argv": ["git", "diff", "--exit-code"]}

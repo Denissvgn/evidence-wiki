@@ -106,6 +106,7 @@ jobs:
             --shard-count ${{ matrix.shards }} --shard-index ${{ matrix.shard }}
           .venv/bin/python -m ruff check .
           .venv/bin/python tools/sync_vendored_scripts.py --check
+          .venv/bin/python tools/build_core.py --check
 
       # A re-run shard replaces only its successful manifest, so one failed shard can be
       # retried alone; each attempt keeps its own diagnostics.
