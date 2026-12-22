@@ -758,6 +758,12 @@ one MiB. `status` distinguishes `found`, `empty`, `unknown` and `truncated`.
 Coverage counts only permitted selected material; excluded details and material
 commitments are withheld. Empty matches do not establish exhaustive absence.
 
+An excerpt shows the part of the body where the most telling query words occur
+together: the fewer places hold a word, the more it counts. A body that fits the
+width is returned whole. Placement compares words only, so an answer in other
+words can fall outside the excerpt; check the omitted-prefix and suffix flags
+before treating a statement as absent.
+
 Results retain exact normalized-body character/line offsets and omitted-prefix
 or suffix flags. Original document/page/table locations are not inferred from
 those offsets; the source's retained structured/page anchors remain the original
