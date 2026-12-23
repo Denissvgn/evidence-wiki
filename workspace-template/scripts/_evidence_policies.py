@@ -612,7 +612,12 @@ def load_coverage_manifests(coverage_root: Path) -> dict[str, dict[str, Any]]:
     if not coverage_root.is_dir():
         return manifests
     for path in sorted(coverage_root.glob("*.yml")):
-        document = load_yaml_mapping(path)
+        try:
+            document = load_yaml_mapping(path)
+        except _LOADER_FAILURES:
+            # Every question's evaluation reads all manifests, so one that cannot be loaded must
+            # not stop the others. The coverage summary of its own question is invalid and names it.
+            continue
         slug = document.get("question_slug")
         if isinstance(slug, str) and slug:
             manifests[slug] = document

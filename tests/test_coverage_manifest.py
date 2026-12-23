@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests._damaged_yaml import DAMAGED_YAML_LINES  # noqa: E402
 from tests._html_fixture import normalize_html_fixture  # noqa: E402
 from tests._pack_policy_rule_fixture import (  # noqa: E402
     ALL_RULES,
@@ -553,6 +554,42 @@ class CoverageManifestCliTests(unittest.TestCase):
             self.assertEqual(2, code)
             self.assertEqual("COVERAGE_POLICY_UNKNOWN", payload["error_code"])
             self.assertFalse(self.manifest_path(target).exists())
+
+    def test_init_refuses_a_template_that_cannot_be_loaded(self):
+        coverage = self.load_coverage()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = self.init_workspace(root)
+            template = self.write_template(root)
+            valid = template.read_bytes()
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    template.write_bytes(valid + line)
+
+                    code, payload, _ = self.run_coverage_json(
+                        coverage, target, "init", "--slug", "which-benchmarks", "--template", str(template)
+                    )
+
+                    self.assertEqual(2, code)
+                    self.assertEqual("COVERAGE_TEMPLATE_INVALID", payload["error_code"])
+                    self.assertIn(f"Invalid YAML in coverage template {template}", payload["message"])
+                    self.assertFalse(self.manifest_path(target).exists())
+
+    def test_commands_refuse_a_config_that_cannot_be_loaded(self):
+        coverage = self.load_coverage()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir))
+            config = target / "research.yml"
+            valid = config.read_bytes()
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    config.write_bytes(valid + line)
+
+                    code, payload, _ = self.run_coverage_json(coverage, target, "show", "--slug", "which-benchmarks")
+
+                    self.assertEqual(2, code)
+                    self.assertEqual("CONFIG_INVALID", payload["error_code"])
+                    self.assertIn("research.yml", payload["message"])
 
     def test_init_from_template_accepts_official_guidance_evidence_path(self):
         coverage = self.load_coverage()
@@ -1723,6 +1760,48 @@ class PackPolicyRuleCoverageTests(unittest.TestCase):
                         identity["reasons"][0].startswith(reason_prefix), identity["reasons"]
                     )
                     self.assertNotIn("rule_field_absent", "\n".join(identity["reasons"]))
+
+    def test_evaluate_refuses_a_manifest_that_cannot_be_loaded_and_leaves_it_alone(self):
+        coverage = self.load_coverage()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.prepare(Path(tmpdir), age_hours=2, rules=ALL_RULES)
+            manifest = target / "sources" / "coverage" / f"{self.SLUG}.yml"
+            valid = manifest.read_bytes()
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    manifest.write_bytes(valid + line)
+
+                    code, payload, _ = self.run_evaluate(coverage, target)
+
+                    self.assertEqual(2, code)
+                    self.assertEqual("COVERAGE_MANIFEST_INVALID", payload["error_code"])
+                    self.assertIn(f"Invalid YAML in {manifest.resolve()}: ", payload["message"])
+                    self.assertEqual(valid + line, manifest.read_bytes())
+
+                    summary = coverage.coverage_summary_for_question(
+                        target, coverage.load_config(target), self.SLUG, {"coverage_required": True}
+                    )
+                    self.assertEqual("invalid", summary["coverage_status"])
+                    self.assertIsNone(summary["coverage_verdict"])
+                    self.assertTrue(summary["coverage_required"])
+                    self.assertIn(manifest.name, summary["error"])
+
+    def test_evaluate_passes_a_question_beside_a_manifest_that_cannot_be_loaded(self):
+        coverage = self.load_coverage()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.prepare(Path(tmpdir), age_hours=2, rules=ALL_RULES)
+            manifest = target / "sources" / "coverage" / f"{self.SLUG}.yml"
+            other = manifest.with_name("another-question.yml")
+            valid = manifest.read_bytes().replace(self.SLUG.encode(), b"another-question")
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    other.write_bytes(valid + line)
+
+                    code, payload, stderr = self.run_evaluate(coverage, target)
+
+                    self.assertEqual(0, code, stderr)
+                    self.assertEqual("pass", payload["coverage_verdict"])
+                    self.assertEqual(valid + line, other.read_bytes())
 
     def test_evaluate_refuses_a_malformed_policy_rules_block_and_writes_nothing(self):
         coverage = self.load_coverage()

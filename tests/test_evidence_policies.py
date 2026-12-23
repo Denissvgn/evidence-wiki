@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests._damaged_yaml import DAMAGED_YAML_LINES  # noqa: E402
 from tests._html_fixture import normalize_html_fixture  # noqa: E402
 from tests._pack_policy_rule_fixture import (  # noqa: E402
     CANDIDATE_SKU,
@@ -522,6 +523,18 @@ class EvidencePolicyHelperTests(unittest.TestCase):
         self.assertEqual("cand-vendor", inputs.candidates_by_request_id["req-vendor-spec"][0]["candidate_id"])
         self.assertIn("es-social-security", inputs.jurisdiction_profiles)
         self.assertIn("vendor-product-spec", inputs.coverage_manifests)
+
+    def test_load_policy_inputs_leaves_out_a_coverage_manifest_that_cannot_be_loaded(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.write_workspace(Path(tmpdir))
+            damaged = workspace / "sources" / "coverage" / "another-question.yml"
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    damaged.write_bytes(b"question_slug: another-question\n" + line)
+
+                    _, inputs = self.load_inputs(workspace)
+
+                    self.assertEqual(["vendor-product-spec"], list(inputs.coverage_manifests))
 
     def test_load_policy_inputs_indexes_canonical_selected_for_request_id(self):
         with tempfile.TemporaryDirectory() as tmpdir:
