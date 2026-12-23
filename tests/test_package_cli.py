@@ -1354,7 +1354,7 @@ class PackageCliTests(unittest.TestCase):
     def test_pyproject_installs_portable_pdf_backend(self):
         pyproject = (REPO_ROOT / "pyproject.toml").read_text()
 
-        self.assertIn('"pypdf>=6.14,<7"', pyproject)
+        self.assertIn('"pypdf>=7.4.2,<8"', pyproject)
 
     def test_pyproject_pins_the_packet_validator_exactly(self):
         pyproject = (REPO_ROOT / "pyproject.toml").read_text()

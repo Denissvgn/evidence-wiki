@@ -343,6 +343,56 @@
   instead of asking for manual review, because its blocked domains are unknown.
   Missing, empty and valid files behave as before.
 
+- Require pypdf 7.4.2 or newer, within major version 7. Versions before 7.2.0 let a
+  crafted PDF use a very large amount of memory (CVE-2026-150312): with 6.14.2, a file
+  of 62 KB took 1.2 GB. `doctor.py` reports an older pypdf in the interpreter that runs
+  the scripts.
+
+  pypdf 7 also reads PDFs differently. It places blanks differently, recovers some text
+  that 6.14 left out, for example in Japanese and Korean PDFs, and refuses some very
+  large pages that 6.14 read. Stored records stay valid and are not rebuilt. Rebuilding
+  one with `normalize_sources.py --source-id <id> --force` can change its text, so check
+  the quotes taken from it again. An orchestration run that derives a reused PDF record
+  again refuses it when its text or warnings now differ. Finish orchestration sessions
+  before you upgrade, and do not rebuild a record that a session in progress relies on.
+
+- Name the pages of a PDF whose text may be incomplete because pypdf left out content
+  it could not read, such as a broken embedded form, or met too many forms. The text
+  was left out without any notice; the record's `parse_warnings` now says so.
+
+- Accept a reused record of a captured PDF after an update of its extractor. An
+  orchestration run that derived the record again compared the extractor version stored
+  in the structured view and refused the record although its text was the same.
+
+- Refuse a normalized record whose YAML aliases or merge keys grow out of
+  proportion. Nested aliases multiply at every level, so 400 bytes of frontmatter
+  could hold a record check for seconds and fill hundreds of megabytes, and each
+  further line made it ten times worse. Written out in full, aliases may now add at
+  most 100,000 values and characters, or ten times the length of the frontmatter
+  where that is more. Where a node contains itself, each list and mapping inside it
+  counts in full and merge keys may not be used. Such a record is reported as
+  `invalid YAML frontmatter` by `normalize_verify.py`, by the other record checks and
+  by `evidence_wiki.verification.split_record`. Frontmatter without aliases is read
+  as before, whatever its size. The limit belongs to these checks: scripts that load
+  records, pages or other YAML themselves, such as `lint.py` and `query_index.py`,
+  do not have it. A base-60 number too large to hold now counts as invalid YAML for
+  the readers of records and pages instead of ending them with an error. Both
+  implementation identities bind the changed scripts, with the same consequences as
+  in the next entry. Run `evidence-wiki upgrade` to refresh a workspace.
+
+- Check quotes and normalized records quickly when they contain long runs of
+  spaces or tabs. The time grew with the square of the run when it stood in a
+  page location, on a page marker line or in a heading: 65,000 blanks took 8 to
+  15 seconds, and a million up to about an hour. This reached
+  `verify_quotes.py`, the record section and coverage checks and
+  `evidence_wiki.verification`. It now grows in step with the length, and what
+  matches, and every verdict, is unchanged. Both implementation identities bind
+  the changed scripts through the `_core_*` files, so identities differ again
+  from earlier ones, with the same consequences as under Changed: earlier
+  snapshots still verify, and a snapshot registered but not yet exported before an
+  upgrade must be prepared and registered again. Run `evidence-wiki upgrade` to
+  refresh a workspace.
+
 - Place a source excerpt on the passage that matches the query best. The excerpt
   read by `sources.search`, the counter-evidence search and the planning, drafting
   and repair jobs of a research session started at the first place any query word

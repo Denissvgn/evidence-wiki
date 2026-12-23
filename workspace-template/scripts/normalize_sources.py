@@ -2149,12 +2149,31 @@ import logging
 import sys
 import warnings
 
-logging.disable(logging.CRITICAL)
 warnings.simplefilter("ignore")
 
 pdf_path = sys.argv[1]
 max_pages = int(sys.argv[2])
 max_output_chars = int(sys.argv[3])
+current_page = 0
+incomplete_pages = set()
+
+
+# pypdf leaves out page content it cannot read and only logs that.
+SKIPPED_CONTENT = (
+    "Impossible to decode XFormObject",
+    "Exceeded %(limit)d form XObject",
+    "Expected StreamObject, got",
+)
+
+
+class SkippedContent(logging.Handler):
+    def emit(self, record):
+        if str(record.msg).startswith(SKIPPED_CONTENT):
+            incomplete_pages.add(current_page)
+
+
+logging.getLogger().addHandler(logging.NullHandler())
+logging.getLogger("pypdf").addHandler(SkippedContent(logging.WARNING))
 
 try:
     import pypdf
@@ -2168,7 +2187,7 @@ try:
     layout_pages = []
     reading_chars = 0
     layout_chars = 0
-    for page in reader.pages:
+    for current_page, page in enumerate(reader.pages, start=1):
         reading = page.extract_text() or ""
         layout = page.extract_text(
             extraction_mode="layout",
@@ -2188,6 +2207,7 @@ try:
         "reading_text": reading_text,
         "layout_text": layout_text,
         "page_count": page_count,
+        "incomplete_pages": sorted(incomplete_pages),
         "backend": "pypdf",
         "backend_version": getattr(pypdf, "__version__", "unknown"),
     }, ensure_ascii=True, separators=(",", ":")))
@@ -2259,6 +2279,7 @@ def run_pypdf_extractor(pdf_path: Path, pdf_label: str, extractor: PdfExtractor)
     reading_text = payload.get("reading_text")
     layout_text = payload.get("layout_text")
     page_count = payload.get("page_count")
+    incomplete_pages = payload.get("incomplete_pages", [])
     backend = payload.get("backend")
     backend_version = payload.get("backend_version")
     if (
@@ -2269,6 +2290,8 @@ def run_pypdf_extractor(pdf_path: Path, pdf_label: str, extractor: PdfExtractor)
         or backend != extractor.name
         or page_count < 0
         or page_count > PDF_MAX_PAGES
+        or not isinstance(incomplete_pages, list)
+        or not all(type(page) is int and 1 <= page <= page_count for page in incomplete_pages)
         or len(reading_text) > PDF_MAX_OUTPUT_CHARS
         or len(layout_text) > PDF_MAX_OUTPUT_CHARS
     ):
@@ -2281,6 +2304,13 @@ def run_pypdf_extractor(pdf_path: Path, pdf_label: str, extractor: PdfExtractor)
     warnings: list[str] = []
     if process.stderr.strip():
         warnings.append(f"{pdf_label}: pypdf warning: {single_line(process.stderr)[:2_000]}")
+    if incomplete_pages:
+        listed = ", ".join(str(page) for page in incomplete_pages[:20])
+        more = f" and {len(incomplete_pages) - 20} more" if len(incomplete_pages) > 20 else ""
+        warnings.append(
+            f"{pdf_label}: pypdf left out page content it could not read; "
+            f"the text may be incomplete on page(s) {listed}{more}"
+        )
     if not reading_text.strip():
         warnings.append(f"{pdf_label}: pypdf reading-order pass produced no output")
     if not layout_text.strip():

@@ -28,7 +28,7 @@ from typing import Any
 from _core_bounds import EvidenceInvalid, digest, require
 from _html_usability_profile import HTML_USABILITY_FIELD, evaluate_html_usability, valid_html_usability_version
 from _yaml_safe import _LOADER_FAILURES, _failure_text
-from _yaml_safe import safe_load_current as safe_load
+from _yaml_safe import _safe_load_bounded as safe_load
 
 # Contract version stamped into records and accepted when reading them. `normalizer`
 # identifies the producing tool; `normalized_format` identifies the contract shape, so
@@ -113,10 +113,11 @@ CONTENT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CONTRACT_DOCUMENT = "docs/normalized-source-format.md"
 DEFAULT_REMEDIATION = f"Correct the normalized record so it matches {CONTRACT_DOCUMENT}."
 
-_SECTION_HEADING_RE = re.compile(r"^##[ \t]+(?P<title>.+?)[ \t]*$", re.MULTILINE)
+# The title is taken run by run, never rescanning blanks; a heading of only blanks keeps the last as its title.
+_SECTION_HEADING_RE = re.compile(r"^##[ \t]+(?=[^ \t\n]|[ \t]$)(?P<title>.(?:[ \t]*+[^ \t\n]++)*+)[ \t]*$", re.MULTILINE)
 # Facet headings live below the record's own level-two sections, so the presence check
 # accepts a heading at any depth.
-_ANY_HEADING_RE = re.compile(r"^#{1,6}[ \t]+(?P<title>.+?)[ \t]*$", re.MULTILINE)
+_ANY_HEADING_RE = re.compile(r"^#{1,6}[ \t]+(?=[^ \t\n]|[ \t]$)(?P<title>.(?:[ \t]*+[^ \t\n]++)*+)[ \t]*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)

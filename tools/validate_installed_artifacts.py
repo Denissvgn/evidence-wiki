@@ -386,7 +386,7 @@ INSTALLED_PROBE = textwrap.dedent(
     installed_path = Path(evidence_wiki.__file__).resolve()
     if "site-packages" not in installed_path.parts:
         raise SystemExit(f"EvidenceWiki was not imported from the installed wheel: {installed_path}")
-    if not pypdf.__version__.startswith("6."):
+    if not pypdf.__version__.startswith("7."):
         raise SystemExit(f"Installed wheel resolved unsupported pypdf version {pypdf.__version__!r}")
     if not ruamel.yaml.__version__.startswith("0.19."):
         raise SystemExit(f"Installed wheel resolved unsupported ruamel.yaml version {ruamel.yaml.__version__!r}")
