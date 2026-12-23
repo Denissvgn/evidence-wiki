@@ -21,7 +21,7 @@ CASES = Cases("_core_quotes")
 NORMALIZE = 'unicodedata.normalize("NFKC", value)'
 COUNT = "text.count(quote)"
 PAGE_REQUEST = 'location_hint.strip()'
-FULLMATCH = 're.fullmatch(r"(?:page|p\\.)[ \\t]*[:#-]?[ \\t]*(\\d+)", location_hint.strip(), re.IGNORECASE)'
+FULLMATCH = 're.fullmatch(r"(?:page|p\\.)[ \\t]*(?:[:#-][ \\t]*)?(\\d+)", location_hint.strip(), re.IGNORECASE)'
 PAGE_MARKERS = "_PAGE_ANCHOR_RE.finditer(body)"
 HEADINGS = "_HEADING_RE.finditer(body)"
 TITLE = 'frontmatter.get("title")'
@@ -391,6 +391,15 @@ for slug, hint in (("lower", "page 7"), ("capital", "Page 7"), ("upper", "PAGE 7
                    ("padded-with-nbsp", "\u00a0page 7\u00a0"), ("padded-with-ideographic-space", "\u3000page 7\u3000"),
                    ("padded-with-crlf", "\r\npage 7\r\n")):
     CASES.value("page_anchor", f"hint-{slug}", args=["Page 6\nsix\nPage 7\nseven\nPage 8\neight\n", hint])
+# A run of blanks belongs to one side of the separator, however long it is.
+for slug, hint in (("many-blanks-before-the-number", "page" + " \t" * 200 + "7"), ("many-blanks-on-both-sides", "p." + " " * 300 + "#" + "\t" * 300 + "7"),
+                   ("many-blanks-then-no-number", "page" + " " * 300 + "seven"), ("separator-between-blanks-twice", "page : : 7"),
+                   ("many-blanks-then-two-separators", "page" + " " * 300 + ":" + " " * 300 + "- 7")):
+    CASES.value("page_anchor", f"hint-{slug}", args=["Page 6\nsix\nPage 7\nseven\nPage 8\neight\n", hint])
+for slug, marker in (("many-blanks-before-the-number", "Page" + " \t" * 200 + "7"), ("many-blanks-on-both-sides", "<!--" + " " * 200 + "p." + " " * 200 + "-" + "\t" * 200 + "7" + " " * 200 + "-->" + " " * 200),
+                     ("many-blanks-then-no-number", "Page" + " " * 300 + "seven"), ("only-many-blanks", " " * 300), ("many-blanks-then-text", "Page 7" + " " * 300 + "x"),
+                     ("separator-between-blanks-twice", "Page : : 7")):
+    CASES.value("page_anchor", f"marker-with-{slug}", args=[f"intro\n{marker}\nbody\nPage 8\neight\n", "page 7"])
 # Hints that are not page requests fall through (None), without looking at the body.
 for slug, hint in (("empty", ""), ("white-space", " \t\n"), ("word-only", "page"), ("p-only", "p"), ("p-without-dot", "p 7"),
                    ("pg", "pg 7"), ("pages", "pages 7"), ("page-and-word", "page seven"), ("page-with-suffix", "page 7a"),
@@ -537,6 +546,13 @@ for slug, line in (("seven-hashes", "####### Title"), ("no-space", "#Title"), ("
     CASES.value("section_anchor", f"not-a-heading-{slug}", args=[f"{line}\nbody\n", "title"])
 # Empty or blank heading text: the pattern needs one character that is not a line feed, even a carriage return or a no-break space.
 CASES.value("section_anchor", "heading-with-two-blanks-then-nothing-matches-every-hint", args=["## \t\nbody\n", "anything"])
+# However long a run of blanks is, it belongs to the heading's text only when text follows it on the line.
+for slug, line in (("many-blanks-before-the-text", "#" + " \t" * 200 + "Title"), ("many-blanks-after-the-text", "# Title" + " \t" * 200),
+                   ("many-blanks-inside-the-text", "# A" + " \t" * 200 + "Title" + " " * 300), ("many-short-runs-inside-the-text", "#" + " a" * 200 + " Title"),
+                   ("one-character-text", "# T"), ("one-character-text-and-blanks", "# T \t "), ("only-many-blanks-matches-every-hint", "#" + " \t" * 200),
+                   ("only-two-blanks-matches-every-hint", "#  "), ("many-blanks-then-a-carriage-return", "# Title" + " " * 300 + "\r")):
+    CASES.value("section_anchor", f"heading-with-{slug}", args=[f"{line}\nbody\n# Next\nn\n", "title"])
+CASES.value("section_anchor", "blanks-on-the-next-line-are-not-in-the-heading", args=["#\n  Title\nbody\n", "title"])
 CASES.value("section_anchor", "heading-inside-a-code-fence-is-still-a-heading", args=["```\n# Title\n```x\n", "title"])
 CASES.value("section_anchor", "heading-with-only-a-carriage-return-matches-every-hint", args=["# \r\nbody\n", "anything"])
 CASES.value("section_anchor", "heading-with-only-a-no-break-space-matches-every-hint", args=["# \u00a0\nbody\n", "anything"])
@@ -732,3 +748,6 @@ CASES.refusal("verify_quote", "title-hint-front-matter-none", args=[None, BODY, 
               message="'NoneType' object has no attribute 'get'", guard=TITLE)
 CASES.refusal("verify_quote", "page-hint-body-none", args=[FRONT, None, "Two.", "page 2"], raises="builtins.TypeError",
               message="expected string or bytes-like object, got 'NoneType'", guard=PAGE_MARKERS)
+
+# ----------------------------------------------------------------------------- ledger
+CASES.restate("page_anchor:hint-bytes", "the page request pattern takes a run of blanks in one way only, so the text of the guard changed; guards were [[\"re.fullmatch(r\\\"(?:page|p\\\\.)[ \\\\t]*[:#-]?[ \\\\t]*(\\\\d+)\\\", location_hint.strip(), re.IGNORECASE)\", null]]")

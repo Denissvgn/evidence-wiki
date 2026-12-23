@@ -101,6 +101,12 @@ CASES.value("Violation.to_dict", "non-ascii-and-surrogate", receiver=new("é", "
 
 # ----------------------------------------------------------------------------- split_record
 YAML = "type: normalized_source\nsource_id: a\n"
+# Each line repeats the one before it ten times: written out, the last holds 100,000 values.
+LEVELS = list(zip("abcd", "bcde", strict=True))
+GROWN = ("---\ngrown_a: &a [x, x, x, x, x, x, x, x, x, x]\n"
+         + "".join(f"grown_{name}: &{name} [{', '.join([f'*{before}'] * 10)}]\n" for before, name in LEVELS) + "---\nbody\n")
+MERGED = ("---\ngrown_a: &a {x: 1}\n"
+          + "".join(f"grown_{name}: &{name} {{<<: [{', '.join([f'*{before}'] * 10)}]}}\n" for before, name in [*LEVELS, ("e", "f")]) + "---\nbody\n")
 for slug, text in (
         # The frontmatter must open on the first line; only the delimiter line is stripped.
         ("empty-text", ""), ("no-frontmatter", "# Title\n\n## Abstract\n"), ("blank-first-line", "\n---\na: 1\n---\nb"),
@@ -166,7 +172,13 @@ for slug, text in (
         ("block-mapping-in-flow", "---\n{a: 1\n---\nbody"), ("duplicate-anchor-then-bad", "---\na: &x 1\nb: &x 2\nc: [\n---\n"),
         ("invalid-after-long-valid-prefix", "---\n" + "k: v\n" * 100 + "bad: [\n---\nbody"),
         ("invalid-body-is-returned", "---\na: [\n---\nx\r\ny\rz"), ("non-ascii-in-error-line", "---\nkéy: [é\n---\nbody"),
-        ("multiple-lines-in-error-mark", "---\na: 'x\ny\nz\n---\nbody"), ("tab-and-lone-colon", "---\n\t:\n---\n")):
+        ("multiple-lines-in-error-mark", "---\na: 'x\ny\nz\n---\nbody"), ("tab-and-lone-colon", "---\n\t:\n---\n"),
+        # What a loader raises besides its own errors is reported the same way.
+        ("impossible-date", "---\na: 2026-02-31\n---\nbody"), ("integer-past-the-digit-limit", "---\na: " + "9" * 4_301 + "\n---\nbody"),
+        ("base-60-float-too-large", "---\na: " + "1:" * 200 + "1.5\n---\nbody"), ("tag-its-value-does-not-fit", "---\na: !!bool maybe\n---\nbody"),
+        # Aliases that grow out of proportion to the text are refused before the value is built.
+        ("nested-aliases-past-the-limit", GROWN), ("nested-merge-keys-past-the-limit", MERGED), ("aliases-below-the-limit", "---\n" + "\n".join(GROWN.split("\n")[1:3]) + "\n---\nbody"),
+        ("growing-text-after-the-frontmatter-is-body", "---\na: 1\n" + GROWN), ("merge-of-the-mapping-itself", "---\na: &x {<<: *x}\n---\nbody")):
     CASES.value("split_record", slug, args=[text])
 for slug, text, message in (("none", None, "'NoneType' object has no attribute 'replace'"),
                             ("int", 5, "'int' object has no attribute 'replace'"),
@@ -410,7 +422,11 @@ for slug, text in (
         ("astral", "## \U0001f600\n"), ("line-separator-in-title", "## A B\n"), ("next-line-in-title", "## A\x85B\n"),
         ("form-feed", "## A\x0c\n## B\n"), ("tab-inside", "## A\tB\n"), ("hash-in-title", "## A # B\n"),
         ("code-fence-is-not-special", "```\n## A\n```\n"), ("many", "".join(f"## S{i}\n" for i in range(100))),
-        ("long-title", "## " + "t" * 1_000 + "\n"), ("record-body", FULL_BODY)):
+        ("long-title", "## " + "t" * 1_000 + "\n"),
+        ("many-blanks-before-the-title", "##" + " \t" * 200 + "A\n"), ("many-blanks-after-the-title", "## A" + " \t" * 200 + "\n## B\n"),
+        ("many-blanks-inside-the-title", "## A" + " \t" * 200 + "B" + " " * 300 + "\n"), ("many-short-runs-inside-the-title", "##" + " a" * 200 + "\n"),
+        ("only-many-blanks", "##" + " \t" * 200 + "\n## A\n"), ("one-blank-then-nothing", "## \n## A\n"), ("title-on-the-next-line", "##\n A\n"),
+        ("many-blanks-then-a-carriage-return", "## A" + " " * 300 + "\r\n"), ("record-body", FULL_BODY)):
     CASES.value("section_order", slug, args=[text])
 CASES.refusal("section_order", "none", args=[None], raises="builtins.TypeError",
               message="expected string or bytes-like object, got 'NoneType'", guard=("_SECTION_HEADING_RE.finditer(body)", 1))
@@ -436,6 +452,8 @@ for slug, text, heading in (
         ("surrogate", "## \ud800\nx\n", "\ud800"), ("target-with-newline", "## A\nx\n", "A\nB"),
         ("level-one-is-not-a-section", "# A\nx\n## B\ny\n", "A"), ("level-three-is-not-a-section", "### A\nx\n", "A"),
         ("record-parse-warnings", WARNING_BODY, "Parse Warnings"), ("record-extracted-text", WARNING_BODY, "Extracted Text"),
+        ("many-blanks-around-the-title", "##" + " " * 300 + "A" + "\t" * 300 + "\nx\n## B\n", "A"),
+        ("blank-heading-is-an-empty-title", "##  \nx\n## B\n", ""), ("ends-at-a-blank-heading", "## A\nx\n##  \ny\n", "A"),
         ("long-section", "## A\n" + "line\n" * 200 + "## B\n", "A")):
     CASES.value("section_body", slug, args=[text, heading])
 CASES.refusal("section_body", "text-is-none", args=[None, "A"], raises="builtins.TypeError",
@@ -755,6 +773,9 @@ CASES.value(COVER, "body-is-not-read-with-empty-sections", args=[block(sections=
 CASES.value(COVER, "body-with-crlf-headings", args=[block(sections=[section(heading="Facet A")]), COVERAGE_BODY.replace("\n", "\r\n")])
 CASES.value(COVER, "body-with-surrogate-heading", args=[block(sections=[section(heading="\ud800 x")]), "## \ud800 x\n"])
 CASES.value(COVER, "body-with-non-ascii-heading", args=[block(sections=[section(heading="RÉSUMÉ")]), "## Résumé\n"])
+CASES.value(COVER, "body-with-many-blanks-around-a-heading", args=[block(sections=[section(heading="Facet A")]), "###" + " \t" * 200 + "Facet" + " \t" * 150 + "A" + "\t" * 300 + "\n"])
+CASES.value(COVER, "body-with-a-heading-of-one-character", args=[block(sections=[section(heading="A")]), "## A\n"])
+CASES.value(COVER, "body-with-a-blank-heading", args=[block(sections=[section(heading="Facet A")]), "###" + " " * 300 + "\nFacet A\n"])
 CASES.value(COVER, "body-level-one-heading-counts", args=[block(sections=[section(heading="Title")]), "\n# Title\n\n## Links\n"])
 CASES.value(COVER, "body-level-one-heading-in-another-case-counts", args=[block(sections=[section(heading="TITLE  two")]), "# Title Two\n"])
 CASES.value(COVER, "body-heading-inside-text-does-not-count", args=[block(sections=[section(heading="Facet A")]), "text ## Facet A\n"])
@@ -1153,6 +1174,11 @@ vn("no-frontmatter", "# Title\n\nNo frontmatter.\n")
 vn("unterminated-frontmatter", "---\ntype: normalized_source\n")
 vn("frontmatter-not-a-mapping", "---\n- a\n---\nbody\n")
 vn("invalid-yaml", "---\ntype: [unclosed\n---\nbody\n")
+vn("aliases-past-the-limit", GROWN)
+# The frontmatter of a record here is one flow mapping, so the levels go inside it.
+for slug, levels in (("below-the-limit", 2), ("past-the-limit", 5)):
+    fields = [line.replace("grown_", '"grown_').replace(": ", '": ', 1) for line in GROWN.split("\n")[1:1 + levels]]
+    vn(f"record-with-fields-of-aliases-{slug}", record().replace("{", "{" + ", ".join(fields) + ", ", 1))
 vn("empty-text", "")
 vn("empty-frontmatter", "---\n---\nbody\n")
 vn("wrong-type-and-format", record(frontmatter(type="other", normalized_format=9)))

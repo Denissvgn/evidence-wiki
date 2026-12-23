@@ -1370,8 +1370,13 @@ R("normalized_claims", "top-level-checked-before-nested", REVISION, REVISION_CHE
 R("normalized_claims", "metadata-checked-before-provenance", DENIED_ORIGINAL, ELIGIBLE,
   [front(SOURCE_OK + "\nmetadata:\n  training_eligible: false\nprovenance:\n  usage_policy: x"), "src", D1])
 INVALID_METADATA = "snapshot_normalized_metadata_invalid"
-YAML_ERROR = 'raise SnapshotInvalid("snapshot_normalized_metadata_invalid") from exc'
+YAML_ERROR = ('raise SnapshotInvalid("snapshot_normalized_metadata_invalid") from exc', 1)
 for slug, text in (("mapping-in-sequence-error", "- a\nb: c"),
+                   # What the loader raises besides its own errors is refused the same way.
+                   ("impossible-date", SOURCE_OK + "\nwhen: 2026-02-31"), ("tag-its-value-does-not-fit", SOURCE_OK + "\nx: !!bool maybe"),
+                   ("timestamp-tag-on-other-text", SOURCE_OK + "\nx: !!timestamp zz"), ("tag-on-empty-text", SOURCE_OK + "\nx: !!int ''"),
+                   ("timestamp-tag-on-a-mapping", SOURCE_OK + "\nx: !!timestamp {=: 1}"), ("lists-nested-too-deep", SOURCE_OK + "\nx: " + "[" * 5_000),
+                   ("base-60-float-too-large", SOURCE_OK + "\nx: " + "1:" * 200 + "1.5"),
                    ):
     R("normalized_claims", f"yaml-{slug}", INVALID_METADATA, YAML_ERROR, [front(text), "src", D1])
 ALIAS = "snapshot_normalized_alias_unsupported"
@@ -1387,6 +1392,8 @@ CASES.refusal("normalized_claims", "not-bytes", args=["---\nsource_id: src\n---\
               message="'str' object has no attribute 'decode'", guard=('data.decode("utf-8")', 2))
 CASES.refusal("normalized_claims", "none", args=[None, "src", D1], raises="builtins.AttributeError",
               message="'NoneType' object has no attribute 'decode'", guard=('data.decode("utf-8")', 2))
+CASES.unreached(('raise SnapshotInvalid("snapshot_normalized_metadata_invalid") from exc', 2),
+                "unreachable: the handler inside turns every YAML error into the same refusal before this one sees it")
 CASES.exclude("ClaimLoader", "covered-through: normalized_claims reads every block with this loader, and its alias and key refusals come from here")
 CASES.exclude("ClaimLoader.compose_node", "covered-through: normalized_claims calls it for every node of the block")
 CASES.exclude("ClaimLoader.construct_mapping", "covered-through: normalized_claims calls it for every mapping of the block")
@@ -3504,3 +3511,8 @@ reported("registration-binding-differs", bundle_of(1, bundle=registration(payloa
 reported("registration-signature-wrong", bundle_of(1, bundle=lambda b: b["registration"]["authentication"].update(signature="0" * 64)), qualify_source=NO_QUALIFICATIONS)
 reported("registration-is-not-an-object", bundle_of(1, bundle=lambda b: b.update(registration=[])), qualify_source=NO_QUALIFICATIONS)
 reported("registration-has-no-authentication", bundle_of(1, bundle=lambda b: b["registration"].pop("authentication")), qualify_source=NO_QUALIFICATIONS)
+
+# ----------------------------------------------------------------------------- ledger
+CASES.restate("normalized_claims:yaml-mapping-in-sequence-error",
+              "the metadata refusal is now raised in two places, so its guard needs an occurrence number; "
+              "guards were [[\"raise SnapshotInvalid(\\\"snapshot_normalized_metadata_invalid\\\") from exc\", null]]")
