@@ -345,6 +345,19 @@
   orchestration run that derived the record again compared the extractor version stored
   in the structured view and refused the record although its text was the same.
 
+- Check quotes and normalized records quickly when they contain long runs of
+  spaces or tabs. The time grew with the square of the run when it stood in a
+  page location, on a page marker line or in a heading: 65,000 blanks took 8 to
+  15 seconds, and a million up to about an hour. This reached
+  `verify_quotes.py`, the record section and coverage checks and
+  `evidence_wiki.verification`. It now grows in step with the length, and what
+  matches, and every verdict, is unchanged. Both implementation identities bind
+  the changed scripts through the `_core_*` files, so identities differ again
+  from earlier ones, with the same consequences as under Changed: earlier
+  snapshots still verify, and a snapshot registered but not yet exported before an
+  upgrade must be prepared and registered again. Run `evidence-wiki upgrade` to
+  refresh a workspace.
+
 - Place a source excerpt on the passage that matches the query best. The excerpt
   read by `sources.search`, the counter-evidence search and the planning, drafting
   and repair jobs of a research session started at the first place any query word

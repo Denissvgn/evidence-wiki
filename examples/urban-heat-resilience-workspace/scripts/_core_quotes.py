@@ -32,10 +32,12 @@ _QUOTE_NORMALIZATION_TRANSLATION = str.maketrans(
     }
 )
 _LINE_BREAK_HYPHEN_RE = re.compile(r"-[ \t]*\n[ \t]*")
+# The second run of blanks belongs to the separator, so one run cannot be split two ways.
 _PAGE_ANCHOR_RE = re.compile(
-    r"(?im)^[ \t]*(?:<!--[ \t]*)?(?:page|p\.)[ \t]*[:#-]?[ \t]*(\d+)(?:[ \t]*-->)?[ \t]*$"
+    r"(?im)^[ \t]*(?:<!--[ \t]*)?(?:page|p\.)[ \t]*(?:[:#-][ \t]*)?(\d+)(?:[ \t]*-->)?[ \t]*$"
 )
-_HEADING_RE = re.compile(r"(?m)^(#{1,6})[ \t]+(.+?)[ \t]*$")
+# The title is taken run by run, never rescanning blanks; a heading of only blanks keeps the last as its title.
+_HEADING_RE = re.compile(r"(?m)^(#{1,6})[ \t]+(?=[^ \t\n]|[ \t]$)(.(?:[ \t]*+[^ \t\n]++)*+)[ \t]*$")
 
 
 def normalize_quote_text(value: str, *, dehyphenate_line_breaks: bool = False) -> str:
@@ -69,7 +71,7 @@ def quote_match(text: str, quote: str) -> dict[str, Any]:
 
 
 def page_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]] | None:
-    requested = re.fullmatch(r"(?:page|p\.)[ \t]*[:#-]?[ \t]*(\d+)", location_hint.strip(), re.IGNORECASE)
+    requested = re.fullmatch(r"(?:page|p\.)[ \t]*(?:[:#-][ \t]*)?(\d+)", location_hint.strip(), re.IGNORECASE)
     if requested is None:
         return None
     page_number = requested.group(1)
