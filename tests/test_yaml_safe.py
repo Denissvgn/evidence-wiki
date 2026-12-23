@@ -114,6 +114,100 @@ def test_each_parse_observes_current_bytes_and_returns_independent_values(reader
     assert reader.safe_load(b"value: [original]") == {"value": ["original"]}
 
 
+def nested_aliases(levels, merge=False):
+    """``levels`` lines, each naming the line before it ten times: 10 ** levels values written out."""
+    first = "a0: &a0 {x: 1}\n" if merge else "a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n"
+    opening = "\n  <<: [" if merge else " ["
+    return first + "".join(
+        f"a{level}: &a{level}{opening}{', '.join([f'*a{level - 1}'] * 10)}]\n" for level in range(1, levels)
+    )
+
+
+def mutually_nested(levels):
+    nodes = "&n0 [x]"
+    for level in range(1, levels):
+        nodes = f"&n{level} [*n{level}, {nodes}, {', '.join([f'*n{level - 1}'] * 10)}]"
+    return f"a: {nodes}\n"
+
+
+GROWING = {
+    "aliases": nested_aliases(8),
+    "merges": nested_aliases(8, merge=True),
+    "portable-parser": nested_aliases(8) + "tab: 1 # \t\n",
+    "nodes-that-contain-themselves": mutually_nested(8),
+    # Seen from the top these are small; a value printed from inside writes the rest out again.
+    "values-inside-a-cycle": "&r\n" + "".join(f"k{i}: [{', '.join(['*r'] * 60)}]\n" for i in range(6)),
+    # Merging a mapping that is still open copies what it has so far, again and again.
+    "merge-into-itself": "a: &a {" + "<<: [*a, *a], " * 12 + "x: 1}\n",
+    "children-merge-their-parent": "a: &a {" + ", ".join(f"c{i}: {{<<: *a}}" for i in range(8)) + "}\n",
+    "merge-of-a-cycle": "d: &d {k: [*d]}\nc: {<<: *d}\n",
+}
+
+
+# Each of these is built in seconds at most without the limit, so that a missing limit fails and does not hang.
+@pytest.mark.parametrize("text", GROWING.values(), ids=GROWING)
+def test_aliases_that_multiply_are_refused_before_the_value_is_built(reader, text):
+    with pytest.raises(reader._AliasGrowthError):
+        reader._safe_load_bounded(text)
+
+
+@pytest.mark.parametrize("load", ["safe_load", "safe_load_current"])
+def test_readers_that_take_unreadable_text_for_empty_keep_what_a_growing_document_says(reader, load):
+    # A refusal there would drop the restriction with the rest of the file.
+    text = "evidence_usable: false\n" + GROWING["merge-of-a-cycle"]
+    assert getattr(reader, load)(text)["evidence_usable"] is False
+
+
+@pytest.mark.parametrize("value, added", [("x" * 99, 100), ("[" + ", ".join(["yyy"] * 20) + "]", 81), ("{" + "k" * 30 + ": " + "v" * 30 + "}", 63)])
+def test_alias_growth_is_counted_to_the_limit_and_no_further(reader, monkeypatch, value, added):
+    # Each use after the first adds one per value and one per character of text.
+    monkeypatch.setattr(reader, "_ALIAS_GROWTH_LIMIT", 0)
+    for uses in range(1, 200):
+        text = f"a: &a {value}\nb: [{', '.join(['*a'] * uses)}]\n" + " " * 100
+        if uses * added <= 10 * len(text):
+            assert reader._safe_load_bounded(text) == yaml.safe_load(text)
+        else:
+            with pytest.raises(yaml.YAMLError, match=f"aliases add more than {10 * len(text)} values and characters"):
+                reader._safe_load_bounded(text)
+
+
+def test_the_limit_grows_with_the_document(reader):
+    # Forty thousand small entries that each use one shared value are ordinary, if large.
+    text = "a: &a {name: shared, terms: [one, two, three]}\n" + "".join(f"k{i}: {{n: {i}, use: *a}}\n" for i in range(5_000))
+    assert len(reader._safe_load_bounded(text)) == 5_001
+
+
+@pytest.mark.parametrize("text", [
+    "a: &x [1]\nb: *x\nc: &y [*y, *x]\n",
+    "&r\na: *r\nb: [*r, 1]\n",
+    "a: &m {<<: {p: 1}, q: 2}\nb: {<<: [*m, *m], q: 3}\n",
+    "glob: '*.md'\nrule: a * b\n",
+    "* \n",
+    "# only a comment *\n",
+    "a: 1 # *\n---\nb: 2\n",
+    "",
+    "# *\n",
+    "a: '*' # \t\n",
+    "%YAML 1.1\n---\na: &x [1]\nb: *x\n",
+    "a: [*x\n",
+])
+def test_loading_text_with_an_asterisk_gives_what_yaml_gives(reader, text):
+    def outcome(load):
+        try:
+            return repr(load(text))
+        except yaml.YAMLError as error:
+            return type(error), str(error)
+    assert outcome(reader._safe_load_bounded) == outcome(reader.safe_load_current)
+    copies = reader._safe_load_bounded("a: &x [1]\nb: *x\n")
+    assert copies["a"] is copies["b"]
+
+
+def test_size_without_aliases_is_not_limited(reader):
+    text = "values: [" + ", ".join(["'*'"] * 60_000) + "]\ntext: " + "x" * 200_000 + "\n"
+    value = reader._safe_load_bounded(text)
+    assert len(value["values"]) == 60_000 and len(value["text"]) == 200_000
+
+
 @pytest.mark.parametrize("text", [
     "computation: {mode: declared, graphs: {}}\n",
     '"\\u0063omputation": {}\ncomputation: null\n',

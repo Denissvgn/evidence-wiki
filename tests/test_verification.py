@@ -454,6 +454,16 @@ def test_split_record_returns_an_error_for_a_value_the_yaml_loader_cannot_build(
     assert verification.split_record("---\nretrieved: 2024-12-31\n---\nbody")[2] is None
 
 
+def test_split_record_reports_aliases_that_multiply_and_numbers_too_large_to_hold():
+    lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"]
+    lines += [f"a{level}: &a{level} [{', '.join([f'*a{level - 1}'] * 10)}]" for level in range(1, 40)]
+    frontmatter, body, error = verification.split_record("\n".join(["---", *lines, "type: *a39", "---", "body"]))
+    assert frontmatter is None and body == "body"
+    assert error == "invalid YAML frontmatter: aliases add more than 100000 values and characters"
+    frontmatter, body, error = verification.split_record("---\nn: " + "1:" * 400 + "1.5\n---\nbody")
+    assert frontmatter is None and body == "body" and error.startswith("invalid YAML frontmatter: ")
+
+
 def test_split_record_cuts_the_loaders_wording_in_its_error_to_a_fixed_length():
     error = verification.split_record("---\nflag: !!bool " + "x" * 1_000_000 + "\n---\nbody")[2]
     assert error.startswith("invalid YAML frontmatter: ") and error.endswith("...")

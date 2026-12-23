@@ -76,7 +76,11 @@ Examples:
 
 ## Frontmatter
 
-Every normalized record must start with YAML frontmatter.
+Every normalized record must start with YAML frontmatter. YAML aliases and merge
+keys may be used within limits. Written out in full, aliases may add at most 100,000
+values and characters, or ten times the length of the frontmatter where that is more.
+Where a node contains itself, each list and mapping inside it counts in full, and
+merge keys may not be used. Frontmatter beyond that is refused as invalid.
 
 Required fields:
 

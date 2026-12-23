@@ -28,7 +28,7 @@ from typing import Any
 from _core_bounds import EvidenceInvalid, digest, require
 from _html_usability_profile import HTML_USABILITY_FIELD, evaluate_html_usability, valid_html_usability_version
 from _yaml_safe import _LOADER_FAILURES, _failure_text
-from _yaml_safe import safe_load_current as safe_load
+from _yaml_safe import _safe_load_bounded as safe_load
 
 # Contract version stamped into records and accepted when reading them. `normalizer`
 # identifies the producing tool; `normalized_format` identifies the contract shape, so

@@ -324,6 +324,22 @@
 
 ### Fixed
 
+- Refuse a normalized record whose YAML aliases or merge keys grow out of
+  proportion. Nested aliases multiply at every level, so 400 bytes of frontmatter
+  could hold a record check for seconds and fill hundreds of megabytes, and each
+  further line made it ten times worse. Written out in full, aliases may now add at
+  most 100,000 values and characters, or ten times the length of the frontmatter
+  where that is more. Where a node contains itself, each list and mapping inside it
+  counts in full and merge keys may not be used. Such a record is reported as
+  `invalid YAML frontmatter` by `normalize_verify.py`, by the other record checks and
+  by `evidence_wiki.verification.split_record`. Frontmatter without aliases is read
+  as before, whatever its size. The limit belongs to these checks: scripts that load
+  records, pages or other YAML themselves, such as `lint.py` and `query_index.py`,
+  do not have it. A base-60 number too large to hold now counts as invalid YAML for
+  the readers of records and pages instead of ending them with an error. Both
+  implementation identities bind the changed scripts, with the same consequences as
+  in the next entry. Run `evidence-wiki upgrade` to refresh a workspace.
+
 - Check quotes and normalized records quickly when they contain long runs of
   spaces or tabs. The time grew with the square of the run when it stood in a
   page location, on a page marker line or in a heading: 65,000 blanks took 8 to

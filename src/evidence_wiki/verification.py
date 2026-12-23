@@ -200,13 +200,18 @@ def split_record(text: str) -> tuple[dict[str, _Any] | None, str, str | None]:
     ``invalid YAML frontmatter`` error, not raised: a decimal integer
     (underscores included) longer than the interpreter's limit for integer text
     (4,300 digits by default), an impossible date or timestamp (``2024-02-30``,
-    ``2024-01-02 25:00:00``), nesting deeper than the parser can follow, and a
-    value with an explicit tag it does not fit (``!!timestamp x``, ``!!bool x``).
+    ``2024-01-02 25:00:00``), nesting deeper than the parser can follow, aliases
+    that written out in full add more than 100,000 values and characters (or ten
+    times the length of the frontmatter, where that is more; where a node contains
+    itself, each list and mapping inside it counts in full), a merge key in
+    frontmatter where a node contains itself, and a value with an explicit tag it
+    does not fit (``!!timestamp x``, ``!!bool x``).
     What the loader raises is reported this way when it is a ``yaml.YAMLError``,
     :class:`ValueError`, :class:`TypeError`, :class:`KeyError`,
-    :class:`AttributeError`, :class:`IndexError` or :class:`RecursionError`. Any
-    other exception, :class:`MemoryError` and :class:`KeyboardInterrupt` among
-    them, propagates. The text after the prefix is the loader's own wording,
+    :class:`AttributeError`, :class:`IndexError`, :class:`RecursionError` or
+    :class:`OverflowError` (a base-60 float too large to hold). Any other
+    exception, :class:`MemoryError` and :class:`KeyboardInterrupt` among them,
+    propagates. The text after the prefix is the loader's own wording,
     which differs between PyYAML builds and Python versions, cut to 500
     characters and ended with ``...`` when it is longer. Hexadecimal or binary
     integers are not refused; they come back as ints, possibly very large.
