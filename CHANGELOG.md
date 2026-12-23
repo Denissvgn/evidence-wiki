@@ -324,6 +324,27 @@
 
 ### Fixed
 
+- Require pypdf 7.4.2 or newer, within major version 7. Versions before 7.2.0 let a
+  crafted PDF use a very large amount of memory (CVE-2026-150312): with 6.14.2, a file
+  of 62 KB took 1.2 GB. `doctor.py` reports an older pypdf in the interpreter that runs
+  the scripts.
+
+  pypdf 7 also reads PDFs differently. It places blanks differently, recovers some text
+  that 6.14 left out, for example in Japanese and Korean PDFs, and refuses some very
+  large pages that 6.14 read. Stored records stay valid and are not rebuilt. Rebuilding
+  one with `normalize_sources.py --source-id <id> --force` can change its text, so check
+  the quotes taken from it again. An orchestration run that derives a reused PDF record
+  again refuses it when its text or warnings now differ. Finish orchestration sessions
+  before you upgrade, and do not rebuild a record that a session in progress relies on.
+
+- Name the pages of a PDF whose text may be incomplete because pypdf left out content
+  it could not read, such as a broken embedded form, or met too many forms. The text
+  was left out without any notice; the record's `parse_warnings` now says so.
+
+- Accept a reused record of a captured PDF after an update of its extractor. An
+  orchestration run that derived the record again compared the extractor version stored
+  in the structured view and refused the record although its text was the same.
+
 - Check quotes and normalized records quickly when they contain long runs of
   spaces or tabs. The time grew with the square of the run when it stood in a
   page location, on a page marker line or in a heading: 65,000 blanks took 8 to

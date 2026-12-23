@@ -13,6 +13,7 @@ if os.name == "nt":
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,8 @@ from typing import Any
 
 SCHEMA_VERSION = "1.0"
 PYTHON_MINIMUM = (3, 14)
+# The lower bound of the package's own requirement.
+PYPDF_MINIMUM = (7, 4, 2)
 WORKSPACE_DIRS = {
     "root": ".",
     "raw": "raw",
@@ -219,7 +222,22 @@ def pypdf_check(env: DoctorEnvironment) -> dict[str, Any]:
             "Reinstall EvidenceWiki so its required pypdf dependency is present, for example with "
             "`python3 -m pip install --upgrade evidence-wiki`.",
         )
-    version = getattr(pypdf, "__version__", "unknown")
+    version = str(getattr(pypdf, "__version__", "unknown"))
+    parts = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", version)
+    if parts and tuple(int(part or 0) for part in parts.groups()) < PYPDF_MINIMUM:
+        required = ".".join(str(part) for part in PYPDF_MINIMUM)
+        return check_item(
+            "pypdf",
+            "pypdf import",
+            "degraded",
+            False,
+            f"pypdf {version} is installed; EvidenceWiki requires {required} or newer.",
+            "PDF-only records can still be normalized, but versions before 7.2.0 let a crafted PDF use a very "
+            "large amount of memory.",
+            "Update pypdf in the interpreter that runs the scripts, for example with "
+            f"`python3 -m pip install --upgrade 'pypdf>={required},<{PYPDF_MINIMUM[0] + 1}'`.",
+            version=version,
+        )
     return check_item(
         "pypdf",
         "pypdf import",
@@ -228,7 +246,7 @@ def pypdf_check(env: DoctorEnvironment) -> dict[str, Any]:
         "pypdf is importable.",
         "PDF-only records can use the portable Python normalization backend.",
         "No action required.",
-        version=str(version),
+        version=version,
     )
 
 
@@ -1205,7 +1223,7 @@ def build_report(project_root: Path, env: DoctorEnvironment | None = None, *, in
     workspace_health = evaluate_workspace_health(
         project_root,
         optional_tool_availability={
-            "pypdf": pypdf["status"] == "ok",
+            "pypdf": pypdf["status"] != "missing",
             "pdftotext": env.which("pdftotext") is not None,
         },
     )

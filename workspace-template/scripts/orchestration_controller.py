@@ -3186,6 +3186,18 @@ def carry_version_stamps(expected: dict[str, Any], stamped: dict[str, Any]) -> N
             derived["version"] = recorded.get("version")
 
 
+def carry_sidecar_version_stamp(source: Any, stamped: dict[str, Any]) -> None:
+    """Do for a captured PDF's structured view what ``carry_version_stamps`` does for its record.
+
+    That sidecar repeats the extractor's name and version, and its bytes are compared too,
+    so without this an update of the extractor refuses every such record. The version comes
+    from the record, so a sidecar that disagrees with its own record is still refused.
+    """
+    recorded = stamped.get("pdf_extractor")
+    if source.pdf_extractor and "backend_version" in source.structured and isinstance(recorded, dict):
+        source.structured["backend_version"] = recorded.get("version")
+
+
 def normalizer_identity_failure(
     expected: dict[str, Any],
     stamped: dict[str, Any],
@@ -3343,6 +3355,7 @@ def normalized_output_derivation_failure(
             )
         structured_view: dict[str, str] | None = None
         if source.structured is not None:
+            carry_sidecar_version_stamp(source, frontmatter)
             expected_bytes = normalize_sources.render_structured_view(source.structured)
             sidecar = normalize_sources.expected_structured_path(
                 normalized_root, normalize_sources.record_id(subject)
