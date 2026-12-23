@@ -84,7 +84,9 @@ Exit codes:
 - ``2``: validation error, unknown request/source id, malformed artifact,
   unreadable workspace, or an unreadable claim ledger — which is refused rather
   than read as "nothing was claimed", since that would admit a second claim over
-  one already filed.
+  one already filed. ``plan-fetch`` likewise refuses while any coverage manifest
+  cannot be read or is not valid, rather than plan as if no source policy were
+  declared.
 """
 
 from __future__ import annotations
@@ -102,8 +104,10 @@ import hashlib
 import json
 import re
 import shlex
+import stat
 import sys
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path, PurePosixPath
@@ -173,9 +177,19 @@ from _request_scope import (
     scope_equal,
     scope_match,
 )
-from _script_errors import ScriptRefusal, emit_error, handle_system_exit, json_mode_requested, remediation_for
+from _script_errors import (
+    ScriptRefusal,
+    emit_error,
+    emit_refusal,
+    handle_system_exit,
+    is_refusal,
+    json_mode_requested,
+    remediation_for,
+)
 from _usage_gate import normalized_relative, read_workspace_file, require_host_intake, source_decision
 from _workspace_locks import LockUnavailableError, workspace_lock
+from _workspace_module_loader import load_workspace_module
+from _yaml_safe import _LOADER_FAILURES, _failure_text
 from source_failure_taxonomy import ATTEMPT_FAILURE_CODES, is_attempt_failure_code
 
 # The kind vocabulary moved to _request_kinds so `pack validate` and this command
@@ -1289,64 +1303,134 @@ def strictest_min_trust_tier(facets: list[dict[str, Any]], fallback: str | None 
     return min(tiers, key=lambda tier: TRUST_TIER_RANK[tier])
 
 
-def coverage_manifest_files(directory: Path) -> list[Path]:
-    if not directory.is_dir():
-        return []
-    paths = [*directory.rglob("*.yml"), *directory.rglob("*.yaml")]
-    return sorted({path for path in paths if path.is_file()}, key=lambda path: path.as_posix())
+def is_missing(path: Path, error: OSError) -> bool:
+    """Whether ``error`` says that ``path`` does not exist, and not that a link on its way leads nowhere."""
+    return isinstance(error, FileNotFoundError) and not any(
+        step.is_symlink() and not step.exists() for step in (path, *path.parents)
+    )
 
 
-def coverage_policy_facet_summary(path: Path, project_root: Path, document: dict[str, Any], facet: dict[str, Any]) -> dict[str, Any] | None:
-    request_ids = string_list(facet.get("blocking_request_ids"))
-    evidence_path = facet.get("evidence_path")
-    source_policy = facet.get("source_policy")
-    facet_id = facet.get("facet_id")
-    if not isinstance(evidence_path, str) or not evidence_path.strip():
-        return None
-    if not isinstance(source_policy, str) or not source_policy.strip():
-        return None
-    if not isinstance(facet_id, str) or not facet_id.strip():
-        return None
-    min_sources = facet.get("min_sources")
-    if not isinstance(min_sources, int):
-        min_sources = 0
+def coverage_manifest_files(directory: Path) -> tuple[list[Path], dict[Path, str]]:
+    """The manifest paths under ``directory``, and the directories that could not be listed, with why."""
+    unlisted: dict[Path, str] = {}
+
+    def record_unlisted(error: OSError) -> None:
+        path = Path(error.filename)
+        if not is_missing(path, error):
+            unlisted[path] = error.strerror or type(error).__name__
+
+    paths: list[Path] = []
+    try:
+        for parent, _, names in os.walk(directory, onerror=record_unlisted):
+            paths.extend(Path(parent) / name for name in names if name.endswith((".yml", ".yaml")))
+    except ValueError as exc:  # a configured path the system cannot express, such as one with a NUL
+        unlisted[directory] = str(exc)
+    return sorted(paths, key=lambda path: path.as_posix()), unlisted
+
+
+def coverage_policy_facet_summary(path: Path, project_root: Path, document: dict[str, Any], facet: dict[str, Any]) -> dict[str, Any]:
+    """What the plan reports of one facet; ``document`` has passed ``validate_manifest``."""
     return {
         "coverage_manifest": relative_label(project_root, path),
         "question_slug": document.get("question_slug"),
-        "facet_id": facet_id.strip(),
+        "facet_id": facet["facet_id"].strip(),
         "description": facet.get("description"),
         "required": facet.get("required") is True,
-        "evidence_path": evidence_path.strip(),
-        "source_policy": source_policy.strip(),
+        "evidence_path": facet["evidence_path"],
+        "source_policy": facet["source_policy"],
         "freshness_policy": facet.get("freshness_policy"),
         "identity_policy": facet.get("identity_policy"),
-        "min_sources": min_sources,
+        "min_sources": facet["min_sources"],
         "accepted_source_ids": string_list(facet.get("accepted_source_ids")),
-        "blocking_request_ids": request_ids,
+        "blocking_request_ids": string_list(facet.get("blocking_request_ids")),
         "facet_verdict": facet.get("facet_verdict"),
-        "policy_min_trust_tier": policy_min_trust_tier(source_policy),
+        "policy_min_trust_tier": policy_min_trust_tier(facet["source_policy"]),
     }
 
 
-def linked_policy_facets(project_root: Path, config: dict[str, Any], request_id: str) -> list[dict[str, Any]]:
-    facets: list[dict[str, Any]] = []
-    for path in coverage_manifest_files(coverage_dir_path(project_root, config)):
+def coverage_manifest_validator(config: dict[str, Any]) -> Callable[[dict[str, Any]], str | None]:
+    """A check that says why a document breaks the coverage manifest schema, or None when it does not."""
+    coverage = load_workspace_module(_SCRIPT_DIR, "coverage_manifest")
+    try:
+        policies = coverage.merged_policy_vocabularies(config)
+    except coverage.CoverageManifestError as exc:
+        raise ScriptRefusal(exc.error_code, exc.message, exit_code=EXIT_INVALID, details=exc.details) from exc
+    except TypeError as exc:  # the reader sorts and joins section names it expects to be text
+        message = f"domain_pack.policy_vocabularies is not valid: {_failure_text(exc)}"
+        raise ScriptRefusal("CONFIG_INVALID", message, exit_code=EXIT_INVALID) from exc
+
+    def problem(document: dict[str, Any]) -> str | None:
         try:
-            document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
+            coverage.validate_manifest(document, policy_vocabularies=policies)
+            # The plan reports facets as JSON, which cannot hold an integer past the digit limit.
+            json.dumps([document["required_facets"], document["optional_facets"]])
+        except Exception as exc:
+            # Each sibling script has its own refusal class. The other two come from the
+            # validator joining or looking up a value of a type it does not expect.
+            if not is_refusal(exc) and not isinstance(exc, (TypeError, ValueError)):
+                raise
+            reason = (getattr(exc, "details", None) or {}).get("reason")
+            return f"invalid manifest: {_failure_text(exc)}" + (f" ({reason})" if reason else "")
+        return None
+
+    return problem
+
+
+def refuse_unusable_manifests(project_root: Path, unusable: dict[Path, str]) -> None:
+    manifests = [
+        {"path": relative_label(project_root, path), "reason": unusable[path]}
+        for path in sorted(unusable, key=lambda path: path.as_posix())
+    ]
+    named = "; ".join(f"{manifest['path']}: {manifest['reason']}" for manifest in manifests)
+    raise ScriptRefusal(
+        "COVERAGE_MANIFEST_INVALID",
+        f"Cannot plan a fetch while a coverage manifest that may set its source policy is unreadable or invalid: {named}",
+        exit_code=EXIT_INVALID,
+        remediation=(
+            "Repair or restore every coverage manifest named here, or declare the domain-pack policy it uses, "
+            "then run plan-fetch again before fetching."
+        ),
+        details={"manifests": manifests},
+    )
+
+
+def linked_policy_facets(project_root: Path, config: dict[str, Any], request_id: str) -> list[dict[str, Any]]:
+    """The coverage facets that name ``request_id``, from every manifest.
+
+    Only its content says which requests a manifest covers, so one that cannot be read may hold
+    a stricter policy for this request, and one that is not valid is not used in part. Either
+    refuses the plan, whichever request it is for.
+    """
+    facets: list[dict[str, Any]] = []
+    validator = None
+    paths, unusable = coverage_manifest_files(coverage_dir_path(project_root, config))
+    for path in paths:
+        try:
+            if not stat.S_ISREG(path.stat().st_mode):
+                continue
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            if not is_missing(path, exc):
+                unusable[path] = exc.strerror or type(exc).__name__
+            continue
+        except (*_LOADER_FAILURES, OverflowError) as exc:  # a base-60 number too large for a float overflows
+            unusable[path] = f"invalid YAML: {_failure_text(exc)}"
+            continue
+        if document is None or document == {}:
             continue
         if not isinstance(document, dict):
+            unusable[path] = "not a YAML mapping"
             continue
-        for section in ("required_facets", "optional_facets"):
-            section_facets = document.get(section)
-            if not isinstance(section_facets, list):
-                continue
-            for facet in section_facets:
-                if not isinstance(facet, dict) or request_id not in string_list(facet.get("blocking_request_ids")):
-                    continue
-                summary = coverage_policy_facet_summary(path, project_root, document, facet)
-                if summary is not None:
-                    facets.append(summary)
+        validator = validator or coverage_manifest_validator(config)
+        problem = validator(document)
+        if problem is not None:
+            unusable[path] = problem
+            continue
+        for facet in (*document["required_facets"], *document["optional_facets"]):
+            if request_id in (blocking_id.strip() for blocking_id in facet["blocking_request_ids"]):
+                facets.append(coverage_policy_facet_summary(path, project_root, document, facet))
+    if unusable:
+        refuse_unusable_manifests(project_root, unusable)
     return facets
 
 
@@ -2821,6 +2905,8 @@ def main(argv: list[str] | None = None) -> int:
     except LockUnavailableError as exc:
         emit_error(str(exc), json_mode=json_mode, error_code=exc.error_code, details=exc.details)
         return EXIT_INVALID
+    except ScriptRefusal as refusal:
+        return emit_refusal(refusal, json_mode=json_mode)
     except SystemExit as exc:
         return handle_system_exit(exc, json_mode=json_mode, default_exit_code=EXIT_INVALID)
     if args.format == "json":

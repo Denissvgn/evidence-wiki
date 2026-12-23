@@ -960,6 +960,19 @@ Every `candidate_routes[]` entry also carries matching `policy_facets`,
 report keeps the legacy `request_min_trust_tier` behavior using `min_trust_tier`
 on the request (default `secondary_reputable`).
 
+If any manifest under `sources.coverage_dir` cannot be read or is not valid,
+`plan-fetch` returns no plan. It cannot be read when it holds invalid YAML, a
+value YAML cannot load, bytes that are not UTF-8 or a top level that is not a
+mapping, or when the file or the coverage directory cannot be opened. It is not
+valid when it breaks the schema in [coverage-manifest.md](coverage-manifest.md),
+for example with a misspelt or undeclared `source_policy`, an empty
+`evidence_path` or `blocking_request_ids` that is not a list. `plan-fetch`
+refuses with `COVERAGE_MANIFEST_INVALID` and names each path with the reason in
+the message and in `details.manifests`. An unreadable manifest does not show
+which requests it covers, and one that is not valid is not used in part, so this
+applies to every request until the manifest is repaired, even when the fault is
+in another question's manifest or unrelated to source policy. A missing or empty manifest declares no facets and is not refused.
+
 `plan-fetch` warns when a selected candidate's `trust_tier` is below the linked
 facet's source-policy threshold, when a candidate's `evidence_path` matches no
 linked facet, and when a selected candidate was discovery-ranked

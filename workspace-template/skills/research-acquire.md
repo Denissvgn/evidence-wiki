@@ -105,7 +105,9 @@ python3 scripts/source_requests.py plan-fetch \
    explicitly configured for that provider. If the plan reports
    `policy_source: coverage_manifest`, use each route's `policy_alignment`,
    `policy_min_trust_tier`, and `policy_facets` to reject or review candidates
-   that do not satisfy the linked facet policy before acquiring.
+   that do not satisfy the linked facet policy before acquiring. If
+   `plan-fetch` refuses with `COVERAGE_MANIFEST_INVALID`, do not fetch: report
+   the manifests it names, and plan again once they are repaired.
 
    A pack-declared kind (`pack:<pack-name>/<kind-id>`) or the built-in
    `structured_data` kind is not special-cased in the heuristic route
