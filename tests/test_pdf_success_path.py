@@ -22,6 +22,37 @@ NORMALIZE = load_script_module("pdf_success_normalize", "normalize_sources.py")
 LINT = load_script_module("pdf_success_lint", "lint.py")
 
 
+def pdf_with_forms(form_font: str, invocations: int, contents: str = "6 0 R") -> bytes:
+    """Two pages: plain text, then ``invocations`` uses of one form that has its own text."""
+
+    def stream(head: str, data: str) -> str:
+        return f"<<{head}/Length {len(data)}>>stream\n{data}\nendstream"
+
+    helvetica = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"
+    objects = [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>",
+        f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 5 0 R/Resources<</Font<</F1 {helvetica}>>>>>>",
+        f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents {contents}"
+        f"/Resources<</Font<</F1 {helvetica}>>/XObject<</X1 7 0 R>>>>>>",
+        stream("", "BT /F1 12 Tf 50 700 Td (First page text) Tj ET"),
+        stream("", "BT /F1 12 Tf 50 700 Td (Second page text) Tj ET\n" + "/X1 Do\n" * invocations),
+        stream(
+            f"/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<</Font<</F1 {form_font}>>>>",
+            "BT /F1 12 Tf 50 600 Td (Form) Tj ET",
+        ),
+        stream("", "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfrange\n<00> <FF> ["
+               + "<0041> " * 250_000 + "]\nendbfrange"),
+    ]
+    pdf, offsets = "%PDF-1.7\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f"{number} 0 obj{body}endobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    return (pdf + f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF").encode("ascii")
+
+
 def tiny_pdf_bytes() -> bytes:
     stream = (
         "BT\n"
@@ -146,6 +177,42 @@ class PdfSuccessPathTests(unittest.TestCase):
         self.assertEqual("A Tiny PDF Fixture For Normalization", normalized.title)
         self.assertIn("PDF-only fixture exercises pdftotext", normalized.extracted_text)
         self.assertEqual("pypdf", normalized.pdf_extractor)
+
+    def test_page_content_that_pypdf_leaves_out_is_reported_with_its_page(self):
+        readable = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"
+        oversized_map = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/ToUnicode 8 0 R>>"
+        extractor = NORMALIZE.resolve_pdf_extractor("pypdf")
+        for label, font, invocations, forms_read, contents in (
+            ("readable form", readable, 3, 3, "6 0 R"),
+            ("form that cannot be read", oversized_map, 1, 0, "6 0 R"),
+            ("more forms than pypdf reads", readable, 5_001, 5_000, "6 0 R"),
+            ("page content that is missing", readable, 1, 1, "[6 0 R 99 0 R]"),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmpdir:
+                pdf = Path(tmpdir) / "forms.pdf"
+                pdf.write_bytes(pdf_with_forms(font, invocations, contents))
+                result = NORMALIZE.run_pypdf_extractor(pdf, "raw/pdf/forms.pdf", extractor)
+                self.assertTrue(result.extractor_ran, result.warnings)
+                self.assertIn("Second page text", result.reading_text)
+                self.assertEqual(forms_read, result.reading_text.count("Form"))
+                reported = [warning for warning in result.warnings if "incomplete on page(s) 2" in warning]
+                self.assertEqual(int(label != "readable form"), len(reported), result.warnings)
+
+    def test_pypdf_extractor_rejects_a_result_with_invalid_incomplete_pages(self):
+        payload = {
+            "reading_text": "Text.\f", "layout_text": "Text.\f", "page_count": 1,
+            "backend": "pypdf", "backend_version": "7.4.2",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pdf = Path(tmpdir) / "paper.pdf"
+            pdf.write_bytes(tiny_pdf_bytes())
+            for pages, accepted in (([], True), ([1], True), ([2], False), ([0], False), ([True], False), ("1", False)):
+                completed = subprocess.CompletedProcess([], 0, json.dumps({**payload, "incomplete_pages": pages}), "")
+                with self.subTest(pages=pages), mock.patch.object(NORMALIZE.subprocess, "run", return_value=completed):
+                    result = NORMALIZE.run_pypdf_extractor(
+                        pdf, "raw/pdf/paper.pdf", NORMALIZE.PdfExtractor("pypdf", "7.4.2")
+                    )
+                    self.assertEqual(accepted, result.extractor_ran)
 
     def test_pypdf_extractor_rejects_oversized_input_before_launch(self):
         with tempfile.TemporaryDirectory() as tmpdir:

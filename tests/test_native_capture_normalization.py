@@ -102,6 +102,37 @@ def test_readable_pdf_retains_page_location_and_does_not_reexecute_on_verificati
         assert workspace.normalize.verify([source_id])["overall_result"]=="verified"
 
 
+@pytest.mark.parametrize("record_version,sidecar_version,reason", [
+    (None, None, None),
+    ("6.14.2", "6.14.2", None),
+    ("6.14.2", "6.14.1", "the structured-view sidecar is not what normalizing the raw evidence produces"),
+])
+def test_pdf_record_of_another_extractor_version_is_rederived(roots, record_version, sidecar_version, reason):
+    import json
+
+    import yaml
+    source_id, result, _ = normalize(roots, pdf_bytes("Observed reflectance was 0.74 ratio. " * 6), "pdf")
+    assert result["status"] == "committed", result
+    root, _ = roots
+    normalizer = owner("normalize_sources")
+    path = root/"sources/normalized"/(normalizer.safe_source_id(source_id)+".md")
+    metadata, _, _ = owner("_normalized_contract").split_record(path.read_text())
+    if record_version:
+        current = metadata["pdf_extractor"]["version"]
+        sidecar = root/metadata["structured_view"]["path"]
+        stored = sidecar.read_bytes()
+        assert stored.count(current.encode()) == 1
+        stored = stored.replace(current.encode(), sidecar_version.encode())
+        sidecar.write_bytes(stored)
+        path.write_text(path.read_text().replace(current, record_version).replace(
+            metadata["structured_view"]["content_hash"], normalizer.structured_view_content_hash(stored)))
+    records = [json.loads(line) for line in (root/"sources/manifest.jsonl").read_text().splitlines() if line.strip()]
+    record = next(row for row in records if row["id"] == source_id)
+    failure = owner("orchestration_controller").normalized_output_derivation_failure(
+        root, yaml.safe_load((root/"research.yml").read_text()), record, path, records, normalizer)
+    assert (failure or {}).get("reason") == reason
+
+
 def test_partial_capture_never_becomes_complete_through_json_or_table_extraction(roots):
     source_id,result,verify=normalize(roots,b'{"value":3,"unit":"ratio"}',"json",complete="partial")
     assert result["status"]=="partial",result

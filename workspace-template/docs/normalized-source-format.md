@@ -272,8 +272,12 @@ of silently retaining text produced by another backend.
 
 ### Portable pypdf backend
 
-pypdf 6.14 or newer within major version 6 is a required EvidenceWiki Python
-dependency and is installed by pip with the package. Extraction runs in a
+pypdf 7.4.2 or newer within major version 7 is a required EvidenceWiki Python
+dependency and is installed by pip with the package. Versions before 7.2.0 can be
+made to use a very large amount of memory by a crafted PDF. Another pypdf version
+can place blanks differently or recover more text, so a record rebuilt from the
+same PDF may differ from the stored one; a stored record is not rebuilt for that
+reason. Extraction runs in a
 separate isolated invocation of the exact Python interpreter. It performs two
 bounded passes per page:
 
@@ -286,9 +290,11 @@ The helper has a 120-second timeout and refuses PDFs larger than 100 MiB, more
 than 2,000 pages, or more than 20,000,000 extracted characters per pass. Its
 structured result is validated before normalization. A missing pypdf install is
 a fatal setup error and, under `--format json`, is emitted on stderr through the
-shared error envelope. A corrupt, timed-out, or otherwise failed individual PDF
-is retained as a failed action in the normalization report, and the command
-exits non-zero; no stub is presented as normalized evidence.
+shared error envelope. Where pypdf reports that it left out page content, such as an
+embedded form it cannot read, `parse_warnings` names the pages whose text may be
+incomplete; `status` does not change for that reason. A corrupt, timed-out, or
+otherwise failed individual PDF is retained as a failed action in the
+normalization report, and the command exits non-zero; no stub is presented as normalized evidence.
 
 ### Explicit Poppler compatibility backend
 
