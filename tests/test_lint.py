@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 
+from tests._damaged_yaml import DAMAGED_YAML_LINES
 from tests._script_loader import load_module as load_script_module
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -2074,6 +2075,60 @@ Reusable output grounded in `{source_id}`.
         issues = self.issue_for_category(results, "question_coverage_invalid")
         self.assertEqual(1, len(issues))
         self.assertEqual("HIGH", issues[0]["severity"])
+
+    def test_answered_question_whose_manifest_cannot_be_loaded_fires_high_and_names_the_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project = self.copy_fixture("minimal-project", Path(tmpdir))
+            self.add_answered_coverage_question(project)
+            self.write_coverage_manifest(project, accepted_source_ids=["paper:fixture-static"])
+            manifest = project / "sources" / "coverage" / "which-benchmarks.yml"
+            valid = manifest.read_bytes()
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    manifest.write_bytes(valid + line)
+
+                    results = self.run_lint(project)
+
+                    issues = self.issue_for_category(results, "question_coverage_invalid")
+                    self.assertEqual(1, len(issues))
+                    self.assertEqual("HIGH", issues[0]["severity"])
+                    self.assertIn("sources/coverage/which-benchmarks.yml", issues[0]["message"])
+                    self.assertTrue(issues[0]["files"][1].endswith("sources/coverage/which-benchmarks.yml"))
+                    self.assertIn("which-benchmarks.yml: ", issues[0]["recommendation"])
+                    self.assertNotIn("question_coverage_missing", self.issue_categories(results))
+
+    def test_answered_question_beside_a_manifest_that_cannot_be_loaded_has_no_coverage_issue(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project = self.copy_fixture("minimal-project", Path(tmpdir))
+            self.add_answered_coverage_question(project)
+            self.write_coverage_manifest(project, accepted_source_ids=["paper:fixture-static"])
+            other = project / "sources" / "coverage" / "another-question.yml"
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    other.write_bytes(b"question_slug: another-question\n" + line)
+
+                    categories = self.issue_categories(self.run_lint(project))
+
+                    self.assertNotIn("question_coverage_missing", categories)
+                    self.assertNotIn("question_coverage_blocked", categories)
+                    self.assertNotIn("question_coverage_invalid", categories)
+
+    def test_blocked_question_whose_manifest_cannot_be_loaded_does_not_stop_lint(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project = self.copy_fixture("minimal-project", Path(tmpdir))
+            self.add_blocked_question(project, blocking_request_ids=["req-1a2b3c4d5e"])
+            self.write_coverage_manifest(project, blocking_request_ids=[])
+            self.write_requests(project, [self.scoped_request()])
+            manifest = project / "sources" / "coverage" / "which-benchmarks.yml"
+            valid = manifest.read_bytes()
+            self.assertIn("request_scope_facet_unlinked", self.issue_categories(self.run_lint(project)))
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    manifest.write_bytes(valid + line)
+
+                    results = self.run_lint(project)
+
+                    self.assertNotIn("request_scope_facet_unlinked", self.issue_categories(results))
 
     def test_answered_coverage_required_question_with_passing_manifest_has_no_coverage_issue(self):
         with tempfile.TemporaryDirectory() as tmpdir:

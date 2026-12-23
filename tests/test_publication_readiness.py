@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from tests._damaged_yaml import DAMAGED_YAML_LINES
 from tests._html_fixture import normalize_html_fixture
 from tests._publication_fixture import write_ship_ready_vendor_fixture
 from tests._script_loader import load_module as load_script_module
@@ -327,6 +328,44 @@ class PublicationReadinessTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertEqual("no_ship", document["verdict"])
         self.assertTrue(any("pending required human review" in reason for reason in document["reasons"]["safety"]))
+
+    def test_a_manifest_that_cannot_be_loaded_is_no_ship_and_names_the_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir))
+            self.write_ship_ready_vendor_fixture(target)
+            manifest = target / "sources" / "coverage" / "vendor-product-spec.yml"
+            valid = manifest.read_bytes()
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    manifest.write_bytes(valid + line)
+
+                    code, document = self.run_readiness(target)
+
+                    self.assertEqual(1, code)
+                    self.assertEqual("no_ship", document["verdict"])
+                    reasons = document["reasons"]["coverage"]
+                    self.assertIn("vendor-product-spec required coverage is invalid.", reasons)
+                    self.assertTrue(
+                        any("sources/coverage/vendor-product-spec.yml" in reason for reason in reasons), reasons
+                    )
+                    counts = document["coverage_summary"]["required_question_counts"]
+                    self.assertEqual((1, 0, 1), (counts["invalid"], counts["missing"], counts["total"]))
+
+    def test_a_manifest_that_cannot_be_loaded_leaves_other_questions_evaluated(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir))
+            self.write_ship_ready_vendor_fixture(target)
+            other = target / "sources" / "coverage" / "another-question.yml"
+            for damage, line in DAMAGED_YAML_LINES.items():
+                with self.subTest(damage=damage):
+                    other.write_bytes(b"question_slug: another-question\n" + line)
+
+                    _, document = self.run_readiness(target)
+
+                    self.assertEqual(
+                        {"another-question": "invalid", "vendor-product-spec": "pass"},
+                        document["coverage_summary"]["coverage_verdicts"],
+                    )
 
     def test_publication_readiness_ships_after_human_review_approval(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -2539,7 +2539,7 @@ def coverage_facets_by_blocking_request(
         return None
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, *_LOADER_FAILURES):
         return None
     if not isinstance(document, dict):
         return None

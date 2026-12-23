@@ -346,6 +346,20 @@
   shown whole. For 62 questions about this repository's own documents, a
   4,096-character excerpt holds the answer 42 times instead of 8.
 
+- Report a coverage manifest that YAML cannot load instead of stopping. An
+  impossible date such as an unquoted `2026-02-31`, bytes that are not UTF-8, an
+  integer with thousands of digits, very deep nesting or a tag its value does not
+  fit in one manifest stopped coverage evaluation, lint and publication readiness
+  with a traceback, for every question. Such a manifest is now handled like any
+  other invalid YAML: `coverage_manifest.py` refuses it with
+  `COVERAGE_MANIFEST_INVALID` and names the file, lint reports
+  `question_coverage_invalid` for an answered question that requires coverage,
+  publication readiness counts the question's coverage as `invalid`, and other
+  questions are still evaluated. `coverage_manifest.py` likewise refuses a
+  `research.yml` or a coverage template with such a value, with `CONFIG_INVALID`
+  or `COVERAGE_TEMPLATE_INVALID`. Run `evidence-wiki upgrade` to refresh a
+  workspace.
+
 - Refuse a normalized record whose `source_id` begins or ends with whitespace.
   The manifest-entry check looked the source up by the stripped id, while the
   host-capture, qualified-packet, execution, market and usage checks looked it
