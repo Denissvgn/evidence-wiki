@@ -1,6 +1,6 @@
 # Integration journey
 
-Library API 69; operation matrix 48. Documentation basis: `ac4c7441ddb5f793929339013a260a5ad26f2030e033828b856f43edfbebbf38`.
+Library API 70; operation matrix 48. Documentation basis: `b37502d96878a92193fdce65c9c0a38975cf4cfe7051f987cafa8218e142f310`.
 
 ## Journey
 

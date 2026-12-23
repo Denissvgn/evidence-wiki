@@ -18,6 +18,15 @@
 
 ### Added
 
+- Add `verification_core.source_digest` to `evidence_wiki.contract()`: the digest
+  of the script source that the `evidence-wiki-core` distribution is generated
+  from. A core build reports the same value from `evidence_wiki_core.identity()`,
+  which also gives its version, the snapshot contracts it verifies, and the Python
+  and Unicode versions it runs on. The value a core
+  build reports is recorded when it is built; it does not show that the installed
+  core files are unmodified. The core distribution also ships type information, and names the missing extra when PyYAML is not installed. Library
+  API 70.
+
 - Add `evidence_wiki.verification`: five building blocks for quote matching,
   location selection, JSON pointer resolution, scalar comparison and record
   splitting that need no workspace. Results are plain data, except the selected

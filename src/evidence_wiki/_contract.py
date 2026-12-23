@@ -25,6 +25,7 @@ from types import ModuleType
 from typing import Any
 
 from . import __version__
+from ._core_source import installed_source_digest
 from ._onboarding_operations import METHODS as ONBOARDING_METHODS
 from ._operations import operation_matrix
 from ._script_host import load_packaged_script, shared_assets_root
@@ -32,7 +33,7 @@ from .resources import STARTER_DIR, required_asset_manifest
 
 CONTRACT_SCHEMA_VERSION = "1.0"
 
-LIBRARY_API_VERSION = "69"
+LIBRARY_API_VERSION = "70"
 
 DOMAIN_PACK_STATE_SCHEMA_VERSION = "1.0"
 DOMAIN_PACK_REFRESH_SCHEMA_VERSION = "1.0"
@@ -889,6 +890,10 @@ def contract() -> dict:
             "surface": list(LIBRARY_API_SURFACE),
         },
         "required_asset_manifest": required_asset_manifest(),
+        "verification_core": {
+            "distribution": "evidence-wiki-core",
+            "source_digest": installed_source_digest(starter_root / "scripts"),
+        },
         "intake_profiles": qualified_packet_module.profiles(),
         "evidence_usage": {
             "state_environment": "EVIDENCE_WIKI_STATE_DIR",

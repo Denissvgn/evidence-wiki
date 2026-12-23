@@ -44,7 +44,9 @@ python3 -m venv .venv
   .venv/bin/python tools/build_core.py --check
   ```
 
-  `--outdir DIR` builds its wheel and source archive.
+  `--outdir DIR` builds its wheel and source archive. The list of shipped scripts
+  in `src/evidence_wiki/_core_source.py` must match the module map. Hand-written
+  files of the distribution's package are in `tools/core-distribution/package/`.
 
   After adding, renaming or removing a starter script, also regenerate the record
   of every script version that shipped, which `evidence-wiki upgrade` uses to remove
