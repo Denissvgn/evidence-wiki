@@ -26,6 +26,7 @@ except ImportError as exc:  # pragma: no cover - environment guard
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
+from _owner_paths import path_is_absent
 from _packet_engine import INSTALL_REMEDIATION as PACKET_VALIDATOR_REMEDIATION
 from _packet_engine import UNAVAILABLE_REASONS as PACKET_VALIDATOR_UNAVAILABLE
 from _workspace_module_loader import load_workspace_module
@@ -36,6 +37,8 @@ _QUALIFIED_PACKET_CACHE = {}
 
 _source_failure_taxonomy = load_workspace_module(_SCRIPT_DIR, "source_failure_taxonomy")
 delivery_unusable_evidence_reasons = _source_failure_taxonomy.unusable_evidence_reasons
+unreadable_provenance_reason = _source_failure_taxonomy.unreadable_provenance_reason
+is_unreadable_provenance_reason = _source_failure_taxonomy.is_unreadable_provenance_reason
 _html_usability_profile = load_workspace_module(_SCRIPT_DIR, "_html_usability_profile")
 
 # Neither module imports this one, so both bind at import time. `_policy_primitives`
@@ -188,6 +191,8 @@ class PolicyInputs:
     structured_view_loads: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
     question_frontmatters: dict[str, dict[str, Any] | None] = field(default_factory=dict, repr=False, compare=False)
     normalized_record_issues: dict[str, list[dict[str, Any]]] = field(default_factory=dict, repr=False, compare=False)
+    provenance_issues: dict[str, list[dict[str, str]]] = field(default_factory=dict, repr=False, compare=False)
+    jurisdictions_issue: str | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # Parsed once here rather than per policy, and eagerly rather than lazily: a
@@ -272,9 +277,10 @@ def load_policy_inputs(project_root: Path | str, config: dict[str, Any] | None =
     manifest_records = load_manifest_records(root / manifest_path_text(loaded_config))
     normalized_records, normalized_record_issues = load_normalized_records(
         root / normalized_dir_text(loaded_config), manifest_records)
-    provenance = load_provenance_by_source_id(root, manifest_records, normalized_records)
+    provenance, provenance_issues = load_provenance_by_source_id(root, manifest_records, normalized_records)
     candidates = load_jsonl_mapping_records(root / DEFAULT_CANDIDATES_PATH, optional=True)
-    jurisdiction_profiles = load_jurisdiction_profiles(root / jurisdictions_path_text(loaded_config))
+    jurisdictions_path = root / jurisdictions_path_text(loaded_config)
+    jurisdiction_profiles, jurisdictions_failure = load_jurisdiction_profiles(jurisdictions_path)
     coverage_manifests = load_coverage_manifests(root / coverage_dir_text(loaded_config))
     return PolicyInputs(
         project_root=root,
@@ -287,6 +293,9 @@ def load_policy_inputs(project_root: Path | str, config: dict[str, Any] | None =
         jurisdiction_profiles=jurisdiction_profiles,
         coverage_manifests=coverage_manifests,
         normalized_record_issues=normalized_record_issues,
+        provenance_issues=provenance_issues,
+        jurisdictions_issue=(f"{jurisdictions_path_text(loaded_config)}: {jurisdictions_failure}"
+                             if jurisdictions_failure else None),
     )
 
 
@@ -469,6 +478,31 @@ def load_yaml_mapping(path: Path) -> dict[str, Any]:
     return document if isinstance(document, dict) else {}
 
 
+def read_yaml_mapping(path: Path) -> tuple[dict[str, Any], str | None]:
+    """Return a file's mapping and, when an existing file yields none, why it could not be read.
+
+    A file that states a restriction must not lose it by being damaged, so the caller is
+    told about the failure instead of getting the same empty mapping as for a file that
+    states nothing. A missing file and an empty document state nothing: neither is a failure.
+    """
+    if path_is_absent(path):
+        return {}, None
+    # Also keeps a named pipe from blocking the read.
+    if not path.is_file():
+        return {}, "the file cannot be read"
+    try:
+        document = safe_load(path.read_text(encoding="utf-8"))
+    except OSError:
+        return {}, "the file cannot be read"
+    except (*_LOADER_FAILURES, OverflowError):
+        return {}, "the content is not valid YAML"
+    if document is None:
+        return {}, None
+    if not isinstance(document, dict):
+        return {}, "the content is not a YAML mapping"
+    return document, None
+
+
 def raw_sidecar_path(project_root: Path, raw_path: str) -> Path | None:
     try:
         relative = validate_workspace_relative_path(raw_path, "raw_path")
@@ -477,42 +511,56 @@ def raw_sidecar_path(project_root: Path, raw_path: str) -> Path | None:
     return project_root / f"{relative}.provenance.yml"
 
 
-def sidecar_provenance_for_record(project_root: Path, record: dict[str, Any]) -> dict[str, Any]:
+def sidecar_provenance_for_record(
+    project_root: Path, record: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Return the first provenance file that states anything, and every one that cannot be read.
+
+    All delivered paths are checked for damage, whichever file is used. The bundle root is
+    checked too: inventory reads the file beside it, and it is not one of ``raw_paths``.
+    """
+    provenance: dict[str, Any] = {}
+    issues: list[dict[str, str]] = []
     raw_paths = record.get("raw_paths")
-    if not isinstance(raw_paths, list):
-        return {}
-    for raw_path in raw_paths:
-        if not isinstance(raw_path, str):
-            continue
+    delivered = [path for path in raw_paths if isinstance(path, str)] if isinstance(raw_paths, list) else []
+    latex_root = record.get("latex_root")
+    checked = [*delivered, latex_root] if isinstance(latex_root, str) else delivered
+    for raw_path in unique_strings(checked):
         sidecar = raw_sidecar_path(project_root, raw_path)
-        if sidecar is None or not sidecar.is_file():
+        if sidecar is None:
             continue
-        document = load_yaml_mapping(sidecar)
-        if document:
-            document.setdefault("sidecar_path", sidecar.relative_to(project_root).as_posix())
-            return document
-    return {}
+        document, failure = read_yaml_mapping(sidecar)
+        relative = sidecar.relative_to(project_root).as_posix()
+        if failure is not None:
+            issues.append({"path": relative, "failure": failure})
+        elif document and not provenance and raw_path in delivered:
+            document.setdefault("sidecar_path", relative)
+            provenance = document
+    return provenance, issues
 
 
 def load_provenance_by_source_id(
     project_root: Path,
     manifest_records: dict[str, dict[str, Any]],
     normalized_records: dict[str, dict[str, Any]],
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, str]]]]:
     provenance: dict[str, dict[str, Any]] = {}
+    issues: dict[str, list[dict[str, str]]] = {}
     source_ids = sorted(set(manifest_records) | set(normalized_records))
     for source_id in source_ids:
         combined: dict[str, Any] = {}
         record = manifest_records.get(source_id, {})
         normalized = normalized_records.get(source_id, {})
-        sidecar = sidecar_provenance_for_record(project_root, record) if record else {}
+        sidecar, sidecar_issues = sidecar_provenance_for_record(project_root, record)
+        if sidecar_issues:
+            issues[source_id] = sidecar_issues
         normalized_provenance = normalized.get("provenance") if isinstance(normalized.get("provenance"), dict) else {}
         record_provenance = record.get("provenance") if isinstance(record.get("provenance"), dict) else {}
         for item in (sidecar, normalized_provenance, record_provenance):
             combined.update(item)
         if combined:
             provenance[source_id] = combined
-    return provenance
+    return provenance, issues
 
 
 def index_candidates_by_request_id(candidates: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -534,13 +582,11 @@ def normalize_domain(value: str) -> str:
     return host.split("@")[-1].split(":")[0].removeprefix("www.")
 
 
-def load_jurisdiction_profiles(path: Path) -> dict[str, dict[str, Any]]:
-    if not path.is_file():
-        return {}
-    document = load_yaml_mapping(path)
+def load_jurisdiction_profiles(path: Path) -> tuple[dict[str, dict[str, Any]], str | None]:
+    document, failure = read_yaml_mapping(path)
     profiles = document.get("jurisdiction_profiles")
     if not isinstance(profiles, list):
-        return {}
+        return {}, failure
     result: dict[str, dict[str, Any]] = {}
     for profile in profiles:
         if not isinstance(profile, dict):
@@ -558,7 +604,7 @@ def load_jurisdiction_profiles(path: Path) -> dict[str, dict[str, Any]]:
             else:
                 normalized[field_name] = []
         result[raw_id.strip().lower()] = normalized
-    return result
+    return result, failure
 
 
 def load_coverage_manifests(coverage_root: Path) -> dict[str, dict[str, Any]]:
@@ -673,6 +719,8 @@ def source_unusable_evidence_reasons(inputs: PolicyInputs, source_id: str) -> li
     for issue in inputs.normalized_record_issues.get(source_id, []):
         paths = ", ".join((Path(normalized_dir_text(inputs.config)) / path).as_posix() for path in issue["paths"])
         reasons.append(f"{issue['reason']}: {paths}")
+    for issue in inputs.provenance_issues.get(source_id, []):
+        reasons.append(unreadable_provenance_reason(issue["path"], issue["failure"]))
     profile = _html_usability_profile.evaluate_html_usability(
         normalized, source_kind=record.get("kind") if isinstance(record.get("kind"), str) else "")
     if profile.reason:
@@ -696,6 +744,7 @@ def unusable_evidence_result(policy: str, ids: list[str], present: list[str], in
     identity = False
     unusable = False
     validator = False
+    provenance = False
     for source_id in present:
         for reason in source_unusable_evidence_reasons(inputs, source_id):
             if reason in PACKET_VALIDATOR_UNAVAILABLE:
@@ -705,6 +754,10 @@ def unusable_evidence_result(policy: str, ids: list[str], present: list[str], in
             elif reason.startswith("normalized_record_"):
                 identity = True
                 reasons.append(f"{source_id} has invalid normalized-record identity ({reason}).")
+            elif is_unreadable_provenance_reason(reason):
+                provenance = True
+                reasons.append(f"{source_id} has a provenance file that cannot be read, so any restriction it "
+                               f"states is unknown ({reason}).")
             elif reason.startswith("html_usability_"):
                 recheck = True
                 reasons.append(f"{source_id} lacks a current native HTML classification ({reason}).")
@@ -722,6 +775,8 @@ def unusable_evidence_result(policy: str, ids: list[str], present: list[str], in
                            "Preserve records and originals, and resolve any independent unusable-evidence reasons before required coverage.")
     elif unusable:
         remediation.append("Redeliver or replace unusable source captures before accepting them for required coverage facets.")
+    if provenance:
+        remediation.append("Repair or redeliver the named provenance file, then rerun inventory and normalization.")
     if validator:
         remediation.append(PACKET_VALIDATOR_REMEDIATION + ".")
     return result(
@@ -955,6 +1010,9 @@ def source_matches_official_domain(inputs: PolicyInputs, source_id: str) -> tupl
     host = host_from_url(origin_url(inputs, source_id))
     if host is None:
         return False, None
+    if inputs.jurisdictions_issue is not None:
+        return False, (f"{source_id} origin host {host} cannot be checked against the blocked domains "
+                       f"({inputs.jurisdictions_issue})")
     if any(domain_matches(host, domain) for domain in blocked_domains(inputs)):
         return False, f"{source_id} origin host {host} is blocked by a jurisdiction profile"
     for domain in official_domains(inputs):

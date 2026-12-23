@@ -3199,6 +3199,12 @@ class OrchestrationControllerTests(unittest.TestCase):
             )
             self.assertIsNone(CONTROLLER.normalized_source_quality_failure(target, path, record))
 
+            # A host capture with an unreadable provenance file keeps its earlier normalized record.
+            reason = "provenance_sidecar_unreadable: raw/web/a.md.provenance.yml: the content is not valid YAML"
+            unreadable = {**record, "evidence_usable": False, "unusable_evidence_reasons": [reason]}
+            failure = CONTROLLER.normalized_source_quality_failure(target, path, unreadable)
+            self.assertEqual([reason], failure["unusable_evidence_reasons"])
+
     def test_only_end_to_end_composable_provider_pairs_can_issue_discovery(self):
         self.assertEqual(
             ["search"],
@@ -5360,6 +5366,16 @@ class OrchestrationControllerTests(unittest.TestCase):
         self.assertEqual(["raw:already-normalized"], sorted(matching))
         self.assertEqual(["raw:not-normalized-yet"], reusable)
         self.assertEqual(set(), set(matching) & set(reusable))
+
+    def test_a_source_with_an_unreadable_provenance_file_is_not_reusable(self):
+        """Verification refuses such a source, so an order that reused it could not be completed."""
+        reason = "provenance_sidecar_unreadable: raw/a.pdf.provenance.yml: the content is not valid YAML"
+        records = [
+            {"id": source_id, "provenance": {"request_id": "req-scoped"}, "unusable_evidence_reasons": [reason]}
+            for source_id in ("raw:already-normalized", "raw:not-normalized-yet")
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.assertEqual(({}, []), self.reuse_selector(tmpdir, records, {"raw:already-normalized"}))
 
     def test_evidence_correlated_to_another_request_or_to_nothing_is_not_reusable(self):
         """The predicate is correlation, and correlation only.

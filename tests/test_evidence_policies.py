@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -1150,6 +1151,165 @@ class EvidencePolicyHelperTests(unittest.TestCase):
             self.assertIn("source_status:unavailable", reason_text)
             self.assertIn("delivery_failure_code:tls_verification_failed", reason_text)
 
+    def test_unreadable_provenance_file_is_unusable_evidence_and_not_an_absent_file(self):
+        stated = "evidence_usable: false\n"
+        damaged = {
+            "malformed": (stated + "broken: [unclosed\n").encode(),
+            "not a mapping": b"- evidence_usable: false\n",
+            "empty list": b"[]\n",
+            "not UTF-8": stated.encode() + b"note: \xff\xfe\n",
+            "impossible date": (stated + "published: 2026-02-31\n").encode(),
+            "number too large": stated.encode() + b"note: 1" + b":0" * 200 + b".0\n",
+            "deep nesting": stated.encode() + b"note: " + b"[" * 5000 + b"]" * 5000 + b"\n",
+        }
+        source_id = "paper:turboquant"
+        relative = "raw/papers/turboquant.md.provenance.yml"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.write_workspace(Path(tmpdir))
+
+            def evaluate():
+                helper, inputs = self.load_inputs(workspace)
+                return [
+                    helper.evaluate_source_policy("openalex_or_arxiv", [source_id], inputs),
+                    helper.evaluate_freshness_policy("no_staleness_check", [source_id], inputs),
+                    helper.evaluate_identity_policy("none", [source_id], inputs),
+                ]
+
+            self.assertEqual(["pass"] * 3, [result.verdict for result in evaluate()])
+            for label, content in damaged.items():
+                with self.subTest(label):
+                    (workspace / relative).write_bytes(content)
+                    for result in evaluate():
+                        self.assertEqual("fail", result.verdict)
+                        self.assertIn(f"provenance_sidecar_unreadable: {relative}", " ".join(result.reasons))
+                        self.assertIn("Repair or redeliver the named provenance file", result.remediation)
+
+            for label, content in {"empty": b"", "comment only": b"# nothing stated\n", "empty mapping": b"{}\n",
+                                   "valid": b"license: MIT\n"}.items():
+                with self.subTest(label):
+                    (workspace / relative).write_bytes(content)
+                    self.assertEqual(["pass"] * 3, [result.verdict for result in evaluate()])
+
+            (workspace / relative).write_text(stated, encoding="utf-8")
+            for result in evaluate():
+                self.assertEqual("fail", result.verdict)
+                self.assertIn("evidence_usable:false", " ".join(result.reasons))
+
+    def test_provenance_file_that_exists_but_cannot_be_opened_is_unusable_evidence(self):
+        source_id = "paper:turboquant"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.write_workspace(Path(tmpdir))
+            sidecar = workspace / "raw/papers/turboquant.md.provenance.yml"
+
+            def reasons():
+                helper, inputs = self.load_inputs(workspace)
+                return " ".join(helper.source_unusable_evidence_reasons(inputs, source_id))
+
+            states = {
+                "dangling link": lambda: sidecar.symlink_to("nowhere"),
+                "link loop": lambda: sidecar.symlink_to(sidecar.name),
+                "directory": sidecar.mkdir,
+                "named pipe": lambda: os.mkfifo(sidecar),
+            }
+            for label, create in states.items():
+                with self.subTest(label):
+                    create()
+                    self.assertIn("the file cannot be read", reasons())
+                    sidecar.rmdir() if sidecar.is_dir() else sidecar.unlink()
+                    self.assertEqual("", reasons())
+
+            sidecar.write_text("evidence_usable: false\n", encoding="utf-8")
+            for label, locked in {"file": sidecar, "folder": sidecar.parent}.items():
+                with self.subTest(label):
+                    if os.geteuid() == 0:
+                        self.skipTest("permissions do not bind the superuser")
+                    mode = locked.stat().st_mode
+                    locked.chmod(0)
+                    try:
+                        self.assertIn("the file cannot be read", reasons())
+                    finally:
+                        locked.chmod(mode)
+
+    def test_a_provenance_path_that_no_file_can_have_is_an_absent_file(self):
+        helper = load_policy_helper()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "raw").mkdir()
+            (root / "raw/file.md").write_text("Content.\n", encoding="utf-8")
+            for label, raw_path in {"name too long": "raw/" + "a" * 250 + ".md", "parent is a file": "raw/file.md/part",
+                                    "NUL in the name": "raw/a\0.md"}.items():
+                with self.subTest(label):
+                    self.assertEqual(({}, []), helper.sidecar_provenance_for_record(root, {"raw_paths": [raw_path]}))
+
+    def test_unreadable_provenance_file_is_found_beside_every_delivered_path(self):
+        source_id = "paper:turboquant"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.write_workspace(Path(tmpdir))
+            manifest = workspace / "sources" / "manifest.jsonl"
+            records = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines()]
+            for record in records:
+                if record["id"] == source_id:
+                    record["raw_paths"] = ["raw/papers/turboquant.md", "raw/papers/turboquant.pdf"]
+                    record["latex_root"] = "raw/papers/arxiv-turboquant"
+            manifest.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            first = workspace / "raw/papers/turboquant.md.provenance.yml"
+            first.write_text("license: MIT\n", encoding="utf-8")
+            root_sidecar = workspace / "raw/papers/arxiv-turboquant.provenance.yml"
+            root_sidecar.write_text("license: Apache-2.0\n", encoding="utf-8")
+
+            helper, inputs = self.load_inputs(workspace)
+            self.assertEqual({}, inputs.provenance_issues)
+            self.assertEqual("MIT", inputs.provenance_by_source_id[source_id]["license"])
+            second = workspace / "raw/papers/turboquant.pdf.provenance.yml"
+            second.write_text("license: BSD-3-Clause\n", encoding="utf-8")
+            _, inputs = self.load_inputs(workspace)
+            self.assertEqual("MIT", inputs.provenance_by_source_id[source_id]["license"])
+            self.assertEqual("raw/papers/turboquant.md.provenance.yml",
+                             inputs.provenance_by_source_id[source_id]["sidecar_path"])
+            second.unlink()
+            first.unlink()
+            _, inputs = self.load_inputs(workspace)
+            self.assertNotIn(source_id, inputs.provenance_by_source_id)
+
+            for path in ("raw/papers/turboquant.pdf.provenance.yml", "raw/papers/arxiv-turboquant.provenance.yml"):
+                with self.subTest(path):
+                    first.write_text("license: MIT\n", encoding="utf-8")
+                    root_sidecar.write_text("license: Apache-2.0\n", encoding="utf-8")
+                    (workspace / path).write_text("broken: [unclosed\n", encoding="utf-8")
+                    helper, inputs = self.load_inputs(workspace)
+                    result = helper.evaluate_source_policy("openalex_or_arxiv", [source_id], inputs)
+                    self.assertEqual("fail", result.verdict)
+                    self.assertIn(path, " ".join(result.reasons))
+                    self.assertEqual("MIT", inputs.provenance_by_source_id[source_id]["license"])
+                    (workspace / path).unlink()
+
+    def test_unreadable_jurisdiction_profiles_keep_a_blocked_domain_refused(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.write_workspace(Path(tmpdir))
+            profiles = workspace / "sources" / "jurisdictions.yml"
+            valid = profiles.read_bytes()
+
+            def verdicts():
+                helper, inputs = self.load_inputs(workspace)
+                blocked = helper.evaluate_identity_policy("official_domain_match", ["web:bare-secondary"], inputs)
+                official = helper.evaluate_source_policy("official_primary", ["web:seg-social-cuota"], inputs)
+                return blocked, official
+
+            self.assertEqual(["fail", "pass"], [result.verdict for result in verdicts()])
+            for label, content in {"malformed": valid + b"broken: [unclosed\n", "not UTF-8": valid + b"note: \xff\n",
+                                   "number too large": valid + b"note: 1" + b":0" * 200 + b".0\n",
+                                   "not a mapping": b"- profile\n"}.items():
+                with self.subTest(label):
+                    profiles.write_bytes(content)
+                    blocked, official = verdicts()
+                    self.assertEqual("fail", blocked.verdict)
+                    self.assertIn("sources/jurisdictions.yml", " ".join(blocked.reasons))
+                    self.assertEqual("manual_review", official.verdict)
+            for label, content in {"missing": None, "empty": b""}.items():
+                with self.subTest(label):
+                    profiles.unlink() if content is None else profiles.write_bytes(content)
+                    self.assertEqual(["manual_review"] * 2, [result.verdict for result in verdicts()])
+
     def test_standards_registry_policies_pass_exact_iso_metadata(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = self.write_workspace(Path(tmpdir))
@@ -2088,7 +2248,7 @@ def test_selected_source_helpers_reuse_modules_but_evaluate_every_call(monkeypat
     inputs = SimpleNamespace(project_root=None, config={},
         manifest_records={"paper:probe": {"id": "paper:probe", "kind": "paper"}},
         normalized_records={"paper:probe": {"source_id": "paper:probe"}},
-        normalized_record_issues={}, provenance_by_source_id={})
+        normalized_record_issues={}, provenance_by_source_id={}, provenance_issues={})
     assert policies.source_unusable_evidence_reasons(inputs, "paper:probe") == []
     inputs.normalized_records["paper:probe"]["retrieval_eligible"] = False
     assert "usage_permission_denied" in policies.source_unusable_evidence_reasons(inputs, "paper:probe")

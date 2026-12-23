@@ -324,6 +324,25 @@
 
 ### Fixed
 
+- Refuse a source whose provenance file cannot be read. A
+  `<raw path>.provenance.yml` that was not valid YAML, or not a mapping, counted
+  as a missing file, so a restriction it stated, such as `evidence_usable: false`
+  or a delivery failure code, was lost. Inventory and normalization recorded the
+  source as usable and `agent source-status` reported it `usable`; when the file
+  was damaged after inventory, coverage could pass and publication readiness could
+  report `ship`. Bytes that are not UTF-8, or an impossible date, stopped
+  inventory, coverage evaluation, lint and publication readiness with a traceback.
+  The manifest record now says `evidence_usable: false` with a
+  `provenance_sidecar_unreadable` reason that names the file. Normalization
+  writes the same refusal to the records it refreshes, and coverage policies and
+  acquisition checks refuse the source. A file that exists
+  but cannot be opened, such as a dangling link, counts as unreadable. Inventory
+  still finishes with a warning, and normalization refreshes the record once the
+  file is repaired and inventoried again. A jurisdiction profile file that cannot
+  be read makes `official_domain_match` fail for a source with an origin URL
+  instead of asking for manual review, because its blocked domains are unknown.
+  Missing, empty and valid files behave as before.
+
 - Place a source excerpt on the passage that matches the query best. The excerpt
   read by `sources.search`, the counter-evidence search and the planning, drafting
   and repair jobs of a research session started at the first place any query word

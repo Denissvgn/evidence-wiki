@@ -28,7 +28,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 try:
-    import yaml
+    import yaml  # noqa: F401 - checked here so that a missing PyYAML is reported in words
 except ImportError as exc:  # pragma: no cover - environment guard
     raise SystemExit("PyYAML is required to read research.yml") from exc
 
@@ -250,14 +250,17 @@ from _evidence_revision import observation, read_observed_file
 from _host_capture import CaptureInvalid
 from _host_capture import inspect_record as inspect_host_capture
 from _host_capture import validate as validate_host_capture
+from _owner_paths import path_is_absent
 from _request_scope import normalize_scope
 from _script_errors import ScriptRefusal, emit_error, handle_system_exit, json_mode_requested
 from _usage_gate import require_host_intake
 from _workspace_locks import LockUnavailableError, workspace_lock
+from _yaml_safe import _LOADER_FAILURES, _failure_text
 from _yaml_safe import safe_load_current as safe_load
 from source_failure_taxonomy import (
     DELIVERY_FAILURE_CODES,
     SOURCE_STATUS_VALUES,
+    unreadable_provenance_reason,
 )
 from source_failure_taxonomy import (
     unusable_evidence_reasons as delivery_unusable_evidence_reasons,
@@ -1806,15 +1809,26 @@ def parse_string_list(value: Any) -> list[str] | None:
     return parsed if len(parsed) == len(value) else None
 
 
-def parse_provenance_sidecar(path: Path, relative_path: str) -> tuple[dict[str, Any], list[str]]:
-    """Parse one provenance sidecar; malformed content degrades to warnings, never failure."""
+def parse_provenance_sidecar(path: Path, relative_path: str) -> tuple[dict[str, Any], list[str], str | None]:
+    """Parse one provenance sidecar; malformed content degrades to warnings and never stops the run.
+
+    The last value says why the whole file could not be read, and is ``None`` when it could.
+    An empty file could: it states nothing.
+    """
     warnings: list[str] = []
     try:
         document = safe_load(_bounded_text(path))
-    except (OSError, yaml.YAMLError) as exc:
-        return {}, [f"{relative_path}: malformed provenance sidecar: {exc}"]
+    except OSError as exc:
+        return {}, [f"{relative_path}: malformed provenance sidecar: {exc}"], "the file cannot be read"
+    except (*_LOADER_FAILURES, OverflowError) as exc:
+        return (
+            {},
+            [f"{relative_path}: malformed provenance sidecar: {_failure_text(exc)}"],
+            "the content is not valid YAML",
+        )
     if not isinstance(document, dict):
-        return {}, [f"{relative_path}: provenance sidecar must be a YAML mapping"]
+        failure = None if document is None else "the content is not a YAML mapping"
+        return {}, [f"{relative_path}: provenance sidecar must be a YAML mapping"], failure
 
     data: dict[str, Any] = {}
     unknown = set(document) - set(PROVENANCE_FIELDS) - PROVENANCE_RECOGNIZED_ONLY_FIELDS
@@ -2003,15 +2017,16 @@ def parse_provenance_sidecar(path: Path, relative_path: str) -> tuple[dict[str, 
         data["checksum"] = data["sha256"]
     if not set(data) - PROVENANCE_NON_PROVENANCE_FIELDS:
         warnings.append(f"{relative_path}: provenance sidecar has no usable fields")
-    return data, warnings
+    return data, warnings, None
 
 
 def collect_provenance_sidecars(
     project_root: Path,
     raw_files: list[Path],
-) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    """Map delivered-target relative paths to parsed sidecar provenance."""
+) -> tuple[dict[str, dict[str, Any]], dict[str, str], list[str]]:
+    """Map delivered-target relative paths to parsed sidecar provenance, and to why one could not be read."""
     sidecars: dict[str, dict[str, Any]] = {}
+    unreadable: dict[str, str] = {}
     warnings: list[str] = []
     raw_file_rels = {path.relative_to(project_root).as_posix() for path in raw_files}
     sidecar_rels = {
@@ -2024,8 +2039,10 @@ def collect_provenance_sidecars(
             continue
         relative_path = path.relative_to(project_root).as_posix()
         target_rel = relative_path[: -len(PROVENANCE_SIDECAR_SUFFIX)]
-        data, parse_warnings = parse_provenance_sidecar(path, relative_path)
+        data, parse_warnings, failure = parse_provenance_sidecar(path, relative_path)
         warnings.extend(parse_warnings)
+        if failure is not None:
+            unreadable[target_rel] = failure
         if not (project_root / target_rel).exists():
             target_path = PurePosixPath(target_rel)
             if (
@@ -2049,7 +2066,7 @@ def collect_provenance_sidecars(
         expected_sidecar = f"{raw_rel}{PROVENANCE_SIDECAR_SUFFIX}"
         if expected_sidecar not in sidecar_rels:
             warnings.append(f"{raw_rel}: missing canonical provenance sidecar: {expected_sidecar}")
-    return sidecars, warnings
+    return sidecars, unreadable, warnings
 
 
 def provenance_candidate_paths(record: dict[str, Any]) -> list[str]:
@@ -2385,10 +2402,38 @@ def apply_provenance_sidecars(
     return warnings
 
 
-def apply_unusable_evidence_flags(records: list[dict[str, Any]]) -> None:
+def unreadable_provenance_reasons(
+    project_root: Path, record: dict[str, Any], unreadable: dict[str, str]
+) -> list[str]:
+    """Why each provenance file beside a delivered path of this record could not be read."""
+    reasons: list[str] = []
+    for target_rel in provenance_candidate_paths(record):
+        relative_path = f"{target_rel}{PROVENANCE_SIDECAR_SUFFIX}"
+        failure = unreadable.get(target_rel)
+        if failure is None:
+            # Enumeration lists regular files only, so a directory or a link in the sidecar's
+            # place was never parsed. Nothing a link's target states is taken from it, except
+            # that it cannot be read. A run with input limits never follows a link.
+            sidecar = project_root / relative_path
+            if not path_is_absent(sidecar):
+                if not sidecar.is_file():
+                    failure = "the file cannot be read"
+                elif sidecar.is_symlink() and not _bounded_context_active():
+                    failure = parse_provenance_sidecar(sidecar, relative_path)[2]
+        if failure is not None:
+            reasons.append(unreadable_provenance_reason(relative_path, failure))
+    return reasons
+
+
+def apply_unusable_evidence_flags(
+    project_root: Path, records: list[dict[str, Any]], unreadable: dict[str, str]
+) -> None:
     for record in records:
         provenance = record.get("provenance")
-        reasons = unique_values(delivery_unusable_evidence_reasons(provenance if isinstance(provenance, dict) else {}))
+        reasons = unique_values([
+            *delivery_unusable_evidence_reasons(provenance if isinstance(provenance, dict) else {}),
+            *unreadable_provenance_reasons(project_root, record, unreadable),
+        ])
         if reasons:
             record["evidence_usable"] = False
             record["unusable_evidence_reasons"] = reasons
@@ -2711,10 +2756,10 @@ def _build_records_unlocked(
 
     records, pairing_warnings, summary = apply_pdf_pairing(records)
     warnings.extend(pairing_warnings)
-    sidecars, sidecar_warnings = collect_provenance_sidecars(project_root, raw_files)
+    sidecars, unreadable_sidecars, sidecar_warnings = collect_provenance_sidecars(project_root, raw_files)
     warnings.extend(sidecar_warnings)
     warnings.extend(apply_provenance_sidecars(project_root, records, sidecars))
-    apply_unusable_evidence_flags(records)
+    apply_unusable_evidence_flags(project_root, records, unreadable_sidecars)
     apply_host_captures(project_root, records)
     for record in records:
         fingerprint = compute_raw_fingerprint(project_root, record)

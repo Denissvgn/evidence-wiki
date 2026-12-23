@@ -198,6 +198,21 @@ class PublicationReadinessTests(unittest.TestCase):
         self.assertEqual([], document["reasons"]["curation"])
         self.assertEqual([], document["reasons"]["safety"])
 
+    def test_a_damaged_provenance_file_does_not_lift_the_restriction_it_states(self):
+        restricted = "license: MIT\nevidence_usable: false\n"
+        path = "raw/web/vendor-product.html.provenance.yml"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir))
+            self.write_ship_ready_vendor_fixture(target)
+            for content, expected in ((restricted, "evidence_usable:false"), (restricted + "broken: [unclosed\n", path)):
+                with self.subTest(expected):
+                    (target / path).write_text(content, encoding="utf-8")
+                    code, document = self.run_readiness(target)
+                    self.assertEqual(1, code)
+                    self.assertEqual("no_ship", document["verdict"])
+                    self.assertTrue(any(expected in reason for reason in document["reasons"]["coverage"]),
+                                    document["reasons"])
+
     def test_every_readiness_blocker_is_fail_closed_and_machine_actionable(self):
         cases = {
             "questions": "source_quality",
