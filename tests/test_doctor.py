@@ -58,11 +58,13 @@ class FakeEnvironment:
         python_version=(3, 14, 0),
         yaml_error: Exception | None = None,
         pypdf_error: Exception | None = None,
+        pypdf_version: str = "7.4.2",
         ruamel_yaml_error: Exception | None = None,
     ):
         self.python_version = python_version
         self.yaml_error = yaml_error
         self.pypdf_error = pypdf_error
+        self.pypdf_version = pypdf_version
         self.ruamel_yaml_error = ruamel_yaml_error
 
     def import_yaml(self):
@@ -75,7 +77,7 @@ class FakeEnvironment:
     def import_pypdf(self):
         if self.pypdf_error is not None:
             raise self.pypdf_error
-        return mock.Mock(__version__="6.14.0")
+        return mock.Mock(__version__=self.pypdf_version)
 
     def import_ruamel_yaml(self):
         if self.ruamel_yaml_error is not None:
@@ -291,6 +293,27 @@ class DoctorScriptTests(unittest.TestCase):
         self.assertEqual("missing", checks["pypdf"]["status"])
         self.assertTrue(checks["pypdf"]["required"])
         self.assertIn("pypdf", checks["pypdf"]["remediation"])
+
+    def test_pypdf_older_than_required_is_reported_without_disabling_normalization(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = make_workspace(Path(tmpdir))
+            for version, status in (
+                ("6.21.4", "degraded"), ("7.1", "degraded"), ("7.4.1", "degraded"),
+                ("7.4.2", "ok"), ("7.10.0", "ok"), ("8.0.0", "ok"), ("unknown", "ok"),
+            ):
+                with self.subTest(version=version):
+                    report = self.doctor.build_report(workspace, FakeEnvironment(pypdf_version=version))
+                    check = {item["id"]: item for item in report["checks"]}["pypdf"]
+                    self.assertEqual((status, version), (check["status"], check["version"]))
+                    self.assertNotEqual("missing", report["verdict"])
+                    self.assertNotIn("Required pypdf dependency is unavailable", json.dumps(report))
+                    if status == "degraded":
+                        self.assertIn("pypdf>=7.4.2,<8", check["remediation"])
+
+    def test_pypdf_minimum_matches_the_package_requirement(self):
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        minimum = ".".join(str(part) for part in self.doctor.PYPDF_MINIMUM)
+        self.assertIn(f'"pypdf>={minimum},<{self.doctor.PYPDF_MINIMUM[0] + 1}"', pyproject)
 
     def test_missing_ruamel_yaml_is_required_failure(self):
         with tempfile.TemporaryDirectory() as tmpdir:
