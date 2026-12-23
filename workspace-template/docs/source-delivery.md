@@ -447,7 +447,7 @@ Behavior in `source_inventory.py`:
 
 - Sidecars are never inventoried as sources themselves.
 - Valid fields are merged into the matching manifest record under a `provenance` object, together with `sidecar_path`. The match is by delivered path: a record claims the sidecar sitting next to its LaTeX bundle root, its raw file, or its paired PDF (primary path first). A record that owns several delivered paths — a paired paper owns its bundle root and its PDF — carries the first matching sidecar as `provenance` and every further matching sidecar as an entry in `additional_provenance`, each naming the `path` it describes. A sidecar matching no record at all is still reported as unmatched.
-- A malformed sidecar (unparseable YAML, wrong field types) degrades to a parse warning in the inventory report; the run never fails because of it.
+- A malformed sidecar (unparseable YAML, wrong field types) degrades to a parse warning in the inventory report; an ordinary run never fails because of it. A run with input limits, such as `sources.inventory`, still stops when it may not open the file, and does not look behind a sidecar that is a link to another file. When the whole file cannot be read as a YAML mapping, any restriction it states is unknown, so the manifest record is marked `evidence_usable: false` with a `provenance_sidecar_unreadable` reason that names the file. [Coverage policies](evidence-policies.md) refuse the source for the same reason, and normalization writes it to the normalized record. A host capture is the exception: its provenance file is what identifies it as a capture, so its earlier normalized record stays as it was, and source readiness, coverage policies and acquisition checks refuse the source instead. Repair or redeliver the file, then rerun inventory and normalization to clear it. An empty file states nothing: it raises the warning only.
 - Invalid `source_status` or `delivery_failure_code` values are dropped with a
   warning, while valid `delivery_failure_detail` and
   `delivery_failure_remediation` strings are preserved.
@@ -959,6 +959,19 @@ Every `candidate_routes[]` entry also carries matching `policy_facets`,
 `policy_alignment`, and `policy_min_trust_tier`. If no linked facet exists, the
 report keeps the legacy `request_min_trust_tier` behavior using `min_trust_tier`
 on the request (default `secondary_reputable`).
+
+If any manifest under `sources.coverage_dir` cannot be read or is not valid,
+`plan-fetch` returns no plan. It cannot be read when it holds invalid YAML, a
+value YAML cannot load, bytes that are not UTF-8 or a top level that is not a
+mapping, or when the file or the coverage directory cannot be opened. It is not
+valid when it breaks the schema in [coverage-manifest.md](coverage-manifest.md),
+for example with a misspelt or undeclared `source_policy`, an empty
+`evidence_path` or `blocking_request_ids` that is not a list. `plan-fetch`
+refuses with `COVERAGE_MANIFEST_INVALID` and names each path with the reason in
+the message and in `details.manifests`. An unreadable manifest does not show
+which requests it covers, and one that is not valid is not used in part, so this
+applies to every request until the manifest is repaired, even when the fault is
+in another question's manifest or unrelated to source policy. A missing or empty manifest declares no facets and is not refused.
 
 `plan-fetch` warns when a selected candidate's `trust_tier` is below the linked
 facet's source-policy threshold, when a candidate's `evidence_path` matches no

@@ -56,7 +56,9 @@ class RegisteredProvenanceInventoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             sidecar = Path(tmpdir) / "artifact.json.provenance.yml"
             sidecar.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
-            return INVENTORY.parse_provenance_sidecar(sidecar, "raw/data/artifact.json")
+            data, warnings, failure = INVENTORY.parse_provenance_sidecar(sidecar, "raw/data/artifact.json")
+            self.assertIsNone(failure)
+            return data, warnings
 
     def full_sidecar(self) -> dict:
         return {

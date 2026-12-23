@@ -218,7 +218,7 @@ from _owner_paths import checked_path
 from _request_scope import FACET_SCOPE_KEY, normalize_scope
 from _workspace_locks import LockUnavailableError, workspace_lock
 from _workspace_module_loader import load_workspace_module
-from _yaml_safe import safe_load_current
+from _yaml_safe import _LOADER_FAILURES, _failure_text, safe_load_current
 
 _script_errors = load_workspace_module(_SCRIPT_DIR, "_script_errors")
 ScriptRefusal = _script_errors.ScriptRefusal
@@ -369,8 +369,8 @@ def load_config(project_root: Path) -> dict[str, Any]:
         raise SystemExit(f"Missing config: {path}")
     try:
         config = safe_load_current(path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
-        raise CoverageManifestError("CONFIG_INVALID", f"Invalid YAML in {path}: {exc}") from exc
+    except _LOADER_FAILURES as exc:
+        raise CoverageManifestError("CONFIG_INVALID", f"Invalid YAML in {path}: {_failure_text(exc)}") from exc
     if not isinstance(config, dict):
         raise CoverageManifestError("CONFIG_INVALID", f"Invalid config: {path}")
     return config
@@ -588,8 +588,8 @@ def load_yaml_mapping(path: Path, *, error_code: str) -> dict[str, Any]:
         raise CoverageManifestError(error_code, f"Missing coverage manifest: {path}")
     try:
         document = safe_load_current(path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
-        raise CoverageManifestError(error_code, f"Invalid YAML in {path}: {exc}") from exc
+    except _LOADER_FAILURES as exc:
+        raise CoverageManifestError(error_code, f"Invalid YAML in {path}: {_failure_text(exc)}") from exc
     if not isinstance(document, dict):
         raise CoverageManifestError(error_code, f"Invalid YAML mapping in {path}")
     return document
@@ -892,8 +892,10 @@ def load_template(
         raise CoverageManifestError("COVERAGE_TEMPLATE_INVALID", f"Missing coverage template: {path_value}") from exc
     except OSError as exc:
         raise CoverageManifestError("COVERAGE_TEMPLATE_INVALID", f"Cannot read coverage template {path_value}: {exc}") from exc
-    except yaml.YAMLError as exc:
-        raise CoverageManifestError("COVERAGE_TEMPLATE_INVALID", f"Invalid YAML in coverage template {path_value}: {exc}") from exc
+    except _LOADER_FAILURES as exc:
+        raise CoverageManifestError(
+            "COVERAGE_TEMPLATE_INVALID", f"Invalid YAML in coverage template {path_value}: {_failure_text(exc)}"
+        ) from exc
     return normalize_template_document(document, policy_vocabularies=policy_vocabularies)
 
 

@@ -1321,6 +1321,125 @@ class SourceDeliveryTests(unittest.TestCase):
             self.assertNotIn("provenance", paper)
             self.assertTrue(any("malformed provenance sidecar" in warning for warning in warnings))
 
+    def test_unreadable_sidecar_marks_the_record_unusable_and_the_run_finishes(self):
+        relative = "raw/pdf/2601.00001v1.pdf.provenance.yml"
+        stated = b"delivery_failure_code: official_error_page\n"
+        damaged = {
+            "malformed": (stated + b"broken: [unclosed\n", "the content is not valid YAML"),
+            "not UTF-8": (stated + b"notes: \xff\xfe\n", "the content is not valid YAML"),
+            "impossible date": (stated + b"published: 2026-02-31\n", "the content is not valid YAML"),
+            "number too large": (stated + b"notes: 1" + b":0" * 200 + b".0\n", "the content is not valid YAML"),
+            "not a mapping": (b"- delivery_failure_code: official_error_page\n", "the content is not a YAML mapping"),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.copy_workspace(Path(tmpdir))
+            sidecar = workspace / relative
+
+            def paper():
+                code, _, stderr = self.run_inventory_capture(workspace)
+                self.assertEqual(0, code, stderr)
+                return self.record_by_id(read_manifest(workspace), "paper:2601.00001v1"), stderr
+
+            for label, (content, failure) in damaged.items():
+                with self.subTest(label):
+                    sidecar.write_bytes(content)
+                    record, stderr = paper()
+                    self.assertIs(False, record["evidence_usable"])
+                    self.assertEqual([f"provenance_sidecar_unreadable: {relative}: {failure}"],
+                                     record["unusable_evidence_reasons"])
+                    self.assertIn(relative, stderr)
+            for label, content in {"empty": b"", "valid": b"license: MIT\n"}.items():
+                with self.subTest(label):
+                    sidecar.write_bytes(content)
+                    self.assertNotIn("evidence_usable", paper()[0])
+            sidecar.unlink()
+            (workspace / "damaged.yml").write_text("broken: [unclosed\n", encoding="utf-8")
+            (workspace / "valid.yml").write_text("license: MIT\n", encoding="utf-8")
+            sidecar.symlink_to(workspace / "valid.yml")
+            self.assertNotIn("evidence_usable", paper()[0])
+            sidecar.unlink()
+            unreadable = {
+                "dangling link": (lambda: sidecar.symlink_to("nowhere"), "the file cannot be read"),
+                "link to a damaged file": (lambda: sidecar.symlink_to(workspace / "damaged.yml"),
+                                           "the content is not valid YAML"),
+                "directory": (sidecar.mkdir, "the file cannot be read"),
+            }
+            if hasattr(os, "geteuid") and os.geteuid() != 0:
+                unreadable["no permission"] = (lambda: sidecar.touch(mode=0o000), "the file cannot be read")
+            for label, (create, failure) in unreadable.items():
+                with self.subTest(label):
+                    create()
+                    self.assertEqual([f"provenance_sidecar_unreadable: {relative}: {failure}"],
+                                     paper()[0]["unusable_evidence_reasons"])
+                    sidecar.rmdir() if sidecar.is_dir() else sidecar.unlink()
+                    self.assertNotIn("evidence_usable", paper()[0])
+
+    def test_a_run_with_input_limits_does_not_follow_a_linked_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = Path(tmpdir).resolve()
+            (workspace / "research.yml").write_text("raw:\n  source_roots: [raw]\n", encoding="utf-8")
+            (workspace / "valid.yml").write_text("license: MIT\n", encoding="utf-8")
+            (workspace / "raw").mkdir()
+            for name in ("linked.md", "damaged.md"):
+                (workspace / "raw" / name).write_text("# Note\n", encoding="utf-8")
+            (workspace / "raw/linked.md.provenance.yml").symlink_to(workspace / "valid.yml")
+            (workspace / "raw/damaged.md.provenance.yml").write_text("broken: [unclosed\n", encoding="utf-8")
+            INVENTORY.run_inventory_report(workspace)
+            usable = {record["raw_paths"][0]: record.get("evidence_usable") for record in read_manifest(workspace)}
+            self.assertEqual({"raw/linked.md": None, "raw/damaged.md": False}, usable)
+
+    def test_unreadable_sidecar_is_found_beside_the_bundle_root_and_keeps_other_reasons(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.copy_workspace(Path(tmpdir))
+            root_sidecar = workspace / "raw/other/arXiv-2601.00001v1.provenance.yml"
+            root_sidecar.write_text("broken: [unclosed\n", encoding="utf-8")
+            self.write_sidecar(workspace, "raw/pdf/2601.00001v1.pdf", {"source_status": "unavailable"})
+            records, _ = self.build_records(workspace)
+            expected = "provenance_sidecar_unreadable: raw/other/arXiv-2601.00001v1.provenance.yml: the content is not valid YAML"
+            self.assertEqual(
+                ["source_status:unavailable", expected],
+                self.record_by_id(records, "paper:2601.00001v1")["unusable_evidence_reasons"],
+            )
+            (workspace / "raw/pdf/2601.00001v1.pdf.provenance.yml").write_text("- a\n", encoding="utf-8")
+            records, _ = self.build_records(workspace)
+            self.assertEqual(
+                [expected, "provenance_sidecar_unreadable: raw/pdf/2601.00001v1.pdf.provenance.yml: "
+                 "the content is not a YAML mapping"],
+                self.record_by_id(records, "paper:2601.00001v1")["unusable_evidence_reasons"],
+            )
+
+    def test_normalized_records_follow_an_unreadable_sidecar_and_its_repair(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.copy_workspace(Path(tmpdir))
+            config_path = workspace / "research.yml"
+            config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            config["raw"]["source_roots"] = ["raw/links", "raw/web"]
+            config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+            # A link record carries no raw fingerprint, so only the reason itself shows the change.
+            sources = {
+                "raw/links/one.url": "[InternetShortcut]\nURL=https://example.org/one\n",
+                "raw/web/page.html": "<html><head><title>Page</title></head><body><p>Specification text.</p></body></html>",
+            }
+            for path, content in sources.items():
+                (workspace / path).parent.mkdir(parents=True, exist_ok=True)
+                (workspace / path).write_text(content, encoding="utf-8")
+
+            def usable():
+                self.inventory_workspace(workspace)
+                code, _, stderr = self.run_normalize_capture(workspace, "--all")
+                self.assertEqual(0, code, stderr)
+                code, stdout, stderr = self.run_normalize_capture(workspace, "--all", "--format", "json")
+                self.assertEqual(0, code, stderr)
+                self.assertEqual(0, json.loads(stdout)["summary"]["planned"], "a second run must find nothing to refresh")
+                records = [load_frontmatter(path) for path in (workspace / "sources/normalized").glob("*.md")]
+                return {record["source_kind"]: record["evidence_usable"] for record in records
+                        if set(record["raw_paths"]) & set(sources)}
+
+            for content, expected in (("license: MIT\n", True), ("broken: [unclosed\n", False), ("license: MIT\n", True)):
+                for path in sources:
+                    (workspace / f"{path}.provenance.yml").write_text(content, encoding="utf-8")
+                self.assertEqual({"web_link": expected, "html": expected}, usable())
+
     def test_invalid_fields_are_dropped_with_warnings(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = self.copy_workspace(Path(tmpdir))

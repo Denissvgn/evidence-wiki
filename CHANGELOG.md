@@ -324,6 +324,25 @@
 
 ### Fixed
 
+- Refuse a source whose provenance file cannot be read. A
+  `<raw path>.provenance.yml` that was not valid YAML, or not a mapping, counted
+  as a missing file, so a restriction it stated, such as `evidence_usable: false`
+  or a delivery failure code, was lost. Inventory and normalization recorded the
+  source as usable and `agent source-status` reported it `usable`; when the file
+  was damaged after inventory, coverage could pass and publication readiness could
+  report `ship`. Bytes that are not UTF-8, or an impossible date, stopped
+  inventory, coverage evaluation, lint and publication readiness with a traceback.
+  The manifest record now says `evidence_usable: false` with a
+  `provenance_sidecar_unreadable` reason that names the file. Normalization
+  writes the same refusal to the records it refreshes, and coverage policies and
+  acquisition checks refuse the source. A file that exists
+  but cannot be opened, such as a dangling link, counts as unreadable. Inventory
+  still finishes with a warning, and normalization refreshes the record once the
+  file is repaired and inventoried again. A jurisdiction profile file that cannot
+  be read makes `official_domain_match` fail for a source with an origin URL
+  instead of asking for manual review, because its blocked domains are unknown.
+  Missing, empty and valid files behave as before.
+
 - Require pypdf 7.4.2 or newer, within major version 7. Versions before 7.2.0 let a
   crafted PDF use a very large amount of memory (CVE-2026-150312): with 6.14.2, a file
   of 62 KB took 1.2 GB. `doctor.py` reports an older pypdf in the interpreter that runs
@@ -382,6 +401,38 @@
   where the most telling query words occur together, and a source that fits is
   shown whole. For 62 questions about this repository's own documents, a
   4,096-character excerpt holds the answer 42 times instead of 8.
+
+- Report a coverage manifest that YAML cannot load instead of stopping. An
+  impossible date such as an unquoted `2026-02-31`, bytes that are not UTF-8, an
+  integer with thousands of digits, very deep nesting or a tag its value does not
+  fit in one manifest stopped coverage evaluation, lint and publication readiness
+  with a traceback, for every question. Such a manifest is now handled like any
+  other invalid YAML: `coverage_manifest.py` refuses it with
+  `COVERAGE_MANIFEST_INVALID` and names the file, lint reports
+  `question_coverage_invalid` for an answered question that requires coverage,
+  publication readiness counts the question's coverage as `invalid`, and other
+  questions are still evaluated. `coverage_manifest.py` likewise refuses a
+  `research.yml` or a coverage template with such a value, with `CONFIG_INVALID`
+  or `COVERAGE_TEMPLATE_INVALID`. Run `evidence-wiki upgrade` to refresh a
+  workspace.
+
+- Refuse to plan a fetch while a coverage manifest cannot be read or is not
+  valid. `source_requests.py plan-fetch` skipped a manifest with a YAML syntax
+  error without a warning, so a request whose facet it held was planned with the
+  request's own, possibly weaker, trust tier. The same happened with a manifest
+  whose top level is not a mapping, one it had no permission to open, a link to a
+  missing file, a coverage directory it could not reach or list, and a facet with
+  an empty `source_policy` or `evidence_path` or with `blocking_request_ids` that
+  is not a list. A misspelt `source_policy` was planned with the default tier. A
+  value YAML cannot load, such as an unquoted `2026-02-31`, or a facet
+  description that is not text stopped the command with a traceback. It now
+  refuses with `COVERAGE_MANIFEST_INVALID` and names each such path with the
+  reason. Policies the domain pack declares are accepted. One such manifest stops
+  planning for every request, because an unreadable one does not show which
+  requests it covers and an invalid one is not used in part. Missing and empty
+  manifests still declare no policy. Invalid `domain_pack.policy_vocabularies`
+  are refused with `CONFIG_INVALID` when there is a manifest to check. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 
 - Refuse a normalized record whose `source_id` begins or ends with whitespace.
   The manifest-entry check looked the source up by the stripped id, while the

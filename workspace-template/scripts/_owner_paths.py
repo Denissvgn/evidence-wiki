@@ -17,6 +17,18 @@ def _refuse(reason, field):
         remediation="Use ordinary owned workspace paths without linked or escaped configuration, inputs, stores or locks.")
 
 
+def path_is_absent(path: Path) -> bool:
+    """Whether nothing exists at this path; when that cannot be determined, it is not absent."""
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return True
+    except OSError as exc:
+        # A long delivered name can leave no room for the suffix, so no such file was written.
+        return exc.errno == errno.ENAMETOOLONG
+    return False
+
+
 def checked_path(project_root: str | Path, value: str | Path, *, field: str = "path", kind: str | None = None) -> Path:
     """Check every existing component without following links or creating paths.
 

@@ -273,6 +273,7 @@ from _usage_gate import require_host_intake
 from _workspace_locks import LockUnavailableError, workspace_lock
 from _workspace_module_loader import load_workspace_module
 from _yaml_safe import _LOADER_FAILURES
+from source_failure_taxonomy import is_unreadable_provenance_reason
 from source_failure_taxonomy import unusable_evidence_reasons as delivery_unusable_evidence_reasons
 from source_inventory import (
     _bounded_bytes,
@@ -653,6 +654,11 @@ def missing_structured_view_key(frontmatter: dict[str, Any]) -> bool:
     return frontmatter.get("extraction_method") in STRUCTURED_VIEW_EXTRACTION_METHODS
 
 
+def unreadable_provenance_reasons(document: dict[str, Any]) -> set[str]:
+    reasons = document.get("unusable_evidence_reasons")
+    return {reason for reason in reasons if is_unreadable_provenance_reason(reason)} if isinstance(reasons, list) else set()
+
+
 def is_stale(
     record: dict[str, Any],
     output_path: Path,
@@ -688,6 +694,9 @@ def is_stale(
     One further trigger, narrow and one-shot: a record whose extraction method can emit a
     structured-view sidecar but which carries no `structured_view` key at all — see
     ``missing_structured_view_key``.
+
+    A provenance file that became unreadable, or was repaired, is a trigger of its own:
+    links and codebase records carry no fingerprint that would show it.
     """
     frontmatter = read_output_frontmatter(output_path)
     if record.get("kind") == "host_capture" and load_workspace_module(_SCRIPT_DIR, "_host_capture_normalization").requires_refresh(record, frontmatter):
@@ -707,6 +716,8 @@ def is_stale(
     if profile.requires_recheck:
         return True
     if missing_structured_view_key(frontmatter):
+        return True
+    if unreadable_provenance_reasons(frontmatter) != unreadable_provenance_reasons(record):
         return True
     if adapter is not None:
         stored_name, stored_version = stored_normalizer_identity(frontmatter)

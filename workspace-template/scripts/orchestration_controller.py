@@ -69,7 +69,11 @@ from _script_errors import emit_error, handle_system_exit, json_mode_requested, 
 from _workspace_locks import LockUnavailableError, read_lock_holder, workspace_lock
 from _workspace_module_loader import load_workspace_module
 from _yaml_safe import _LOADER_FAILURES, _failure_text
-from source_failure_taxonomy import is_attempt_failure_code, is_retryable_attempt_failure_code
+from source_failure_taxonomy import (
+    is_attempt_failure_code,
+    is_retryable_attempt_failure_code,
+    is_unreadable_provenance_reason,
+)
 
 SCHEMA_VERSION = "1.0"
 HOST_SESSION_SCHEMA_VERSION = "1.1"
@@ -4671,6 +4675,8 @@ def acquisition_reuse_baselines(
             or source_id in matching
             or source_id in reusable
             or not isinstance(normalized_path, Path)
+            # Verification refuses such a source, and repairing the file changes the record.
+            or unreadable_provenance_reasons(record)
         ):
             continue
         if not normalized_path.is_file():
@@ -6716,6 +6722,11 @@ def html_classification_failure(
             "supported_version": profiles.HTML_USABILITY_VERSION}
 
 
+def unreadable_provenance_reasons(record: dict[str, Any]) -> list[str]:
+    reasons = record.get("unusable_evidence_reasons")
+    return [reason for reason in reasons if is_unreadable_provenance_reason(reason)] if isinstance(reasons, list) else []
+
+
 def normalized_source_quality_failure(
     project_root: Path,
     path: Path,
@@ -6771,6 +6782,12 @@ def normalized_source_quality_failure(
         return {"reason": "normalized evidence lacks a bounded extraction status"}
     if status.strip().lower() in {"failed", "stubbed"}:
         return {"reason": f"normalized evidence has unusable extraction status {status!r}"}
+    # A capture's kind comes from its provenance file. Once that cannot be read, normalization no
+    # longer selects the source, and its earlier normalized record still says it is usable.
+    provenance_reasons = unreadable_provenance_reasons(record)
+    if provenance_reasons:
+        return {"reason": "a provenance file of the source cannot be read",
+                "unusable_evidence_reasons": provenance_reasons}
     if frontmatter.get("evidence_usable") is not True:
         return {
             "reason": "normalized evidence is not explicitly marked usable",

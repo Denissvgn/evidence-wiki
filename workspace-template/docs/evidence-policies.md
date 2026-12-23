@@ -81,6 +81,18 @@ error pages, not-found captures, TLS caveats, sparse JavaScript shells, and
 other structured delivery failures auditable while preventing them from
 satisfying required coverage facets.
 
+A provenance sidecar that exists but cannot be read, is not valid YAML, or is not
+a YAML mapping counts as unusable evidence too, because any restriction it states
+is unknown. The reason is `provenance_sidecar_unreadable` and names the file.
+The file beside every delivered path of the source is checked for this. Repair or
+redeliver it, then rerun inventory and normalization. A missing or empty sidecar states no
+restriction and is not a failure of this kind.
+
+When the jurisdiction profile file cannot be read in the same sense, its blocked
+domains are unknown, so `official_domain_match` fails for a source with an origin
+URL and names the file. A profile file that cannot be read never makes a policy
+pass.
+
 `repo_ref_resolves` is also local-only. For `github_implementation` facets, the
 helper accepts GitHub acquisition provenance rather than a bare GitHub URL:
 `repository_owner`, `repository_name`, `repository_full_name`,

@@ -100,6 +100,9 @@ RETRYABLE_ATTEMPT_FAILURE_CODES = tuple(
 )
 
 
+UNREADABLE_PROVENANCE_REASON = "provenance_sidecar_unreadable"
+
+
 def is_delivery_failure_code(value: Any) -> bool:
     return isinstance(value, str) and value in DELIVERY_FAILURE_CODES
 
@@ -130,6 +133,19 @@ def is_retryable_attempt_failure_code(value: Any) -> bool:
     the retryable set is derived from the full vocabulary.
     """
     return isinstance(value, str) and value in RETRYABLE_ATTEMPT_FAILURE_CODES
+
+
+def unreadable_provenance_reason(path: str, failure: str) -> str:
+    """Return the reason a source is unusable while a provenance file it owns cannot be read.
+
+    Not a delivery failure code: nothing in a sidecar can state it, because it says that
+    whatever the sidecar states is unknown.
+    """
+    return f"{UNREADABLE_PROVENANCE_REASON}: {path}: {failure}"
+
+
+def is_unreadable_provenance_reason(reason: Any) -> bool:
+    return isinstance(reason, str) and reason.startswith(f"{UNREADABLE_PROVENANCE_REASON}: ")
 
 
 def unusable_evidence_reasons(document: Mapping[str, Any] | None) -> list[str]:
