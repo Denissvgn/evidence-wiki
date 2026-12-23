@@ -382,6 +382,104 @@ CASES.refusal('safe_load_current', 'bytearray-with-a-tab', args=[bytearray(b'a:\
               message="a bytes-like object is required, not 'str'",
               guard=(MARKER_TEST, 1))
 
+# ----------------------------------------------------------------------------- _failure_text
+# No public name of this stem calls the two private functions below; its sibling scripts do.
+CASES.constant("_FAILURE_TEXT_LIMIT")
+CASES.constant("_ALIAS_GROWTH_LIMIT")
+CASES.constant("_LOADER_FAILURES")
+for slug, error in (("short", ValueError("bad value")), ("empty", ValueError()), ("two-arguments", ValueError("a", 1)),
+                    ("key-error-is-quoted", KeyError("maybe")), ("line-ends-and-tab", ValueError("a\nb\r\nc\rd\te")),
+                    ("non-ascii", ValueError("é日本語 😀")), ("lone-surrogate", ValueError("\ud800")),
+                    ("one-below-the-limit", ValueError("x" * 499)), ("at-the-limit", ValueError("é" + "x" * 499)),
+                    ("one-past-the-limit", ValueError("x" * 500 + "y")), ("far-past-the-limit", ValueError("xy" * 1_000))):
+    CASES.value("_failure_text", slug, args=[error])
+
+# ----------------------------------------------------------------------------- _safe_load_bounded
+BOUNDED = "_safe_load_bounded"
+NODE = "loader.get_single_node()"
+CONSTRUCT = "loader.construct_document(node)"
+GROWTH = "spent > limit"
+MERGE_IN_CYCLE = 'any(node.tag == "tag:yaml.org,2002:merge" for node in _reachable([root]))'
+GROWN = "aliases add more than {} values and characters"
+
+
+def merged(count, key="k" * 96):
+    """One small mapping merged ``count`` times: written out, each alias adds ``len(key) + 4``, and the value stays small."""
+    return "a: &a {" + key + ": 1}\nb: {<<: [" + ", ".join(["*a"] * count) + "]}\n"
+
+
+def padded(text, length):
+    """``text`` made ``length`` characters long by a comment, which adds no values."""
+    return text + "#" + "." * (length - len(text) - 2) + "\n"
+
+
+def cyclic(count, more=0):
+    """A list that contains itself ``count + 1`` times, and an alias that adds ``more``. The key is repeated, so the value drops the list."""
+    text = "a: &x [*x" + ", [*x]" * count + "]\na: 1\n"
+    return text + "s: &s '" + "s" * (more - 1) + "'\nt: *s\n" if more else text
+
+
+for slug, text in (
+        ("empty-text", ""), ("comment-only", "# only a comment\n"), ("document-marker-only", "---\n"), ("mapping", "a: 1"),
+        ("mixed-types", "a: 007\nb: 2026-08-09\nc: yes\nd: !!binary aGk=\ne: .inf"), ("line-ends", "a: 1\r\nb: 2\rc: 3"),
+        ("non-ascii", "a: é😀"), ("duplicate-key-last-wins", "a: 1\na: 2"), ("asterisk-that-is-not-an-alias", "a: 'x * y'"),
+        ("anchor-and-alias", "a: &x [1, {b: 2}]\nb: *x"), ("alias-of-a-scalar", "a: &x text\nb: [*x, *x]"),
+        ("alias-as-a-key", "a: &x k\n*x : 1"), ("aliases-of-aliases", "a: &a [1]\nb: &b [*a, *a]\nc: [*b, *b]"),
+        ("merge-key", "a: &a {p: 1}\nb:\n  <<: *a\n  q: 2"), ("merge-key-list", "a: &a {p: 1}\nb: {<<: [*a, *a, {p: 2}]}"),
+        ("alias-of-an-empty-list", "a: &a []\nb: *a"),
+        # A tab or a version directive sends the text to the pure-Python loader.
+        ("tab-inside-a-quoted-scalar", 'a: "x\ty"'), ("tab-in-a-comment-and-an-alias", "# \t\na: &x [1]\nb: *x"),
+        ("version-directive", "%YAML 1.1\n---\na: &x [1]\nb: *x"),
+        ("pure-loader-accepts-what-libyaml-refuses", "---\n\ufeff]"),
+        # What aliases may add: 100,000 values and characters, or ten times the text where that is more.
+        ("aliases-at-the-limit", merged(1_000)), ("aliases-at-ten-times-the-text", padded(merged(1_010), 10_100)),
+        # A list that contains itself, dropped from the value by the second key of its name.
+        ("list-inside-itself", cyclic(0)), ("mapping-inside-itself", "a: &x {b: *x}\na: 1\n"),
+        ("list-inside-itself-below-the-limit", cyclic(20)), ("list-inside-itself-at-the-limit", cyclic(222, more=319)),
+        # Printing starts from each list or mapping that has parts, not from a scalar or an empty list.
+        ("list-inside-itself-with-a-scalar-at-the-limit", "a: &x [*x, y, []" + ", [*x]" * 221 + "]\na: 1\ns: &s '" + "s" * 543 + "'\nt: *s\n")):
+    CASES.value(BOUNDED, slug, args=[text])
+CASES.value(BOUNDED, "accelerated-byte-order-mark-in-a-block-scalar", args=["|\n\ufeff"])
+CASES.value(BOUNDED, "keyword-argument", kwargs={"text": "a: 1"})
+for slug, text, limit in (
+        ("aliases-one-past-the-limit", merged(1_000) + "c: &c ''\nd: *c\n", 100_000),
+        ("aliases-past-ten-times-a-text-one-character-shorter", padded(merged(1_010) + "# é\n", 10_099), 100_990),
+        ("aliases-past-the-limit-in-the-pure-loader", "# \t\n" + merged(1_001), 100_000),
+        ("alias-of-a-long-scalar", "a: &x " + "x" * 5_000 + "\nb: [" + ", ".join(["*x"] * 20) + "]\n", 100_000),
+        ("nested-aliases", "a: &a [x, x, x, x, x, x, x, x, x, x]\n" + "".join(
+            f"{name}: &{name} [" + ", ".join([f"*{before}"] * 10) + "]\n" for before, name in zip("abcd", "bcde", strict=True)), 100_000),
+        ("nested-merge-keys", "a: &a {x: 1}\n" + "".join(
+            f"{name}: &{name} {{<<: [" + ", ".join([f"*{before}"] * 10) + "]}\n" for before, name in zip("abcde", "bcdef", strict=True)), 100_000),
+        ("list-inside-itself-past-the-limit", cyclic(222, more=320), 100_000),
+        ("list-inside-itself-printed-past-the-limit", cyclic(223), 100_000),
+        ("two-lists-inside-themselves-past-the-limit-together", "".join(f"{name}: &{name} [*{name}" + f", [*{name}]" * 157 + f"]\n{name}: 1\n" for name in "ab"), 100_000)):
+    CASES.refusal(BOUNDED, slug, args=[text], raises="stem._AliasGrowthError", message=GROWN.format(limit), guard=GROWTH)
+for slug, text in (("merge-of-the-mapping-itself", "a: &x {<<: *x}\na: 1\n"),
+                   ("merge-beside-a-list-inside-itself", "a: &x [*x]\na: 1\nb: {<<: {c: 1}}\n")):
+    CASES.refusal(BOUNDED, slug, args=[text], raises="stem._AliasGrowthError",
+                  message="merge keys in a document where a node contains itself", guard=MERGE_IN_CYCLE)
+CASES.refusal(BOUNDED, "scanner-error-mapping-value", args=["a: b: c"], raises="yaml.scanner.ScannerError",
+              message='mapping values are not allowed here\n  in "<unicode string>", line 1, column 5:\n    a: b: c\n        ^', guard=NODE)
+CASES.refusal(BOUNDED, "tab-after-colon", args=["a:\t1"], raises="yaml.scanner.ScannerError",
+              message="while scanning for the next token\nfound character '\\t' that cannot start any token\n"
+                      '  in "<unicode string>", line 1, column 3:\n    a:\t1\n      ^', guard=NODE)
+# LibYAML reads this text as an empty string; the version directive's text, even in a comment, keeps it away.
+CASES.refusal(BOUNDED, "version-directive-text-in-a-comment", args=["# %YAML\n--- |\n\n\ufeff"], raises="yaml.parser.ParserError",
+              message="expected '<document start>', but found '<scalar>'\n  in \"<unicode string>\", line 4, column 1:\n    \ufeff\n    ^", guard=NODE)
+CASES.refusal(BOUNDED, "composer-error-undefined-alias", args=["a: *u"], raises="yaml.composer.ComposerError",
+              message="found undefined alias 'u'\n  in \"<unicode string>\", line 1, column 4:\n    a: *u\n       ^", guard=NODE)
+CASES.refusal(BOUNDED, "constructor-error-unknown-tag", args=["a: !unknown 1"], raises="yaml.constructor.ConstructorError",
+              message="could not determine a constructor for the tag '!unknown'\n"
+                      '  in "<unicode string>", line 1, column 4:\n    a: !unknown 1\n       ^', guard=CONSTRUCT)
+CASES.refusal(BOUNDED, "impossible-date", args=["a: 2026-13-45"], raises="builtins.ValueError",
+              message="month must be in 1..12, not 13", guard=CONSTRUCT)
+CASES.refusal(BOUNDED, "base-60-float-too-large", args=["a: " + "1:" * 200 + "1.5"], raises="builtins.OverflowError",
+              message="int too large to convert to float", guard=CONSTRUCT)
+CASES.refusal(BOUNDED, "none-is-not-searchable", args=[None], raises="builtins.TypeError",
+              message="argument of type 'NoneType' is not a container or iterable", guard='"\\t" in text')
+CASES.unreached('raise AssertionError("the portable parser returns or raises")',
+                "unreachable: the last loader tried is the pure-Python one, which returns a value or raises")
+
 # ----------------------------------------------------------------------------- compose_current
 # A stream with no document composes to nothing; any other stream composes to a node, which has no encoding.
 CASES.value('compose_current', 'empty-text', args=[''])

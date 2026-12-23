@@ -5,7 +5,9 @@ The flat scripts in ``workspace-template/scripts/`` stay the single source of
 truth. ``tools/core-distribution/`` holds only metadata; its ``module-map.json``
 lists the scripts that ship and the public modules over them. Each script becomes
 a private module of the same name, with its sibling imports made relative and
-every other byte unchanged; each public module is a generated re-export.
+every other byte unchanged; each public module is a generated re-export. The
+files in ``tools/core-distribution/package/`` are the hand-written part of the
+package. The generated ``_build`` module records which script source was built.
 
 Usage:
 
@@ -25,6 +27,7 @@ import json
 import keyword
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -35,6 +38,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = "workspace-template/scripts"
 DISTRIBUTION = "tools/core-distribution"
 PACKAGE = "evidence_wiki_core"
+PACKAGE_FILES = f"{DISTRIBUTION}/package"
+# What the package folder must hold; it may hold further modules.
+REQUIRED_PACKAGE_FILES = ("__init__.py", "py.typed")
+# The generated module that records what was built.
+BUILD_MODULE = "_build"
+# The script that declares the snapshot contracts a build verifies.
+VERIFIER_STEM = "_snapshot_verifier"
+SNAPSHOT_CONTRACT_PREFIX = "evidence-snapshot-contract/"
+# ``evidence_wiki.contract()`` computes the same digest with the same function.
+SOURCE_DIGEST = runpy.run_path(str(REPO_ROOT / "src/evidence_wiki/_core_source.py"))["source_digest"]
 MAP_SCHEMA = "evidence-core-module-map/v1"
 # The one script that may name the packet engine; it imports it by name at run time.
 ENGINE_STEM = "_packet_engine"
@@ -219,6 +232,77 @@ def _engine_version(source: bytes) -> str | None:
     return None
 
 
+def _snapshot_contracts(source: bytes) -> tuple[list[str], list[str]]:
+    """Return the snapshot contracts a script declares, and the names of contract constants that hold something else."""
+    contracts, others = [], []
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.Assign | ast.AnnAssign):
+            continue
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if not isinstance(target, ast.Name) or not (target.id == "CONTRACT" or target.id.endswith("_CONTRACT")):
+                continue
+            value = node.value.value if isinstance(node.value, ast.Constant) else None
+            if isinstance(value, str) and value.startswith(SNAPSHOT_CONTRACT_PREFIX):
+                contracts.append(value)
+            else:
+                others.append(target.id)
+    return sorted(contracts), others
+
+
+def _foreign_imports(source: bytes, siblings: set[str]) -> list[str]:
+    """Imports of a hand-written package file that are neither standard library nor in the package."""
+    foreign = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names, known = [alias.name for alias in node.names], sys.stdlib_module_names
+        elif isinstance(node, ast.ImportFrom) and node.level:
+            names, known = [node.module] if node.module else [alias.name for alias in node.names], siblings
+            if node.level > 1:
+                known = frozenset()
+        elif isinstance(node, ast.ImportFrom):
+            names, known = [node.module], sys.stdlib_module_names | {"__future__"}
+        else:
+            continue
+        foreign.update(name for name in names if name.split(".")[0] not in known)
+    return sorted(foreign)
+
+
+def package_files(root: Path, scripts: set[str], public: set[str]) -> tuple[dict[str, bytes], list[str]]:
+    """Return the hand-written package files and what is wrong with them."""
+    files, problems = {}, []
+    directory = root / PACKAGE_FILES
+    generated = scripts | public | {BUILD_MODULE}
+    siblings = generated | {path.stem for path in directory.glob("*.py")}
+    for path in sorted(directory.iterdir() if directory.is_dir() else ()):
+        where = f"{PACKAGE_FILES}/{path.name}"
+        if path.name == "__pycache__":
+            continue
+        if not path.is_file() or (path.suffix != ".py" and path.name != "py.typed"):
+            problems.append(f"{where}: unexpected; the folder holds Python modules and py.typed")
+            continue
+        files[path.name] = path.read_bytes()
+        if path.suffix != ".py":
+            continue
+        if not path.stem.isidentifier():
+            problems.append(f"{where}: not a module name")
+        # Some file systems treat names that differ only by case as one file.
+        if path.stem.casefold() in {name.casefold() for name in generated}:
+            problems.append(f"{where}: collides with a script, a public module or a generated module")
+        try:
+            compile(files[path.name], where, "exec", dont_inherit=True)
+            _, bound = module_names(files[path.name])
+        except (SyntaxError, ValueError) as error:
+            problems.append(f"{where}: cannot be compiled: {error}")
+            continue
+        problems += [f"{where}: imports {name}, which is neither standard library nor in the package"
+                     for name in _foreign_imports(files[path.name], siblings)]
+        if path.name == "__init__.py":
+            problems += [f"{where}: defines {name}, which collides with a generated name"
+                         for name in sorted(bound & (generated | {"__version__"}))]
+    problems += [f"{PACKAGE_FILES}/{name}: missing" for name in REQUIRED_PACKAGE_FILES if name not in files]
+    return files, problems
+
+
 def metadata_problems(root: Path, core: dict, engine_version: str | None) -> list[str]:
     """Differences between the distribution's pyproject, the repository's and the engine pin."""
     repository = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
@@ -243,14 +327,37 @@ def metadata_problems(root: Path, core: dict, engine_version: str | None) -> lis
     return problems
 
 
-def public_module(module: dict) -> bytes:
+def public_module(public: str, module: dict, third_party: list[str]) -> bytes:
+    """Re-export the module's names; name the extra when one of its ``third_party`` imports is not installed."""
     lines = [f'"""{module["summary"]}']
     if module["extra"]:
         lines += ["", f'Needs the ``{module["extra"]}`` extra of ``evidence-wiki-core``.']
     lines += ['"""', ""]
-    for public, (stem, name) in module["names"].items():
-        lines.append(f"from .{stem} import {name}" + ("" if public == name else f" as {public}"))
-    lines += ["", "__all__ = [", *(f"    {json.dumps(public)}," for public in sorted(module["names"])), "]", ""]
+    imports = [f"from .{stem} import {name}" + ("" if alias == name else f" as {alias}")
+               for alias, (stem, name) in module["names"].items()]
+    if third_party:
+        missing = f"install evidence-wiki-core[{module['extra']}]"
+        lines += [
+            "try:",
+            *(f"    {line}" for line in imports),
+            "except ModuleNotFoundError as error:",
+            f"    if error.name not in {{{', '.join(map(json.dumps, third_party))}}}:",
+            "        raise",
+            "    raise ModuleNotFoundError(",
+            f'        f"No module named {{error.name!r}}, which {PACKAGE}.{public} needs; {missing}",',
+            "        name=error.name,",
+            "    ) from error",
+        ]
+    else:
+        lines += imports
+    lines += ["", "__all__ = [", *(f"    {json.dumps(alias)}," for alias in sorted(module["names"])), "]", ""]
+    return "\n".join(lines).encode("utf-8")
+
+
+def build_module(version: str, digest: str, contracts: list[str]) -> bytes:
+    lines = ['"""What this build was generated from; written by ``tools/build_core.py``."""', "",
+             f"VERSION = {json.dumps(version)}", f"SOURCE_DIGEST = {json.dumps(digest)}", "SNAPSHOT_CONTRACTS = (",
+             *(f"    {json.dumps(contract)}," for contract in contracts), ")", ""]
     return "\n".join(lines).encode("utf-8")
 
 
@@ -312,17 +419,31 @@ def plan(root: Path = REPO_ROOT) -> dict[str, bytes]:
     problems += [f"{stem}.py: no public module reaches it" for stem in sorted(set(sources) - reached)]
     engine = scripts_dir / f"{ENGINE_STEM}.py"
     problems += metadata_problems(root, core, _engine_version(engine.read_bytes()) if engine.is_file() else None)
+    handwritten, found = package_files(root, siblings, set(modules))
+    problems += found
+    contracts = []
+    if VERIFIER_STEM in definitions:
+        contracts, others = _snapshot_contracts(sources[VERIFIER_STEM])
+        problems += [f"{VERIFIER_STEM}.py: {name} is not the text of a snapshot contract" for name in others]
+        if not contracts:
+            problems.append(f"{VERIFIER_STEM}.py: declares no snapshot contract")
     if problems:
         raise Refusal(problems)
 
     tree = {name: (root / DISTRIBUTION / name).read_bytes() for name in ("pyproject.toml", "README.md", "CHANGELOG.md")}
     tree["LICENSE"] = (root / "LICENSE").read_bytes()
-    tree[f"{PACKAGE}/__init__.py"] = (f'"""{core["project"]["description"]}"""\n\n'
-                                      f'__version__ = {json.dumps(core["project"]["version"])}\n').encode()
+    tree.update((f"{PACKAGE}/{name}", content) for name, content in handwritten.items())
+    # The version has one source, the distribution's pyproject.
+    version = core["project"]["version"]
+    tree[f"{PACKAGE}/__init__.py"] += f'\n__version__ = {json.dumps(version)}\n'.encode()
+    tree[f"{PACKAGE}/{BUILD_MODULE}.py"] = build_module(version, SOURCE_DIGEST(sources), contracts)
     for stem, source in sources.items():
         tree[f"{PACKAGE}/{stem}.py"] = rewrite(stem, source, rewrites[stem])
     for public, module in modules.items():
-        tree[f"{PACKAGE}/{public}.py"] = public_module(module)
+        # What the module's extra installs that is imported by name; ``tzdata`` is only read by ``zoneinfo``.
+        third_party = sorted(name for name, distribution in IMPORT_NEEDS.items()
+                             if distribution in extras.get(module["extra"], ()) and name not in sys.stdlib_module_names)
+        tree[f"{PACKAGE}/{public}.py"] = public_module(public, module, third_party)
     for path, content in tree.items():
         if path.endswith(".py"):
             try:

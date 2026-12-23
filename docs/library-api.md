@@ -1815,6 +1815,13 @@ subprocess.
 many workspaces at once. `contract()` is the same payload `evidence-wiki
 contract` prints, built once below both front ends.
 
+`contract()["verification_core"]["source_digest"]` identifies the script source
+that the `evidence-wiki-core` distribution is generated from. A core build reports
+its own in `evidence_wiki_core.identity()["source_digest"]`; equal values mean the
+same source. `contract()` computes it from the installed scripts on each call. A core
+build records it when it is built, so that value does not show that the core's
+installed files are unmodified.
+
 ### Negotiating Against The Contract
 
 The authoritative list of what this installation implements is in the capability

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import os
@@ -16,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+import evidence_wiki
+from evidence_wiki import _core_source
 from tests._script_loader import load_module, load_module_uncached
 from tests.test_core_layering import WHOLE_CORE_STEMS
 
@@ -26,6 +29,9 @@ MAP = TOOL.load_map(ROOT)
 PYPROJECT = f"{TOOL.DISTRIBUTION}/pyproject.toml"
 MODULE_MAP = f"{TOOL.DISTRIBUTION}/module-map.json"
 VERSION = "0.1.0"
+SNAPSHOT_CONTRACTS = [f"evidence-snapshot-contract/v{number}" for number in range(1, 5)]
+# What a module with an extra says when PyYAML is not installed.
+MISSING_YAML = "No module named 'yaml', which evidence_wiki_core.{0} needs; install evidence-wiki-core[{1}]"
 
 
 # Core scripts that only the workspace's own commands use; no verification code reaches them.
@@ -41,6 +47,10 @@ def test_the_map_ships_the_core_scripts_and_the_snapshot_qualifier():
 def test_the_repository_passes_the_check(capsys):
     assert TOOL.main(["--check"]) == 0
     assert "can be built" in capsys.readouterr().out
+
+
+def test_the_installed_package_lists_the_scripts_the_map_ships():
+    assert sorted(_core_source.CORE_STEMS) == sorted(MAP["scripts"])
 
 
 @pytest.fixture(scope="module")
@@ -84,6 +94,12 @@ def edit_map(edit):
     return change
 
 
+def package_file(name, text):
+    def change(root):
+        (root / TOOL.PACKAGE_FILES / name).write_text(text, encoding="utf-8")
+    return change
+
+
 def orphan(root):
     (root / TOOL.SCRIPTS / "_orphan.py").write_text("VALUE = 1\n", encoding="utf-8")
     edit_map(lambda m: m["scripts"].append("_orphan"))(root)
@@ -112,6 +128,30 @@ def prepend_mark(root):
 
 # Each damage, and the text that every reported problem must hold: nothing else may be the reason.
 REFUSALS = {
+    "package-file-broken": (package_file("extra.py", "def (\n"), "package/extra.py: cannot be compiled"),
+    "package-file-does-not-compile": (package_file("extra.py", "break\n"), "package/extra.py: cannot be compiled"),
+    "package-file-named-as-script": (package_file("_core_bounds.py", ""), "package/_core_bounds.py: collides with"),
+    "package-file-named-as-module": (package_file("quotes.py", ""), "package/quotes.py: collides with"),
+    "package-file-named-as-generated": (package_file("_build.py", ""), "package/_build.py: collides with"),
+    "package-file-not-a-module": (package_file("two-words.py", ""), "package/two-words.py: not a module name"),
+    "package-file-unexpected": (package_file("notes.txt", ""), "package/notes.txt: unexpected"),
+    "package-directory": (lambda root: (root / TOOL.PACKAGE_FILES / "data").mkdir(), "package/data: unexpected"),
+    "package-without-marker": (lambda root: (root / TOOL.PACKAGE_FILES / "py.typed").unlink(), "package/py.typed: missing"),
+    "package-file-named-as-module-in-other-case": (package_file("Quotes.py", ""), "package/Quotes.py: collides with"),
+    "package-file-imports-a-distribution": (package_file("extra.py", "import json, requests.sessions\n"), "imports requests.sessions, which"),
+    "package-file-imports-from-a-distribution": (package_file("extra.py", "from yaml import safe_load\n"), "imports yaml, which"),
+    "package-file-imports-an-unknown-sibling": (package_file("extra.py", "from ._build import VERSION\nfrom . import _nope\n"), "imports _nope, which"),
+    "package-file-imports-from-above": (package_file("extra.py", "from .. import json\n"), "imports json, which"),
+    "package-without-init": (lambda root: (root / TOOL.PACKAGE_FILES / "__init__.py").unlink(), "package/__init__.py: missing"),
+    "package-defines-a-script-name": (package_file("__init__.py", "_core_bounds = 1\n"), "defines _core_bounds, which collides"),
+    "package-defines-the-version": (package_file("__init__.py", '__version__ = "9"\n'), "defines __version__, which collides"),
+    "package-defines-a-module-name": (package_file("__init__.py", "def quotes():\n    pass\n"), "defines quotes, which collides"),
+    "no-snapshot-contract": (lambda root: (root / TOOL.SCRIPTS / "_snapshot_verifier.py").write_bytes(
+        (SCRIPTS / "_snapshot_verifier.py").read_bytes().replace(b'CONTRACT = "', b'AGREEMENT = "')),
+        "declares no snapshot contract"),
+    "snapshot-contract-not-text": (append("_snapshot_verifier", "NEXT_CONTRACT = 5"), "NEXT_CONTRACT is not the text of a snapshot contract"),
+    "snapshot-contract-of-another-kind": (append("_snapshot_verifier", 'USAGE_CONTRACT = "evidence-usage/v1"'),
+                                          "USAGE_CONTRACT is not the text of a snapshot contract"),
     "script-missing": (edit_map(lambda m: m["scripts"].append("_ghost")), "script _ghost is missing"),
     "sibling-not-mapped": (append("_core_canonical", "import _script_errors"),
                            "imports _script_errors, which module-map.json does not list"),
@@ -254,7 +294,85 @@ def test_each_shipped_script_differs_from_its_source_only_in_sibling_imports():
 
 
 def expected_modules() -> set[str]:
-    return {f"{TOOL.PACKAGE}/{stem}.py" for stem in ["__init__", *MAP["scripts"], *MAP["modules"]]}
+    return ({f"{TOOL.PACKAGE}/{stem}.py" for stem in ["__init__", "_build", *MAP["scripts"], *MAP["modules"]]}
+            | {f"{TOOL.PACKAGE}/py.typed"})
+
+
+def build_constants(root: Path) -> dict:
+    values: dict = {}
+    exec(TOOL.plan(root)[f"{TOOL.PACKAGE}/_build.py"], values)  # noqa: S102 -- the module the tool just generated
+    return values
+
+
+def digests(root: Path) -> tuple[str, str]:
+    """The digest a core build of ``root`` records, and the one an installation with its scripts reports."""
+    return build_constants(root)["SOURCE_DIGEST"], _core_source.installed_source_digest(root / TOOL.SCRIPTS)
+
+
+def test_a_build_and_an_installation_report_the_same_digest():
+    built, installed = digests(ROOT)
+    contract = evidence_wiki.contract()
+    assert built == installed == contract["verification_core"]["source_digest"]
+    assert built.startswith("sha256:") and len(built) == 71
+    assert list(build_constants(ROOT)["SNAPSHOT_CONTRACTS"]) == contract["evidence_snapshots"]["supported_contracts"]
+    assert contract["evidence_snapshots"]["supported_contracts"] == SNAPSHOT_CONTRACTS
+
+
+@pytest.mark.parametrize("stem", ["_core_canonical", "_yaml_safe"])
+def test_one_byte_of_a_shipped_script_changes_both_digests(damaged, stem):
+    before = digests(damaged)
+    path = damaged / TOOL.SCRIPTS / f"{stem}.py"
+    seen = [before[0]]
+    for ending in (b"\n", b"\r\n"):
+        original = path.read_bytes()
+        path.write_bytes(original + b"#" + ending)
+        after = digests(damaged)
+        path.write_bytes(original)
+        assert after[0] == after[1]
+        seen.append(after[0])
+    assert len(set(seen)) == 3
+
+
+def test_an_annotated_snapshot_contract_is_recorded(damaged):
+    append("_snapshot_verifier", 'NEXT_CONTRACT: str = "evidence-snapshot-contract/v5"')(damaged)
+    assert list(build_constants(damaged)["SNAPSHOT_CONTRACTS"]) == [*SNAPSHOT_CONTRACTS, "evidence-snapshot-contract/v5"]
+
+
+def test_a_script_that_does_not_ship_changes_neither_digest(damaged):
+    before = digests(damaged)
+    append("_request_kinds", "# changed")(damaged)
+    assert digests(damaged) == before
+
+
+def test_the_digest_does_not_depend_on_order_and_keeps_names_and_contents_apart():
+    digest = _core_source.source_digest
+    assert digest({"a": b"1", "b": b"2"}) == digest({"b": b"2", "a": b"1"})
+    assert len({digest(sources) for sources in ({"ab": b"c"}, {"a": b"bc"}, {"a": b"", "b": b""}, {"ab": b""}, {"a": b"1:b"})}) == 5
+
+
+def test_the_digest_of_a_fixed_input_never_changes():
+    """Released versions are compared by this value, so its format is fixed."""
+    encoded = b"evidence-wiki-core-source/v1\0" + b"2:_a" + b"4:x\r\ny" + b"2:_b" + b"0:"
+    assert _core_source.source_digest({"_b": b"", "_a": b"x\r\ny"}) == "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def test_every_public_function_has_a_line_in_the_readme():
+    lines = (ROOT / TOOL.DISTRIBUTION / "README.md").read_text(encoding="utf-8").splitlines()
+    functions = {"identity()"}
+    for public, module in MAP["modules"].items():
+        for alias, (stem, name) in module["names"].items():
+            tree = ast.parse((SCRIPTS / f"{stem}.py").read_bytes())
+            if any(isinstance(node, ast.FunctionDef) and node.name == name for node in tree.body):
+                functions.add(f"{public}.{alias}")
+    listed, section = [], None
+    for line in lines:
+        if line.startswith("#"):
+            section = line.strip("# `")
+        elif line.startswith("- `"):
+            name = line.split("`")[1]
+            assert section == (name.rpartition(".")[0] or TOOL.PACKAGE), line
+            listed.append(name)
+    assert sorted(listed) == sorted(functions)
 
 
 @pytest.fixture(scope="module")
@@ -342,6 +460,58 @@ from evidence_wiki_core import quotes
 verdict = quotes.verify_quote({{}}, "The value was 23.99.", "value was 23.99", None)
 assert verdict["result"] == "verified", verdict
 assert quotes.verify_quote({{}}, "text", "absent", None)["result"] == "quote_not_found"
+""")
+
+
+def test_identity_works_without_any_installed_package(installed):
+    expected = _core_source.installed_source_digest(SCRIPTS)
+    isolated(installed, f"""
+import json, platform, unicodedata
+import evidence_wiki_core
+first = evidence_wiki_core.identity()
+assert json.loads(json.dumps(first)) == first == {{
+    "version": {VERSION!r}, "source_digest": {expected!r}, "snapshot_contracts": {SNAPSHOT_CONTRACTS!r},
+    "python_version": platform.python_version(), "unicode_version": unicodedata.unidata_version}}, first
+first["snapshot_contracts"].clear()
+assert evidence_wiki_core.identity()["snapshot_contracts"] == {SNAPSHOT_CONTRACTS!r}
+assert sorted(name for name in sys.modules if name.startswith("evidence_wiki_core.")) == ["evidence_wiki_core._build"]
+""")
+
+
+@pytest.mark.parametrize("public", sorted(name for name, module in MAP["modules"].items() if module["extra"]))
+def test_a_module_whose_extra_is_missing_names_the_extra(installed, public):
+    message = MISSING_YAML.format(public, MAP["modules"][public]["extra"])
+    isolated(installed, f"""
+try:
+    import evidence_wiki_core.{public}
+except ModuleNotFoundError as error:
+    assert str(error) == {message!r}, error
+    assert error.name == "yaml" and isinstance(error.__cause__, ModuleNotFoundError), error.__cause__
+    assert str(error.__cause__) == "No module named 'yaml'"
+else:
+    raise AssertionError("imported without PyYAML")
+""")
+
+
+@pytest.mark.parametrize("failure", [
+    'ModuleNotFoundError("other", name="other_package")',
+    'ModuleNotFoundError("part", name="yaml.part")',
+    'ImportError("broken", name="yaml")',
+])
+def test_another_import_failure_passes_through(installed, failure):
+    isolated(installed, f"""
+failure = {failure}
+class Finder:
+    def find_spec(self, name, path=None, target=None):
+        if name == "yaml":
+            raise failure
+sys.meta_path.insert(0, Finder())
+try:
+    import evidence_wiki_core.records
+except ImportError as error:
+    assert error is failure, error
+else:
+    raise AssertionError("imported")
 """)
 
 

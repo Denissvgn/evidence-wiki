@@ -18,7 +18,11 @@ Install the extra a module needs even if its import succeeds without it. Without
 zone data `market` refuses valid timezones, and without `llm-wiki-engine` a snapshot
 that holds a context packet does not verify.
 
-Importing `evidence_wiki_core` imports none of its modules.
+Without PyYAML, importing a module that needs an extra raises `ModuleNotFoundError`
+with a message that names the extra.
+
+Importing `evidence_wiki_core` imports none of its modules. The package ships type
+information; the functions of `computation` are not annotated.
 
 ## Use
 
@@ -46,5 +50,131 @@ report = snapshots.verify_snapshot(
 A valid report states that the historical bindings hold. It does not authorize
 current use of the evidence.
 
-Only the public modules above are interfaces. Modules whose names begin with an
-underscore are private and change without notice.
+## Functions
+
+What each function decides, what it leaves undecided, and what it raises. A value
+of the wrong Python type, as an argument or inside one (for example a list where
+parsed JSON or YAML should hold text), can raise `TypeError`, `AttributeError` or
+`KeyError` besides what is listed. A time that falls outside the years 1 to 9999
+in UTC raises `OverflowError`, and text with unpaired surrogates can raise
+`UnicodeEncodeError`, a subclass of `ValueError`. When the input is untrusted,
+catch these too. `ComputationInvalid`, `EvidenceInvalid`,
+`IntakeInvalid` and `SnapshotInvalid` are subclasses of `ValueError`.
+
+Three results are easy to over-read:
+
+- A hand-off signature covers only `task_id`, `requested_by` and `chain_run_id`.
+  A signed hand-off still reads `verified` after its claims change.
+- A valid computation result is not a checked calculation:
+  `computation.validate_result` checks its form and ID, not the arithmetic, so
+  a result that states 81.4 − 79 = 99 under a matching ID is accepted.
+- A verified quote may be part of a longer word or number: `value was 23.9`
+  verifies against `value was 23.99`.
+
+### `evidence_wiki_core`
+
+- `identity()`: reports the version, source digest, verified snapshot contracts, Python version and Unicode version as a new dict; does not check the installed files; raises nothing.
+
+### `artifacts`
+
+- `artifacts.closure_identity`: computes one identifier over paths and file bytes; does not check paths or bounds; raises `TypeError` for values that are not bytes and `ValueError` for a path with unpaired surrogates.
+- `artifacts.file_binding`: computes the SHA-256 and size of some bytes; says nothing about their content; raises `TypeError` for values that are not bytes.
+- `artifacts.json_document`: parses one JSON object, refusing duplicate keys, `NaN` and `Infinity`, nesting deeper than 64 and more than 250,000 values; does not check its fields or byte size, and reads a number too large for a float, such as `1e999`, as infinity; raises `EvidenceInvalid`.
+- `artifacts.validate_file_bounds`: checks a set of files for safe paths, path collisions and count, size and depth limits; does not check contents; raises `EvidenceInvalid`.
+- `artifacts.validate_members`: checks that the declared members and the record file are exactly the files given, with matching digests, sizes and known roles; does not read the record or judge a member's role; raises `EvidenceInvalid`.
+
+### `canonical`
+
+- `canonical.canonical_bytes`: encodes a value as canonical JSON bytes; does not check any schema, and encodes a number used as a key like its text; raises `ValueError` for NaN, infinity, unpaired surrogates, cycles or integers of more than 4,300 digits, `RecursionError` for very deep nesting, and `TypeError` for values JSON cannot hold.
+- `canonical.content_id`: computes the identifier of a value under a domain name; does not check the value or the domain; raises as `canonical_bytes` does.
+
+### `computation`
+
+- `computation.configuration_id`: computes an identifier for a parsed configuration that ignores key order; does not check that the configuration is meaningful; raises `ComputationInvalid` for cycles, unsupported types, more than 65,536 values or more than 32 levels, and `ValueError` for unpaired surrogates or integers of more than 4,300 digits.
+- `computation.declaration`: checks a computation declaration's form, references and expression syntax, and with `config` that its input and output paths are allowed, and returns a copy; does not check that times, time zones, cron expressions or lookup table names are valid, reads no sources and computes nothing; raises `ComputationInvalid`.
+- `computation.definition_id`: computes the identifier of a declaration; does not validate it; raises as `canonical_bytes` does.
+- `computation.schemas`: returns the JSON schemas of declarations and results; validates nothing; raises nothing.
+- `computation.validate_result`: checks that a result has the expected form and that its `result_id` matches its contents; does not recompute any value, validate the declaration inside it, or check its other identifiers or sources; raises `ComputationInvalid`.
+- `computation.validate_yaml`: refuses YAML that is too large, too deep or does not parse, and duplicate or non-text keys and repeated aliased values in a `computation` block; does not refuse one alias to a value defined outside the block, or check the declaration itself; raises `ComputationInvalid`, or `RecursionError` for very deep nesting.
+
+### `expressions`
+
+- `expressions.arithmetic_policy`: checks the mode, precision, scale and rounding of an arithmetic policy and returns a copy; does not apply it; raises `ComputationInvalid`.
+- `expressions.decimal_text`: writes a decimal number as text without trailing zeros after the decimal point, using an exponent only when plain form would pass the digit limit; does not round; raises `ComputationInvalid`.
+- `expressions.number`: reads an integer, decimal string or `Decimal` as a finite, bounded `Decimal`; does not accept floats; raises `ComputationInvalid`.
+- `expressions.parse`: parses an expression and refuses constructs, calls and literals outside the allowed set; does not evaluate it or check that names exist; raises `ComputationInvalid`, or `UnicodeEncodeError` for unpaired surrogates.
+- `expressions.references`: returns the data names and dotted fields an expression reads; does not report fields read with brackets or check that names exist; raises as `parse` does.
+
+### `market`
+
+- `market.qualify_cutoff`: checks that a complete report's observations fit the given measurement, publication and retrieval times and, for prices, that identities and actions are not later than the cutoff; does not use the cutoff for filings or decide whether the source was available by it, so call `temporal.qualify_time` first; raises `EvidenceInvalid`, or `TypeError` when the publication or availability time is unknown.
+- `market.validate_captured`: checks that normalized metadata and its structured view match a market report; does not validate the original delivery; raises `EvidenceInvalid`.
+- `market.validate_closure`: checks a market delivery's files and shapes and lists missing scope as gaps with `complete` false, while `valid` stays true; does not authenticate the provider or establish availability; raises `EvidenceInvalid`, or `decimal.InvalidOperation` for a number whose exponent is too large.
+
+### `packets`
+
+- `packets.validate_delivery`: checks a packet delivery's manifest, declared provenance and file digests and returns the manifest and packet path; does not validate the packet or test the provenance claims; raises `IntakeInvalid`.
+
+### `quotes`
+
+- `quotes.normalize_quote_text`: folds Unicode forms, quote marks, dashes, line-break hyphens, blanks and case; compares nothing; raises `TypeError` for non-text.
+- `quotes.quote_match`: counts a quote in a text exactly, and after folding only if there is no exact match; counts overlapping matches once and gives no verdict, and an empty quote matches; raises `TypeError` or `AttributeError` for non-text.
+- `quotes.resolve_location_hint`: selects the title, the page, or the one section whose heading contains the hint or is contained in it, and the whole body without a hint; returns no text when none or several match, and does not look for a quote; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
+- `quotes.verify_quote`: decides whether a quote is found exactly once at the location named, as `quote_match` counts; does not require whole words or numbers, refuse an empty quote, or check that the record matches its source; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
+
+### `records`
+
+- `records.split_record`: splits a record into frontmatter and body and reports unreadable frontmatter in its third value; does not check any field; raises `AttributeError` for non-text.
+- `records.validate_normalized_record`: lists the contract violations that can be decided from one record, its manifest entries and configuration; does not read sidecar files or original evidence, so records that need them are reported as violations; raises `TypeError` unless `usage_configured` is a `bool`, and `TypeError`, `ValueError` or `OverflowError` for some malformed frontmatter values.
+
+### `signatures`
+
+- `signatures.canonical_handoff_payload`: builds the signed bytes from `task_id`, `requested_by` and `chain_run_id`, reading a missing or non-text value as empty; ignores every other field; raises `AttributeError` for a value that is not a mapping.
+- `signatures.sign_handoff`: computes the HMAC-SHA256 signature of those three fields; does not cover claims or any other field, or refuse an empty secret; raises `AttributeError` for a secret that is not text and `ValueError` for one with unpaired surrogates.
+- `signatures.signature_details`: assembles the three detail fields of a verification; checks nothing; raises nothing.
+- `signatures.verify_handoff_signature`: returns an object whose `status` is `verified`, `invalid`, `unsigned` or `unconfigured` for a signature over those three fields; says nothing about other fields or who holds the secret, and accepts an empty secret; raises `TypeError` for a signature with non-ASCII characters and `ValueError` for a secret with unpaired surrogates.
+
+### `snapshots`
+
+- `snapshots.qualify_source`: validates the market delivery and the context packets that the manifest or execution record of one source names; does not report other files or authenticate producers; raises `SnapshotInvalid`, or `OverflowError` or `decimal.InvalidOperation` for out-of-range times and numbers in a market delivery.
+- `snapshots.verify_snapshot`: decides whether a bundle's historical bindings hold under your trust policy and returns a report; does not authorize current use; returns `valid` false with a reason for an invalid bundle, but raises `OverflowError` for a time outside the years 1 to 9999 in UTC, so treat any exception as invalid.
+
+### `structured`
+
+- `structured.anchor_value_matches`: compares a value with an expected one, numbers as decimals and text after folding; never matches objects or arrays; raises nothing for values parsed from JSON.
+- `structured.resolve_pointer`: follows a JSON pointer and returns the value or the reason it was not found; does not judge the value; raises `ValueError` only for an array index of more than 4,300 digits.
+- `structured.verify_anchor`: decides whether a pointer reaches a scalar equal to the expected value; does not check that the document belongs to any record; raises as `resolve_pointer` does.
+
+### `temporal`
+
+- `temporal.availability_receipt`: checks that a receipt names the record's source and stated times and that its proof files match their digests; does not authenticate the receipt or check the revision against the record's files; raises `EvidenceInvalid`.
+- `temporal.qualify_time`: refuses a source whose stated times do not allow its use at a cutoff; does not show that those times are true; raises `EvidenceInvalid`.
+- `temporal.request_document`: checks the form of a temporal request and the number of its entries and returns it; does not run it or limit its total size; raises `EvidenceInvalid`.
+- `temporal.source_times`: parses a source's temporal claims and checks their order and referenced files; does not show that they are true; raises `EvidenceInvalid`.
+
+## Version mapping
+
+`evidence-wiki-core` has its own version number, so the version does not say which
+`evidence-wiki` release a build matches. The source digest does: it covers the
+names and original bytes of the scripts that both distributions are built from.
+
+```python
+import evidence_wiki
+import evidence_wiki_core
+
+evidence_wiki_core.identity()["source_digest"]
+evidence_wiki.contract()["verification_core"]["source_digest"]
+```
+
+Equal values mean that both come from the same script source. The digest does not
+cover the public modules' list of names, the package's own files or the build tool,
+so two core versions can share a digest. Install an
+`evidence-wiki` release, or check out a commit, and compare its value with yours;
+several commits share one digest when none of them changed these scripts.
+
+The digest identifies the source a build was made from. It is recorded at build
+time in `evidence_wiki_core`, so it does not prove that the installed files are
+unmodified.
+
+Only the public names above and those of the public modules are interfaces.
+Modules whose names begin with an underscore are private and change without notice.
