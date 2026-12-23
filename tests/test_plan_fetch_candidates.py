@@ -10,14 +10,19 @@ tier is below the request's required threshold. Planning never fetches:
 """
 
 import contextlib
+import datetime
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
+from tests._damaged_yaml import DAMAGED_YAML_LINES
 from tests._script_loader import load_script as load_script_module
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -890,6 +895,325 @@ class PlanFetchCandidatesTests(unittest.TestCase):
             self.assertFalse(report["network_io_executed"])
             for path, text in before.items():
                 self.assertEqual(text, path.read_text(encoding="utf-8"))
+
+    # --- coverage manifests that cannot be read ----------------------
+
+    LEGAL_FACET = {"facet_id": "legal", "evidence_path": "legal_current_figure", "source_policy": "official_primary"}
+
+    def write_low_trust_workspace(self, root: Path) -> tuple[Path, str]:
+        cand = candidate(
+            "cand-low-legal",
+            "req-test01",
+            source_type="official_legal",
+            url="https://mirror.example/legal",
+            trust_tier="secondary_reputable",
+            evidence_path="legal_current_figure",
+        )
+        return self.write_workspace(root, candidates=[cand])
+
+    def assert_plan_refused(self, workspace: Path, request_id: str, paths: list[str]) -> dict:
+        code, stdout, stderr = self.run_plan(workspace, request_id)
+        self.assertEqual(2, code, stdout)
+        self.assertEqual("", stdout)
+        payload = json.loads(stderr)
+        self.assertEqual("COVERAGE_MANIFEST_INVALID", payload["error_code"])
+        manifests = payload["details"]["manifests"]
+        self.assertEqual(paths, [manifest["path"] for manifest in manifests])
+        for manifest in manifests:
+            self.assertTrue(manifest["reason"])
+            self.assertIn(f"{manifest['path']}: {manifest['reason']}", payload["message"])
+        return payload
+
+    def test_plan_is_refused_while_the_linked_manifest_cannot_be_loaded(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            valid = manifest.read_bytes()
+            damaged = {damage: valid + line for damage, line in DAMAGED_YAML_LINES.items()}
+            damaged["number too large for a float"] = valid + b"note: 1" + b":00" * 200 + b".5\n"
+            for top_level in (b"- required_facets", b"[]", b"false", b"0", b"''"):
+                damaged[f"not a mapping: {top_level.decode()}"] = top_level + b"\n"
+            for damage, content in damaged.items():
+                with self.subTest(damage=damage):
+                    manifest.write_bytes(content)
+
+                    self.assert_plan_refused(workspace, request_id, ["sources/coverage/which-benchmarks.yml"])
+
+                    self.assertEqual(content, manifest.read_bytes())
+
+            manifest.write_bytes(valid)
+            self.assertEqual("official_primary", self.plan(workspace, request_id)["min_trust_tier"])
+
+    def test_plan_is_refused_for_manifests_beside_a_readable_linked_one(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            nested = manifest.parent / "nested"
+            nested.mkdir()
+            (manifest.parent / "another-question.yml").write_bytes(DAMAGED_YAML_LINES["syntax error"])
+            (nested / "third-question.yaml").write_bytes(DAMAGED_YAML_LINES["impossible date"])
+
+            self.assert_plan_refused(
+                workspace,
+                request_id,
+                ["sources/coverage/another-question.yml", "sources/coverage/nested/third-question.yaml"],
+            )
+
+    def test_text_output_names_the_manifest_that_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            manifest.write_bytes(DAMAGED_YAML_LINES["impossible date"])
+            stdout, stderr = io.StringIO(), io.StringIO()
+
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = REQUESTS.main(["--project-root", str(workspace), "plan-fetch", "--request-id", request_id])
+
+            self.assertEqual(2, code)
+            self.assertEqual("", stdout.getvalue())
+            self.assertIn("COVERAGE_MANIFEST_INVALID", stderr.getvalue())
+            self.assertIn("sources/coverage/which-benchmarks.yml", stderr.getvalue())
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads files without permission")
+    def test_plan_is_refused_while_a_manifest_or_its_directory_cannot_be_opened(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            name = "sources/coverage/which-benchmarks.yml"
+            for path, mode, named in (
+                (manifest, 0o000, name),
+                (manifest.parent, 0o000, "sources/coverage"),
+                (manifest.parent, 0o444, name),
+            ):
+                with self.subTest(path=path.name, mode=oct(mode)):
+                    before = path.stat().st_mode
+                    path.chmod(mode)
+                    try:
+                        self.assert_plan_refused(workspace, request_id, [named])
+                    finally:
+                        path.chmod(before)
+
+    def test_plan_is_refused_for_a_manifest_that_links_to_nothing(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            manifest.unlink()
+            manifest.symlink_to("moved-away.yml")
+
+            self.assert_plan_refused(workspace, request_id, ["sources/coverage/which-benchmarks.yml"])
+
+    def write_configured_coverage(self, root: Path) -> tuple[Path, str, Path]:
+        """A workspace whose linked manifest is in ``sources/private/coverage``."""
+        workspace, request_id = self.write_low_trust_workspace(root)
+        config = workspace / "research.yml"
+        text = config.read_text(encoding="utf-8")
+        config.write_text(text.replace("sources:\n", "sources:\n  coverage_dir: sources/private/coverage\n"), "utf-8")
+        manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+        coverage = workspace / "sources" / "private" / "coverage"
+        coverage.parent.mkdir()
+        manifest.parent.rename(coverage)
+        self.assertEqual("coverage_manifest", self.plan(workspace, request_id)["policy_source"])
+        return workspace, request_id, coverage
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads files without permission")
+    def test_plan_is_refused_while_the_coverage_directory_cannot_be_reached(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id, coverage = self.write_configured_coverage(Path(tmpdir))
+            coverage.parent.chmod(0o000)
+            try:
+                self.assert_plan_refused(workspace, request_id, ["sources/private/coverage"])
+            finally:
+                coverage.parent.chmod(0o755)
+
+    def test_plan_is_refused_while_the_coverage_directory_is_a_link_to_nothing_or_a_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id, coverage = self.write_configured_coverage(Path(tmpdir))
+            named = ["sources/private/coverage"]
+            moved = coverage.with_name("moved")
+            coverage.rename(moved)
+            coverage.symlink_to("unmounted")
+            self.assert_plan_refused(workspace, request_id, named)
+            coverage.unlink()
+            coverage.write_bytes(b"")
+            self.assert_plan_refused(workspace, request_id, named)
+            coverage.unlink()
+            coverage.symlink_to("moved")
+            self.assertEqual("coverage_manifest", self.plan(workspace, request_id)["policy_source"])
+            coverage.unlink()
+            moved.rename(coverage)
+            private = coverage.parent
+            private.rename(private.with_name("elsewhere"))
+            private.symlink_to("unmounted")
+            self.assert_plan_refused(workspace, request_id, named)
+            # Behind a working link, a coverage directory that does not exist is only missing.
+            private.unlink()
+            (private.parent / "bare").mkdir()
+            private.symlink_to("bare")
+            self.assertEqual("request_min_trust_tier", self.plan(workspace, request_id)["policy_source"])
+
+    def test_plan_is_refused_for_a_coverage_directory_the_system_cannot_name(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            config = workspace / "research.yml"
+            text = config.read_text(encoding="utf-8")
+            for escape, character in (("\\0", "\0"), ("\\uD800", "\ud800")):
+                with self.subTest(escape=escape):
+                    configured = f'sources:\n  coverage_dir: "sources/{escape}"\n'
+                    config.write_text(text.replace("sources:\n", configured), encoding="utf-8")
+
+                    self.assert_plan_refused(workspace, request_id, [f"sources/{character}"])
+
+    def test_plan_ignores_a_pipe_named_like_a_manifest(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            os.mkfifo(manifest.with_name("pipe.yml"))
+
+            # A separate process, because reading the pipe would never return.
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPTS / "source_requests.py"), "--project-root", str(workspace),
+                    "plan-fetch", "--request-id", request_id, "--format", "json",
+                ],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("coverage_manifest", json.loads(result.stdout)["policy_source"])
+
+    # --- coverage manifests that load but are not valid --------------
+
+    def dump_with_hexadecimal(self, document: dict) -> str:
+        """YAML text with integers in base 16, which Python reads and writes without a digit limit."""
+
+        class Dumper(yaml.SafeDumper):
+            pass
+
+        Dumper.add_representer(int, lambda dumper, value: dumper.represent_scalar("tag:yaml.org,2002:int", hex(value)))
+        return yaml.dump(document, Dumper=Dumper, sort_keys=False)
+
+    def test_plan_is_refused_while_a_manifest_is_not_valid(self):
+        def in_facet(key, value):
+            return lambda document: document["required_facets"][0].__setitem__(key, value)
+
+        def misspell_section(document):
+            document["requried_facets"] = document.pop("required_facets")
+
+        recursive: list = []
+        recursive.append(recursive)
+        changes = {
+            "no source policy": in_facet("source_policy", None),
+            "misspelt source policy": in_facet("source_policy", "official_primry"),
+            "undeclared pack policy": in_facet("source_policy", "pack:other/source"),
+            "empty evidence path": in_facet("evidence_path", ""),
+            "request ids not a list": in_facet("blocking_request_ids", "req-test01"),
+            "section not a list": lambda document: document.update(required_facets={"legal": {}}),
+            "facet not a mapping": lambda document: document.update(required_facets=["legal"]),
+            "misspelt section": misspell_section,
+            "date as description": in_facet("description", datetime.date(2026, 3, 1)),
+            "bytes as description": in_facet("description", b"hello"),
+            "recursive description": in_facet("description", recursive),
+            "minimum too large to print": in_facet("min_sources", 16**5000),
+            "slug not a valid address": lambda document: document.update(question_slug="http://["),
+            "verdict not text": lambda document: document.update(coverage_verdict=["pending"]),
+            "keys of mixed types": lambda document: document.update({1: "x", "other": "y"}),
+            "revision basis not valid": lambda document: document.update(revision_basis={"revision_id": "x"}),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            valid = manifest.read_text(encoding="utf-8")
+            for name, change in changes.items():
+                with self.subTest(change=name):
+                    document = yaml.safe_load(valid)
+                    change(document)
+                    text = self.dump_with_hexadecimal(document)
+                    manifest.write_text(text, encoding="utf-8")
+
+                    self.assert_plan_refused(workspace, request_id, ["sources/coverage/which-benchmarks.yml"])
+
+    def declare_pack_policy(self, workspace: Path, policy_id: str) -> None:
+        pack = {"name": "legal", "policy_vocabularies": {"source_policy": {policy_id: "Sources the pack allows."}}}
+        with (workspace / "research.yml").open("a", encoding="utf-8") as config:
+            config.write(yaml.safe_dump({"domain_pack": pack}))
+
+    def test_policy_the_domain_pack_declares_is_accepted(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            self.declare_pack_policy(workspace, "pack:legal/court-records")
+            self.write_coverage_manifest(
+                workspace, request_id, [{**self.LEGAL_FACET, "source_policy": "pack:legal/court-records"}]
+            )
+
+            report = self.plan(workspace, request_id)
+
+        self.assertEqual("coverage_manifest", report["policy_source"])
+        self.assertEqual("pack:legal/court-records", report["policy_facets"][0]["source_policy"])
+
+    def test_invalid_pack_policies_are_a_config_error_only_when_a_manifest_needs_them(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            self.declare_pack_policy(workspace, "not-namespaced")
+            self.assertEqual("request_min_trust_tier", self.plan(workspace, request_id)["policy_source"])
+            self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+
+            code, stdout, stderr = self.run_plan(workspace, request_id)
+
+        self.assertEqual((2, ""), (code, stdout))
+        payload = json.loads(stderr)
+        self.assertEqual("CONFIG_INVALID", payload["error_code"])
+        self.assertIn("not-namespaced", payload["message"])
+
+    def test_pack_policy_sections_not_named_in_text_are_a_config_error(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            with (workspace / "research.yml").open("a", encoding="utf-8") as config:
+                config.write("domain_pack:\n  name: legal\n  policy_vocabularies: {1: {}, other: {}}\n")
+
+            code, stdout, stderr = self.run_plan(workspace, request_id)
+
+        self.assertEqual((2, ""), (code, stdout))
+        self.assertEqual("CONFIG_INVALID", json.loads(stderr)["error_code"])
+
+    def test_optional_facet_sets_the_policy_too(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+            facet = {**document["required_facets"].pop(), "required": False, "min_sources": 3}
+            document["optional_facets"].append(facet)
+            manifest.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+            report = self.plan(workspace, request_id)
+
+        self.assertEqual("official_primary", report["min_trust_tier"])
+        self.assertEqual([3], [facet["min_sources"] for facet in report["policy_facets"]])
+
+    def test_padded_request_id_still_links_its_facet(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            self.write_coverage_manifest(workspace, f" {request_id} ", [self.LEGAL_FACET])
+
+            self.assertEqual("official_primary", self.plan(workspace, request_id)["min_trust_tier"])
+
+    def test_missing_and_empty_manifests_declare_no_policy(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace, request_id = self.write_low_trust_workspace(Path(tmpdir))
+            manifest = self.write_coverage_manifest(workspace, request_id, [self.LEGAL_FACET])
+            manifest.unlink()
+            manifest.parent.rmdir()
+            self.assertEqual("request_min_trust_tier", self.plan(workspace, request_id)["policy_source"])
+            (manifest.parent / "directory.yml").mkdir(parents=True)
+            self.assertEqual("request_min_trust_tier", self.plan(workspace, request_id)["policy_source"])
+            for content in (b"", b"# nothing recorded yet\n", b"{}\n"):
+                with self.subTest(content=content):
+                    manifest.write_bytes(content)
+
+                    report = self.plan(workspace, request_id)
+
+                    self.assertEqual("request_min_trust_tier", report["policy_source"])
+                    self.assertEqual("secondary_reputable", report["min_trust_tier"])
 
 
 if __name__ == "__main__":

@@ -346,6 +346,24 @@
   shown whole. For 62 questions about this repository's own documents, a
   4,096-character excerpt holds the answer 42 times instead of 8.
 
+- Refuse to plan a fetch while a coverage manifest cannot be read or is not
+  valid. `source_requests.py plan-fetch` skipped a manifest with a YAML syntax
+  error without a warning, so a request whose facet it held was planned with the
+  request's own, possibly weaker, trust tier. The same happened with a manifest
+  whose top level is not a mapping, one it had no permission to open, a link to a
+  missing file, a coverage directory it could not reach or list, and a facet with
+  an empty `source_policy` or `evidence_path` or with `blocking_request_ids` that
+  is not a list. A misspelt `source_policy` was planned with the default tier. A
+  value YAML cannot load, such as an unquoted `2026-02-31`, or a facet
+  description that is not text stopped the command with a traceback. It now
+  refuses with `COVERAGE_MANIFEST_INVALID` and names each such path with the
+  reason. Policies the domain pack declares are accepted. One such manifest stops
+  planning for every request, because an unreadable one does not show which
+  requests it covers and an invalid one is not used in part. Missing and empty
+  manifests still declare no policy. Invalid `domain_pack.policy_vocabularies`
+  are refused with `CONFIG_INVALID` when there is a manifest to check. Run
+  `evidence-wiki upgrade` to refresh a workspace.
+
 - Refuse a normalized record whose `source_id` begins or ends with whitespace.
   The manifest-entry check looked the source up by the stripped id, while the
   host-capture, qualified-packet, execution, market and usage checks looked it
