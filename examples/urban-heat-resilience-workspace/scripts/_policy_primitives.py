@@ -429,7 +429,7 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def _as_utc_earliest(value: datetime) -> datetime:
+def _as_utc_earliest(value: datetime) -> datetime | None:
     """The earliest instant a value could denote, for reading delivered evidence.
 
     Only :func:`datetime_from_value` uses this. A delivered timestamp that names no
@@ -440,6 +440,9 @@ def _as_utc_earliest(value: datetime) -> datetime:
     A value within the offset of ``datetime.min`` cannot be shifted at all, so it is left
     where it is rather than raising: at that distance every ``max_age`` bound has failed
     by millions of years, and no bound exists that fourteen hours could flip.
+
+    A value whose stated offset moves it outside the years 1 to 9999 is no instant at
+    all, so it is ``None``, like any other text that is not a time.
     """
     if value.tzinfo is None:
         stamped = value.replace(tzinfo=timezone.utc)
@@ -447,7 +450,10 @@ def _as_utc_earliest(value: datetime) -> datetime:
             return stamped - MAX_UTC_OFFSET
         except OverflowError:
             return stamped
-    return value.astimezone(timezone.utc)
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 #: A trailing UTC designator. RFC 3339 §5.6 spells its ABNF case-insensitively, so a
@@ -860,7 +866,10 @@ def _canonical_operand(value: Any) -> Any:
     failing as "not a scalar".
     """
     if isinstance(value, datetime):
-        return _as_utc(value).isoformat().replace("+00:00", "Z")
+        try:
+            return _as_utc(value).isoformat().replace("+00:00", "Z")
+        except OverflowError:  # outside the years 1 to 9999 in UTC: compare it as written
+            return value.isoformat()
     if isinstance(value, date):
         return value.isoformat()
     return value

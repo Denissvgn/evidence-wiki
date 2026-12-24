@@ -43,12 +43,19 @@ def parsed_time(value, *, aware):
     return result
 
 
+def shifted(value, zone):
+    try:
+        return value.astimezone(zone)
+    except OverflowError:  # in the zone the time falls outside the years 1 to 9999
+        raise ComputationInvalid("computation_clock_invalid") from None
+
+
 def local_instant(value, zone, policy):
     naive = parsed_time(value, aware=False) if type(value) is str else value
     if naive.tzinfo is not None:
-        return naive.astimezone(timezone.utc)
+        return shifted(naive, timezone.utc)
     options = sorted({instant for fold in (0, 1)
-                      if (instant := naive.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc))
+                      if (instant := shifted(naive.replace(tzinfo=zone, fold=fold), timezone.utc))
                       .astimezone(zone).replace(tzinfo=None) == naive})
     if not options:
         require(policy["nonexistent"] == "skip", "computation_clock_nonexistent")
@@ -84,7 +91,7 @@ def validate_clock(definition):
     clock = definition["clock"]
     zone, _identity = zone_identity(clock["timezone"])
     if clock["as_of"] is not None:
-        parsed_time(clock["as_of"], aware=True)
+        shifted(parsed_time(clock["as_of"], aware=True), timezone.utc)
     for item in definition["cadence"].values():
         trigger = item["trigger"]
         if trigger["type"] == "cron":
@@ -95,7 +102,7 @@ def validate_clock(definition):
 
 def cron_neighbors(trigger, now, zone, clock, budget):
     minutes, hours, days, months, weekdays = cron_fields(trigger["expression"])
-    today = now.astimezone(zone).date()
+    today = shifted(now, zone).date()
     previous = following = None
     for distance in range(clock["search_days"] + 1):
         for direction in ([0] if distance == 0 else [-1, 1]):
@@ -145,7 +152,7 @@ def elapsed_neighbors(trigger, now, zone, clock):
         count = (delta.days * 86400 + delta.seconds) // interval
         return anchor + timedelta(seconds=count * interval), anchor + timedelta(seconds=(count + 1) * interval)
     months = amount * (12 if unit == "years" else 1)
-    start, current = anchor.astimezone(zone), now.astimezone(zone)
+    start, current = shifted(anchor, zone), shifted(now, zone)
     count = max(0, ((current.year - start.year) * 12 + current.month - start.month) // months)
     def occurrence(index):
         total = start.year * 12 + start.month - 1 + index * months
@@ -170,7 +177,7 @@ def evaluate_schedules(definition, as_of, evaluator, resolve_inputs, input_id, *
     effective = as_of if as_of is not None else clock["as_of"]
     require(effective is not None or not definition["cadence"], "computation_clock_required")
     zone, identity = zone_identity(clock["timezone"])
-    now = parsed_time(effective, aware=True).astimezone(timezone.utc) if effective is not None else None
+    now = shifted(parsed_time(effective, aware=True), timezone.utc) if effective is not None else None
     policy_id = content_id("computation-schedule-policy/v1", {**definition, "clock": {**clock, "as_of": None}})
     rows = []
     for key, item in sorted(definition["cadence"].items()):

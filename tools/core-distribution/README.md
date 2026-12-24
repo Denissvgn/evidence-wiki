@@ -55,8 +55,7 @@ current use of the evidence.
 What each function decides, what it leaves undecided, and what it raises. A value
 of the wrong Python type, as an argument or inside one (for example a list where
 parsed JSON or YAML should hold text), can raise `TypeError`, `AttributeError` or
-`KeyError` besides what is listed. A time that falls outside the years 1 to 9999
-in UTC raises `OverflowError`, and text with unpaired surrogates can raise
+`KeyError` besides what is listed. Text with unpaired surrogates can raise
 `UnicodeEncodeError`, a subclass of `ValueError`. When the input is untrusted,
 catch these too. `ComputationInvalid`, `EvidenceInvalid`,
 `IntakeInvalid` and `SnapshotInvalid` are subclasses of `ValueError`.
@@ -95,7 +94,7 @@ Three results are easy to over-read:
 - `computation.definition_id`: computes the identifier of a declaration; does not validate it; raises as `canonical_bytes` does.
 - `computation.schemas`: returns the JSON schemas of declarations and results; validates nothing; raises nothing.
 - `computation.validate_result`: checks that a result has the expected form and that its `result_id` matches its contents; does not recompute any value, validate the declaration inside it, or check its other identifiers or sources; raises `ComputationInvalid`.
-- `computation.validate_yaml`: refuses YAML that is too large, too deep or does not parse, and duplicate or non-text keys and repeated aliased values in a `computation` block; does not refuse one alias to a value defined outside the block, or check the declaration itself; raises `ComputationInvalid`, or `RecursionError` for very deep nesting.
+- `computation.validate_yaml`: refuses YAML that is too large, too deep or does not parse, and duplicate or non-text keys and aliases in a `computation` block at any depth, and an alias that repeats such a block; does not refuse other aliases, or check the declaration itself; raises `ComputationInvalid`, or `RecursionError` for very deep nesting.
 
 ### `expressions`
 
@@ -109,7 +108,7 @@ Three results are easy to over-read:
 
 - `market.qualify_cutoff`: checks that a complete report's observations fit the given measurement, publication and retrieval times and, for prices, that identities and actions are not later than the cutoff; does not use the cutoff for filings or decide whether the source was available by it, so call `temporal.qualify_time` first; raises `EvidenceInvalid`, or `TypeError` when the publication or availability time is unknown.
 - `market.validate_captured`: checks that normalized metadata and its structured view match a market report; does not validate the original delivery; raises `EvidenceInvalid`.
-- `market.validate_closure`: checks a market delivery's files and shapes and lists missing scope as gaps with `complete` false, while `valid` stays true; does not authenticate the provider or establish availability; raises `EvidenceInvalid`, or `decimal.InvalidOperation` for a number whose exponent is too large.
+- `market.validate_closure`: checks a market delivery's files and shapes and lists missing scope as gaps with `complete` false, while `valid` stays true; does not authenticate the provider or establish availability; raises `EvidenceInvalid`.
 
 ### `packets`
 
@@ -119,7 +118,7 @@ Three results are easy to over-read:
 
 - `quotes.normalize_quote_text`: folds Unicode forms, quote marks, dashes, line-break hyphens, blanks and case; compares nothing; raises `TypeError` for non-text.
 - `quotes.quote_match`: counts a quote in a text exactly, and after folding only if there is no exact match; counts overlapping matches once and gives no verdict, and an empty quote matches; raises `TypeError` or `AttributeError` for non-text.
-- `quotes.resolve_location_hint`: selects the title, the page, or the one section whose heading contains the hint or is contained in it, and the whole body without a hint; returns no text when none or several match, and does not look for a quote; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
+- `quotes.resolve_location_hint`: selects the title, the page, or the one section whose heading contains the hint or is contained in it, and the whole body without a hint; a heading of only blanks or soft hyphens matches no hint; returns no text when none or several match, and does not look for a quote; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 - `quotes.verify_quote`: decides whether a quote is found exactly once at the location named, as `quote_match` counts; does not require whole words or numbers, refuse an empty quote, or check that the record matches its source; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 
 ### `records`
@@ -136,8 +135,8 @@ Three results are easy to over-read:
 
 ### `snapshots`
 
-- `snapshots.qualify_source`: validates the market delivery and the context packets that the manifest or execution record of one source names; does not report other files or authenticate producers; raises `SnapshotInvalid`, or `OverflowError` or `decimal.InvalidOperation` for out-of-range times and numbers in a market delivery.
-- `snapshots.verify_snapshot`: decides whether a bundle's historical bindings hold under your trust policy and returns a report; does not authorize current use; returns `valid` false with a reason for an invalid bundle, but raises `OverflowError` for a time outside the years 1 to 9999 in UTC, so treat any exception as invalid.
+- `snapshots.qualify_source`: validates the market delivery and the context packets that the manifest or execution record of one source names; does not report other files or authenticate producers; raises `SnapshotInvalid`.
+- `snapshots.verify_snapshot`: decides whether a bundle's historical bindings hold under your trust policy and returns a report; does not authorize current use; returns `valid` false with a reason for an invalid bundle, but does not catch every exception a `qualify_source` of your own can raise, so treat any exception as invalid.
 
 ### `structured`
 

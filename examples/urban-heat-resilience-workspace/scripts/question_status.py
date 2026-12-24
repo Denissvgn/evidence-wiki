@@ -173,12 +173,13 @@ def review_age_hours(requested_at: str | None, now: datetime | None = None) -> f
         return None
     try:
         parsed = datetime.fromisoformat(requested_at.strip().replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):  # in UTC a time can fall outside the years 1 to 9999
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
     moment = now or datetime.now(timezone.utc)
-    return (moment - parsed.astimezone(timezone.utc)).total_seconds() / 3600
+    return (moment - parsed).total_seconds() / 3600
 
 
 def review_queue_label(record: dict[str, Any]) -> str:

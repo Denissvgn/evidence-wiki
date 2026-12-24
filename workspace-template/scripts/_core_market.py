@@ -77,7 +77,7 @@ def provider_document(data: bytes) -> dict[str, Any]:
     try:
         value = json.loads(data, parse_float=Decimal, parse_int=int,
                            parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid("invalid_market_decimal")))
-    except (ValueError, RecursionError, UnicodeError) as exc:
+    except (ValueError, RecursionError, UnicodeError, InvalidOperation) as exc:  # the last for an exponent out of range
         raise EvidenceInvalid("invalid_market_provider_json") from exc
     return value
 
@@ -252,7 +252,7 @@ def price_observations(request: Any, pages: list[dict[str, Any]], identities: li
     mapping_time = datetime.combine(date.fromisoformat(mapping_date), datetime.min.time(), timezone.utc) if mapping_date else None
     try:
         ZoneInfo(request["timezone"])
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:  # the last for a name too long for a file
         raise EvidenceInvalid("invalid_market_timezone") from exc
     expected = bounded_list(request["expected_bars"], maximum=MAX_OBSERVATIONS, minimum=1)
     by_key = {}
@@ -296,7 +296,8 @@ def price_observations(request: Any, pages: list[dict[str, Any]], identities: li
                     gaps.add("duplicate_or_conflicting_price_bar")
                 seen.add(key)
                 when = mapping_time or at
-                until = when + timedelta(days=1) if mapping_date else when
+                # The last day of the year 9999 ends with the last time there is.
+                until = when + min(timedelta(days=1), datetime.max.replace(tzinfo=timezone.utc) - when) if mapping_date else when
                 matches = [item for item in identities if item["symbol"] == symbol
                            and timestamp(item["valid_from"]) <= until
                            and (item["valid_to"] is None or when < timestamp(item["valid_to"]))]

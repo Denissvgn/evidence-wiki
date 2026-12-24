@@ -3319,14 +3319,15 @@ def _action_timeout(work_order: dict[str, Any], fallback: int) -> int:
         expires_at = lease.get("expires_at")
         try:
             expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
-        except (TypeError, ValueError) as exc:
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            expiry = expiry.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError) as exc:  # in UTC a time can fall outside the years 1 to 9999
             raise OrchestrationHostError(
                 "ORCHESTRATION_LEASE_INVALID: Work order lease expiry is invalid; the action remains resumable.",
                 exit_code=EXIT_RUNNER_FAILED,
             ) from exc
-        if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=timezone.utc)
-        remaining_seconds = int((expiry.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds())
+        remaining_seconds = int((expiry - datetime.now(timezone.utc)).total_seconds())
         if remaining_seconds < 1:
             raise OrchestrationHostError(
                 "ORCHESTRATION_LEASE_EXPIRED: Work order lease expired before worker launch; resume the same "

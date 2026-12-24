@@ -168,10 +168,11 @@ CASES.refusal("observed_execution", "finished-is-not-a-date", kwargs=run(finishe
               message="invalid_timestamp", guard=FINISHED_AT)
 CASES.refusal("observed_execution", "started-is-not-a-date", kwargs=run(started_at="2026-13-01T03:04:05Z"), raises=INVALID,
               message="invalid_timestamp", guard=STARTED_AT)
-CASES.refusal("observed_execution", "finished-out-of-range-in-utc", kwargs=run(finished_at="0001-01-01T00:00:00+00:01"),
-              raises="builtins.OverflowError", message="date value out of range", guard=FINISHED_AT)
-CASES.refusal("observed_execution", "started-out-of-range-in-utc", kwargs=run(started_at="9999-12-31T23:59:59-00:01"),
-              raises="builtins.OverflowError", message="date value out of range", guard=STARTED_AT)
+for slug, text in (("first", "0001-01-01T00:00:00+00:01"), ("last", "9999-12-31T23:59:59-00:01")):
+    CASES.refusal("observed_execution", f"finished-{slug}-time-out-of-range", kwargs=run(finished_at=text), raises=INVALID,
+                  message="invalid_timestamp", guard=FINISHED_AT)
+    CASES.refusal("observed_execution", f"started-{slug}-time-out-of-range", kwargs=run(started_at=text), raises=INVALID,
+                  message="invalid_timestamp", guard=STARTED_AT)
 # What cannot be written as canonical JSON is refused by the writer, as it is.
 CASES.refusal("observed_execution", "basis-holds-nan", kwargs=run(basis={"x": float("nan")}), raises="builtins.ValueError",
               message="Out of range float values are not JSON compliant: nan", guard=CANONICAL)
@@ -574,14 +575,12 @@ verify("signed-receipt-with-a-revoked-key", sign(), host=trust(revoked_keys=["ke
 verify("signed-receipt-with-a-revoked-envelope", sign(), host=trust(revoked_envelopes=[PAYLOAD_ID]))
 verify("signed-receipt-and-no-trust", sign(), host=None)
 verify("signed-receipt-for-another-role-than-asked", sign(role="generator"))
-
-# A time that leaves the supported years once converted is not caught by the verifier.
-CASES.refusal("verify_attestation", "issued-out-of-range-in-utc", args=[envelope(issued_at="0001-01-01T00:00:00+00:01"), "evaluator", trust(), NOW],
-              raises="builtins.OverflowError", message="date value out of range", guard='timestamp(auth["issued_at"])')
-CASES.refusal("verify_attestation", "policy-start-out-of-range-in-utc", args=[envelope(), "evaluator", trust(not_before="0001-01-01T00:00:00+00:01"), NOW],
-              raises="builtins.OverflowError", message="date value out of range", guard=('timestamp(policy["not_before"])', 2))
-CASES.refusal("verify_attestation", "expires-out-of-range-in-utc", args=[envelope(expires_at="9999-12-31T23:59:59-00:01"), "evaluator", trust(), NOW],
-              raises="builtins.OverflowError", message="date value out of range", guard='timestamp(auth["expires_at"])')
+# A time that leaves the years 1 to 9999 in UTC makes the attestation invalid, whether the receipt or the policy holds it.
+for slug, text in (("first", "0001-01-01T00:00:00+00:01"), ("last", "9999-12-31T23:59:59-00:01")):
+    for field in ("issued_at", "expires_at"):
+        verify(f"signed-receipt-{field.replace('_', '-')}-{slug}-time-out-of-range", sign(**{field: text}))
+    for field in ("not_before", "expires_at"):
+        verify(f"policy-{field.replace('_', '-')}-{slug}-time-out-of-range", sign(), host=trust(**{field: text}))
 
 # ----------------------------------------------------------------------------- load_trust
 # Only the selection in the configuration is checked before the policy is read from the host's file.
@@ -1074,3 +1073,13 @@ restate_moved_guards("the guard named a line that moved, and now names this stem
         'load_trust:selection-has-an-extra-field',
     )),
 ))
+
+OUT_OF_RANGE = "withdrawn: a time outside the years 1 to 9999 in UTC is now refused as an invalid time, so the frozen OverflowError no longer holds"
+for vector_id in (
+    "observed_execution:finished-out-of-range-in-utc",
+    "observed_execution:started-out-of-range-in-utc",
+    "verify_attestation:issued-out-of-range-in-utc",
+    "verify_attestation:policy-start-out-of-range-in-utc",
+    "verify_attestation:expires-out-of-range-in-utc",
+):
+    CASES.retire(vector_id, OUT_OF_RANGE)

@@ -26,10 +26,9 @@ def timestamp(value: Any) -> datetime:
     ):
         raise EvidenceInvalid("timestamp_requires_explicit_timezone")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, OverflowError) as exc:  # in UTC a time can fall outside the years 1 to 9999
         raise EvidenceInvalid("invalid_timestamp") from exc
-    return parsed.astimezone(timezone.utc)
 
 
 def name(value: Any) -> str:

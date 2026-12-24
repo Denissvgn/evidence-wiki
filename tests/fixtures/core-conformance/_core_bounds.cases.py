@@ -32,7 +32,7 @@ TS_RE = ('not re.fullmatch(\n        r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}
 TS_TYPE = ("not isinstance(value, str)", 1)
 TS_LENGTH = "len(value) > 40"
 TS_PARSE = 'datetime.fromisoformat(value.replace("Z", "+00:00"))'
-TS_UTC = "parsed.astimezone(timezone.utc)"
+TS_UTC = 'datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)'
 NO_ZONE = "timestamp_requires_explicit_timezone"
 for slug, text in (("hour-twenty-four", "2026-01-02T24:00:00Z"), ("offset-minute-sixty", "2026-01-02T03:04:05+01:60"),
                    ("zulu", "2026-01-02T03:04:05Z"), ("fraction-one-digit", "2026-01-02T03:04:05.5Z"),
@@ -96,11 +96,13 @@ for slug, text in (("month-thirteen", "2026-13-02T03:04:05Z"), ("month-zero", "2
                    ("fullwidth-digits", "２０２６-01-02T03:04:05Z"),
                    ("devanagari-digits-in-the-time", "2026-01-02T०३:04:05Z")):
     CASES.refusal("timestamp", f"parser-{slug}", args=[text], raises=INVALID, message="invalid_timestamp", guard=TS_PARSE)
-# The parsed time is converted to UTC outside the try block, so a time that leaves the supported years escapes as it is.
-for slug, text in (("earliest-pushed-back", "0001-01-01T00:00:00+00:01"), ("earliest-pushed-back-a-day", "0001-01-01T12:00:00+13:00"),
-                   ("latest-pushed-forward", "9999-12-31T23:59:59-00:01"), ("latest-pushed-forward-an-hour", "9999-12-31T23:59:59.999999-01:00")):
-    CASES.refusal("timestamp", f"conversion-{slug}", args=[text], raises="builtins.OverflowError",
-                  message="date value out of range", guard=TS_UTC)
+# A time that leaves the years 1 to 9999 when it is converted to UTC is refused like any other invalid time.
+for slug, text in (("first-with-positive-offset", "0001-01-01T00:00:00+01:00"), ("last-with-negative-offset", "9999-12-31T23:59:59.999999-01:00")):
+    CASES.value("timestamp", f"in-range-in-utc-{slug}", args=[text.replace("T00", "T01").replace("T23", "T22")])
+    CASES.refusal("timestamp", f"out-of-range-in-utc-{slug}", args=[text], raises=INVALID, message="invalid_timestamp", guard=TS_UTC)
+for slug, text in (("first-by-a-minute", "0001-01-01T00:00:00+00:01"), ("first-by-the-widest-offset", "0001-01-01T23:58:59+23:59"),
+                   ("last-by-a-minute", "9999-12-31T23:59:00-00:01"), ("last-by-the-widest-offset", "9999-12-31T00:01:00-23:59")):
+    CASES.refusal("timestamp", f"out-of-range-in-utc-{slug}", args=[text], raises=INVALID, message="invalid_timestamp", guard=TS_UTC)
 
 # ----------------------------------------------------------------------------- name
 NAME_TYPE = ("not isinstance(value, str)", 2)
@@ -342,3 +344,13 @@ CASES.refusal("require", "false-refuses-with-the-reason", args=[False, "some_rea
 CASES.refusal("require", "zero-refuses", args=[0, "zero"], raises=INVALID, message="zero", guard="raise EvidenceInvalid(reason)")
 CASES.refusal("require", "none-refuses", args=[None, "none"], raises=INVALID, message="none", guard="raise EvidenceInvalid(reason)")
 CASES.refusal("require", "empty-string-refuses", args=["", "empty"], raises=INVALID, message="empty", guard="raise EvidenceInvalid(reason)")
+
+# ----------------------------------------------------------------------------- ledger
+OUT_OF_RANGE = "withdrawn: a time outside the years 1 to 9999 in UTC is now refused as an invalid time, so the frozen OverflowError no longer holds"
+for vector_id in (
+    "timestamp:conversion-earliest-pushed-back",
+    "timestamp:conversion-earliest-pushed-back-a-day",
+    "timestamp:conversion-latest-pushed-forward",
+    "timestamp:conversion-latest-pushed-forward-an-hour",
+):
+    CASES.retire(vector_id, OUT_OF_RANGE)

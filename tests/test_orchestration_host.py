@@ -1701,6 +1701,16 @@ class OrchestrationHostTests(unittest.TestCase):
         ):
             orchestration._action_timeout(order, 60)
 
+    def test_action_timeout_refuses_a_lease_expiry_that_is_no_time(self):
+        for expiry in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "not-a-time"):
+            order = work_order()
+            order["lease"]["expires_at"] = expiry
+            with self.subTest(expiry=expiry), self.assertRaisesRegex(
+                orchestration.OrchestrationHostError,
+                "ORCHESTRATION_LEASE_INVALID",
+            ):
+                orchestration._action_timeout(order, 60)
+
     def test_running_attempt_blocks_worker_replay_until_lease_is_renewed(self):
         active = {"orchestration_id": "orch-1", "status": "active", "phase": "research"}
         with tempfile.TemporaryDirectory() as tmpdir:

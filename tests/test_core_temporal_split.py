@@ -43,6 +43,15 @@ def top_level(tree: str, stem: str) -> ast.Module:
 
 
 @each_tree
+def test_a_claimed_time_outside_the_supported_years_in_utc_is_refused(tree):
+    core = fresh(tree, "_core_temporal")
+    late = {"value": "9999-12-31T23:59:59-01:00", "basis": "source-declared"}
+    for check in (lambda: core.claim(late), lambda: core.interval({"start": late, "end": late})):
+        with pytest.raises(core.require.__globals__["EvidenceInvalid"], match="^invalid_timestamp$"):
+            check()
+
+
+@each_tree
 def test_every_moved_name_is_the_core_object(tree):
     temporal = fresh(tree, "_temporal_contract")
     core = temporal._core_temporal

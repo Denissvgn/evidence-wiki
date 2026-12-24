@@ -208,6 +208,28 @@ Vendor-controlled product specification.
                 "result": "quote_not_at_anchor",
             },
             {
+                "name": "blank_heading_is_no_section",
+                "quote": "Anchored evidence.",
+                "location_hint": "Missing Section",
+                "body": "# Evidence\n\nOther evidence.\n\n# \u00a0\n\nAnchored evidence.\n",
+                "result": "anchor_not_found",
+            },
+            {
+                "name": "blank_heading_leaves_the_named_section_unique",
+                "quote": "Anchored evidence.",
+                "location_hint": "Findings",
+                "body": "#   \n\nOther evidence.\n\n# Findings\n\nAnchored evidence.\n",
+                "result": "verified",
+                "anchor_type": "section",
+            },
+            {
+                "name": "blank_heading_still_ends_a_section",
+                "quote": "Anchored evidence.",
+                "location_hint": "Findings",
+                "body": "# Findings\n\nOther evidence.\n\n# \u00a0\n\nAnchored evidence.\n",
+                "result": "quote_not_at_anchor",
+            },
+            {
                 "name": "missing_anchor",
                 "quote": "Anchored evidence.",
                 "location_hint": "Missing Section",

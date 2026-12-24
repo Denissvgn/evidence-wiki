@@ -221,6 +221,39 @@ def test_pagination_requires_a_complete_ordered_chain():
         MARKET.validate_closure(SOURCE_ID, files)
 
 
+@pytest.mark.parametrize("token", [b"1e99999999999999999999999", b"-1E+99999999999999999999999", b"1e-99999999999999999999999"])
+def test_a_provider_number_beyond_the_decimal_range_refuses(token):
+    files, document = example()
+    page = files["page.json"].replace(b'"vw":20.50', b'"vw":' + token)
+    assert page != files["page.json"]
+    files, _ = revise(files, document, lambda doc, artifacts: (
+        artifacts.update({"page.json": page}),
+        doc["pages"][0]["artifact"].update(content_hash=binding(page)["content_hash"])))
+    with pytest.raises(MARKET.EvidenceInvalid, match="^invalid_market_provider_json$"):
+        MARKET.validate_closure(SOURCE_ID, files)
+
+
+def test_the_last_day_there_is_maps_symbols_like_the_day_before():
+    files, document = example()
+
+    def completeness(day, **listing_changes):
+        changed, _ = revise(files, document, lambda doc, _: (
+            doc["request"].update(asof=day), doc["listings"][0].update(listing_changes)))
+        return MARKET.validate_closure(SOURCE_ID, changed)["completeness"]
+
+    assert completeness("9999-12-31") == completeness("9999-12-30")
+    assert completeness("9999-12-31")["complete"]
+    for change in ({"valid_from": "9999-12-31T12:00:00Z"}, {"valid_to": "9999-12-31T12:00:00Z"}):
+        assert "symbol_mapping_date_ambiguous" in completeness("9999-12-31", **change)["gaps"]
+
+
+def test_a_timezone_name_too_long_for_a_file_refuses():
+    files, document = example()
+    files, _ = revise(files, document, lambda doc, _: doc["request"].update(timezone="A" * 256))
+    with pytest.raises(MARKET.EvidenceInvalid, match="^invalid_market_timezone$"):
+        MARKET.validate_closure(SOURCE_ID, files)
+
+
 @pytest.mark.parametrize("change", ["bytes", "duplicate-json", "overflow", "nan", "unrequested", "page-bound", "bad-date", "bad-timezone", "bad-schema", "missing-file", "extra-file"])
 def test_malformed_or_rebound_slices_refuse(tmp_path, change):
     files, document = example()

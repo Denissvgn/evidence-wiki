@@ -88,16 +88,12 @@ def page_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, An
 def section_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]]:
     hint = normalize_quote_text(location_hint)
     headings = list(_HEADING_RE.finditer(body))
-    matching = [
-        (index, heading)
-        for index, heading in enumerate(headings)
-        if hint
-        and (
-            normalize_quote_text(heading.group(2)) == hint
-            or hint in normalize_quote_text(heading.group(2))
-            or normalize_quote_text(heading.group(2)) in hint
-        )
-    ]
+    matching = []
+    for index, heading in enumerate(headings):
+        title = normalize_quote_text(heading.group(2))
+        # Empty text is part of every text, so a blank heading or hint would match anything.
+        if hint and title and (hint in title or title in hint):
+            matching.append((index, heading))
     if len(matching) != 1:
         status = "not_found" if not matching else "ambiguous"
         return None, {"type": "section", "label": location_hint, "status": status}

@@ -1185,6 +1185,43 @@ class OrchestrationControllerTests(unittest.TestCase):
             self.assertEqual("action-0002", resumed["action_id"])
             self.assertEqual("research", resumed["phase"])
 
+    def test_unreadable_window_start_pauses_until_resume_opens_a_new_window(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir), question=True)
+            self.start(target)
+            path = CONTROLLER.session_path(target, "orch-test")
+            original = json.loads(path.read_text(encoding="utf-8"))
+            for value in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "not-a-time", None):
+                with self.subTest(value=value):
+                    path.write_text(json.dumps({**original, "window_started_at": value}), encoding="utf-8")
+                    code, paused, stderr = self.controller(target, "next", "--orchestration-id", "orch-test")
+                    self.assertEqual(CONTROLLER.EXIT_PAUSED, code, stderr)
+                    self.assertEqual("paused", paused["status"])
+                    self.assertIn("window_started_at", paused["pause_reason"])
+                    self.assertIn("total_timeout_seconds", paused["pause_reason"])
+
+            code, resumed, stderr = self.controller(target, "next", "--orchestration-id", "orch-test", "--resume")
+            self.assertEqual(0, code, stderr)
+            self.assertEqual("action-0001", resumed["action_id"])
+            restarted = json.loads(path.read_text(encoding="utf-8"))["window_started_at"]
+            self.assertIsNotNone(CONTROLLER.parse_timestamp(restarted))
+
+    def test_resume_never_renews_a_lease_whose_expiry_is_unreadable(self):
+        """The host refuses such an expiry; a renewal could overlap the worker that holds the lease."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir), question=True)
+            self.start(target)
+            _, order, _ = self.controller(target, "next", "--orchestration-id", "orch-test")
+            path = CONTROLLER.work_order_path(target, "orch-test", order["action_id"])
+            for value in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "not-a-time"):
+                with self.subTest(value=value):
+                    order["lease"]["expires_at"] = value
+                    path.write_text(json.dumps(order), encoding="utf-8")
+                    code, replayed, stderr = self.controller(target, "next", "--orchestration-id", "orch-test", "--resume")
+                    self.assertEqual(0, code, stderr)
+                    self.assertEqual(order, replayed)
+                    self.assertEqual(order, json.loads(path.read_text(encoding="utf-8")))
+
     def test_conflicting_result_is_rejected_after_idempotent_submit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

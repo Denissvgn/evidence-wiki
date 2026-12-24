@@ -123,7 +123,7 @@ def instant(value: Any) -> datetime:
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})", value), "snapshot_timestamp_invalid")
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:  # in UTC a time can fall outside the years 1 to 9999
         raise SnapshotInvalid("snapshot_timestamp_invalid") from exc
 
 
