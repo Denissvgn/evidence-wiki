@@ -392,7 +392,10 @@ def _facts(root, config, policy, capture, claims, summaries, computation, view):
     with capture.materialize() as captured, sibling("_publication_context").authorized_capture(captured, config, view):
         for claim in claims:
             reasons = set()
-            if summaries[claim["question_slug"]].get("coverage_verdict") != "pass":
+            summary = summaries[claim["question_slug"]]
+            sources = [evidence["source_id"] for evidence in claim["evidence"]]
+            if summary.get("coverage_verdict") != "pass" or sibling("coverage_manifest").unaccepted_answer_sources(
+                    summary.get("coverage_facets"), [], sources):
                 reasons.add("strict_coverage_required")
             if claim["qualification"] in {"contested", "insufficient_evidence"}:
                 reasons.add("strict_claim_unresolved")

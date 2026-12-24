@@ -112,6 +112,7 @@ python3 scripts/question_resolve.py grounding set --slug <slug> \
   `grounding set` replaces the whole block (it never merges) and drops any stale `verified_by`/`grounding_verified_at` stamp, because the entries those attested no longer exist. It does not verify — run `python3 scripts/verify_quotes.py --slug <slug> --format json` for that. Pass the same file to `answer --grounding-file grounding.yml` to record grounding and resolve the question in one atomic write. `grounding: []` clears a question's grounding; `grounding:` with nothing after it is refused as an unfinished edit.
 
 - For high-stakes answers, pass `--require-grounding` together with `--require-coverage`; the resolver refuses missing grounding (`GROUNDING_REQUIRED`), quote mismatches (`GROUNDING_QUOTE_INVALID`), anchor failures (`GROUNDING_ANCHOR_INVALID`), malformed entries (`GROUNDING_INVALID`), and an unusable grounding file (`GROUNDING_FILE_INVALID`) before writing terminal state.
+- With `--require-coverage`, quote only sources that a passing coverage facet accepted and cite at least one of them; otherwise the resolver refuses with `COVERAGE_SOURCE_NOT_ACCEPTED`. Evaluate a further source for a facet with `coverage_manifest.py set-facet --accepted-source-id` before quoting it.
 - Point `answer_page` at an existing workspace-relative wiki page.
 - Record the answer detail on the linked page, not in the question frontmatter.
 

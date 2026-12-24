@@ -1226,7 +1226,7 @@ def reserve(session, request_id, action, view):
                     {"code": row["code"], "field": row["field"]} for row in actual]
         input_document["output_contract"] = {"proposal": "closed unaccepted proposal", "coverage_links":
             "omit or return an empty list; no coverage changes allowed" if purpose == "repair"
-            and getattr(session.execution.profile, "disagreement", None) is not None else "optional declared facet/source links"}
+            and getattr(session.execution.profile, "disagreement", None) is not None else "declared facet/source links; optional, but a claim may only quote a source that a passing facet accepts"}
         payload = {"question": original["original_text"]}
     if operation == "generate" and purpose not in {"plan", "acquisition", "coverage", "calculation"} and observed.config.get("computation") is not None:
         from .calculation_session import scope_inputs

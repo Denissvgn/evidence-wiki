@@ -1237,6 +1237,44 @@ def facet_summary(facet: dict[str, Any], policy_results: list[dict[str, Any]] | 
     return summary
 
 
+def accepted_source_ids(facets: Any) -> set[str]:
+    """The sources accepted by facets that pass, from facet summaries.
+
+    An optional facet keeps the verdict ``pass`` when one of its policies fails, so the
+    policy results are read as well.
+    """
+    accepted: set[str] = set()
+    for facet in facets if isinstance(facets, list) else []:
+        if not isinstance(facet, dict) or facet.get("facet_verdict") != "pass":
+            continue
+        results = facet.get("policy_results")
+        if isinstance(results, list) and policy_results_block_required_facet(
+            [result for result in results if isinstance(result, dict)]
+        ):
+            continue
+        source_ids = facet.get("accepted_source_ids")
+        if isinstance(source_ids, list):
+            accepted.update(source_id.strip() for source_id in source_ids if isinstance(source_id, str))
+    return accepted
+
+
+def unaccepted_answer_sources(facets: Any, cited: list[str], quoted: list[str]) -> list[str]:
+    """The sources an answer rests on although no passing facet accepted them.
+
+    A quoted source carries a claim, so it must be accepted. A source that is only cited
+    may be background, as long as the answer cites an accepted one too. Coverage whose
+    facets name no source at all leaves nothing to compare with.
+    """
+    if not any(isinstance(facet, dict) and facet.get("accepted_source_ids") for facet in facets or []):
+        return []
+    accepted = accepted_source_ids(facets)
+    cited_ids = {source_id.strip() for source_id in cited}
+    unaccepted = {source_id.strip() for source_id in quoted} - accepted
+    if not accepted & cited_ids:
+        unaccepted |= cited_ids
+    return sorted(unaccepted)
+
+
 def evaluate_policy_results_for_manifest(
     project_root: Path,
     config: dict[str, Any],

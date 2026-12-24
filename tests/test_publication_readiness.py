@@ -734,6 +734,181 @@ class PublicationReadinessTests(unittest.TestCase):
         self.assertTrue(any("The product spec is vendor-controlled" in reason for reason in document["reasons"]["grounding"]))
         self.assertTrue(any("web:vendor-official-product-spec" in reason for reason in document["reasons"]["grounding"]))
 
+    def edit_vendor_question(self, target: Path, *replacements: tuple[str, str]) -> None:
+        question = target / "wiki" / "questions" / "vendor-product-spec.md"
+        text = question.read_text(encoding="utf-8")
+        for old, new in replacements:
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        question.write_text(text, encoding="utf-8")
+
+    def test_a_failed_quote_blocks_an_answer_that_never_required_coverage(self):
+        failed = ("quote: Vendor-controlled product specification.", "quote: Unavailable quote.")
+        for replacement in ("", "grounding_required: true\n"):
+            with self.subTest(replacement), tempfile.TemporaryDirectory() as tmpdir:
+                target = self.init_workspace(Path(tmpdir))
+                self.write_ship_ready_vendor_fixture(target)
+                self.edit_vendor_question(target, failed, ("coverage_required: true\n", replacement))
+
+                code, document = self.run_readiness(target)
+
+                self.assertEqual(1, code)
+                self.assertEqual("no_ship", document["verdict"])
+                self.assertTrue(
+                    any("returned quote_not_found" in reason for reason in document["reasons"]["grounding"]),
+                    document["reasons"],
+                )
+
+    def grounding_question(self, **fields) -> dict:
+        question = {
+            "slug": "q1",
+            "status": "answered",
+            "human_review": {"pending": False},
+            "grounding_verification": {"all_verified": False, "grounding": []},
+        }
+        question.update(fields)
+        return {"questions": [question]}
+
+    def test_required_grounding_that_is_gone_blocks_the_answer(self):
+        reasons = READINESS.empty_reasons()
+        no_ship, _, _ = READINESS.classify_export(self.grounding_question(grounding_required=True), reasons)
+        self.assertTrue(no_ship)
+        self.assertEqual(["q1 has no verified grounding entries."], reasons["grounding"])
+
+    def test_malformed_grounding_blocks_the_answer(self):
+        reasons = READINESS.empty_reasons()
+        verification = {"all_verified": False, "grounding": [], "error_code": "GROUNDING_INVALID"}
+        no_ship, _, _ = READINESS.classify_export(self.grounding_question(grounding_verification=verification), reasons)
+        self.assertTrue(no_ship)
+
+    def test_an_answer_that_declares_no_grounding_is_not_held_to_it(self):
+        reasons = READINESS.empty_reasons()
+        self.assertEqual((False, False, False), READINESS.classify_export(self.grounding_question(), reasons))
+        self.assertEqual([], reasons["grounding"])
+
+    def test_an_old_quote_on_a_question_without_an_answer_blocks_nothing(self):
+        failed = {"all_verified": False, "grounding": [{"claim": "c", "source_id": "web:a", "result": "quote_not_found"}]}
+        for status in ("deferred", "rejected", "blocked", "open"):
+            with self.subTest(status):
+                reasons = READINESS.empty_reasons()
+                no_ship, _, _ = READINESS.classify_export(
+                    self.grounding_question(status=status, grounding_verification=failed), reasons
+                )
+                self.assertFalse(no_ship)
+
+    def coverage_question(self, *, cited: list[str], quoted: list[str], facets: list[dict] | None = None) -> dict:
+        return {
+            "questions": [
+                {
+                    "slug": "q1",
+                    "status": "answered",
+                    "human_review": {"pending": False},
+                    "coverage_required": True,
+                    "coverage_status": "pass",
+                    "coverage_facets": facets
+                    if facets is not None
+                    else [{"facet_id": "f1", "facet_verdict": "pass", "accepted_source_ids": ["web:official"]}],
+                    "source_ids": cited,
+                    "grounding": [{"claim": "c", "source_id": source_id, "quote": "q"} for source_id in quoted],
+                    "grounding_verification": {"all_verified": True, "grounding": []},
+                }
+            ]
+        }
+
+    def test_an_answer_rests_on_sources_that_coverage_accepted(self):
+        cases = {
+            "cites only another source": (["web:blog"], [], "web:blog"),
+            "quotes another source beside the accepted one": (["web:blog", "web:official"], ["web:blog"], "web:blog"),
+        }
+        for name, (cited, quoted, named) in cases.items():
+            with self.subTest(name):
+                reasons = READINESS.empty_reasons()
+                no_ship, _, _ = READINESS.classify_export(self.coverage_question(cited=cited, quoted=quoted), reasons)
+                self.assertTrue(no_ship)
+                self.assertEqual(
+                    [f"q1 rests on source(s) no passing coverage facet accepted: {named}."], reasons["coverage"]
+                )
+
+    def test_background_sources_beside_an_accepted_one_do_not_block(self):
+        reasons = READINESS.empty_reasons()
+        export = self.coverage_question(cited=["web:background", "web:official"], quoted=["web:official"])
+        self.assertEqual((False, False, False), READINESS.classify_export(export, reasons))
+        self.assertEqual([], reasons["coverage"])
+
+    def test_coverage_that_accepted_no_source_approves_nothing_to_compare_with(self):
+        facets = [{"facet_id": "f1", "facet_verdict": "pass", "accepted_source_ids": []}]
+        export = self.coverage_question(cited=["web:blog"], quoted=[], facets=facets)
+        self.assertEqual((False, False, False), READINESS.classify_export(export, READINESS.empty_reasons()))
+
+        # A facet that failed names the source, so here there is something to compare with.
+        facets.append({"facet_id": "f2", "facet_verdict": "pass", "accepted_source_ids": ["web:blog"],
+                       "policy_results": [{"policy": "official_vendor", "verdict": "fail"}]})
+        reasons = READINESS.empty_reasons()
+        READINESS.classify_export(export, reasons)
+        self.assertIn("q1 rests on source(s) no passing coverage facet accepted: web:blog.", reasons["coverage"])
+
+    def test_blanks_around_a_source_id_do_not_make_it_unaccepted(self):
+        facets = [{"facet_id": "f1", "facet_verdict": "pass", "accepted_source_ids": ["web:official "]}]
+        export = self.coverage_question(cited=["web:official"], quoted=[" web:official"], facets=facets)
+        self.assertEqual((False, False, False), READINESS.classify_export(export, READINESS.empty_reasons()))
+
+    def test_publication_readiness_no_ships_an_answer_resting_on_an_unapproved_source(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir))
+            self.write_ship_ready_vendor_fixture(target)
+            raw = target / "raw" / "web" / "blog.html"
+            raw.write_text(
+                "<html><head><title>Some blog</title></head><body>The product costs 19.99 EUR.</body></html>\n",
+                encoding="utf-8",
+            )
+            manifest = target / "sources" / "manifest.jsonl"
+            vendor = manifest.read_text(encoding="utf-8")
+            blog = json.loads(vendor)
+            blog.update(id="web:some-blog", raw_paths=["raw/web/blog.html"])
+            blog["provenance"].update(
+                origin_url="https://blog.example/post", checksum="sha256:" + hashlib.sha256(raw.read_bytes()).hexdigest()
+            )
+            blog["provenance"].pop("candidate_id")
+            manifest.write_text(vendor + json.dumps(blog, sort_keys=True) + "\n", encoding="utf-8")
+            normalize_html_fixture(target, blog)
+            note = target / "wiki" / "sources" / "blog.md"
+            note.write_text(
+                "---\ntype: source\ncreated: 2026-07-02\nupdated: 2026-07-02\nsource_ids:\n  - web:some-blog\n---\n\n# Blog\n\nNote.\n",
+                encoding="utf-8",
+            )
+            self.edit_vendor_question(
+                target,
+                ("source_ids:\n  - web:vendor-official-product-spec\n", "source_ids:\n  - web:vendor-official-product-spec\n  - web:some-blog\n"),
+                ("claim: The product spec is vendor-controlled.", "claim: The product costs 19.99 EUR."),
+                ("    source_id: web:vendor-official-product-spec", "    source_id: web:some-blog"),
+                ("quote: Vendor-controlled product specification.", "quote: The product costs 19.99 EUR."),
+                ("location_hint: Official product spec", "location_hint: Some blog"),
+            )
+
+            code, document = self.run_readiness(target)
+
+        self.assertEqual(1, code)
+        self.assertEqual("no_ship", document["verdict"])
+        self.assertEqual(
+            ["vendor-product-spec rests on source(s) no passing coverage facet accepted: web:some-blog."],
+            document["reasons"]["coverage"],
+        )
+        self.assertEqual([], document["reasons"]["grounding"])
+
+    def test_corroborated_needs_two_sources(self):
+        def classify(strength: str, source_ids: list[str]):
+            reasons = READINESS.empty_reasons()
+            export = {"questions": [{"slug": "q1", "status": "answered", "human_review": {"pending": False},
+                                     "evidence_strength": strength, "source_ids": source_ids}]}
+            return READINESS.classify_export(export, reasons)[0], reasons["source_quality"]
+
+        self.assertEqual(
+            (True, ["q1 is marked corroborated but cites 1 source; corroborated needs at least 2."]),
+            classify("corroborated", ["web:a", "web:a"]),
+        )
+        self.assertEqual((False, []), classify("corroborated", ["web:a", "web:b"]))
+        self.assertEqual((False, []), classify("single_source", ["web:a"]))
+
     def test_quote_grounding_failure_reason_wording_is_unchanged(self):
         """The published quote sentence is byte-identical, with or without a form tag.
 

@@ -441,6 +441,17 @@ def settled_review_policies(question: dict[str, Any]) -> set[str]:
     }
 
 
+def declares_grounding(question: dict[str, Any], verification: dict[str, Any]) -> bool:
+    """Whether an answer says it is grounded, so that a failed check of it counts.
+
+    It does by carrying entries, by carrying entries too malformed to check, or by being
+    recorded under ``--require-grounding``. An answer that says nothing is not held to it.
+    """
+    return bool(
+        question.get("grounding_required") is True or verification.get("grounding") or verification.get("error_code")
+    )
+
+
 def classify_export(export: dict[str, Any], reasons: dict[str, list[str]]) -> tuple[bool, bool, bool]:
     no_ship = False
     blocked = False
@@ -467,6 +478,15 @@ def classify_export(export: dict[str, Any], reasons: dict[str, list[str]]) -> tu
                 "contradiction",
                 f"{slug} retains {evidence_strength} evidence without a publication-safe adjudication.",
             )
+        cited = {source_id for source_id in question.get("source_ids") or [] if isinstance(source_id, str)}
+        if status == "answered" and evidence_strength == "corroborated" and len(cited) < 2:
+            no_ship = True
+            append_reason(
+                reasons,
+                "source_quality",
+                f"{slug} is marked corroborated but cites {len(cited)} source{'' if len(cited) == 1 else 's'}; "
+                "corroborated needs at least 2.",
+            )
         coverage_required = question.get("coverage_required") is True
         coverage_status = question.get("coverage_status")
         if coverage_required and coverage_status != "pass":
@@ -475,8 +495,25 @@ def classify_export(export: dict[str, Any], reasons: dict[str, list[str]]) -> tu
                 blocked = True
             else:
                 no_ship = True
+        if coverage_required and coverage_status == "pass" and status == "answered":
+            grounding = question.get("grounding") if isinstance(question.get("grounding"), list) else []
+            quoted = [str(entry["source_id"]) for entry in grounding if isinstance(entry, dict) and entry.get("source_id")]
+            unaccepted = load_sibling_module("coverage_manifest").unaccepted_answer_sources(
+                question.get("coverage_facets"), sorted(cited), quoted
+            )
+            if unaccepted:
+                no_ship = True
+                append_reason(
+                    reasons,
+                    "coverage",
+                    f"{slug} rests on source(s) no passing coverage facet accepted: {', '.join(unaccepted)}.",
+                )
         grounding_verification = question.get("grounding_verification")
-        if coverage_required and isinstance(grounding_verification, dict) and not grounding_verification.get("all_verified"):
+        if (
+            isinstance(grounding_verification, dict)
+            and not grounding_verification.get("all_verified")
+            and (coverage_required or (status == "answered" and declares_grounding(question, grounding_verification)))
+        ):
             no_ship = True
             grounding_results = (
                 grounding_verification.get("grounding")

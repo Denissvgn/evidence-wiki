@@ -556,8 +556,8 @@ Three costs come with the model, and each is cheaper to plan for than to discove
   domain, or authorship comparison exists anywhere — so two complementary inputs to one
   computation satisfy a `min_sources` of 2 exactly as two independent witnesses to one
   fact would. `evidence_strength` does not close the gap either: it is author-declared,
-  and the one consumer that reads it acts only on its negative values, so a
-  `corroborated` declaration is never checked against the evidence it describes. Say in
+  and publication readiness only refuses `corroborated` on an answer that cites fewer
+  than two source ids. It does not test whether those sources agree or are independent. Say in
   the facet description that these sources are complementary inputs rather than
   corroborating witnesses, because the description is the only place a later reader can
   learn it.

@@ -18,7 +18,7 @@ Inputs:
 Both fields are optional question frontmatter, validated by lint when present:
 
 - `confidence`: `high` | `medium` | `low` — how strongly the evidence supports the recorded answer.
-- `evidence_strength`: `corroborated` (two or more independent sources agree) | `single_source` (one source grounds the answer) | `contested` (sources disagree or a claim conflict exists).
+- `evidence_strength`: `corroborated` (two or more independent sources agree; publication readiness refuses it on an answer that cites fewer than two) | `single_source` (one source grounds the answer) | `contested` (sources disagree or a claim conflict exists).
 - `verified_by`: verifier agent id written by `scripts/verify_quotes.py --write --verified-by <agent-id>`.
 - `grounding_verified_at`: UTC timestamp written with `verified_by` when every grounding entry verifies, whichever form it carries.
 

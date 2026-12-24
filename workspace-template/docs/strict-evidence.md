@@ -62,7 +62,8 @@ or policy suggestion cannot authorize an action. Schemas reject unknown fields;
 raw source statements and source hashes are not independent approval records.
 
 Every strict answer transition requires coverage and grounding even if the
-caller omits the flags. Permissive claim/citation bypasses and coverage overrides
+caller omits the flags. A claim whose evidence names a source that no passing coverage
+facet accepted is not accepted either, with the reason `strict_coverage_required`. Permissive claim/citation bypasses and coverage overrides
 refuse. The resolver also checks the current claim review before recording an
 answer. CLI, library and existing server calls through that owner share its
 decision. Directly editing a question's status or requirement fields cannot

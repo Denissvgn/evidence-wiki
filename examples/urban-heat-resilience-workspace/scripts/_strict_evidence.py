@@ -256,11 +256,12 @@ def evaluate(root, config, policy, *, view=None):
             require((actual.get("question") or actual.get("summary")) == question["question"], "strict_question_text_changed")
             summary = sibling("coverage_manifest").coverage_summary_for_question(captured, config, question["slug"], {"coverage_required": True})
             human, _policies = sibling("question_resolve").requires_human_review(summary)
-            coverage[question["slug"]] = (summary.get("coverage_verdict") == "pass", human)
+            coverage[question["slug"]] = (summary.get("coverage_verdict") == "pass", human, summary.get("coverage_facets"))
         for claim in manifest["claims"]:
             reasons = []
-            covered, human = coverage[claim["question_slug"]]
-            if not covered:
+            covered, human, facets = coverage[claim["question_slug"]]
+            sources = [evidence["source_id"] for evidence in claim["evidence"]]
+            if not covered or sibling("coverage_manifest").unaccepted_answer_sources(facets, [], sources):
                 reasons.append("strict_coverage_required")
             if claim["qualification"] in {"contested", "insufficient_evidence"}:
                 reasons.append("strict_claim_unresolved")
