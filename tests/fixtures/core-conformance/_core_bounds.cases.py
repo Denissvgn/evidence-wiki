@@ -32,6 +32,7 @@ TS_RE = ('not re.fullmatch(\n        r"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}
 TS_TYPE = ("not isinstance(value, str)", 1)
 TS_LENGTH = "len(value) > 40"
 TS_PARSE = 'datetime.fromisoformat(value.replace("Z", "+00:00"))'
+TS_UTC = 'datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)'
 NO_ZONE = "timestamp_requires_explicit_timezone"
 for slug, text in (("hour-twenty-four", "2026-01-02T24:00:00Z"), ("offset-minute-sixty", "2026-01-02T03:04:05+01:60"),
                    ("zulu", "2026-01-02T03:04:05Z"), ("fraction-one-digit", "2026-01-02T03:04:05.5Z"),
@@ -95,6 +96,13 @@ for slug, text in (("month-thirteen", "2026-13-02T03:04:05Z"), ("month-zero", "2
                    ("fullwidth-digits", "２０２６-01-02T03:04:05Z"),
                    ("devanagari-digits-in-the-time", "2026-01-02T०३:04:05Z")):
     CASES.refusal("timestamp", f"parser-{slug}", args=[text], raises=INVALID, message="invalid_timestamp", guard=TS_PARSE)
+# A time that leaves the years 1 to 9999 when it is converted to UTC is refused like any other invalid time.
+for slug, text in (("first-with-positive-offset", "0001-01-01T00:00:00+01:00"), ("last-with-negative-offset", "9999-12-31T23:59:59.999999-01:00")):
+    CASES.value("timestamp", f"in-range-in-utc-{slug}", args=[text.replace("T00", "T01").replace("T23", "T22")])
+    CASES.refusal("timestamp", f"out-of-range-in-utc-{slug}", args=[text], raises=INVALID, message="invalid_timestamp", guard=TS_UTC)
+for slug, text in (("first-by-a-minute", "0001-01-01T00:00:00+00:01"), ("first-by-the-widest-offset", "0001-01-01T23:58:59+23:59"),
+                   ("last-by-a-minute", "9999-12-31T23:59:00-00:01"), ("last-by-the-widest-offset", "9999-12-31T00:01:00-23:59")):
+    CASES.refusal("timestamp", f"out-of-range-in-utc-{slug}", args=[text], raises=INVALID, message="invalid_timestamp", guard=TS_UTC)
 
 # ----------------------------------------------------------------------------- name
 NAME_TYPE = ("not isinstance(value, str)", 2)
