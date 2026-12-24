@@ -333,6 +333,44 @@
 
 ### Fixed
 
+- Do not match a section hint to a blank heading. A heading made only of blanks or
+  soft hyphens, such as `#` followed by a no-break space, matched every `location_hint`
+  that names a section. A quote could therefore be verified in the wrong section, and
+  a hint that named one real heading was refused as ambiguous.
+  Such a heading now matches no hint; it still ends the section before it. This
+  applies to `verify_quotes.py` and to `resolve_location_hint` and `verify_quote` in
+  `evidence_wiki.verification`. A quote that was verified only through a blank heading
+  now gets `anchor_not_found`: correct its `location_hint`, or remove the hint if the
+  quote occurs once in the record. Records without such a heading keep their verdicts.
+  Both implementation identities bind the changed script and `_core_bounds.py`, so
+  identities differ again from earlier ones, with the same consequences as under
+  Changed: earlier snapshots still verify, and a snapshot registered but not yet
+  exported before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
+
+- Refuse times and numbers that are out of range instead of stopping with
+  an error. A time that falls outside the years 1 to 9999 in UTC, such as
+  `0001-01-01T00:00:00+01:00`, raised `OverflowError` in snapshot verification, before
+  any signature was checked, and in temporal, market, execution and attestation
+  checks. `verify_snapshot` now reports the bundle as invalid, with
+  `snapshot_timestamp_invalid` for the bundle's own times and those of the trust
+  policy, and the other checks refuse such a time as `invalid_timestamp`.
+  A market delivery with a number whose exponent is too large, such as `1e` followed
+  by 23 nines, raised `decimal.InvalidOperation` and is now refused as
+  `invalid_market_provider_json`. A price request with `asof` `9999-12-31` raised
+  `OverflowError` when the response held a requested bar and is now read like any
+  other day. A time zone name too long for a file raised `OSError` and is now refused
+  as `invalid_market_timezone`.
+
+- Refuse an alias in a `computation` block when its anchor stands outside the block.
+  One such alias, as in `computation: {tables: *shared}`, was accepted, although
+  aliases inside computation data are documented as refused. The refusal is
+  `computation_yaml_alias_forbidden`. Write the value out in the block. As before, the
+  check covers every key named `computation`, at any depth, and aliases elsewhere in
+  the file are read as before. YAML with a character or version number that the parser
+  cannot hold is now refused as `computation_yaml_invalid` instead of raising
+  `ValueError`.
+
 - Refuse a source whose provenance file cannot be read. A
   `<raw path>.provenance.yml` that was not valid YAML, or not a mapping, counted
   as a missing file, so a restriction it stated, such as `evidence_usable: false`

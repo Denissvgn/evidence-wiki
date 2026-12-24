@@ -113,8 +113,8 @@ def resolve_location_hint(
     * any other hint names a section: it matches a heading (``#`` to ``######``)
       whose folded text equals the folded hint, contains it, or is contained in
       it, so ``part`` selects ``# Counterpart``. Several matching headings are
-      ``"ambiguous"``. The section runs to the next heading of the same or a
-      higher level.
+      ``"ambiguous"``, and a heading whose folded text is empty matches no hint.
+      The section runs to the next heading of the same or a higher level.
 
     Page numbers are compared as digit text: ``page 03`` does not match ``Page 3``.
     The title and, for an empty hint, the body are returned as the caller's own

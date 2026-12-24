@@ -377,21 +377,23 @@ def validate_yaml(text):
     require(len(text.encode("utf-8")) <= MAX_BYTES, "computation_configuration_bound")
     try:
         tree = compose_current(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):  # the parser lets a ValueError out for a character or version it cannot hold
         raise ComputationInvalid("computation_yaml_invalid") from None
-    pending, inspected, seen_inside = [(tree, False, 0, frozenset())], 0, set()
+    # Nodes are taken in document order, so a node met again is an alias, wherever its anchor stands.
+    # Keys are taken too, for the anchors they can hold, but do not count towards the bound.
+    pending, inspected, met = [(tree, False, True, 0, frozenset())], 0, set()
     while pending:
-        node, inside, depth, ancestors = pending.pop()
+        node, inside, counted, depth, ancestors = pending.pop()
         if node is None:
             continue
-        inspected += 1
+        inspected += counted
         if not inside and id(node) in ancestors:
             continue
         require(inspected <= 65_536 and depth <= 32 and id(node) not in ancestors, "computation_yaml_bound")
-        if inside:
-            require(id(node) not in seen_inside, "computation_yaml_alias_forbidden")
-            seen_inside.add(id(node))
+        require(not inside or id(node) not in met, "computation_yaml_alias_forbidden")
+        met.add(id(node))
         ancestors = ancestors | {id(node)}
+        parts = []
         if isinstance(node, yaml.MappingNode):
             seen = set()
             for key, child in node.value:
@@ -402,6 +404,8 @@ def validate_yaml(text):
                 if inside or label == "computation":
                     require(label not in seen, "computation_yaml_duplicate_key")
                 seen.add(label)
-                pending.append((child, inside or label == "computation", depth + 1, ancestors))
+                parts.append((key, inside, False, depth + 1, ancestors))
+                parts.append((child, inside or label == "computation", True, depth + 1, ancestors))
         elif isinstance(node, yaml.SequenceNode):
-            pending.extend((child, inside, depth + 1, ancestors) for child in node.value)
+            parts.extend((child, inside, True, depth + 1, ancestors) for child in node.value)
+        pending.extend(reversed(parts))

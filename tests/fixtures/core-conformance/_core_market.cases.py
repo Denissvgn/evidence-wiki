@@ -331,11 +331,6 @@ refuse("provider_document", "byte-order-mark", "invalid_evidence_json", COMMON_P
 refuse("provider_document", "too-deep", "invalid_evidence_json", COMMON_PARSE, b'{"a": ' + b"[" * 65 + b"]" * 65 + b"}")
 CASES.value("provider_document", "deep-at-the-common-limit", args=[b'{"a": ' + b"[" * 64 + b"]" * 64 + b"}"])
 
-CASES.refusal("provider_document", "decimal-exponent-beyond-the-decimal-parser", args=[b'{"a": 1e99999999999999999999999}'],
-              raises="stem.InvalidOperation", message="[<class 'decimal.InvalidOperation'>]",
-              guard="json.loads(data, parse_float=Decimal, parse_int=int,\n"
-                    "                           parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid(\"invalid_market_decimal\")))")
-
 # ----------------------------------------------------------------------------- reference
 MISSING_PATH = "path in members"
 DIGEST_EQUAL = 'digest(value["content_hash"]) == members[path]["content_hash"]'
@@ -1207,9 +1202,6 @@ bad("token-asked-again", "market_pagination_chain_invalid", CHAIN, route=ALPACA,
 bad("page-artifact-unbound", BINDING, PAGE_REF, record={"pages": [{"artifact": ref("page0.json", b"other"), "request_token": None}]})
 bad("page-not-json", "invalid_evidence_json", PROVIDER_DOC, pages=[b"nope"])
 bad("page-is-a-list", "invalid_evidence_document", PROVIDER_DOC, pages=[b"[]"])
-CASES.refusal("validate_closure", "page-with-a-decimal-exponent-beyond-the-parser",
-              args=closed(route=ALPACA, pages=[b'{"bars": {}, "x": 1e99999999999999999999999}']), raises="stem.InvalidOperation",
-              message="[<class 'decimal.InvalidOperation'>]", guard=PROVIDER_DOC)
 bad("continuation-not-text", BAD_TEXT, "text(previous, 4096)", route=ALPACA, pages=[blob({"bars": {}, "next_page_token": 5})])
 bad("continuation-over-the-text-limit", BAD_TEXT, "text(previous, 4096)", route=ALPACA,
     pages=[blob({"bars": {}, "next_page_token": "k" * 4097})])
@@ -1565,3 +1557,11 @@ CASES.value("price_observations", "universe-observed-a-second-after-the-request-
             args=priced(prov=provenance(universe={"as_of": "2024-01-02T00:00:01Z", "coverage": "complete", "listing_ids": ["lst"], "artifact": None})))
 CASES.value("price_observations", "bar-ends-a-second-after-the-retrieval", args=priced(prov=provenance(retrieved_at=at(14, 30, 59))))
 CASES.exclude("profile_for", "defined-in: _core_records")
+
+# ----------------------------------------------------------------------------- ledger
+EXPONENT = "withdrawn: a number whose exponent is out of range is now refused as invalid provider JSON, so the frozen InvalidOperation no longer holds"
+for vector_id in (
+    "provider_document:decimal-exponent-beyond-the-decimal-parser",
+    "validate_closure:page-with-a-decimal-exponent-beyond-the-parser",
+):
+    CASES.retire(vector_id, EXPONENT)

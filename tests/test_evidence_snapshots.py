@@ -284,6 +284,25 @@ def test_offline_transport_is_strict_and_bounded(host, data):
     assert not verify_snapshot(data, trust_policy_bytes=host.policy_path.read_bytes())["valid"]
 
 
+@pytest.mark.parametrize("place", ["captured", "registration", "policy"])
+def test_a_time_outside_the_supported_years_in_utc_makes_the_bundle_invalid(host, place):
+    body, _ = host.add_execution()
+    data, _, _, _ = host.export(host.selection(body))
+    trust = host.policy_path.read_bytes()
+    bundle = json.loads(data)
+    early, late = "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"
+    if place == "captured":
+        bundle["manifest"]["captured_state"]["observed_at"] = early
+        data = seal(bundle)
+    elif place == "registration":
+        bundle["registration"]["authentication"]["issued_at"] = late
+        data = canonical(bundle)
+    else:
+        trust = canonical({**json.loads(trust), "not_before": early})
+    report = verify_snapshot(data, trust_policy_bytes=trust)
+    assert not report["valid"] and report["reason"] == "snapshot_timestamp_invalid"
+
+
 @pytest.mark.parametrize("packet_name", ["native-v1.json", "native-v2-current.json", "native-v2-stale.json", "native-v2-bounded.json", "native-v2-maintenance.json"])
 def test_snapshot_preserves_native_packet_limits_without_authority_promotion(host, packet_name):
     raw = (Path(__file__).parent / "fixtures/codebase-intake/native-packets" / packet_name).read_bytes()

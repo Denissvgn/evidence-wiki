@@ -124,3 +124,21 @@ def test_dependency_bound_shapes_go_to_the_review_dependency_contract(tree):
     finally:
         shapes._review_dependency_contract.validate = original
     assert calls == [(shapes.POLICY_SCHEMA_V2, {"anything": 1})]
+
+
+@each_tree
+@pytest.mark.parametrize("value", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_a_time_outside_the_supported_years_in_utc_is_an_invalid_time(tree, value):
+    bounds, verifier = fresh(tree, "_core_bounds"), fresh(tree, "_snapshot_verifier")
+    with pytest.raises(bounds.EvidenceInvalid, match="^invalid_timestamp$"):
+        bounds.timestamp(value)
+    with pytest.raises(verifier.SnapshotInvalid, match="^snapshot_timestamp_invalid$"):
+        verifier.instant(value)
+
+
+@each_tree
+def test_the_first_and_last_times_in_utc_are_read(tree):
+    bounds, verifier = fresh(tree, "_core_bounds"), fresh(tree, "_snapshot_verifier")
+    for read in (bounds.timestamp, verifier.instant):
+        assert read("0001-01-01T01:00:00+01:00").isoformat() == "0001-01-01T00:00:00+00:00"
+        assert read("9999-12-31T22:59:59-01:00").isoformat() == "9999-12-31T23:59:59+00:00"

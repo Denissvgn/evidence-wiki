@@ -125,3 +125,11 @@ def test_long_runs_of_blanks_are_checked_in_bounded_time():
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout == "done\n"
+
+
+def test_a_heading_whose_folded_text_is_empty_matches_no_hint():
+    for line in ("#  ", "## \t", "# \r", "# \u00a0", "# \u00ad", "# \u3000", "#" + " \t" * 200):
+        body = f"{line}\nbody\n"
+        assert QUOTES._HEADING_RE.search(body), repr(line)
+        text, anchor = QUOTES.section_anchor(body, "anything")
+        assert (text, anchor["status"], anchor["label"]) == (None, "not_found", "anything"), repr(line)
