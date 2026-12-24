@@ -64,7 +64,8 @@ computation:
 ```
 
 Unknown versions and fields refuse. YAML duplicate keys, recursive aliases and
-aliases inside computation data refuse. Pack declarations merge through the
+aliases inside computation data refuse, also when the anchor stands outside the
+`computation` block. Pack declarations merge through the
 existing configuration owner: the pack overlays the starter, then project
 profile values override named fields; nested mappings merge and lists replace.
 An empty mapping does not delete inherited rules. Pack refresh keeps its

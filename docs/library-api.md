@@ -1658,7 +1658,7 @@ hand. What each does not decide:
   `Page N`, `p. N`) up to the next marker. Any other hint names a section: it
   matches a heading whose folded text equals, contains or is contained in the
   folded hint, so `part` selects `# Counterpart`; several matching headings are
-  `ambiguous`. Page numbers are compared as digit text, so `page 03` does not match
+  `ambiguous`, and a heading whose folded text is empty matches no hint. Page numbers are compared as digit text, so `page 03` does not match
   `Page 3`. The workspace splits records with a different splitter than
   `split_record`: with empty or missing frontmatter it uses the whole text,
   delimiters included, as the body, and its line splitting drops a trailing newline

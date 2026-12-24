@@ -236,6 +236,52 @@ def test_computation_node_inspection_preserves_portable_refusals(reader, monkeyp
     assert outcome() == expected
 
 
+@pytest.mark.parametrize("text", [
+    "base: &b {v: 1}\ncomputation: *b\n",
+    "base: &b {v: 1}\ncomputation: {x: *b}\n",
+    "base: &b text\ncomputation: {x: [1, *b]}\n",
+    "base: [{deep: &b {v: 1}}]\nother: *b\ncomputation: {x: *b}\n",
+    "&b base: 1\ncomputation: {x: *b}\n",
+    "&b base: 1\ncomputation: {*b : 1}\n",
+    "? [&b key]\n: 1\ncomputation: {x: *b}\n",
+    "computation: {x: &b 1, y: *b}\n",
+    "computation: {&b x: 1, y: *b}\n",
+    "outer: {base: &b {v: 1}, computation: {x: *b}}\n",
+    "# \t\nbase: &b {v: 1}\ncomputation: {x: *b}\n",
+])
+def test_an_alias_inside_computation_data_refuses_wherever_its_anchor_stands(text):
+    contract = load_script("yaml_computation_contract", "_computation_contract.py")
+    with pytest.raises(contract.ComputationInvalid, match="^computation_yaml_alias_forbidden$"):
+        contract.validate_yaml(text)
+
+
+@pytest.mark.parametrize("text", [
+    "base: &b {v: 1}\nother: *b\nmore: {<<: *b}\ncomputation: {x: 1, y: 1}\n",
+    "computation: &c {x: &b 1}\ncopy: *c\nother: [*b, *b]\n",
+    "computation: {x: &b 1}\n*b : 2\n",
+    "loop: &l {self: *l}\ncomputation: {x: 1}\n",
+])
+def test_aliases_outside_computation_data_are_accepted(text):
+    contract = load_script("yaml_computation_contract", "_computation_contract.py")
+    contract.validate_yaml(text)
+
+
+@pytest.mark.parametrize("text", ['a: "\\UFFFFFFFF"\n', "%YAML " + "9" * 5_000 + ".1\n---\na: 1\n"])
+def test_text_the_parser_stops_on_with_a_value_error_is_invalid_yaml(text):
+    contract = load_script("yaml_computation_contract", "_computation_contract.py")
+    with pytest.raises(contract.ComputationInvalid, match="^computation_yaml_invalid$"):
+        contract.validate_yaml(text)
+
+
+def test_keys_do_not_count_towards_the_computation_document_bound():
+    contract = load_script("yaml_computation_contract", "_computation_contract.py")
+    # The document, its value and the entries: 65,536 values in all, then one more.
+    entries = [f"k{index}: 1" for index in range(65_534)]
+    contract.validate_yaml("a: {" + ", ".join(entries) + "}\n")
+    with pytest.raises(contract.ComputationInvalid, match="^computation_yaml_bound$"):
+        contract.validate_yaml("a: {" + ", ".join([*entries, "last: 1"]) + "}\n")
+
+
 def test_composed_nodes_are_fresh_and_keep_alias_identity(reader):
     first = reader.compose_current("first: &same [original]\nsecond: *same\n")
     assert first.value[0][1] is first.value[1][1]

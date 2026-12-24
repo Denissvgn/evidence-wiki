@@ -113,10 +113,6 @@ for slug, text in (("minute-sixty", "2026-01-02T03:60:00Z"), ("second-sixty", "2
                    ("year-zero", "0000-01-02T03:04:05Z"), ("offset-over-a-day", "2026-01-02T03:04:05+24:00"),
                    ("full-width-digits", "\uff12026-01-02T03:04:05Z"), ("arabic-indic-digits", "\u0662026-01-02T03:04:05Z")):
     refuse("claim", f"time-{slug}", "invalid_timestamp", CLAIM_TIME, args=[cl(text)])
-CASES.refusal("claim", "instant-before-the-first-in-utc", args=[cl("0001-01-01T00:00:00+00:01")], raises="builtins.OverflowError",
-              message="date value out of range", guard=CLAIM_TIME)
-CASES.refusal("claim", "instant-after-the-last-in-utc", args=[cl("9999-12-31T23:59:59-00:01")], raises="builtins.OverflowError",
-              message="date value out of range", guard=CLAIM_TIME)
 
 # ----------------------------------------------------------------------------- interval
 INTERVAL_OBJECT = 'exact_object(value, {"start", "end"})'
@@ -969,3 +965,11 @@ CASES.refusal("qualify_time", "times-lack-the-availability", args=[observed(), {
               message="'available'", guard=QUALIFY_UNKNOWN, backstop=QUALIFY_FUTURE)
 bad_qualify("cutoff-passes-the-expiry-and-the-window-together", "temporal_outside_effective_interval", QUALIFY_EFFECTIVE_WINDOW,
             stamps(effective=(at(2026, 1, 1), at(2026, 1, 2)), expires=at(2026, 1, 2), claims={"effective": {"end": {"v": 1}}, "expires_at": {"v": 1}}))
+
+# ----------------------------------------------------------------------------- ledger
+OUT_OF_RANGE = "withdrawn: a time outside the years 1 to 9999 in UTC is now refused as an invalid time, so the frozen OverflowError no longer holds"
+for vector_id in (
+    "claim:instant-before-the-first-in-utc",
+    "claim:instant-after-the-last-in-utc",
+):
+    CASES.retire(vector_id, OUT_OF_RANGE)
