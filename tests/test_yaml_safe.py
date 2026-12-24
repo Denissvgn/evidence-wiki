@@ -266,7 +266,8 @@ def test_aliases_outside_computation_data_are_accepted(text):
     contract.validate_yaml(text)
 
 
-@pytest.mark.parametrize("text", ['a: "\\UFFFFFFFF"\n', "%YAML " + "9" * 5_000 + ".1\n---\na: 1\n"])
+@pytest.mark.parametrize("text", ['a: "\\UFFFFFFFF"\n', "%YAML " + "9" * 5_000 + ".1\n---\na: 1\n"],
+                         ids=["character-over-the-unicode-range", "version-number-too-long"])
 def test_text_the_parser_stops_on_with_a_value_error_is_invalid_yaml(text):
     contract = load_script("yaml_computation_contract", "_computation_contract.py")
     with pytest.raises(contract.ComputationInvalid, match="^computation_yaml_invalid$"):
