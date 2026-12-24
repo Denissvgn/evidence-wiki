@@ -159,16 +159,19 @@ def parse_window_start(value: Any) -> datetime | None:
         parsed = value
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc)
+        try:
+            return parsed.astimezone(timezone.utc)
+        except OverflowError:  # in UTC a time can fall outside the years 1 to 9999
+            return None
     if not isinstance(value, str) or not value.strip():
         return None
     try:
         parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):  # in UTC a time can fall outside the years 1 to 9999
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
 
 
 def load_baseline(path: Path) -> tuple[dict[str, Any], datetime | None]:
@@ -464,7 +467,10 @@ def frontmatter_timestamp_text(value: Any) -> str | None:
         parsed = value
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except OverflowError:  # outside the years 1 to 9999 in UTC: report it as written, like a quoted value
+            return value.isoformat()
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, str) and value.strip():

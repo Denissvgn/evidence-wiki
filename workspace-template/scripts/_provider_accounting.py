@@ -368,11 +368,11 @@ def parse_timestamp(value: Any) -> datetime | None:
         text = f"{text[:-1]}+00:00"
     try:
         moment = datetime.fromisoformat(text)
-    except ValueError:
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment.astimezone(timezone.utc)
+    except (ValueError, OverflowError):  # in UTC a time can fall outside the years 1 to 9999
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
 
 
 def _compact_json(record: Mapping[str, Any]) -> str:

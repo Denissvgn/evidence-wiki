@@ -260,11 +260,11 @@ def parse_timestamp(value: Any) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):  # in UTC a time can fall outside the years 1 to 9999
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
 
 
 def format_timestamp(value: datetime) -> str:
@@ -6310,9 +6310,10 @@ def pause_if_limited(project_root: Path, session: dict[str, Any]) -> bool:
     reason: str | None = None
     if int(session.get("window_action_count", 0)) >= int(limits["max_actions"]):
         reason = "max_actions reached for this orchestration window"
-    started = parse_timestamp(session.get("window_started_at")) or datetime.now(timezone.utc)
-    elapsed = max(0.0, (datetime.now(timezone.utc) - started).total_seconds())
-    if elapsed >= int(limits["total_timeout_seconds"]):
+    started = parse_timestamp(session.get("window_started_at"))
+    if started is None:
+        reason = reason or "window_started_at is not a readable time, so total_timeout_seconds cannot be checked"
+    elif max(0.0, (datetime.now(timezone.utc) - started).total_seconds()) >= int(limits["total_timeout_seconds"]):
         reason = "total_timeout_seconds reached for this orchestration window"
     if reason is None:
         return False

@@ -1395,7 +1395,10 @@ def repository_identity_evidence(
 def date_from_value(value: Any) -> date | None:
     if isinstance(value, datetime):
         parsed = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc).date()
+        try:
+            return parsed.astimezone(timezone.utc).date()
+        except OverflowError:  # in UTC a time can fall outside the years 1 to 9999
+            return None
     if isinstance(value, date):
         return value
     if not isinstance(value, str) or not value.strip():
@@ -1406,7 +1409,7 @@ def date_from_value(value: Any) -> date | None:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.astimezone(timezone.utc).date()
-    except ValueError:
+    except (ValueError, OverflowError):  # in UTC a time can fall outside the years 1 to 9999
         try:
             return date.fromisoformat(text)
         except ValueError:
