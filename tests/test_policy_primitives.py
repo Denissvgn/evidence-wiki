@@ -895,6 +895,15 @@ class MaxAgeEvaluationTests(unittest.TestCase):
         self.assertIn(RULES.REASON_FIELD_UNRESOLVED, evaluation.reasons[0])
         self.assertIn("last tuesday", evaluation.reasons[0])
 
+    def test_a_timestamp_out_of_range_in_utc_fails_closed(self):
+        for text in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"):
+            for value in (text, datetime.fromisoformat(text)):
+                with self.subTest(value=value):
+                    evaluation = RULES.evaluate_rule(self.rule(), context(provenance={"retrieved_at": value}))
+                    self.assertFalse(evaluation.passed)
+                    self.assertIn(RULES.REASON_FIELD_UNRESOLVED, evaluation.reasons[0])
+                    self.assertIn(text, evaluation.reasons[0])
+
     def test_a_missing_provenance_key_fails_closed(self):
         evaluation = RULES.evaluate_rule(self.rule(), context(provenance={}))
         self.assertFalse(evaluation.passed)
@@ -978,6 +987,22 @@ class EqualsEvaluationTests(unittest.TestCase):
         rule = self.rule(value="B0")
         evaluation = RULES.evaluate_rule(rule, context(structured_view=self.view("B0ABC123")))
         self.assertFalse(evaluation.passed)
+
+    def test_a_yaml_time_out_of_range_in_utc_compares_as_written(self):
+        rule = parse_one(
+            {"equals": {"field": "record/published_on", "question_field": "metadata/as_of"}}
+        )
+        early, late = "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"
+        for stated, delivered, passed in ((early, early, True), (late, late, True), (early, late, False)):
+            with self.subTest(stated=stated, delivered=delivered):
+                evaluation = RULES.evaluate_rule(
+                    rule,
+                    context(
+                        structured_view={"published_on": delivered},
+                        question_frontmatter={"metadata": {"as_of": datetime.fromisoformat(stated)}},
+                    ),
+                )
+                self.assertEqual(passed, evaluation.passed, evaluation.reasons)
 
     def test_a_yaml_date_in_frontmatter_canonicalizes_to_its_iso_form(self):
         rule = parse_one(

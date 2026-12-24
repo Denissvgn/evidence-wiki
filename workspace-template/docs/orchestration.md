@@ -99,7 +99,9 @@ evidence-wiki orchestrate resume \
 an existing ID and continues its pending work order. Managed runs default to at
 most 12 work orders, 1,800 seconds per worker, and 7,200 seconds overall.
 Reaching a bound pauses the session without declaring failure; `resume` starts
-a fresh bounded window for the same durable session.
+a fresh bounded window for the same durable session. A session whose recorded
+window start is not a readable time pauses the same way, because its overall
+bound cannot be checked.
 
 Managed execution is fail-closed when the runner cannot enforce the workspace
 boundary required by the host. Codex managed runs require Codex CLI 0.138 or

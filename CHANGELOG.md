@@ -362,6 +362,29 @@
   other day. A time zone name too long for a file raised `OSError` and is now refused
   as `invalid_market_timezone`.
 
+- Read a time that falls outside the years 1 to 9999 in UTC, such as
+  `0001-01-01T00:00:00+01:00`, like any other invalid time in the workspace commands.
+  One such value in a question page, run state, run event, source request, provenance
+  file, normalized record or baseline stopped `question_claim.py`,
+  `question_status.py`, `workspace_status.py`, `lint.py`, `run_controller.py`,
+  `run_report.py`, `workspace_gc.py`, `source_inventory.py`, `source_requests.py`,
+  `fetch_sources.py`, `orchestration_controller.py` or an evidence policy with
+  `OverflowError`. A claim with such a time now counts as stale but cannot be stolen,
+  `workspace_gc.py` does not archive a run whose `updated_at` it is, and a run with no
+  other readable time cannot be adopted. `source_inventory.py` warns and leaves the
+  retrieval time out, and an evidence policy that needs the time fails. A provider
+  request ledger with such a time is refused, and so is a work order lease, as
+  `ORCHESTRATION_LEASE_INVALID`. In a `computation` block such a time is refused as
+  `computation_clock_invalid`, also when a domain pack or a new workspace is
+  checked.
+  The temporal replay's `implementation_id` binds two of the changed scripts, so it
+  differs again from earlier ones. Run `evidence-wiki upgrade` to refresh a workspace.
+
+- Pause an orchestration session whose recorded window start is not a readable time.
+  A missing or unreadable `window_started_at` was read as the current time, so the
+  `total_timeout_seconds` limit of that window never applied. `next` now pauses the
+  session with a reason that names the field, and `--resume` opens a new window.
+
 - Refuse an alias in a `computation` block when its anchor stands outside the block.
   One such alias, as in `computation: {tables: *shared}`, was accepted, although
   aliases inside computation data are documented as refused. The refusal is

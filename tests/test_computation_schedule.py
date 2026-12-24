@@ -90,3 +90,34 @@ def test_unknown_or_unbounded_cron_syntax_refuses(cron):
 def test_a_schedule_never_supplies_an_implicit_current_clock():
     with pytest.raises(ValueError, match="computation_clock_required"):
         evaluate({"type": "fixed_date", "at": "2026-09-22"}, clock={"as_of": None})
+
+
+EARLY, LATE = "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"
+
+
+@pytest.mark.parametrize("trigger,clock", [
+    ({"type": "fixed_date", "at": EARLY}, {}),
+    ({"type": "fixed_date", "at": LATE}, {}),
+    ({"type": "fixed_date", "at": "0001-01-01T00:00:00"}, {"timezone": "Asia/Tokyo"}),
+    ({"type": "fixed_date", "at": "9999-12-31T23:59:59"}, {"timezone": "America/New_York"}),
+    ({"type": "elapsed_units", "anchor": EARLY, "amount": 1, "unit": "months", "calendar_policy": "clamp"}, {}),
+    ({"type": "fixed_date", "at": "2026-09-22"}, {"as_of": EARLY}),
+    ({"type": "fixed_date", "at": "2026-09-22"}, {"as_of": LATE}),
+])
+def test_a_time_outside_the_years_1_to_9999_is_an_invalid_clock(trigger, clock):
+    data = definition()
+    data["clock"].update(clock)
+    data["cadence"]["check"] = {"trigger": trigger}
+    with pytest.raises(ValueError, match="^computation_clock_invalid$"):
+        SCHEDULE.validate_clock(data)
+    with pytest.raises(ValueError, match="^computation_clock_invalid$"):
+        evaluate(trigger, clock=clock)
+
+
+@pytest.mark.parametrize("trigger", [
+    {"type": "cron", "expression": "0 9 * * *", "day_match": "and"},
+    {"type": "elapsed_units", "anchor": "2026-01-01T00:00:00Z", "amount": 1, "unit": "years", "calendar_policy": "clamp"},
+])
+def test_a_clock_that_the_schedule_zone_cannot_hold_is_invalid(trigger):
+    with pytest.raises(ValueError, match="^computation_clock_invalid$"):
+        evaluate(trigger, clock={"timezone": "Asia/Tokyo"}, as_of="9999-12-31T23:00:00Z")

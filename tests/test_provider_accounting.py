@@ -472,6 +472,9 @@ class DamagedLedgerTests(AccountingTestCase):
             "missing provider": json.dumps(self.valid_record(run_id, provider=None)) + "\n",
             "missing call id": json.dumps(self.valid_record(run_id, call_id="  ")) + "\n",
             "unreadable timestamp": json.dumps(self.valid_record(run_id, reserved_at="last tuesday")) + "\n",
+            "timestamp out of range in UTC": json.dumps(
+                self.valid_record(run_id, reserved_at="9999-12-31T23:59:59-01:00")
+            ) + "\n",
             "duplicate call id": (
                 json.dumps(self.valid_record(run_id)) + "\n" + json.dumps(self.valid_record(run_id)) + "\n"
             ),
