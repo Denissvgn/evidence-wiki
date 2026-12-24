@@ -1114,6 +1114,23 @@ independent evaluation, permitted repair and current release without interactive
 approval. Missing capabilities or evidence produce explicit finite outcomes.
 Current canonical release cannot supply missing evaluator qualification.
 
+A claim with the native reason `strict_coverage_required` is not sent to a
+reviewer, because a review cannot make it acceptable. The reason applies when the
+question's coverage does not pass, or when the claim quotes a source that no passing
+facet accepts. A configured coverage worker may first propose the missing links.
+If the policy allows a partial result and the original question has other claims to
+answer from, the run goes on with those and leaves this question unanswered. Otherwise it
+uses one of its permitted repair cycles, and abstains when none is left. The repair input
+names the reason, the failed facets, and which of the sources the worker was given are
+accepted. No repair is tried when the claim is `contested` or `insufficient_evidence`,
+the manifest is unusable, or a failed facet waits for a source request or has a source
+that fails its policy.
+
+With a `DisagreementPlan`, the claim enters the scoped repair described there before
+any first pass, and the run ends without a review when no repair is left. The accepted
+and unaccepted sources are then under `repair_scope.defect_evidence.coverage`. Scoped
+repair cannot change coverage, so it can only stop quoting the source.
+
 The integrating host supplies an immutable `ExecutionProfile`, an executor,
 `QualifiedEvaluators`, `HostReviewSigner` and a stable protected observer key.
 The library has no mandatory model SDK and discovers no credentials or provider.

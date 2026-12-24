@@ -441,7 +441,7 @@ installation can decide it without a human.
 | `openalex_or_arxiv` | Narrows scholarly evidence to OpenAlex or arXiv-backed metadata. |
 | `canonical_repository` | Requires the canonical project repository, owner namespace, release page, or commit/tag source. |
 | `official_vendor` | Requires a vendor-owned page, documentation source, support page, release note, or equivalent official product source. |
-| `official_standards_registry` | Requires an official standards-body, government register, OJEU, EUR-Lex, or recognized registry source for the standards claim. |
+| `official_standards_registry` | Requires an official standards-body, government register, OJEU, EUR-Lex, or recognized registry source for the standards claim. The hosts of `origin_url` and `standards.registry_url` must each belong to a known standards body, an official register (`europa.eu`, `gov.uk`, `standards.gov`) or an `official_domains` entry of a reviewed `sources/jurisdictions.yml` profile. A linked discovery candidate marked official also satisfies it when its URL has the host of `origin_url`. A recorded body or provider name alone does not, and a host in `blocked_domains` never does. |
 | `standards_body_primary` | Requires the standards body's own catalogue, open-data, browsing, or publication record for the referenced standard. |
 | `domain_pack_allowed` | Uses a domain-pack-defined source family that has been reviewed as acceptable for that domain. |
 | `manual_review_required` | Cannot pass on automation alone; a reviewer must inspect and record acceptance. |
@@ -454,7 +454,7 @@ installation can decide it without a human.
 | `current_legal_figure` | The source must represent the current legal, regulatory, tax, fee, threshold, deadline, or benefit value for the relevant jurisdiction, using recorded retrieval and validity/effective/publication metadata. |
 | `current_product_spec` | The source must represent the currently published product, service, API, or vendor capability, using recorded retrieval metadata plus a date signal or explicit `date_not_available` note. |
 | `current_standard_reference` | The registry metadata must show a current or published standard reference without withdrawn, superseded, draft, or unresolved replacement status. |
-| `current_product_requirement` | The product requirement must have retrieval metadata plus a publication, validity, OJEU, legal-act, or equivalent currentness signal. |
+| `current_product_requirement` | The product requirement must have retrieval metadata plus a publication, validity, OJEU, legal-act, or equivalent currentness signal. Dates are read as `YYYY`, `YYYY-MM` or an ISO date, and `validity_period` as an interval `start/end` of ISO dates. A period that ended before `retrieved_at` or starts after it, a `valid_from` or `effective_date` after it, or a `valid_for_year` other than its year fails, whatever other dates are recorded, and so does one of these that cannot be read. |
 | `publication_identity` | The source must establish bibliographic publication identity rather than currentness. |
 | `release_snapshot` | The source must identify a stable release, tag, commit, package version, or repository ref. |
 | `no_staleness_check` | No deterministic freshness check is required for this facet. |

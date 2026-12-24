@@ -125,6 +125,8 @@ STANDARDS_BODY_DOMAINS = {
     "nist": ("nist.gov", "csrc.nist.gov"),
     "ogc": ("ogc.org",),
 }
+# Hosts that publish an official register of other bodies' standards and requirements.
+OFFICIAL_REGISTER_DOMAINS = ("europa.eu", "gov.uk", "standards.gov")
 STANDARDS_SOURCE_TYPES = {
     "geospatial_standard_register_entry",
     "harmonised_standard_reference",
@@ -841,6 +843,43 @@ def standards_registry_url(inputs: PolicyInputs, source_id: str, standards: dict
     return mapping_string(standards, "registry_url") or origin_url(inputs, source_id)
 
 
+def official_registry_reason(inputs: PolicyInputs, source_id: str, standards: dict[str, Any]) -> tuple[bool, str]:
+    """Whether a record that names a registry was also captured from an official one.
+
+    The names it gives for its body and provider are free text and prove nothing alone, and
+    neither does a ``registry_url`` beside a capture from somewhere else. A linked official
+    candidate counts only for the host the record was captured from.
+    """
+    hosts = [host for host in dict.fromkeys(
+        (host_from_url(origin_url(inputs, source_id)), host_from_url(mapping_string(standards, "registry_url")))
+    ) if host]
+    if not hosts:
+        return False, f"{source_id} has no usable registry_url or origin_url to check"
+    if inputs.jurisdictions_issue is not None:
+        return False, (f"{source_id} registry host {hosts[0]} cannot be checked against the blocked domains "
+                       f"({inputs.jurisdictions_issue})")
+    for host in hosts:
+        if any(domain_matches(host, domain) for domain in blocked_domains(inputs)):
+            return False, f"{source_id} registry host {host} is blocked by a jurisdiction profile"
+    for candidate in linked_candidates(inputs, source_id):
+        official = candidate.get("official_source") is True or candidate.get("trust_tier") == "official_primary"
+        if official and host_from_url(candidate.get("url") if isinstance(candidate.get("url"), str) else None) == hosts[0]:
+            return True, f"{source_id} is linked to official selected candidate {candidate.get('candidate_id', '<unknown>')}"
+    provider = standards_provider(standards)
+    body = standards_body(standards)
+    if not (body or provider in OFFICIAL_STANDARDS_REGISTRY_PROVIDERS
+            or standards_source_type(inputs, source_id) in STANDARDS_SOURCE_TYPES):
+        return False, f"{source_id} has no official standards registry signal"
+    known = [domain for domains in STANDARDS_BODY_DOMAINS.values() for domain in domains]
+    known += [*OFFICIAL_REGISTER_DOMAINS, *official_domains(inputs)]
+    for host in hosts:
+        if not any(domain_matches(host, domain) for domain in known):
+            return False, (f"{source_id} registry host {host} is not a known standards body, official register "
+                           "or reviewed official domain")
+    return True, (f"{source_id} records official standards registry metadata on {', '.join(hosts)}"
+                  f"{f' provider={provider}' if provider else ''}{f' body={body}' if body else ''}")
+
+
 def standards_source_type(inputs: PolicyInputs, source_id: str) -> str | None:
     value = string_source_value(inputs, source_id, ("source_type",))
     return value.lower() if value else None
@@ -928,7 +967,10 @@ def origin_url(inputs: PolicyInputs, source_id: str) -> str | None:
 def host_from_url(value: str | None) -> str | None:
     if not value:
         return None
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:  # such as an unclosed bracket in the host
+        return None
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return None
     return normalize_domain(parsed.netloc)
@@ -943,7 +985,10 @@ def domain_matches(host: str, domain: str) -> bool:
 def canonical_url(value: str | None) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
-    parsed = urlparse(value.strip())
+    try:
+        parsed = urlparse(value.strip())
+    except ValueError:
+        return value.strip().rstrip("/")
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return value.strip().rstrip("/")
     path = re.sub(r"/{2,}", "/", parsed.path).rstrip("/")
@@ -1834,21 +1879,14 @@ def evaluate_standards_source_policy(policy: str, ids: list[str], present: list[
             continue
         if not standards_terms_known(inputs, source_id, standards):
             fail_reasons.append(f"registry_terms_unknown: {source_id} has no recorded registry terms, terms note, or dataset license.")
-        provider = standards_provider(standards)
         body = standards_body(standards)
-        source_type = standards_source_type(inputs, source_id)
         registry_url = standards_registry_url(inputs, source_id, standards)
         if policy == "official_standards_registry":
-            official_candidate, candidate_reason = source_has_official_candidate(inputs, source_id)
-            if body or provider in OFFICIAL_STANDARDS_REGISTRY_PROVIDERS or source_type in STANDARDS_SOURCE_TYPES:
-                pass_reasons.append(
-                    f"{source_id} records official standards registry metadata"
-                    f"{f' provider={provider}' if provider else ''}{f' body={body}' if body else ''}."
-                )
-            elif official_candidate and candidate_reason:
-                pass_reasons.append(candidate_reason)
+            official, reason = official_registry_reason(inputs, source_id, standards)
+            if official:
+                pass_reasons.append(f"{reason}.")
             else:
-                fail_reasons.append(f"standard_reference_missing: {source_id} has no official standards registry signal.")
+                fail_reasons.append(f"standard_reference_missing: {reason}.")
         elif policy == "standards_body_primary":
             if not body or not registry_url:
                 fail_reasons.append(f"standard_reference_missing: {source_id} lacks standards_body or registry_url metadata.")
@@ -1914,6 +1952,70 @@ def evaluate_current_standard_reference(policy: str, ids: list[str], present: li
     return result(policy, VERDICT_OK, ids, pass_reasons)
 
 
+def partial_date(value: Any) -> date | None:
+    """A date, or the first day of a ``YYYY`` or ``YYYY-MM`` that a register states instead."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return date(value, 1, 1) if 1 <= value <= 9999 else None
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}(-[0-9]{2})?", value.strip()):
+        text = value.strip()
+        return date_from_value(f"{text}-01" if len(text) == 7 else f"{text}-01-01")
+    return date_from_value(value)
+
+
+def product_requirement_stale_reason(documents: list[dict[str, Any]], retrieved: date | None) -> str | None:
+    """Why the recorded dates do not show a requirement in force when it was retrieved.
+
+    A start date that lies ahead or cannot be read refuses, whatever else is recorded. Any
+    other date only has to be readable once and not lie after the retrieval.
+    """
+    readable = False
+    unreadable: list[str] = []
+    for document in documents:
+        period = document.get("validity_period")
+        if source_value_present(period):
+            start, end, error = parse_validity_period(period)
+            if error or not isinstance(period, str):
+                return error or "validity_period must be text in ISO interval syntax start/end"
+            if retrieved and end and end < retrieved:
+                return f"validity period {period} ended before retrieval date {retrieved.isoformat()}"
+            if retrieved and start and start > retrieved:
+                return f"validity period {period} starts after retrieval date {retrieved.isoformat()}"
+            readable = readable or bool(start or end)
+        year = document.get("valid_for_year")
+        if source_value_present(year):
+            parsed = partial_date(year)
+            if parsed is None:
+                return "valid_for_year is not a four-digit year"
+            if retrieved and parsed.year != retrieved.year:
+                return f"valid_for_year {parsed.year} is not retrieval year {retrieved.year}"
+            readable = True
+        for key in ("valid_from", "effective_date"):
+            value = document.get(key)
+            if not source_value_present(value):
+                continue
+            parsed = partial_date(value)
+            if parsed is None:
+                return f"{key} must be YYYY, YYYY-MM or an ISO date"
+            if retrieved and parsed > retrieved:
+                return f"{key} {parsed.isoformat()} is after retrieval date {retrieved.isoformat()}"
+            readable = True
+        for key in ("ojeu_reference_date", "publication_date", "updated_at"):
+            value = document.get(key)
+            if not source_value_present(value):
+                continue
+            parsed = partial_date(value)
+            if parsed is None or (retrieved and parsed > retrieved):
+                unreadable.append(key)
+            else:
+                readable = True
+    if readable or any(mapping_string(document, "currentness_indicator") for document in documents):
+        return None
+    if unreadable:
+        return (f"has no usable date: {', '.join(dict.fromkeys(unreadable))} must be YYYY, YYYY-MM or an ISO date "
+                "that is not after the retrieval")
+    return "has no product-requirement date/currentness signal"
+
+
 def evaluate_current_product_requirement(policy: str, ids: list[str], present: list[str], inputs: PolicyInputs) -> PolicyResult:
     pass_reasons: list[str] = []
     fail_reasons: list[str] = []
@@ -1928,21 +2030,18 @@ def evaluate_current_product_requirement(policy: str, ids: list[str], present: l
                 f"product_requirement_guidance_not_legal_authority: {source_id} is guidance without legal/OJEU authority."
             )
             continue
-        if date_from_value(source_value(inputs, source_id, ("retrieved_at",))) is None:
+        retrieved = date_from_value(source_value(inputs, source_id, ("retrieved_at",)))
+        if retrieved is None:
             fail_reasons.append(f"registry_metadata_stale: {source_id} has no parseable retrieved_at provenance.")
         if source_type == "harmonised_standard_reference" and not mapping_string(standards, "ojeu_reference"):
             fail_reasons.append(f"harmonised_standard_ojeu_reference_missing: {source_id} lacks an OJEU reference.")
-        signal_keys = (
-            "ojeu_reference_date",
-            "publication_date",
-            "effective_date",
-            "validity_period",
-            "valid_from",
-            "updated_at",
+        recorded = {key: source_value(inputs, source_id, (key,))
+                    for key in ("validity_period", "effective_date", "publication_date")}
+        stale = product_requirement_stale_reason(
+            [standards, source_date_metadata(inputs, source_id), recorded], retrieved
         )
-        has_signal = any(mapping_string(standards, key) for key in signal_keys) or bool(source_date_metadata(inputs, source_id))
-        if not has_signal:
-            fail_reasons.append(f"registry_metadata_stale: {source_id} has no product-requirement date/currentness signal.")
+        if stale:
+            fail_reasons.append(f"registry_metadata_stale: {source_id} {stale}.")
         if not fail_reasons:
             pass_reasons.append(f"{source_id} records product requirement currentness metadata.")
 

@@ -776,6 +776,31 @@ class QuestionResolveTests(unittest.TestCase):
             self.assertEqual("reviewer-a", frontmatter["approved_by"])
             self.assertIn("approved_at", frontmatter)
 
+    def test_the_author_of_an_answer_cannot_accept_it(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.init_workspace(Path(tmpdir))
+            policies = self.park_for_review(target)
+            author = self.page_frontmatter(target, "which-benchmarks")["answered_by"]
+            page = target / "wiki" / "questions" / "which-benchmarks.md"
+            before = page.read_text(encoding="utf-8")
+            slug = ("--slug", "which-benchmarks")
+            review = ("review", *slug, "--policy", policies[0], "--verdict")
+
+            for args in (
+                ("approve", *slug, "--reviewer", f" {author} "),
+                (*review, "accepted", "--reviewed-by", author),
+            ):
+                with self.subTest(args[0]):
+                    code, payload, _ = self.run_resolve(target, *args)
+                    self.assertEqual((2, "REVIEWER_INVALID"), (code, payload["error_code"]))
+                    self.assertIn(author, payload["message"])
+                    self.assertEqual(before, page.read_text(encoding="utf-8"))
+
+            # Withdrawing one's own answer weakens no gate.
+            code, payload, stderr = self.run_resolve(target, *review, "rejected", "--reviewed-by", author)
+            self.assertEqual(0, code, stderr)
+            self.assertEqual("open", payload["status"])
+
     def test_answer_stamps_human_review_requested_at_when_parking(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             target = self.init_workspace(Path(tmpdir))

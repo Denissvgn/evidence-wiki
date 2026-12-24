@@ -120,6 +120,29 @@ def test_requires_review_and_then_exports_only_accepted_claims(host):
         assert workspace.publish_selected([QUESTION])["questions"] == result["questions"]
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_a_claim_quotes_only_sources_that_coverage_accepted(host, accepted):
+    path = host.root / f"sources/coverage/{QUESTION}.yml"
+    coverage = yaml.safe_load(path.read_text())
+    if not accepted:
+        # Coverage still passes; the only source it names is another one.
+        facet = coverage["required_facets"][0]
+        coverage["optional_facets"] = [{**facet, "facet_id": "background", "required": False, "accepted_source_ids": ["web:other"]}]
+        facet.update(accepted_source_ids=[], min_sources=0)
+        path.write_text(yaml.safe_dump(coverage, sort_keys=False))
+    policy = CORE.resolve_policy(host.root, host.config)
+    with USAGE.current_view(host.root, host.config) as view:
+        capture, manifest, _basis = CORE.selection_inputs(host.root, host.config, policy, view=view)
+        summary = CORE.sibling("coverage_manifest").coverage_summary_for_question(
+            host.root, host.config, QUESTION, {"coverage_required": True})
+        assert summary["coverage_verdict"] == "pass"
+        whole = CORE.evaluate(host.root, host.config, policy, view=view)["claims"][0]["reasons"]
+        dependency = CORE.sibling("_review_dependencies")._facts(
+            host.root, host.config, policy, capture, manifest["claims"], {QUESTION: summary}, None, view)[0]["reasons"]
+    assert ("strict_coverage_required" in whole) is not accepted
+    assert dependency == ([] if accepted else ["strict_coverage_required"])
+
+
 @pytest.mark.parametrize("mutation", ["claim", "scope", "time", "units", "summary", "quote", "source", "instruction", "policy", "coverage"])
 def test_changed_basis_or_failed_evidence_never_reuses_approval(host, mutation):
     review(host)

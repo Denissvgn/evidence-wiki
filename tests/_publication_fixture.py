@@ -146,7 +146,7 @@ grounding:
     quote: Vendor-controlled product specification.
     location_hint: Official product spec
 confidence: high
-evidence_strength: corroborated""",
+evidence_strength: single_source""",
         1,
     )
     question.write_text(text, encoding="utf-8")

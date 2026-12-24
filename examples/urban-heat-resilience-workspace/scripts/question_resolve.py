@@ -565,7 +565,28 @@ def enforce_coverage(project_root: Path, config: dict[str, Any], slug: str, mani
         "manifest_label": manifest_label,
         "human_review_required": review_required,
         "human_review_policies": review_policies,
+        "coverage_facets": summary["coverage_facets"],
     }
+
+
+def enforce_accepted_sources(coverage_result: dict[str, Any], source_ids: list[str], frontmatter: dict[str, Any]) -> None:
+    """Refuse an answer that rests on a source the passing coverage never accepted."""
+    coverage = load_sibling_module("coverage_manifest")
+    raw = frontmatter.get(GROUNDING_FIELD)
+    quoted = grounding_source_ids([entry for entry in raw if isinstance(entry, dict)] if isinstance(raw, list) else [])
+    facets = coverage_result["coverage_facets"]
+    unaccepted = coverage.unaccepted_answer_sources(facets, source_ids, quoted)
+    if unaccepted:
+        raise ResolveError(
+            EXIT_INVALID,
+            "COVERAGE_SOURCE_NOT_ACCEPTED",
+            f"the answer rests on source(s) no passing coverage facet accepted: {', '.join(unaccepted)}",
+            details={
+                "manifest_path": coverage_result["manifest_label"],
+                "source_ids": unaccepted,
+                "accepted_source_ids": sorted(coverage.accepted_source_ids(facets)),
+            },
+        )
 
 
 def manifest_source_ids(project_root: Path, config: dict[str, Any]) -> set[str]:
@@ -1520,6 +1541,8 @@ def resolution_fields(
         grounding_report = None
         if getattr(args, "require_grounding", False):
             grounding_report = enforce_grounding(project_root, config, args.slug.strip(), grounding_frontmatter)
+        if coverage_result is not None:
+            enforce_accepted_sources(coverage_result, source_ids, grounding_frontmatter)
         status = "human_review" if coverage_result and coverage_result["human_review_required"] else "answered"
         fields: dict[str, Any] = {
             "status": status,
@@ -2098,6 +2121,18 @@ def record_human_reviews(
                 EXIT_INVALID,
                 status_error_code,
                 f"question {slug} has status '{status}'; only human_review questions can be reviewed",
+            )
+        answered_by = frontmatter.get("answered_by")
+        if (
+            verdict == REVIEW_VERDICT_ACCEPTED
+            and isinstance(answered_by, str)
+            and answered_by.strip() == reviewed_by
+        ):
+            raise ResolveError(
+                EXIT_INVALID,
+                "REVIEWER_INVALID",
+                f"{reviewed_by} wrote the answer to {slug} and cannot accept it",
+                details={"answered_by": reviewed_by},
             )
         declared = string_list_field(frontmatter, "human_review_policies")
         retained = existing_human_reviews(frontmatter)

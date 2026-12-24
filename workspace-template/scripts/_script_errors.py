@@ -194,6 +194,10 @@ _REMEDIATIONS = {
     "DOMAIN_PACK_REVISION_CONFLICT": "Preserve pending work and original criteria; finish or explicitly abandon it, then replan the revision.",
     "ORCHESTRATION_ABANDON_BLOCKED": "Recover pending submissions and explicitly finish or abandon the child before abandoning its parent.",
     "COVERAGE_BLOCKED": "Resolve blocked coverage facets with accepted sources or source requests before answering.",
+    "COVERAGE_SOURCE_NOT_ACCEPTED": (
+        "Cite and quote sources that a passing coverage facet accepted, or evaluate the named source for a facet "
+        "with coverage_manifest.py set-facet --accepted-source-id."
+    ),
     "COVERAGE_MANIFEST_INVALID": "Fix the coverage manifest YAML so it matches docs/coverage-manifest.md.",
     "COVERAGE_MANIFEST_EXISTS": "Use the existing manifest, choose another slug, or pass --force deliberately.",
     "COVERAGE_FACET_UNKNOWN": "Choose a facet_id present in the manifest.",
@@ -725,7 +729,10 @@ _REMEDIATIONS = {
         "Record only method_or_artifact_existence probes with claim_verdict unconfirmed, "
         "arXiv and OpenAlex results, zero exact matches, and the required limitation text."
     ),
-    "REVIEWER_INVALID": "Pass a non-empty --reviewer value to approve, or --reviewed-by to review.",
+    "REVIEWER_INVALID": (
+        "Pass a non-empty --reviewer value to approve, or --reviewed-by to review. The agent that wrote the answer "
+        "cannot accept it, so name a different reviewer."
+    ),
     "REVIEW_POLICY_UNKNOWN": (
         "Pass --policy with one identifier from the question's human_review_policies; "
         "scripts/question_status.py --format json lists each question's human_review_pending_policies."

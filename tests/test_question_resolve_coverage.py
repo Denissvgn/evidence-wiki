@@ -228,6 +228,66 @@ class QuestionResolveCoverageTests(unittest.TestCase):
             self.assertEqual("sources/coverage/turboquant-existence.yml", frontmatter["coverage_manifest"])
             self.assertNotIn("claimed_by", frontmatter)
 
+    def prepare_two_sources(self, root: Path) -> tuple[Path, str]:
+        """Coverage accepts the paper; the blog is in the manifest and no facet accepted it."""
+        target = self.init_workspace(root)
+        self.run_claim(target, "turboquant-existence")
+        self.seed_manifest_source(target, "paper:turboquant")
+        self.seed_manifest_source(target, "web:some-blog")
+        self.write_coverage_manifest(target, "turboquant-existence", source_id="paper:turboquant")
+        return target, self.write_answer_page(target, "turboquant.md").relative_to(target).as_posix()
+
+    def answer_with(self, target: Path, answer: str, *args: str) -> tuple[int, dict[str, Any], str]:
+        return self.run_resolve(
+            target, "answer", "--slug", "turboquant-existence", "--agent-id", "agent-a",
+            "--answer-page", answer, "--require-coverage", *args,
+        )
+
+    def test_an_answer_citing_only_an_unaccepted_source_is_refused_without_mutation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target, answer = self.prepare_two_sources(Path(tmpdir))
+            before = self.question_text(target, "turboquant-existence")
+
+            code, payload, _ = self.answer_with(target, answer, "--source-id", "web:some-blog")
+
+            self.assertEqual(2, code)
+            self.assertEqual("COVERAGE_SOURCE_NOT_ACCEPTED", payload["error_code"])
+            self.assertEqual(["web:some-blog"], payload["details"]["source_ids"])
+            self.assertEqual(["paper:turboquant"], payload["details"]["accepted_source_ids"])
+            self.assertEqual(before, self.question_text(target, "turboquant-existence"))
+
+    def test_a_quote_from_an_unaccepted_source_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target, answer = self.prepare_two_sources(Path(tmpdir))
+            grounding = target / "grounding.yml"
+            grounding.write_text(
+                yaml.safe_dump({"grounding": [{"claim": "It exists.", "source_id": "web:some-blog", "quote": "It exists."}]}),
+                encoding="utf-8",
+            )
+            cited = ("--source-id", "paper:turboquant", "--source-id", "web:some-blog")
+
+            code, payload, _ = self.answer_with(target, answer, *cited, "--grounding-file", str(grounding))
+            self.assertEqual((2, "COVERAGE_SOURCE_NOT_ACCEPTED"), (code, payload["error_code"]))
+            self.assertEqual(["web:some-blog"], payload["details"]["source_ids"])
+
+            code, payload, stderr = self.answer_with(target, answer, *cited)
+            self.assertEqual(0, code, stderr)
+            self.assertEqual("answered", payload["status"])
+
+    def test_a_source_accepted_only_by_a_failed_optional_facet_is_not_accepted(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target, answer = self.prepare_two_sources(Path(tmpdir))
+            path = target / "sources" / "coverage" / "turboquant-existence.yml"
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            optional = {**document["required_facets"][0], "facet_id": "background", "required": False,
+                        "accepted_source_ids": ["web:some-blog"]}
+            document["optional_facets"] = [optional]
+            path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+            code, payload, _ = self.answer_with(target, answer, "--source-id", "web:some-blog")
+
+            self.assertEqual((2, "COVERAGE_SOURCE_NOT_ACCEPTED"), (code, payload["error_code"]))
+
     def test_missing_required_manifest_returns_coverage_required(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             target = self.init_workspace(Path(tmpdir))

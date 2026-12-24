@@ -333,6 +333,38 @@
 
 ### Fixed
 
+- Check answers against their evidence in five places where filled-in fields were
+  enough. **A workspace that reported `ship` can now report `no_ship`:**
+  - Publication readiness counts a quote or anchor that does not verify on every
+    answered question that declares grounding, not only on questions that require
+    coverage. `grounding_required: true` now has an effect, and answer exports carry it.
+  - A coverage-gated answer must quote only sources that a passing facet accepted, and
+    cite at least one. `question_resolve.py answer --require-coverage` refuses others
+    with the new code `COVERAGE_SOURCE_NOT_ACCEPTED`, and publication readiness reports
+    `no_ship` for answers already recorded. A strict claim that quotes such a source is
+    not accepted, with the reason `strict_coverage_required`.
+    A managed research session whose worker quotes a source without linking it to a
+    coverage facet could be accepted before. It now repairs the links or the quote within
+    its permitted repair cycles, or leaves the question unanswered. No reviewer is called
+    for a claim that coverage rules out; before, such a review was paid for and its result
+    was lost.
+  - Publication readiness refuses `evidence_strength: corroborated` on an answer that
+    cites fewer than two sources. Record `single_source` for those.
+  - `official_standards_registry` checks the hosts of `origin_url` and `registry_url`
+    instead of accepting any recorded body, provider or source type. A record of a body
+    that is not in the built-in list, or one captured from another host such as a file
+    store, needs a reviewed `official_domains` entry in `sources/jurisdictions.yml` or an
+    official discovery candidate on the host it was captured from.
+    `current_product_requirement` reads its dates: a requirement that has expired or is
+    not in force yet fails, and so does one whose dates cannot be read. A URL that cannot
+    be parsed no longer ends an evaluation or an answer export with a traceback.
+  - The agent that wrote an answer can no longer accept it with `question_resolve.py
+    approve` or `review`; both refuse with `REVIEWER_INVALID`.
+
+  The snapshot and temporal implementation identities change with these scripts, with
+  the consequences described under Changed. Run `evidence-wiki upgrade` to refresh a
+  workspace.
+
 - Do not match a section hint to a blank heading. A heading made only of blanks or
   soft hyphens, such as `#` followed by a no-break space, matched every `location_hint`
   that names a section. A quote could therefore be verified in the wrong section, and

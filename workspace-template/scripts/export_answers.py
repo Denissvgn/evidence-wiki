@@ -27,6 +27,7 @@ Per-question record fields:
   one entry per further capture carrying its ``path``, ``origin_url``,
   ``retrieved_at``, ``license``, ``checksum``, and ``checksum_verified``
 - ``blocked_reason`` for blocked questions
+- ``grounding_required: true`` only when the question page carries it
 - ``confidence`` and ``evidence_strength`` only when the question page carries
   them (set by the verification pass, ``skills/research-verify.md``)
 - coverage fields from ``coverage_manifest.py``, including facet-level
@@ -820,6 +821,8 @@ def build_question_record(
     record["human_reviews"] = recorded_human_reviews(frontmatter)
     record["candidate_trace"] = candidate_trace_for_sources(combined_ids, candidates)
     record["citation_verification"] = citation_verification_for_sources(combined_ids, citation_verification_by_source)
+    if frontmatter.get("grounding_required") is True:
+        record["grounding_required"] = True
     confidence = text_field(frontmatter, "confidence")
     if confidence:
         record["confidence"] = confidence

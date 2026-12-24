@@ -48,6 +48,7 @@ ISOLATED_MODULES = frozenset({
     "tests/test_repair_peer_reference.py",
     "tests/test_semantic_judging.py",
     "tests/test_semantic_judging_unknown_advisory.py",
+    "tests/test_unaccepted_source_review.py",
 })
 # Each of these holds real work against a wall-clock bound of its own, so a busy neighbour could
 # fail it without a defect. A group with one of them runs with no other group beside it.

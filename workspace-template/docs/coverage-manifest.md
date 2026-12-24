@@ -329,6 +329,9 @@ It refuses the answer with:
 - `COVERAGE_MANIFEST_INVALID` when the manifest path is unsafe, outside
   `sources.coverage_dir`, malformed, for another slug, or violates this schema.
 - `COVERAGE_BLOCKED` when evaluation does not produce `coverage_verdict: pass`.
+- `COVERAGE_SOURCE_NOT_ACCEPTED` when the answer quotes a source that no passing
+  facet accepted, or cites only such sources. `details` lists them as `source_ids`,
+  beside the `accepted_source_ids`.
 
 JSON errors include `manifest_path` and, for blocked coverage, the evaluated
 `coverage_verdict` plus failed required facet ids.

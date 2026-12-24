@@ -33,6 +33,24 @@ Reports group reasons under stable keys: `coverage`, `source_quality`,
 `discovery_quality`, `citation_identity`, `currentness`, `curation`, and
 `safety`.
 
+### Answers and Their Evidence
+
+These conditions make an answered question `no_ship`:
+
+- **A quote or anchor that does not verify** (`grounding`). This holds whether or
+  not the question requires coverage. It covers an answer that carries
+  `grounding` entries, one whose entries are malformed, and one recorded with
+  `grounding_required: true` whose entries are gone. An answer that declares no
+  grounding is not held to it unless it requires coverage.
+- **A source that coverage did not accept** (`coverage`). When the question
+  requires coverage, every quoted or anchored source must be accepted by a facet
+  that passes, and at least one cited source must be. Further cited sources may be
+  background. Coverage whose facets name no source at all leaves nothing to compare
+  with, so this condition does not apply to it.
+- **`corroborated` with one source** (`source_quality`). The answer must cite at
+  least two different source ids. Nothing checks that they are independent of each
+  other; see [source-delivery.md](source-delivery.md).
+
 ### Human Review
 
 A question whose answer requires manual review is a `safety` no-ship reason

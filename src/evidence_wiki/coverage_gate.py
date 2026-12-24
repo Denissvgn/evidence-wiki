@@ -151,8 +151,11 @@ def stop(session, *, question_slug=None, original_ids=None):
     return {"state": "not_blocked", "accepted": False}
 
 
-def next_examination(session, view, records, *, original_ids):
-    """Schedule opted-in agents, then abstain on unresolved current findings."""
+def next_examination(session, view, records, *, original_ids, kinds=("coverage", "counterevidence")):
+    """Schedule opted-in agents, then abstain on unresolved current findings.
+
+    ``kinds=("coverage",)`` only lets the coverage worker propose its links.
+    """
     registry = session.execution.profile.role_scopes
     if registry is None or not any(scope.task_role == "coverage" for scope in registry.scopes):
         return None
@@ -169,6 +172,8 @@ def next_examination(session, view, records, *, original_ids):
                 and row["data"].get("examination_instruction", {}).get("basis_id") == instruction["basis_id"]]
             for kind, config_ref, claim_id in [("coverage", coverage.config_ref, None),
                     *[("counterevidence", critic.config_ref, row["id"]) for row in instruction["claims"]]]:
+                if kind not in kinds:
+                    continue
                 matches = [row for row in attempts if row["purpose"] == kind and row.get("claim_id") == claim_id]
                 if not matches:
                     return {"operation": "examine", "kind": kind, "question_slug": question["slug"],
@@ -178,6 +183,8 @@ def next_examination(session, view, records, *, original_ids):
                     and row["data"].get("attempt_ref") == digest(matches[-1]["attempt"])]
                 if not results or results[-1]["status"] != "observed":
                     return _terminal_action(session, view, "abstained", "unsupported_claim")
+            if "counterevidence" not in kinds:
+                continue
             findings = current_objections(session, question_slug=question["slug"])
             if findings["state"] != "not_blocked":
                 return _terminal_action(session, view, "abstained", "review_disagreement" if findings["state"] == "blocked" else "insufficient_evidence")

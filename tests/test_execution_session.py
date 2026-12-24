@@ -311,7 +311,8 @@ def fixture(tmp_path, monkeypatch, request=None):
             "sha256:" + disagreement.sha256) if options.get("service_repair") else None,
         input_handoff=NativeInputHandoff() if (options.get("repair") or options.get("readability")) and options.get("disagreement") else None,
         readability=readability, artifact_delivery=artifact_delivery)
-    generated = {"proposal": proposal, "coverage_links": [{"slug": "q", "facet_id": "primary", "source_ids": [source_id]}]}
+    quoted = {item["source_id"] for claim in proposal["inventory"]["claims"] for item in claim["evidence"]}
+    generated = {"proposal": proposal, "coverage_links": [{"slug": "q", "facet_id": "primary", "source_ids": sorted({source_id, *quoted})}]}
     generator = "import json,sys; json.load(sys.stdin); print(" + repr(json.dumps(generated)) + ")"
     if options.get("acquisition_choice"):
         generator = "import json,sys; d=json.load(sys.stdin)['input']; i=d['instruction']; print(json.dumps({'schema_version':'evidence-acquisition-choice/v1','request_id':i['request_id'],'request_basis':i['request_basis'],'action':'alternate' if i['alternatives'] else 'abstain','alternative_id':i['alternatives'][0]['alternative_id'] if i['alternatives'] else None,'reason':'Use a retained permitted source or abstain'}))"

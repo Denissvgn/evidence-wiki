@@ -191,8 +191,12 @@ def test_enabled_profile_refuses_direct_evaluator_without_delivery_before_reserv
 
 
 def test_automatic_profile_requires_complete_delivery_for_both_first_pass_reviewers(configured):
-    root, policy, execution, context, _claim, _captured = configured
+    root, policy, execution, context, claim, _captured = configured
     with context.activate(), Workspace.open(root) as workspace:
+        # A claim is reviewed only once coverage accepts the source it quotes.
+        coverage = owner("coverage_manifest")
+        coverage.run_link(root, slug="q", facet_id="primary", accepted_source_ids=[claim["evidence"][0]["source_id"]])
+        assert coverage.run_evaluate(root, slug="q")["coverage_verdict"] == "pass"
         with workspace.research.session(policy, run_id="automatic-packets", execution=execution) as session:
             for index in range(16):
                 before = session.current()

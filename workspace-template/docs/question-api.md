@@ -211,6 +211,13 @@ workspace-relative `--coverage-manifest PATH` under `sources.coverage_dir`.
 Supplying `--coverage-manifest` without `--require-coverage` only selects the
 path and does not gate ordinary or ad hoc answers.
 
+A coverage-gated answer must also rest on the evidence that coverage accepted.
+Every source quoted or anchored in `grounding` must be accepted by a facet that
+passes, and so must at least one `--source-id`. Otherwise the answer is refused with
+`COVERAGE_SOURCE_NOT_ACCEPTED` and the page is unchanged. Other cited sources may be
+background. The check has nothing to compare for an answer that cites and quotes no
+source under `--allow-uncited`, or when no facet of the manifest names a source.
+
 If a coverage-gated answer includes a policy result that requires manual review
 (`manual_review_required`, `manual_review`, or a declared namespaced pack policy
 that currently evaluates to manual review), `answer --require-coverage` records
@@ -233,8 +240,11 @@ lets a host collect the review in its own approval queue and point at it with
 `--review-ref`. The reference is opaque to the workspace: it is retained and
 exported, never resolved or validated.
 
+The agent recorded in `answered_by` cannot accept its own answer, with either
+command. It can still reject it, which returns the question to `open`.
+
 `--reviewed-by` is a recorded principal on the same trust model as `--reviewer`.
-These scripts authenticate nobody; the audit trail is the frontmatter entry plus
+These scripts authenticate nobody, so this compares recorded names; the audit trail is the frontmatter entry plus
 the `log.md` line, and `--review-ref` is the pointer into the host system where
 an authenticated click actually happened.
 
@@ -281,7 +291,7 @@ evidence.
 | `REVIEW_POLICY_UNKNOWN` | `--policy` is not one of the question's `human_review_policies`. |
 | `REVIEW_VERDICT_INVALID` | `--verdict` is outside `accepted`, `rejected`. |
 | `REVIEW_ALREADY_RECORDED` | The policy already has an accepted review in this cycle. |
-| `REVIEWER_INVALID` | `--reviewed-by` or `--reviewer` is empty. |
+| `REVIEWER_INVALID` | `--reviewed-by` or `--reviewer` is empty, or an accepting review names the agent recorded in `answered_by`. |
 
 ### Grounding
 
@@ -750,6 +760,7 @@ Per-question record:
 | `currentness` | Freshness/currentness policy checks, including legal-current-figure and product-spec currentness outcomes. |
 | `candidate_trace` | Discovery candidates linked to cited sources by `candidate_id` or fetched source id, including trust tier, recommended action, selection, and fetch status. |
 | `citation_verification` | Citation verification records for cited source ids when `sources/citation-verification.json` or a run evaluation artifact is present. |
+| `grounding_required` | Present, and `true`, only when the answer was recorded with `--require-grounding`. |
 | `confidence` | Present only when the question page carries it. |
 | `evidence_strength` | Present only when the question page carries it (`corroborated`, `single_source`, or `contested`; recorded by the `research-verify` pass). |
 

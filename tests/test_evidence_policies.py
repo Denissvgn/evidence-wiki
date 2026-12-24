@@ -1394,6 +1394,110 @@ class EvidencePolicyHelperTests(unittest.TestCase):
         self.assertEqual("fail", body.verdict)
         self.assertTrue(any("standard_reference_missing" in reason for reason in body.reasons))
 
+    def standards_policy(self, kind: str, policy: str, standards: dict, *, provenance=None, profiles=None, official=False, candidate=None):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workspace = self.write_workspace(Path(tmpdir))
+            if profiles is not None:
+                (workspace / "sources" / "jurisdictions.yml").write_text(
+                    yaml.safe_dump({"schema_version": "1.0", "jurisdiction_profiles": profiles}), encoding="utf-8"
+                )
+            self.add_standards_source(
+                workspace,
+                "web:standard",
+                standards={"designation": "X 1:2022", "title": "T", "edition": 1, "status": "published", **standards},
+                provenance_updates=provenance,
+                candidate_updates=None if official else {"official_source": False, "trust_tier": "secondary", **(candidate or {})},
+            )
+            helper, inputs = self.load_inputs(workspace)
+            return getattr(helper, f"evaluate_{kind}_policy")(policy, ["web:standard"], inputs)
+
+    def test_official_standards_registry_checks_where_the_record_came_from(self):
+        mirror = "https://mirror.example/standard"
+        cases = [
+            ("a body name proves nothing", {"standards_body": "my blog", "registry_url": mirror}, {}, "fail"),
+            ("a mirror that names ISO", {"standards_body": "ISO", "registry_url": mirror}, {}, "fail"),
+            ("a mirror that names a provider", {"registry_provider": "iso-open-data", "registry_url": mirror}, {}, "fail"),
+            ("a look-alike host", {"standards_body": "ISO", "registry_url": "https://iso.org.example/1"}, {}, "fail"),
+            ("the body's own catalogue", {"standards_body": "ISO", "registry_url": "https://www.iso.org/standard/1.html"}, {}, "pass"),
+            ("a government register naming ISO", {"standards_body": "ISO", "registry_url": "https://www.gov.uk/guidance/register"}, {}, "pass"),
+            ("the EU journal without a body", {"registry_provider": "ojeu", "registry_url": "https://eur-lex.europa.eu/x"}, {}, "pass"),
+            ("an official candidate", {"standards_body": "W3C", "registry_url": "https://www.w3.org/TR/x"}, {"official": True}, "pass"),
+            (
+                "a reviewed official domain",
+                {"standards_body": "W3C", "registry_url": "https://www.w3.org/TR/x"},
+                {"profiles": [{"jurisdiction_id": "web", "name": "Web", "official_domains": ["w3.org"], "blocked_domains": []}]},
+                "pass",
+            ),
+            ("a typed registry_url beside a mirror's capture", {"standards_body": "ISO", "registry_url": "https://www.iso.org/standard/1.html"},
+             {"provenance": {"origin_url": mirror}}, "fail"),
+            ("an official candidate on another host", {"standards_body": "my blog", "registry_url": mirror},
+             {"candidate": {"official_source": True, "url": "https://www.iso.org/standard/1.html"}}, "fail"),
+            ("an official host that names no registry", {"registry_url": "https://www.gov.uk/x"},
+             {"provenance": {"source_type": "official_web"}}, "fail"),
+            ("a URL that cannot be parsed", {"standards_body": "ISO", "registry_url": "https://[iso.org/standard/1.html"}, {}, "fail"),
+            (
+                "a blocked domain with an official candidate",
+                {"standards_body": "ISO", "registry_url": "https://old.iso.org/standard/1.html"},
+                {"official": True, "profiles": [
+                    {"jurisdiction_id": "iso", "name": "ISO", "official_domains": [], "blocked_domains": ["old.iso.org"]}]},
+                "fail",
+            ),
+            (
+                "a blocked domain",
+                {"standards_body": "ISO", "registry_url": "https://old.iso.org/standard/1.html"},
+                {"profiles": [{"jurisdiction_id": "iso", "name": "ISO", "official_domains": [], "blocked_domains": ["old.iso.org"]}]},
+                "fail",
+            ),
+        ]
+        for name, standards, options, verdict in cases:
+            with self.subTest(name):
+                result = self.standards_policy("source", "official_standards_registry", standards, **options)
+                self.assertEqual(verdict, result.verdict, result.reasons)
+                if verdict == "fail":
+                    self.assertTrue(any("standard_reference_missing" in reason for reason in result.reasons))
+
+    def test_a_url_that_cannot_be_parsed_is_not_official_and_does_not_stop_the_evaluation(self):
+        broken = "https://[iso.org/standard/1.html"
+        result = self.standards_policy("source", "official_primary", {"registry_url": broken})
+        self.assertEqual("manual_review", result.verdict, result.reasons)
+
+    def test_current_product_requirement_reads_the_dates_it_accepts(self):
+        retrieved = {"retrieved_at": "2026-07-07T12:00:00Z"}
+        cases = [
+            ("free text for a period", {"validity_period": "expired in 1999"}, {}, "fail"),
+            ("an expired period", {"validity_period": "2019-01-01/2020-12-31"}, {}, "fail"),
+            ("a period that has not started", {"validity_period": "2027-01-01/"}, {}, "fail"),
+            ("an expired period beside a good date", {"validity_period": "2019-01-01/2020-12-31", "publication_date": "2019-01-01"}, {}, "fail"),
+            ("free text for a date", {"publication_date": "a while ago"}, {}, "fail"),
+            ("not in force yet", {"valid_from": "2027-01-20"}, {}, "fail"),
+            ("not effective yet", {"effective_date": "2027-01-20", "publication_date": "2025-01-01"}, {}, "fail"),
+            ("published after it was retrieved", {"publication_date": "2099-01-01"}, {}, "fail"),
+            ("an unreadable start beside a good date", {"valid_from": "next year", "publication_date": "2025-01-01"}, {}, "fail"),
+            ("a period that is not text", {"validity_period": {"end": "2019-12-31"}, "publication_date": "2025-01-01"}, {}, "fail"),
+            ("an expired period on the capture itself", {"publication_date": "2025-01-01"}, {"validity_period": "2019-01-01/2020-12-31"}, "fail"),
+            ("a year with too many digits", {"publication_date": 10**9}, {}, "fail"),
+            ("a time outside the calendar", {"publication_date": "0001-01-01T00:00:00+14:00"}, {}, "fail"),
+            ("a period on the capture itself", {}, {"validity_period": "2023-01-01/2030-12-31"}, "pass"),
+            ("a period without a date in the metadata", {}, {"date_metadata": {"note": "looks current"}}, "fail"),
+            ("last year's figures", {}, {"date_metadata": {"valid_for_year": 2025}}, "fail"),
+            ("a current period", {"validity_period": "2023-01-01/2030-12-31"}, {}, "pass"),
+            ("an old publication date", {"publication_date": "2009-06-18"}, {}, "pass"),
+            ("a year", {"publication_date": "2009"}, {}, "pass"),
+            ("a year and month", {"ojeu_reference_date": "2023-08"}, {}, "pass"),
+            ("this year's figures", {}, {"date_metadata": {"valid_for_year": 2026}}, "pass"),
+            ("a documented indicator", {}, {"date_metadata": {"currentness_indicator": "In force per the register"}}, "pass"),
+        ]
+        for name, standards, provenance, verdict in cases:
+            with self.subTest(name):
+                result = self.standards_policy(
+                    "freshness", "current_product_requirement",
+                    {"standards_body": "ISO", "registry_url": "https://www.iso.org/standard/1.html", **standards},
+                    provenance={**retrieved, **provenance},
+                )
+                self.assertEqual(verdict, result.verdict, result.reasons)
+                if verdict == "fail":
+                    self.assertTrue(any("registry_metadata_stale" in reason for reason in result.reasons))
+
     def test_current_standard_reference_fails_terminal_statuses(self):
         cases = [
             ("web:withdrawn-standard", "withdrawn", "standard_status_withdrawn"),
