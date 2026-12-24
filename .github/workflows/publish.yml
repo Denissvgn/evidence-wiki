@@ -16,8 +16,10 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
+  # Only v{version} tags; publish-core.yml takes core-v{version}. The publisher is skipped with this job.
   release-gate:
     name: Qualify release distributions
+    if: startsWith(github.event.release.tag_name, 'v')
     uses: ./.github/workflows/qualify-release.yml
     with:
       release-tag: ${{ github.event.release.tag_name }}

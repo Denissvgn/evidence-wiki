@@ -1,0 +1,66 @@
+name: Core distribution qualification
+
+# The one definition of the evidence-wiki-core gate. CI and the core release both call
+# it, so a release publishes nothing that a pull request could not have been held to.
+on:
+  workflow_call:
+    inputs:
+      keep-distributions:
+        description: Store the archives that passed, for the publishing workflow
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  qualify:
+    name: Build, install and use
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the event commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14.7"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the build environment
+        shell: bash
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install --editable ".[dev]"
+
+      - name: Check the module map and scripts
+        shell: bash
+        run: .venv/bin/python tools/build_core.py --check
+
+      - name: Build, inspect, install and use the distribution
+        shell: bash
+        run: .venv/bin/python tools/qualify_core.py gate --outdir core-dist
+
+      - name: Store the distributions that passed
+        if: inputs.keep-distributions
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: core-package-distributions
+          path: |
+            core-dist/*.whl
+            core-dist/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7

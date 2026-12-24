@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -28,7 +29,7 @@ SCRIPTS = ROOT / TOOL.SCRIPTS
 MAP = TOOL.load_map(ROOT)
 PYPROJECT = f"{TOOL.DISTRIBUTION}/pyproject.toml"
 MODULE_MAP = f"{TOOL.DISTRIBUTION}/module-map.json"
-VERSION = "0.1.0"
+VERSION = tomllib.loads((ROOT / PYPROJECT).read_text(encoding="utf-8"))["project"]["version"]
 SNAPSHOT_CONTRACTS = [f"evidence-snapshot-contract/v{number}" for number in range(1, 5)]
 # What a module with an extra says when PyYAML is not installed.
 MISSING_YAML = "No module named 'yaml', which evidence_wiki_core.{0} needs; install evidence-wiki-core[{1}]"

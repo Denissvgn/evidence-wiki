@@ -119,10 +119,11 @@ retention policy, and the hosted verifier retains the signed receipt summary.
 The migration uses `LOCAL_CI_ENABLED=true` only after the trusted verifier is
 present on the default branch and a complete signed local result has passed.
 Require `Required CI` in branch protection and keep the branch up to date with
-main. With local mode enabled, PR Actions retain a native Linux x64 probe and
-the small authenticated-results verifier. The full hosted fallback
-remains active before activation and on main. Release qualification retains its
-complete release/manual checks instead of duplicating them on every PR.
+main. With local mode enabled, PR Actions retain a native Linux x64 probe, the
+small authenticated-results verifier and the `Core distribution` job. The full
+hosted fallback remains active before activation and on main. Release
+qualification retains its complete release/manual checks instead of duplicating
+them on every PR.
 
 A draft PR cannot be merged, so its pushes run no hosted CI job. Marking it
 ready for review runs the selected policy on its head, and every later push runs
@@ -184,6 +185,48 @@ Release checks run concurrently against the commit recorded by the release
 event. The final gate verifies complete execution evidence and the exact
 distribution hashes before making the wheel and source archive available to
 the publisher. Diagnostic reports remain separate from those packages.
+
+### Releasing `evidence-wiki-core`
+
+`evidence-wiki-core` has its own version number and its own releases, tagged
+`core-v<version>`. The `v<version>` tags belong to `evidence-wiki`; each
+publishing workflow skips the other's tags. On every pull request that is not a
+draft, in either CI mode, `Required CI` needs the `Core distribution` job. It
+builds the wheel and source archive twice, checks their names, contents and
+metadata, installs them with pip into new environments and uses every module.
+To run it locally, with access to a package index:
+
+```bash
+.venv/bin/python tools/qualify_core.py gate --outdir /tmp/evidence-wiki-core-dist
+```
+
+Before the first release, the repository owner adds a
+[pending trusted publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+on PyPI with project name `evidence-wiki-core`, owner `Denissvgn`, repository
+`evidence-wiki`, workflow name `publish-core.yml` and environment name `pypi`.
+It does not reserve the name until the first upload. Both distributions publish
+from the `pypi` environment, so its protection rules apply to both, and a rule
+that limits tags must admit `core-v*` as well as `v*`.
+
+To release:
+
+1. On a branch, set the version in `tools/core-distribution/pyproject.toml` and
+   give it a `## <version> - YYYY-MM-DD` heading in
+   `tools/core-distribution/CHANGELOG.md`.
+2. Optionally rehearse: run the `Core release qualification` workflow by hand on
+   that branch. A rehearsal publishes nothing: it does not try PyPI, and it skips
+   the check that the commit is on `main`.
+3. Merge to `main`.
+4. Publish a GitHub Release with the tag `core-v<version>`, choose the merged
+   commit as its target, and leave "Set as the latest release" off. A later
+   commit with the same version would pass every check too.
+
+`.github/workflows/publish-core.yml` then checks the tag, project name, version
+and changelog heading against the release commit and that the commit is on
+`main`, runs the checks of the core code, and uploads to PyPI the same two files
+that passed the `Core distribution` job of that run. The check for `main` is part
+of the tagged commit's own workflow, so it guards against a mistaken tag, not
+against someone who can push tags; only the environment's rules do that.
 
 ## Documentation
 
