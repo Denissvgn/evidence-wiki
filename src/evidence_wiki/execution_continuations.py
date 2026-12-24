@@ -21,6 +21,9 @@ def claim_sources(prepared, packets, *, complete_material=None):
     return [item for item in packets if item["source_id"] in identifiers]
 
 
+COVERAGE_REASON = "strict_coverage_required"
+
+
 def current_gates(session, view, prepared, sources):
     """Consume owner observations; never treat an agent conclusion as a gate."""
     claim = prepared["snapshot"]["claim"]
@@ -110,6 +113,36 @@ def authenticated_gates(session, projection, gates, *, prepared):
     return gates
 
 
+def coverage_state(session, question_slug):
+    """The current coverage of one question, evaluated as strict evidence evaluates it."""
+    return owner("coverage_manifest").coverage_summary_for_question(session.root,
+        owner("_strict_evidence").configuration(session.root), question_slug, {"coverage_required": True})
+
+
+def worker_can_fix(coverage, claim):
+    """Whether other links or another quote are likely to make coverage accept this claim.
+
+    A worker can only add links. That helps neither a claim it marked unresolved itself, nor an
+    unusable manifest, nor a facet that waits for a request. Most policies that a source fails
+    keep failing with it.
+    """
+    failed = [facet for facet in coverage["coverage_facets"] if facet["required"] and facet["facet_verdict"] != "pass"]
+    blocks = owner("coverage_manifest").policy_results_block_required_facet
+    return (claim["qualification"] not in {"contested", "insufficient_evidence"} and bool(coverage["coverage_facets"])
+        and not any(facet["blocking_request_ids"] or blocks(facet["policy_results"]) for facet in failed))
+
+
+def coverage_defect(coverage, claims, source_ids):
+    """Which of the sources a worker was given coverage accepts for these claims.
+
+    Sources that the worker was not given are left out: they stay with their owner.
+    """
+    given = set(source_ids)
+    accepted = owner("coverage_manifest").accepted_source_ids(coverage["coverage_facets"])
+    return {"code": COVERAGE_REASON, "claim_ids": [claim["id"] for claim in claims],
+        "accepted_source_ids": sorted(given & accepted), "unaccepted_source_ids": sorted(given - accepted)}
+
+
 def repair_evidence(session, claim_id, prepared, sources):
     """Expose retained cited defects as evidence, without granting an effect."""
     projection = project_claim(session, claim_id=claim_id, prepared=prepared, sources=sources)
@@ -125,8 +158,12 @@ def repair_evidence(session, claim_id, prepared, sources):
     # Historical model prose can contain material absent from the current source
     # closure. Supply typed criteria and current owner failures, not prior quotes,
     # rationales, source references or hashes of unverified historical prose.
+    native_failures = next(item["observation"]["reasons"] for item in prepared["result"]["claims"]
+        if item["claim"]["id"] == claim_id)
+    claim = prepared["snapshot"]["claim"]
+    coverage = {} if COVERAGE_REASON not in native_failures else {"coverage": coverage_defect(
+        coverage_state(session, claim["question_slug"]), [claim], [source["source_id"] for source in sources])}
     return {"first_pass_criteria": [{"verdicts": detached(row["verdicts"])} for row in projection["reviews"]],
         "historical_prose": "withheld_current_closure_not_established",
         "investigation_count": len(investigations),
-        "native_failures": next(item["observation"]["reasons"] for item in prepared["result"]["claims"]
-            if item["claim"]["id"] == claim_id), "authorized": False, "evidence_accepted": False}
+        "native_failures": native_failures, **coverage, "authorized": False, "evidence_accepted": False}

@@ -858,6 +858,28 @@ def _owner_action(session, view, records, *, resuming=False):
                 return {"operation":"generate", "original_id":original["original_id"], "purpose":"generate", "reason":"quantitative_inference_required"}
         if not rows:
             return {"operation": "generate", "original_id": original["original_id"], "purpose": "generate", "reason": "draft_required"}
+        from .execution_continuations import COVERAGE_REASON
+        ruled_out = [row for row in rows if COVERAGE_REASON in row["reasons"]]
+        if ruled_out:
+            # Any later change of the coverage changes the basis, so a review now is paid for in vain.
+            from .coverage_gate import next_examination
+            linking = next_examination(session, view, records, original_ids=[original["original_id"]], kinds=("coverage",))
+            if linking is not None:
+                return linking
+            if getattr(profile, "disagreement", None) is None:
+                unanswered = {row["claim"]["question_slug"] for row in ruled_out}
+                others = [row for row in rows if row["claim"]["question_slug"] not in unanswered]
+                if not others or frozen["source_rules"]["allow_partial"] is not True:
+                    defects = _coverage_defects(session, view, [row["claim"] for row in ruled_out], packets)
+                    if defects:
+                        return {"operation": "repair", "purpose": "repair", "original_id": original["original_id"],
+                            "defects": defects, "reason": "bounded_claim_repair"}
+                    return _terminal_action(session, view, "abstained", "unsupported_claim")
+                # The policy accepts the other answers as a partial result. A repair drafts them again
+                # as well, so it would put them at risk.
+                rows = others
+            else:
+                rows = ruled_out + [row for row in rows if row not in ruled_out]
         for row in rows:
             if getattr(profile, "disagreement", None) is not None:
                 from .execution_continuations import claim_action
@@ -934,6 +956,24 @@ def _owner_action(session, view, records, *, resuming=False):
             return {"operation": "resolve", "original_id": original["original_id"], "reason": "reviewed_question_resolution"}
         return _terminal_action(session, view, "abstained", "current_outcomes")
     return _terminal_action(session, view, "abstained", "current_outcomes")
+
+
+def _coverage_defects(session, view, claims, packets):
+    """What a worker should link or quote instead, or nothing when no permitted repair can help."""
+    from .execution_continuations import coverage_defect, coverage_state, worker_can_fix
+    frozen, registry = session.policy.to_dict(), session.execution.profile.role_scopes
+    if (view["usage"]["repair_cycles"] >= frozen["continuation_limits"]["repair_cycles"]
+            or "revise" not in frozen["allowed_effects"] or frozen["host_capability_refs"]["revise"] is None
+            or registry is not None and not any(scope.task_role == "repair" for scope in registry.scopes)):
+        return []
+    defects = []
+    for slug in dict.fromkeys(claim["question_slug"] for claim in claims):
+        coverage = coverage_state(session, slug)
+        fixable = [claim for claim in claims if claim["question_slug"] == slug and worker_can_fix(coverage, claim)]
+        if fixable:
+            defects.append({**coverage_defect(coverage, fixable, [packet["source_id"] for packet in packets]),
+                "coverage_verdict": coverage["coverage_verdict"], "failed_facets": coverage["failed_facets"]})
+    return defects
 
 
 def _action(session, view, records, *, resuming=False):

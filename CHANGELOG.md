@@ -343,9 +343,11 @@
     with the new code `COVERAGE_SOURCE_NOT_ACCEPTED`, and publication readiness reports
     `no_ship` for answers already recorded. A strict claim that quotes such a source is
     not accepted, with the reason `strict_coverage_required`.
-    A managed research session therefore ends `abstained` when its worker quotes a source
-    that it does not also link to a coverage facet; such a session could be accepted
-    before.
+    A managed research session whose worker quotes a source without linking it to a
+    coverage facet could be accepted before. It now repairs the links or the quote within
+    its permitted repair cycles, or leaves the question unanswered. No reviewer is called
+    for a claim that coverage rules out; before, such a review was paid for and its result
+    was lost.
   - Publication readiness refuses `evidence_strength: corroborated` on an answer that
     cites fewer than two sources. Record `single_source` for those.
   - `official_standards_registry` checks the hosts of `origin_url` and `registry_url`
