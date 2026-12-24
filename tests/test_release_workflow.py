@@ -20,6 +20,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "publish.yml"
 QUALIFICATION_PATH = WORKFLOW_PATH.with_name("qualify-release.yml")
 CI_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+CORE_GATE_PATH = WORKFLOW_PATH.with_name("qualify-core.yml")
+CORE_QUALIFICATION_PATH = WORKFLOW_PATH.with_name("qualify-core-release.yml")
+CORE_PUBLISH_PATH = WORKFLOW_PATH.with_name("publish-core.yml")
 VALIDATOR_PATH = REPO_ROOT / "tools" / "validate_installed_artifacts.py"
 VALIDATOR = load_module("installed_artifact_validator_under_test", VALIDATOR_PATH)
 PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
@@ -61,7 +64,8 @@ def expanded_matrix(matrix: dict) -> list[dict]:
 
 FALLBACK_CONDITION = ("github.event_name != 'pull_request' || !github.event.pull_request.draft"
                       " && vars.LOCAL_CI_ENABLED != 'true'")
-CONDITION_TOKEN = re.compile(r"\s+|&&|\|\||!=|==|!|\(|\)|'[^']*'|always\(\)|cancelled\(\)|[A-Za-z_][A-Za-z_.]*")
+CONDITION_TOKEN = re.compile(r"\s+|&&|\|\||!=|==|startsWith\([A-Za-z_.]+, '[^']*'\)|!|\(|\)|'[^']*'|always\(\)"
+                             r"|cancelled\(\)|[A-Za-z_][A-Za-z_.]*")
 
 
 def job_runs(condition: str, context: dict) -> bool:
@@ -84,6 +88,10 @@ def job_runs(condition: str, context: dict) -> bool:
             words.append({"&&": "and", "||": "or"}.get(token, token))
             continue
         operand = {"always()": "True", "cancelled()": "False"}.get(token)
+        if token.startswith("startsWith("):
+            # GitHub's string functions ignore case.
+            name, prefix = token[len("startsWith("):-2].split(", '")
+            operand = str(context[name].lower().startswith(prefix.lower()))
         if operand is None:
             operand = token if token.startswith("'") else repr(context[token])
         words.append(f"(not {operand})" if negate else operand)
@@ -413,14 +421,15 @@ def test_local_mode_keeps_required_native_peer_and_authenticated_evidence():
     assert '--native-peer native-peer/summary.json' in verify
     required = jobs["required"]
     assert required["name"] == "Required CI" and required["if"] == "${{ always() && !github.event.pull_request.draft }}"
-    assert set(required["needs"]) == {"compatibility", "test", "package", "local-evidence", "linux-native"}
+    assert set(required["needs"]) == {"compatibility", "test", "package", "local-evidence", "linux-native", "core"}
     command = required["steps"][0]["run"]
     local, fallback = command.split('if [ "$LOCAL_MODE" = true ]; then', 1)[1].split("else", 1)
     for status in ("LOCAL_EVIDENCE", "NATIVE_PEER"):
         assert f'test "${status}" = success' in local and status not in fallback
     for status in ("FALLBACK_COMPATIBILITY", "FALLBACK_TESTS", "FALLBACK_PACKAGE"):
         assert f'test "${status}" = success' in fallback and status not in local
-    assert command.split("if [", 1)[0].strip() == ""
+    # Only the core gate is required before the mode is chosen, so both arms require it.
+    assert command.split("if [", 1)[0].strip() == 'test "$CORE_DISTRIBUTION" = success'
 
 
 @pytest.mark.parametrize("local", [None, "true"])
@@ -435,15 +444,16 @@ def test_draft_pull_requests_run_no_hosted_job_and_every_mergeable_head_runs_one
     jobs = workflow["jobs"]
     fallback = {"compatibility", "test", "build", "installed-wheel", "installed-sdist", "installed", "package"}
     local_mode = {"linux-native", "local-evidence"}
-    assert set(jobs) == fallback | local_mode | {"required", "frozen-reference"}
+    both_modes = {"core", "required"}
+    assert set(jobs) == fallback | local_mode | both_modes | {"frozen-reference"}
     context = {"github.event_name": event, "github.event.pull_request.draft": draft, "vars.LOCAL_CI_ENABLED": local}
     running = {name for name, job in jobs.items() if job_runs(job["if"], context)}
     if draft:
         expected = set()
     elif event == "pull_request" and local == "true":
-        expected = local_mode | {"required"}
+        expected = local_mode | both_modes
     else:
-        expected = fallback | {"required"}
+        expected = fallback | both_modes
     # The frozen-copy comparison runs in either mode; on a push the reference is the pushed commit.
     if not draft and event != "push":
         expected |= {"frozen-reference"}
@@ -921,3 +931,277 @@ def test_coverage_measures_subprocesses_and_folds_copied_scripts_onto_the_templa
     assert 'patch = ["subprocess"]' in pyproject
     assert '"*/scripts/*.py"' in pyproject
     assert "[tool.coverage.paths]" in pyproject
+
+
+# ----------------------------------------------------------------------------- evidence-wiki-core
+def workflow_files() -> list[Path]:
+    return sorted(CI_WORKFLOW_PATH.parent.glob("*.yml"))
+
+
+def called_workflows(path: Path) -> set[str]:
+    """The names of the local workflows ``path`` calls, directly or through one another."""
+    found = set()
+    for job in load_workflow(path)["jobs"].values():
+        if job.get("uses", "").startswith("./"):
+            called = REPO_ROOT / job["uses"]
+            found |= {called.name} | called_workflows(called)
+    return found
+
+
+def test_core_gate_is_one_bounded_read_only_job() -> None:
+    workflow = load_workflow(CORE_GATE_PATH)
+    assert set(workflow["on"]) == {"workflow_call"}
+    assert workflow["on"]["workflow_call"]["inputs"]["keep-distributions"]["default"] is False
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "concurrency" not in workflow, "a called workflow must not cancel or queue its caller"
+    (job,) = workflow["jobs"].values()
+    assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 15
+    assert not {"if", "needs", "permissions", "environment", "secrets", "strategy", "continue-on-error"} & set(job)
+    steps = job["steps"]
+    assert steps[0]["uses"].startswith("actions/checkout@")
+    assert steps[0]["with"] == {"ref": "${{ github.sha }}", "persist-credentials": False}
+    assert steps[1]["with"]["python-version"] == "3.14.7"
+    commands = [step.get("run", "").strip() for step in steps]
+    check = commands.index(".venv/bin/python tools/build_core.py --check")
+    gate = commands.index(".venv/bin/python tools/qualify_core.py gate --outdir core-dist")
+    upload = next(step for step in steps if "upload-artifact@" in step.get("uses", ""))
+    assert check < gate < steps.index(upload) == len(steps) - 1
+    # Only the upload is conditional, and it keeps the default `success()`: a failed gate stores nothing.
+    assert [step.get("if") for step in steps if "if" in step] == ["inputs.keep-distributions"]
+    assert not any(step.get("continue-on-error", False) for step in steps)
+    # pip reads its settings from the environment, another package index among them.
+    assert workflow["env"] == {"PYTHONUTF8": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+    assert "env" not in job and not any("env" in step for step in steps)
+    assert upload["with"]["path"].splitlines() == ["core-dist/*.whl", "core-dist/*.tar.gz"]
+    assert upload["with"]["name"] == "core-package-distributions"
+    assert upload["with"]["if-no-files-found"] == "error" and upload["with"]["overwrite"] is True
+
+
+def required_passes(local: str, results: dict[str, str]) -> bool:
+    """Run the step of ``required`` as GitHub's default shell does, with the given job results."""
+    job = load_workflow(CI_WORKFLOW_PATH)["jobs"]["required"]
+    step = job["steps"][0]
+    environment = {"LOCAL_MODE": local}
+    for name, expression in step["env"].items():
+        if match := re.fullmatch(r"\$\{\{ needs\.([a-z-]+)\.result \}\}", expression):
+            # The result of a job that `needs` does not name expands to nothing.
+            environment[name] = results[match[1]] if match[1] in job["needs"] else ""
+    return subprocess.run(["bash", "-e", "-c", step["run"]], env=environment, check=False).returncode == 0
+
+
+@pytest.mark.parametrize("result", ["success", "failure", "cancelled", "skipped"])
+@pytest.mark.parametrize("local", ["true", "false"])
+def test_required_passes_only_when_the_core_gate_succeeded_in_either_mode(local, result) -> None:
+    jobs = load_workflow(CI_WORKFLOW_PATH)["jobs"]
+    ran = ({"linux-native", "local-evidence"} if local == "true" else {"compatibility", "test", "package"})
+    results = {name: "success" if name in ran else "skipped" for name in jobs["required"]["needs"]}
+    results["core"] = result
+    assert required_passes(local, results) == (result == "success")
+    assert not required_passes(local, {name: "skipped" for name in results})
+    # A failed core gate must not stop `required` from running and failing: a skipped check can be merged.
+    for draft, expected in ((False, True), (True, False)):
+        assert job_runs(jobs["required"]["if"], {"github.event.pull_request.draft": draft}) == expected
+
+
+def test_ci_calls_the_core_gate_without_conditions_of_the_mode_and_keeps_nothing() -> None:
+    job = load_workflow(CI_WORKFLOW_PATH)["jobs"]["core"]
+    assert job == {"name": "Core distribution",
+                   "if": "github.event_name != 'pull_request' || !github.event.pull_request.draft",
+                   "uses": "./.github/workflows/qualify-core.yml"}
+
+
+def jobs_started(path: Path, tag: str) -> set[str]:
+    """The jobs a published release with ``tag`` starts; a job whose need did not run is skipped."""
+    jobs, started = load_workflow(path)["jobs"], set()
+    context = {"github.event.release.tag_name": tag}
+    for name, job in jobs.items():
+        needs = job.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        if set(needs) <= started and ("if" not in job or job_runs(job["if"], context)):
+            started.add(name)
+    return started
+
+
+ROOT_JOBS, CORE_JOBS = {"release-gate", "publish-to-pypi"}, {"release-gate", "publish-to-pypi"}
+
+
+@pytest.mark.parametrize("tag,root,core", [
+    ("v1.1.2", True, False), ("V1.1.2", True, False), ("vcore-v0.1.0", True, False), ("v", True, False),
+    ("core-v0.1.0", False, True), ("core-V0.1.0", False, True), ("CORE-V0.1.0", False, True),
+    ("Core-v0.1.0", False, True), ("", False, False), ("core", False, False), ("core_v0.1.0", False, False),
+    ("release-v0.1.0", False, False), ("1.1.2", False, False), (" v1.1.2", False, False),
+])
+def test_each_tag_starts_at_most_one_publication(tag, root, core) -> None:
+    for path in (WORKFLOW_PATH, CORE_PUBLISH_PATH):
+        assert load_workflow(path)["on"] == {"release": {"types": ["published"]}}
+    assert jobs_started(WORKFLOW_PATH, tag) == (ROOT_JOBS if root else set())
+    assert jobs_started(CORE_PUBLISH_PATH, tag) == (CORE_JOBS if core else set())
+
+
+# The conditions ignore case and only look at the start of a tag, so the identity checks must refuse the rest.
+@pytest.mark.parametrize("tag", ["V0.7.1", "vcore-v0.7.1", "v", "core-v0.7.1", ""])
+def test_the_root_identity_check_refuses_what_its_tag_condition_lets_through(tmp_path, monkeypatch, tag):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "evidence-wiki"\nversion = "0.7.1"\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RELEASE_TAG", tag)
+    monkeypatch.setenv("RELEASE_COMMIT", "a" * 40)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
+    monkeypatch.setattr(subprocess, "check_output", lambda command, **kwargs: "a" * 40 + "\n")
+    with pytest.raises(SystemExit, match="Release tag .* must equal|must supply its release tag"):
+        run_inline_python(inline_python("release-identity", "Validate release identity"))
+
+
+def test_the_two_publications_never_share_a_concurrency_group() -> None:
+    groups = [load_workflow(path)["concurrency"] for path in (WORKFLOW_PATH, CORE_PUBLISH_PATH)]
+    assert all(group["cancel-in-progress"] is False for group in groups)
+    tags = ["v1.1.2", "core-v1.1.2", "pypi-v1.1.2", ""]
+    root, core = ({group["group"].replace("${{ github.event.release.tag_name }}", tag) for tag in tags}
+                  for group in groups)
+    assert len(root) == len(core) == len(tags) and not root & core
+
+
+def expand(template: str, context: dict) -> str:
+    return re.sub(r"\$\{\{ ([a-z_.]+) \}\}", lambda match: context[match[1]], template)
+
+
+def test_a_core_release_qualification_neither_waits_for_its_caller_nor_cancels_another() -> None:
+    publisher, qualification = load_workflow(CORE_PUBLISH_PATH), load_workflow(CORE_QUALIFICATION_PATH)
+
+    def context(workflow, event, ref, tag=""):
+        # A called workflow reads the `github` context of its caller.
+        return {"github.workflow": workflow["name"], "github.event_name": event, "github.ref": ref,
+                "github.event.release.tag_name": tag}
+
+    releases = [context(publisher, "release", f"refs/tags/{tag}", tag) for tag in ("core-v0.1.0", "core-v0.2.0")]
+    rehearsals = [context(qualification, "workflow_dispatch", f"refs/heads/{ref}") for ref in ("main", "topic")]
+    group, cancels = (qualification["concurrency"][key] for key in ("group", "cancel-in-progress"))
+    assert len({expand(group, run) for run in releases + rehearsals}) == len(releases + rehearsals)
+    # A called workflow that shares its caller's group waits for the caller, which waits for it.
+    for release in releases:
+        assert expand(group, release) != expand(publisher["concurrency"]["group"], release)
+    assert isinstance(cancels, str)
+    assert [job_runs(cancels, run) for run in releases + rehearsals] == [False, False, True, True]
+
+
+def test_core_publisher_only_uploads_what_the_core_release_gate_stored() -> None:
+    jobs = load_workflow(CORE_PUBLISH_PATH)["jobs"]
+    gate, publish = jobs["release-gate"], jobs["publish-to-pypi"]
+    assert set(jobs) == CORE_JOBS
+    assert gate["uses"] == "./.github/workflows/qualify-core-release.yml"
+    assert gate["with"] == {"release-tag": "${{ github.event.release.tag_name }}"}
+    assert not {"needs", "permissions", "secrets"} & set(gate)
+    assert set(publish) == {"name", "needs", "runs-on", "environment", "permissions", "steps"}
+    assert publish["needs"] == "release-gate"
+    assert publish["permissions"] == {"id-token": "write"}
+    assert publish["environment"] == {"name": "pypi", "url": "https://pypi.org/p/evidence-wiki-core"}
+    root = load_workflow()["jobs"]["publish-to-pypi"]
+    # The same two pinned actions as the root's publisher: nothing is run or checked out.
+    assert [step["uses"] for step in publish["steps"]] == [step["uses"] for step in root["steps"]]
+    assert all(set(step) == {"name", "uses", "with"} for step in publish["steps"])
+    stored = next(step for step in load_workflow(CORE_GATE_PATH)["jobs"]["qualify"]["steps"]
+                  if "upload-artifact@" in step.get("uses", ""))
+    assert publish["steps"][0]["with"] == {"name": stored["with"]["name"], "path": "dist"}
+    assert publish["steps"][1]["with"] == {"packages-dir": "dist/"}
+    text = CORE_PUBLISH_PATH.read_text(encoding="utf-8")
+    assert "secrets." not in text and "password:" not in text and "api-token" not in text
+
+
+def test_core_release_checks_run_in_order_without_publishing_authority() -> None:
+    workflow = load_workflow(CORE_QUALIFICATION_PATH)
+    assert set(workflow["on"]) == {"workflow_call", "workflow_dispatch"}
+    assert workflow["on"]["workflow_call"]["inputs"]["release-tag"]["required"] is True
+    assert workflow["on"]["workflow_dispatch"]["inputs"]["release-tag"]["required"] is False
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    identity, tests, gate = jobs["release-identity"], jobs["release-tests"], jobs["release-gate"]
+    assert set(jobs) == {"release-identity", "release-tests", "release-gate"}
+    assert "needs" not in identity and tests["needs"] == "release-identity" and gate["needs"] == "release-tests"
+    assert gate["uses"] == "./.github/workflows/qualify-core.yml" and gate["with"] == {"keep-distributions": True}
+    for job in jobs.values():
+        assert not {"if", "permissions", "environment", "secrets", "continue-on-error"} & set(job)
+        for step in job.get("steps", []):
+            assert not {"if", "continue-on-error"} & set(step)
+            if "actions/checkout@" in step.get("uses", ""):
+                assert step["with"]["ref"] == "${{ github.sha }}" and step["with"]["persist-credentials"] is False
+    # Only the identity check needs the history, to ask whether the commit is on main. With
+    # origin/main present the tests would also compare the tagged commit with main's tip.
+    assert identity["steps"][0]["with"]["fetch-depth"] == 0
+    assert "fetch-depth" not in tests["steps"][0]["with"]
+    assert workflow["env"] == {"PYTHONUTF8": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+    assert tests["env"] == {"EVIDENCE_WIKI_EXPECTED_PYTHON": "3.14.7"} and "env" not in identity
+    assert [step["name"] for job in (identity, tests) for step in job["steps"] if "env" in step] == [
+        "Validate release identity"]
+    command = identity["steps"][-1]
+    assert command["run"] == "python tools/qualify_core.py identity"
+    assert command["env"] == {"RELEASE_TAG": "${{ inputs.release-tag }}", "RELEASE_COMMIT": "${{ github.sha }}"}
+
+
+def test_core_release_runs_every_test_file_of_the_core_code() -> None:
+    steps = load_workflow(CORE_QUALIFICATION_PATH)["jobs"]["release-tests"]["steps"]
+    words = shlex.split(steps[-1]["run"].replace("\\\n", " "))
+    assert words[:4] == [".venv/bin/python", "-m", "pytest", "-q"]
+    selected = set()
+    for pattern in words[4:]:
+        matched = {path.relative_to(REPO_ROOT).as_posix() for path in REPO_ROOT.glob(pattern)}
+        assert matched, pattern
+        selected |= matched
+    expected = {path.relative_to(REPO_ROOT).as_posix() for pattern in ("test_core_*.py", "test_conformance_*.py")
+                for path in (REPO_ROOT / "tests").glob(pattern)}
+    assert selected == expected | {"tests/test_build_core.py", "tests/test_qualify_core.py"}
+
+
+def test_no_workflow_run_step_expands_an_event_value() -> None:
+    for path in (CORE_GATE_PATH, CORE_QUALIFICATION_PATH, CORE_PUBLISH_PATH):
+        for job in load_workflow(path)["jobs"].values():
+            assert not any("${{" in step.get("run", "") for step in job.get("steps", [])), path.name
+
+
+def test_only_the_two_publishers_can_mint_a_publishing_token() -> None:
+    granted = set()
+    for path in workflow_files():
+        workflow = load_workflow(path)
+        assert "id-token" not in workflow.get("permissions", {}), path.name
+        for name, job in workflow["jobs"].items():
+            if job.get("permissions", {}) == "write-all" or "id-token" in job.get("permissions", {}):
+                granted.add((path.name, name))
+            if any(use.startswith("pypa/gh-action-pypi-publish@") for use in step_uses(job)):
+                assert path.name in {WORKFLOW_PATH.name, CORE_PUBLISH_PATH.name} and name == "publish-to-pypi"
+    assert granted == {(WORKFLOW_PATH.name, "publish-to-pypi"), (CORE_PUBLISH_PATH.name, "publish-to-pypi")}
+
+
+def artifact_names(files: set[str], action: str) -> set[str]:
+    """The names or patterns the ``action`` steps of the workflow ``files`` use."""
+    names = set()
+    for name in files:
+        for job in load_workflow(CI_WORKFLOW_PATH.with_name(name))["jobs"].values():
+            for step in job.get("steps", []):
+                if step.get("uses", "").startswith(f"actions/{action}-artifact@"):
+                    names.add(step["with"].get("name") or step["with"]["pattern"])
+    return names
+
+
+def test_neither_publication_can_reach_the_other_distributions_files() -> None:
+    root = {WORKFLOW_PATH.name} | called_workflows(WORKFLOW_PATH)
+    core = {CORE_PUBLISH_PATH.name} | called_workflows(CORE_PUBLISH_PATH)
+    assert core == {"publish-core.yml", "qualify-core-release.yml", "qualify-core.yml"}
+    assert not root & core
+    for stored, fetched in ((root, core), (core, root)):
+        for name in artifact_names(stored, "upload"):
+            assert not any(fnmatch.fnmatchcase(name, pattern) for pattern in artifact_names(fetched, "download")), name
+    # CI runs the core gate beside the root's jobs, in one run: it must not add to what they download.
+    # The installation workflow downloads the name its caller passes.
+    assert artifact_names({"qualify-installation.yml"}, "download") == {"${{ inputs.candidate-name }}"}
+    passed = {job["with"]["candidate-name"] for job in load_workflow(CI_WORKFLOW_PATH)["jobs"].values()
+              if "candidate-name" in job.get("with", {})}
+    for pattern in artifact_names({"ci.yml"}, "download") | passed:
+        assert not fnmatch.fnmatchcase("core-package-distributions", re.sub(r"\$\{\{[^}]*\}\}", "*", pattern))
+
+
+def test_core_workflows_use_only_actions_pinned_as_elsewhere() -> None:
+    def lines(paths):
+        return {line.strip().removeprefix("- ") for path in paths
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip().removeprefix("- ").startswith("uses: ") and "uses: ./" not in line}
+
+    core = [CORE_GATE_PATH, CORE_QUALIFICATION_PATH, CORE_PUBLISH_PATH]
+    assert lines(core) <= lines([path for path in workflow_files() if path not in core])

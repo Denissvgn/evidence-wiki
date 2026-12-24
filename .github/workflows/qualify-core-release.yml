@@ -1,0 +1,97 @@
+name: Core release qualification
+
+# A manual run is a rehearsal: it has no publishing authority.
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Exact tag supplied by the publication workflow
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: Optional tag to check against the candidate version
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-release-qualification-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+env:
+  PYTHONUTF8: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  release-identity:
+    name: Verify core release identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The full history and origin/main are needed to refuse a commit that is not on main.
+      - name: Check out the release commit with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14.7"
+
+      - name: Validate release identity
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: python tools/qualify_core.py identity
+
+  release-tests:
+    name: Core release tests
+    needs: release-identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EVIDENCE_WIKI_EXPECTED_PYTHON: "3.14.7"
+    steps:
+      # Not the full history: with origin/main present, the recorded vectors are also compared
+      # with main's tip, and main may have moved past the tagged commit.
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14.7"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the release environment
+        shell: bash
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install --editable ".[dev]"
+
+      - name: Run the tests of the core code
+        shell: bash
+        run: |
+          .venv/bin/python -m pytest -q tests/test_build_core.py tests/test_qualify_core.py \
+            tests/test_core_*.py tests/test_conformance_*.py
+
+  release-gate:
+    name: Qualify core distributions
+    needs: release-tests
+    uses: ./.github/workflows/qualify-core.yml
+    with:
+      keep-distributions: true

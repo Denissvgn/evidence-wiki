@@ -246,38 +246,48 @@ def check_metadata(data, project, entries=None):
             raise ValueError("distribution entry points differ from source")
 
 
+def check_archive_directories(path, kind, members):
+    """Refuse a directory entry that no file of ``members`` lies in."""
+    allowed_directories = {parent.as_posix() for name in members for parent in PurePosixPath(name).parents if parent.as_posix() != "."}
+    for name, row in admitted_archive(path, kind).items():
+        if row["directory"]:
+            relative = name.rstrip("/") if kind == "wheel" else name.rstrip("/").split("/", 1)[1] if "/" in name.rstrip("/") else None
+            if relative is not None and relative not in allowed_directories:
+                raise ValueError("unbound archive directory: " + name)
+
+
+def check_wheel_installation(values, info):
+    """Require the frozen pure-Python WHEEL fields and a RECORD row for the bytes of every member."""
+    wheel_metadata = email.parser.BytesParser().parsebytes(values[info + "WHEEL"])
+    if (wheel_metadata.get_all("Wheel-Version") != ["1.0"] or wheel_metadata.get_all("Root-Is-Purelib") != ["true"]
+            or wheel_metadata.get_all("Tag") != ["py3-none-any"] or wheel_metadata.get_all("Generator") != ["hatchling 1.30.1"]):
+        raise ValueError("wheel runtime/tag/build metadata differs from frozen pure-Python contract")
+    rows = list(csv.reader(io.StringIO(values[info + "RECORD"].decode("utf-8"))))
+    if len(rows) != len(values) or any(len(row) != 3 for row in rows) or {row[0] for row in rows} != set(values):
+        raise ValueError("wheel RECORD inventory differs")
+    for name, checksum, size in rows:
+        expected_hash = "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(values[name]).digest()).decode().rstrip("=")
+        if name == info + "RECORD":
+            if checksum or size:
+                raise ValueError("wheel RECORD self entry must be un-hashed")
+        elif checksum != expected_hash or size != str(len(values[name])):
+            raise ValueError("wheel RECORD hash/size differs")
+
+
 def check_source_archives(wheel, sdist, source, layout):
     for kind, path in (("wheel", wheel), ("sdist", sdist)):
         values = archive_bytes(path, kind)
         expected = set(layout["maps"][kind]) | set(layout["generated"][kind])
         if set(values) != expected:
             raise ValueError(f"{kind} exact member inventory differs; missing={sorted(expected-set(values))[:8]}, extra={sorted(set(values)-expected)[:8]}")
-        allowed_directories = {parent.as_posix() for name in expected for parent in PurePosixPath(name).parents if parent.as_posix() != "."}
-        for name, row in admitted_archive(path, kind).items():
-            if row["directory"]:
-                relative = name.rstrip("/") if kind == "wheel" else name.rstrip("/").split("/", 1)[1] if "/" in name.rstrip("/") else None
-                if relative is not None and relative not in allowed_directories:
-                    raise ValueError("unbound archive directory: " + name)
+        check_archive_directories(path, kind, expected)
         for member, relative in layout["maps"][kind].items():
             if relative not in source or hashlib.sha256(values[member]).hexdigest() != source[relative]:
                 raise ValueError(kind + " bytes differ from candidate: " + member)
         if kind == "wheel":
             info = layout["generated"][kind][0].rsplit("/", 1)[0] + "/"
             check_metadata(values[info + "METADATA"], layout["project"], values[info + "entry_points.txt"])
-            wheel_metadata = email.parser.BytesParser().parsebytes(values[info + "WHEEL"])
-            if (wheel_metadata.get_all("Wheel-Version") != ["1.0"] or wheel_metadata.get_all("Root-Is-Purelib") != ["true"]
-                    or wheel_metadata.get_all("Tag") != ["py3-none-any"] or wheel_metadata.get_all("Generator") != ["hatchling 1.30.1"]):
-                raise ValueError("wheel runtime/tag/build metadata differs from frozen pure-Python contract")
-            rows = list(csv.reader(io.StringIO(values[info + "RECORD"].decode("utf-8"))))
-            if len(rows) != len(values) or any(len(row) != 3 for row in rows) or {row[0] for row in rows} != set(values):
-                raise ValueError("wheel RECORD inventory differs")
-            for name, checksum, size in rows:
-                expected_hash = "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(values[name]).digest()).decode().rstrip("=")
-                if name == info + "RECORD":
-                    if checksum or size:
-                        raise ValueError("wheel RECORD self entry must be un-hashed")
-                elif checksum != expected_hash or size != str(len(values[name])):
-                    raise ValueError("wheel RECORD hash/size differs")
+            check_wheel_installation(values, info)
         else:
             check_metadata(values["PKG-INFO"], layout["project"])
 

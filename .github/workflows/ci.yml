@@ -22,6 +22,12 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
+  # Runs in both CI modes: local evidence does not cover the built evidence-wiki-core distribution.
+  core:
+    name: Core distribution
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    uses: ./.github/workflows/qualify-core.yml
+
   # Local mode replaces every hosted suite and compatibility cell with authenticated
   # local evidence, so these jobs run only in the hosted fallback.
   compatibility:
@@ -441,7 +447,7 @@ jobs:
   required:
     name: Required CI
     if: ${{ always() && !github.event.pull_request.draft }}
-    needs: [compatibility, test, package, local-evidence, linux-native]
+    needs: [compatibility, test, package, local-evidence, linux-native, core]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -453,7 +459,9 @@ jobs:
           FALLBACK_PACKAGE: ${{ needs.package.result }}
           LOCAL_EVIDENCE: ${{ needs.local-evidence.result }}
           NATIVE_PEER: ${{ needs.linux-native.result }}
+          CORE_DISTRIBUTION: ${{ needs.core.result }}
         run: |
+          test "$CORE_DISTRIBUTION" = success
           if [ "$LOCAL_MODE" = true ]; then
             test "$LOCAL_EVIDENCE" = success
             test "$NATIVE_PEER" = success
