@@ -168,6 +168,11 @@ CASES.refusal("observed_execution", "finished-is-not-a-date", kwargs=run(finishe
               message="invalid_timestamp", guard=FINISHED_AT)
 CASES.refusal("observed_execution", "started-is-not-a-date", kwargs=run(started_at="2026-13-01T03:04:05Z"), raises=INVALID,
               message="invalid_timestamp", guard=STARTED_AT)
+for slug, text in (("first", "0001-01-01T00:00:00+00:01"), ("last", "9999-12-31T23:59:59-00:01")):
+    CASES.refusal("observed_execution", f"finished-{slug}-time-out-of-range", kwargs=run(finished_at=text), raises=INVALID,
+                  message="invalid_timestamp", guard=FINISHED_AT)
+    CASES.refusal("observed_execution", f"started-{slug}-time-out-of-range", kwargs=run(started_at=text), raises=INVALID,
+                  message="invalid_timestamp", guard=STARTED_AT)
 # What cannot be written as canonical JSON is refused by the writer, as it is.
 CASES.refusal("observed_execution", "basis-holds-nan", kwargs=run(basis={"x": float("nan")}), raises="builtins.ValueError",
               message="Out of range float values are not JSON compliant: nan", guard=CANONICAL)
@@ -570,6 +575,12 @@ verify("signed-receipt-with-a-revoked-key", sign(), host=trust(revoked_keys=["ke
 verify("signed-receipt-with-a-revoked-envelope", sign(), host=trust(revoked_envelopes=[PAYLOAD_ID]))
 verify("signed-receipt-and-no-trust", sign(), host=None)
 verify("signed-receipt-for-another-role-than-asked", sign(role="generator"))
+# A time that leaves the years 1 to 9999 in UTC makes the attestation invalid, whether the receipt or the policy holds it.
+for slug, text in (("first", "0001-01-01T00:00:00+00:01"), ("last", "9999-12-31T23:59:59-00:01")):
+    for field in ("issued_at", "expires_at"):
+        verify(f"signed-receipt-{field.replace('_', '-')}-{slug}-time-out-of-range", sign(**{field: text}))
+    for field in ("not_before", "expires_at"):
+        verify(f"policy-{field.replace('_', '-')}-{slug}-time-out-of-range", sign(), host=trust(**{field: text}))
 
 # ----------------------------------------------------------------------------- load_trust
 # Only the selection in the configuration is checked before the policy is read from the host's file.

@@ -331,6 +331,13 @@ refuse("provider_document", "byte-order-mark", "invalid_evidence_json", COMMON_P
 refuse("provider_document", "too-deep", "invalid_evidence_json", COMMON_PARSE, b'{"a": ' + b"[" * 65 + b"]" * 65 + b"}")
 CASES.value("provider_document", "deep-at-the-common-limit", args=[b'{"a": ' + b"[" * 64 + b"]" * 64 + b"}"])
 
+# The common parser reads such a number as a float, so only the second parse can refuse it.
+PROVIDER_PARSE = ("json.loads(data, parse_float=Decimal, parse_int=int,\n"
+                  "                           parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid(\"invalid_market_decimal\")))")
+for _slug, _token in (("positive-exponent", b"1e99999999999999999999999"), ("negative-exponent", b"1e-99999999999999999999999"),
+                      ("negative-number-and-exponent", b"-1E-99999999999999999999999")):
+    refuse("provider_document", f"exponent-out-of-range-{_slug}", "invalid_market_provider_json", PROVIDER_PARSE, b'{"a": ' + _token + b"}")
+
 # ----------------------------------------------------------------------------- reference
 MISSING_PATH = "path in members"
 DIGEST_EQUAL = 'digest(value["content_hash"]) == members[path]["content_hash"]'
@@ -840,6 +847,8 @@ for _slug, _zone, _reason in (("unknown-name", "Not/AZone", "ZoneInfoNotFoundErr
                               ("trailing-slash", "America/New_York/", "ValueError"), ("double-slash", "America//New_York", "ValueError"),
                               ("dot-segment", "./UTC", "ValueError"), ("single-dot", ".", "ValueError")):
     refuse("price_observations", f"zone-{_slug}", "invalid_market_timezone", ZONE, *priced(timezone=_zone))
+# A file name holds at most 255 characters, and 256 is the longest text a request may hold.
+refuse("price_observations", "zone-too-long-for-a-file-name", "invalid_market_timezone", ZONE, *priced(timezone="A" * 256))
 # The zone is not used to read the bars: instants are read as written. A spring-forward day, a local time that does not
 # exist, an ambiguous local time written with each of its two offsets, and times without any offset.
 _spring = {"start": "2024-03-10T00:00:00Z", "end": "2024-03-11T00:00:00Z"}
@@ -1005,6 +1014,16 @@ CASES.value("price_observations", "mapping-day-listing-valid-until-the-next-midn
 CASES.value("price_observations", "mapping-day-before-the-listing-existed", args=priced(identities=[listing(valid_from="2024-01-05T00:00:00Z")], **MAP))
 CASES.value("price_observations", "mapping-day-listing-still-ambiguous-with-an-open-end",
             args=priced(identities=[listing(valid_from="2024-01-02T12:00:00Z", valid_to=None)], **MAP))
+# The last day there is has no next midnight: it ends with the last instant.
+LAST_DAY = {"asof": "9999-12-31"}
+CASES.value("price_observations", "day-before-the-last-listing-valid-until-the-next-midnight",
+            args=priced(asof="9999-12-30", identities=[listing(valid_to="9999-12-31T00:00:00Z")]))
+for _slug, _listing in (("listing-valid-all-day", {}), ("listing-valid-from-midnight", {"valid_from": "9999-12-31T00:00:00Z"}),
+                        ("listing-valid-from-the-last-instant", {"valid_from": "9999-12-31T23:59:59.999999Z"}),
+                        ("listing-valid-until-midnight", {"valid_to": "9999-12-31T00:00:00Z"}),
+                        ("listing-valid-until-before-the-last-instant", {"valid_to": "9999-12-31T23:59:59.999998Z"}),
+                        ("listing-valid-until-the-last-instant", {"valid_to": "9999-12-31T23:59:59.999999Z"})):
+    CASES.value("price_observations", f"last-mapping-day-{_slug}", args=priced(identities=[listing(**_listing)], **LAST_DAY))
 # --- completeness of a bar
 CASES.value("price_observations", "bar-ends-exactly-at-the-retrieval", args=priced(prov=provenance(retrieved_at=BAR_END)))
 refuse("price_observations", "retrieval-time-without-a-zone", BAD_STAMP, 'timestamp(provenance["retrieved_at"])',
@@ -1202,6 +1221,8 @@ bad("token-asked-again", "market_pagination_chain_invalid", CHAIN, route=ALPACA,
 bad("page-artifact-unbound", BINDING, PAGE_REF, record={"pages": [{"artifact": ref("page0.json", b"other"), "request_token": None}]})
 bad("page-not-json", "invalid_evidence_json", PROVIDER_DOC, pages=[b"nope"])
 bad("page-is-a-list", "invalid_evidence_document", PROVIDER_DOC, pages=[b"[]"])
+bad("page-with-an-exponent-out-of-range", "invalid_market_provider_json", PROVIDER_DOC, route=ALPACA,
+    pages=[b'{"bars": {}, "x": 1e-99999999999999999999999}'])
 bad("continuation-not-text", BAD_TEXT, "text(previous, 4096)", route=ALPACA, pages=[blob({"bars": {}, "next_page_token": 5})])
 bad("continuation-over-the-text-limit", BAD_TEXT, "text(previous, 4096)", route=ALPACA,
     pages=[blob({"bars": {}, "next_page_token": "k" * 4097})])
@@ -1546,9 +1567,6 @@ CASES.refusal("qualify_cutoff", "filing-without-a-published-time", args=q(q_repo
 # ----------------------------------------------------------------------------- what no vector can execute
 CASES.unreached('parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid("invalid_market_decimal")))',
                 "unreachable: the common parser has already refused every non-finite constant in the same bytes")
-CASES.unreached('raise EvidenceInvalid("invalid_market_provider_json") from exc',
-                "unreachable: the second parse reads bytes the common parser has just accepted with the same grammar, and its only "
-                "other failure is an arithmetic error that this clause does not catch")
 
 # gaps the validators report, one vector each where no other vector shows them
 CASES.value("filing_observations", "listing-of-another-issuer-is-a-gap", args=filed(identities=[listing(issuer_id="other")]))

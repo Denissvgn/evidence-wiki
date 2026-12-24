@@ -553,6 +553,15 @@ for slug, line in (("many-blanks-before-the-text", "#" + " \t" * 200 + "Title"),
 CASES.value("section_anchor", "blanks-on-the-next-line-are-not-in-the-heading", args=["#\n  Title\nbody\n", "title"])
 CASES.value("section_anchor", "heading-inside-a-code-fence-is-still-a-heading", args=["```\n# Title\n```x\n", "title"])
 CASES.value("section_anchor", "heading-with-only-a-zero-width-space-does-not-match-every-hint", args=["# \u200b\nbody\n", "anything"])
+# A heading whose text is empty once normalized (only blanks or soft hyphens) matches no hint, and is passed over when a real one matches.
+for slug, line in (("two-blanks", "## \t"), ("many-blanks", "#" + " \t" * 200), ("a-carriage-return", "# \r"), ("a-no-break-space", "# \u00a0"),
+                   ("a-soft-hyphen", "# \u00ad")):
+    CASES.value("section_anchor", f"heading-of-only-{slug}-matches-no-hint", args=[f"{line}\nbody\n", "anything"])
+CASES.value("section_anchor", "blank-heading-before-the-one-that-matches", args=["# \u00a0\na\n# Real\nb\n", "Real"])
+CASES.value("section_anchor", "blank-heading-after-the-one-that-matches-ends-its-section", args=["# Real\nb\n# \u00a0\nc\n", "Real"])
+CASES.value("section_anchor", "deeper-blank-heading-stays-in-the-section", args=["# Real\nb\n## \u00a0\nc\n# Next\nd\n", "Real"])
+CASES.value("section_anchor", "blank-heading-beside-headings-that-do-not-match", args=["# Real\nb\n# \u00a0\nc\n", "none of them"])
+CASES.value("section_anchor", "blank-heading-beside-two-that-match", args=["# \u00a0\na\n# Part 1\nb\n# Part 2\nc\n", "Part"])
 CASES.value("section_anchor", "empty-hint-is-not-matched-by-a-blank-heading", args=["# \u00a0\nbody\n", ""])
 # Section extent: from the heading to the next heading of the same or a higher level.
 CASES.value("section_anchor", "extent-keeps-deeper-headings", args=["# A\na\n## B\nb\n### C\nc\n# D\nd\n", "A"])
@@ -725,6 +734,9 @@ CASES.value("verify_quote", "title-holds-the-quote-the-body-lacks", args=[{"titl
 # Front matter is read only for a title hint.
 CASES.value("verify_quote", "front-matter-none-without-a-hint", args=[None, BODY, "Two.", None])
 CASES.value("verify_quote", "front-matter-none-with-a-page-hint", args=[None, BODY, "Two.", "page 2"])
+# A blank heading neither gives a place to a quote nor takes one from the section the hint names.
+CASES.value("verify_quote", "quote-only-under-a-blank-heading", args=[{}, "# \u00a0\nx\n", "x", "Results"])
+CASES.value("verify_quote", "quote-under-the-named-heading-beside-a-blank-one", args=[{}, "# \u00a0\ny\n# Results\nx\n", "x", "Results"])
 # The whole body, empty or with a line-break hyphen.
 CASES.value("verify_quote", "empty-body", args=[{}, "", "x", None])
 CASES.value("verify_quote", "empty-body-blank-quote", args=[{}, "", "", None])

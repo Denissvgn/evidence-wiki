@@ -113,6 +113,8 @@ for slug, text in (("minute-sixty", "2026-01-02T03:60:00Z"), ("second-sixty", "2
                    ("year-zero", "0000-01-02T03:04:05Z"), ("offset-over-a-day", "2026-01-02T03:04:05+24:00"),
                    ("full-width-digits", "\uff12026-01-02T03:04:05Z"), ("arabic-indic-digits", "\u0662026-01-02T03:04:05Z")):
     refuse("claim", f"time-{slug}", "invalid_timestamp", CLAIM_TIME, args=[cl(text)])
+for slug, text in (("first", "0001-01-01T00:00:00+00:01"), ("last", "9999-12-31T23:59:59-00:01")):
+    refuse("claim", f"time-out-of-range-in-utc-{slug}", "invalid_timestamp", CLAIM_TIME, args=[cl(text)])
 
 # ----------------------------------------------------------------------------- interval
 INTERVAL_OBJECT = 'exact_object(value, {"start", "end"})'

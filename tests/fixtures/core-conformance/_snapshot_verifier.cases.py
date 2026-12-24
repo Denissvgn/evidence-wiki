@@ -823,6 +823,9 @@ for slug, value in (("none", None), ):
 for slug, text in (("day-zero", "2026-01-00T03:04:05Z"),
                    ):
     R("instant", f"parser-{slug}", TIMESTAMP, TS_PARSE, [text])
+# A time that leaves the years 1 to 9999 when it is converted to UTC is refused like any other invalid time.
+for slug, text in (("first", "0001-01-01T00:00:00+00:01"), ("last", "9999-12-31T23:59:59-00:01")):
+    R("instant", f"out-of-range-in-utc-{slug}", TIMESTAMP, 'datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)', [text])
 
 # ----------------------------------------------------------------------------- path_name
 PATH = "snapshot_path_invalid"
@@ -2699,6 +2702,7 @@ STATE_FIELDS = 'fields(manifest["captured_state"], {"state_id", "workspace_bindi
 check("state-not-an-object", stub(1, manifest=lambda m: m.update(captured_state=[])), OBJECT, STATE_FIELDS)
 check("state-workspace-binding-invalid", stub(1, manifest=lambda m: m["captured_state"].update(workspace_binding="x")), DIGEST_INVALID, 'digest(state["workspace_binding"])')
 check("state-observation-not-text", stub(1, manifest=lambda m: m["captured_state"].update(observed_at=None)), TIMESTAMP, CAPTURED_CALL)
+check("state-observation-out-of-range-in-utc", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="0001-01-01T00:00:00+01:00")), TIMESTAMP, CAPTURED_CALL)
 check("state-id-before-the-binding", stub(1, manifest=lambda m: m["captured_state"].update(state_id="", workspace_binding="", checkpoint="", observed_at="")), IDENTITY, 'name(state["state_id"])')
 check("state-checkpoint-before-the-observation", stub(1, manifest=lambda m: m["captured_state"].update(checkpoint="", observed_at="")), DIGEST_INVALID, 'digest(state["checkpoint"])')
 # ---- the temporal declaration
@@ -3246,6 +3250,8 @@ reported("encoding", tiny(schema_version="x"))
 reported("blob-bound", stub(1, blobs={}))
 reported("head-reaches-the-sources", stub(1))
 reported("grant-changed-after-signing", parent_only(1, manifest=source_envelope("grant", purposes=["other"])))
+reported("captured-time-out-of-range-in-utc", stub(1, manifest=lambda m: m["captured_state"].update(observed_at="0001-01-01T00:00:00+01:00")))
+V("verify_snapshot", "policy-time-out-of-range-in-utc", [stub(1)], {"trust_policy_bytes": trust(not_before="0001-01-01T00:00:00+01:00")})
 reported("a-type-error-is-not-a-reason", tiny(3, manifest=5))
 reported("a-profile-manifest-that-is-not-a-container", tiny(4, manifest=None))
 reported("superseded-identities-given", stub(1), superseded_validators=frozenset({"old-validator"}))
