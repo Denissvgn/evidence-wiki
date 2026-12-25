@@ -154,9 +154,15 @@ def test_release_checks_fan_out_from_identity_and_all_gate_promotion() -> None:
 def test_release_shards_are_complete_and_retries_keep_diagnostics() -> None:
     jobs = load_workflow(QUALIFICATION_PATH)["jobs"]
     test, gate = jobs["release-tests"], jobs["release-gate"]
-    assert test["strategy"] == {"fail-fast": False, "max-parallel": 3, "matrix": {"shard": [1, 2, 3]}}
+    assert test["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4, 5, 6, 7, 8]}}
+    # The release runs CI's Linux plan, whose shard times are known to fit the job limit.
+    ci_cells = expanded_matrix(load_workflow(CI_WORKFLOW_PATH)["jobs"]["test"]["strategy"]["matrix"])
+    assert [(cell["shard"], cell["shards"], cell["workers"]) for cell in ci_cells if cell["os"] == "ubuntu-latest"] == [
+        (shard, 8, 2) for shard in test["strategy"]["matrix"]["shard"]]
     run = next(step for step in test["steps"] if "tools/run_test_groups.py" in step.get("run", ""))
-    assert run["run"] == ".venv/bin/python tools/run_test_groups.py --group-size 48 --shard-count 3 --shard-index ${{ matrix.shard }}"
+    assert shlex.split(run["run"].replace("\\\n", " ").replace("${{ matrix.shard }}", "SHARD")) == [
+        ".venv/bin/python", "tools/run_test_groups.py", "--group-size", "48", "--assignment", "balanced", "--workers", "2",
+        "--shard-count", "8", "--shard-index", "SHARD"]
     uploads = [step for step in test["steps"] if "actions/upload-artifact@" in step.get("uses", "")]
     manifest = next(step for step in uploads if step["with"]["path"] == "suite-evidence/manifest.json")
     diagnostics = next(step for step in uploads if step["with"]["path"] == "suite-evidence/")
@@ -174,8 +180,9 @@ def test_release_shards_are_complete_and_retries_keep_diagnostics() -> None:
     assert steps.index(download) < steps.index(verify) < steps.index(promote)
     assert verify["env"] == {"SUITE_COMMIT": "${{ github.sha }}", "SUITE_RUN_ID": "${{ github.run_id }}"}
     command = shlex.split(verify["run"].replace("\\\n", " "))
-    assert command[command.index("--shard-count") + 1] == "3"
+    assert command[command.index("--shard-count") + 1] == "8"
     assert command[command.index("--group-size") + 1] == "48"
+    assert command[command.index("--assignment") + 1] == "balanced"
     assert command[command.index("--platform") + 1] == "Linux/X64/3.14"
 
 

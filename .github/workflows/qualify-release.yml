@@ -128,9 +128,10 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 3
+      # The Linux plan of ci.yml, so its shard times there show whether this job fits its limit.
+      # The release gate must name the same shard count and assignment.
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Check out the release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -167,7 +168,9 @@ jobs:
 
       - name: Run the complete collection's assigned groups
         shell: bash
-        run: .venv/bin/python tools/run_test_groups.py --group-size 48 --shard-count 3 --shard-index ${{ matrix.shard }}
+        run: |
+          .venv/bin/python tools/run_test_groups.py --group-size 48 --assignment balanced --workers 2 \
+            --shard-count 8 --shard-index ${{ matrix.shard }}
 
       - name: Store the successful shard manifest
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -349,7 +352,7 @@ jobs:
           SUITE_RUN_ID: ${{ github.run_id }}
         run: |
           .venv/bin/python -m tools.verify_test_shards --evidence suite-shards \
-            --commit "$SUITE_COMMIT" --run-id "$SUITE_RUN_ID" --shard-count 3 --group-size 48 \
+            --commit "$SUITE_COMMIT" --run-id "$SUITE_RUN_ID" --shard-count 8 --group-size 48 --assignment balanced \
             --platform Linux/X64/3.14 --python-patch Linux/X64/3.14=3.14.7 > suite-verification.json
 
       - name: Download the validated candidate distributions
