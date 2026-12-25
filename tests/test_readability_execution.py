@@ -1,6 +1,6 @@
 """Actual protected reference controllers use explicitly simulated model meters.
 
-Each test runs a complete native research drive, so this module forms a suite group of its own.
+Each test runs a complete native research drive and forms a suite group of its own.
 The material-repair case and the hostile drive run in test_readability_execution_material.py.
 """
 
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from evidence_wiki import Workspace
+from evidence_wiki import Workspace, readability_execution
 from evidence_wiki import execution_session as native
 from tests.test_execution_session import fixture
 
@@ -24,10 +24,24 @@ def drive_report(session, terminal):
         "last_kinds": [row["kind"] for row in rows[-12:]]}, sort_keys=True, default=repr)
 
 
-def qualified_readability(tmp_path, monkeypatch, derived, material):
+def outlive_first_probes(monkeypatch):
+    """Let every first probe run out at the final check, as on a slow host; return the requests this met."""
+    final_check, late = readability_execution._commit_current, []
+    def check(session, witness, *arguments):
+        if not witness._renewal:
+            probe = json.loads(witness._probe_bytes)
+            witness._probe_bytes = json.dumps(probe | {"expires_utc": probe["observed_utc"]}).encode()
+            late.append(witness._request_id)
+        return final_check(session, witness, *arguments)
+    monkeypatch.setattr(readability_execution, "_commit_current", check)
+    return late
+
+
+def qualified_readability(tmp_path, monkeypatch, derived, material, *, slow=False):
     root, policy, execution, context = fixture.__wrapped__(tmp_path, monkeypatch, SimpleNamespace(param={
         "role_isolation": True, "simulated_model_usage": True, "disagreement": True,
         "readability": True, "readability_material": material, "derived_partial": derived, "allow_partial": True}))
+    late = outlive_first_probes(monkeypatch) if slow else []
     with context.activate(), Workspace.open(root) as workspace:
         with workspace.research.session(policy, run_id="readable", execution=execution) as session:
             before = session.current()
@@ -40,6 +54,9 @@ def qualified_readability(tmp_path, monkeypatch, derived, material):
             applications = [row["data"] for row in records if row["kind"] == "execution_application"
                 and row["data"].get("operation") == "readability"]
             assert applications and not applications[-1]["result"]["issues"], (applications, terminal)
+            probes = [row["data"]["probe"] for row in records if row["kind"] == "execution_readability_probe"]
+            assert len(probes) >= 2 and all(row["observed_utc"] < row["expires_utc"] and row["reasons"] == [] for row in probes)
+            assert len(late) == (len(probes) if slow else 0)
             captured = json.loads((execution.executor._cwd / "readability-input.json").read_text())
             encoded = json.dumps(captured)
             assert "readability-controller" not in encoded and "runner-key" not in encoded
@@ -68,4 +85,5 @@ def qualified_readability(tmp_path, monkeypatch, derived, material):
 
 @pytest.mark.parametrize("derived,material", [(False, False), (True, False)])
 def test_native_qualified_readability_keeps_scope_and_obtains_current_brief(tmp_path, monkeypatch, derived, material):
-    qualified_readability(tmp_path, monkeypatch, derived, material)
+    # The derived drive also has every first probe run out, so both writes of a review use a renewed one.
+    qualified_readability(tmp_path, monkeypatch, derived, material, slow=derived)

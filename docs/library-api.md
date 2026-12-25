@@ -2790,7 +2790,10 @@ The first dispatch observes the exact job's configured service before source
 custody, then obtains fresh input proof. The original delivery deadline includes
 that observation and all opening, transfer and closing checks. An application
 report uses its own retained observation; an unrelated later observation cannot
-renew it. New work and application require that short observation to be live.
+renew it. New work and application require that short observation to be live. If
+it expires during the final checks before a new job or an application is stored, the
+host is asked once more and all of these checks are repeated under the new
+observation; a second expiry refuses. The observation of a dispatch is not renewed.
 A completed application binds its actual check time into the authenticated
 journal. Later reads validate the original configuration observation at that
 check time, while checking issuer expiry, credentials, plan, program, content,
