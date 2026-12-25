@@ -15,7 +15,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import yaml
-from _computation_contract import MAX_BYTES
+from _computation_contract import MAX_BYTES, _overlaps
 from _computation_contract import path as declared_path
 from _computation_expression import require
 from _computation_runtime import evaluate, sibling
@@ -40,7 +40,7 @@ def writable_path(target, config):
                  config.get("sources", {}).get("cards_dir", "sources/cards")]
     for root in forbidden:
         declared_path(root)
-        require(target != root and not target.startswith(root + "/"), "computation_effect_overlaps_evidence")
+        require(not _overlaps(target, root), "computation_effect_overlaps_evidence")
 
 
 def warning_path(target, root, config, result):

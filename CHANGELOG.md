@@ -443,6 +443,11 @@
     `../raw`, an absolute path or an empty text, is refused as
     `computation_evidence_root_invalid` when a computation declares an output. Writing
     an output still needs the plain spelling, such as `raw/data`.
+  - On macOS, an output could be written into a raw, normalized, card or question
+    directory whose configured name differed only in letter case or in the Unicode form
+    of an accented letter, such as `wiki/Outputs` and `wiki/outputs`. Such names now
+    count as the same directory, on Linux as well, and the check and the write refuse
+    the output as `computation_output_outside_derived_scope`.
   - An empty `sources:`, `wiki:`, `outputs:` or `raw:` section, or one that is not a
     mapping, stopped a computation with `AttributeError` or a reason that did not name the
     cause. It is now refused as `computation_configuration_section_invalid`. Remove the

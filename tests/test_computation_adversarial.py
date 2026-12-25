@@ -15,6 +15,7 @@ from tests._script_loader import load_isolated_module
 from tests.test_computation_effects import EFFECTS, prepared
 
 ROOT = Path(__file__).resolve().parents[1]
+CONTRACT = load_isolated_module("computation_contract", ROOT / "workspace-template/scripts/_computation_contract.py")
 
 
 @pytest.mark.parametrize("mutation", ["cycle", "table_gap", "table_reverse", "shorthand", "traversal", "overlap", "template", "unknown", "large_precision"])
@@ -105,12 +106,34 @@ def evidence_at(root, target, section, key, value):
 
 
 @ROOTS
-@pytest.mark.parametrize("root", ["wiki/outputs", "./wiki/outputs", "wiki//outputs/", "wiki/./outputs", "wiki\\outputs", " wiki/outputs "])
+@pytest.mark.parametrize("root", ["wiki/outputs", "./wiki/outputs", "wiki//outputs/", "wiki/./outputs", "wiki\\outputs", " wiki/outputs ",
+                                  "wiki/Outputs", "WIKI"])
 def test_an_evidence_root_is_protected_in_every_spelling(tmp_path, section, key, root):
     evidence_at(tmp_path, "wiki/outputs/totals.md", section, key, root)
     with pytest.raises(EvidenceWikiError) as caught:
         evaluate(tmp_path)
     assert caught.value.details["reason"] == "computation_output_outside_derived_scope"
+
+
+@pytest.mark.parametrize("folder,root", [
+    ("\u00e9tude", "\u00c9tude"), ("\u00e9tude", "e\u0301tude"), ("\u00e9tude", "\u00e9tude"),
+    ("\u0390", "\u0399\u0308\u0301"), ("\u03b1\u0308\u0345", "\u1fb3\u0308"),
+], ids=["case", "form", "same", "case-and-form", "case-and-marks"])
+def test_an_evidence_root_is_protected_in_every_unicode_form(folder, root):
+    data = definition()
+    data["aggregations"]["observations"] = {**aggregation(), "output_target": f"wiki/{folder}/totals.md"}
+    config = {"outputs": {"default_dir": "wiki/" + folder}, "raw": {"source_roots": ["wiki/" + root]}}
+    with pytest.raises(ValueError, match="^computation_output_outside_derived_scope$"):
+        CONTRACT.declaration(data, config)
+
+
+@pytest.mark.parametrize("target", ["wiki/outputs/totals.md", "wiki/outputs"])
+@pytest.mark.parametrize("config", [{"raw": {"source_roots": ["raw", "Wiki/Outputs"]}}, {"sources": {"cards_dir": "wiki/OUTPUTS"}},
+                                    {"sources": {"normalized_dir": "WIKI"}}])
+def test_a_write_refuses_an_evidence_root_in_another_letter_case(target, config):
+    with pytest.raises(ValueError, match="^computation_effect_overlaps_evidence$"):
+        EFFECTS.writable_path(target, config)
+    EFFECTS.writable_path("wiki/outputs-2026/totals.md", {"raw": {"source_roots": ["wiki/Outputs"]}})
 
 
 @ROOTS
@@ -130,7 +153,7 @@ def test_evidence_roots_are_not_compared_without_an_output(tmp_path, section, ke
 
 
 @ROOTS
-@pytest.mark.parametrize("root", ["./raw/data", "raw/data/", "raw/.private", "raw/" + "d" * 510])
+@pytest.mark.parametrize("root", ["./raw/data", "raw/data/", "raw/.private", "raw/" + "d" * 510, "Wiki/output"])
 def test_an_evidence_root_elsewhere_leaves_an_output_accepted(tmp_path, section, key, root):
     evidence_at(tmp_path, "wiki/outputs/totals.md", section, key, root)
     assert evaluate(tmp_path)["status"] == "passed"

@@ -8,6 +8,7 @@ import json
 import math
 import re
 import string
+import unicodedata
 from datetime import date, datetime
 from pathlib import PurePosixPath
 
@@ -78,6 +79,13 @@ def _evidence_root(value):
     parsed = PurePosixPath(value.strip().replace("\\", "/"))
     require(bool(parsed.parts) and not parsed.is_absolute() and ".." not in parsed.parts, "computation_evidence_root_invalid")
     return parsed.as_posix()
+
+
+def _overlaps(target, root):
+    """Whether target is root or lies below it, also where letter case and Unicode form do not count, as on macOS."""
+    # Case folding can leave another form behind, so the text is normalized before and after it.
+    target, root = (unicodedata.normalize("NFD", unicodedata.normalize("NFD", value).casefold()) for value in (target, root))
+    return target == root or target.startswith(root + "/")
 
 
 def pointer(value):
@@ -339,7 +347,7 @@ def declaration(value, config=None):
                 require(PurePosixPath(item["selector"]["source_glob"]).parent.as_posix() == normalized, "computation_selector_outside_normalized")
         for output in destinations:
             require(output.startswith(output_root + "/") and output_root.startswith(wiki + "/")
-                    and not any(output == root or output.startswith(root.rstrip("/") + "/") for root in forbidden)
+                    and not any(_overlaps(output, root) for root in forbidden)
                     and PurePosixPath(output).suffix in {".md", ".json"}, "computation_output_outside_derived_scope")
     return json.loads(canonical_bytes(value))
 
