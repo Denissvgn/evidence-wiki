@@ -65,7 +65,7 @@ def expanded_matrix(matrix: dict) -> list[dict]:
 FALLBACK_CONDITION = ("github.event_name != 'pull_request' || !github.event.pull_request.draft"
                       " && vars.LOCAL_CI_ENABLED != 'true'")
 CONDITION_TOKEN = re.compile(r"\s+|&&|\|\||!=|==|startsWith\([A-Za-z_.]+, '[^']*'\)|!|\(|\)|'[^']*'|always\(\)"
-                             r"|cancelled\(\)|[A-Za-z_][A-Za-z_.]*")
+                             r"|cancelled\(\)|[A-Za-z_][A-Za-z_.-]*")
 
 
 def job_runs(condition: str, context: dict) -> bool:
@@ -955,8 +955,11 @@ def test_core_gate_is_one_bounded_read_only_job() -> None:
     assert workflow["permissions"] == {"contents": "read"}
     assert "concurrency" not in workflow, "a called workflow must not cancel or queue its caller"
     (job,) = workflow["jobs"].values()
-    assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 15
-    assert not {"if", "needs", "permissions", "environment", "secrets", "strategy", "continue-on-error"} & set(job)
+    assert job["runs-on"] == "${{ matrix.os }}" and job["timeout-minutes"] == 15
+    # Both platforms the package supports, under the label CI's tests use, each to its end.
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"os": ["ubuntu-latest", "macos-latest"]}}
+    assert job["strategy"]["matrix"]["os"] == load_workflow(CI_WORKFLOW_PATH)["jobs"]["test"]["strategy"]["matrix"]["os"]
+    assert not {"if", "needs", "permissions", "environment", "secrets", "continue-on-error"} & set(job)
     steps = job["steps"]
     assert steps[0]["uses"].startswith("actions/checkout@")
     assert steps[0]["with"] == {"ref": "${{ github.sha }}", "persist-credentials": False}
@@ -967,7 +970,11 @@ def test_core_gate_is_one_bounded_read_only_job() -> None:
     upload = next(step for step in steps if "upload-artifact@" in step.get("uses", ""))
     assert check < gate < steps.index(upload) == len(steps) - 1
     # Only the upload is conditional, and it keeps the default `success()`: a failed gate stores nothing.
-    assert [step.get("if") for step in steps if "if" in step] == ["inputs.keep-distributions"]
+    assert [step.get("if") for step in steps if "if" in step] == ["inputs.keep-distributions && runner.os == 'Linux'"]
+    # One cell of the matrix stores the archives, so the two never upload under one name.
+    condition = upload["if"]
+    assert [job_runs(condition, {"inputs.keep-distributions": keep, "runner.os": system})
+            for keep in (True, False) for system in ("Linux", "macOS")] == [True, False, False, False]
     assert not any(step.get("continue-on-error", False) for step in steps)
     # pip reads its settings from the environment, another package index among them.
     assert workflow["env"] == {"PYTHONUTF8": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}

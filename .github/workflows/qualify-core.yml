@@ -20,9 +20,13 @@ env:
 
 jobs:
   qualify:
-    name: Build, install and use
-    runs-on: ubuntu-latest
+    name: Build, install and use (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - name: Check out the event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +57,8 @@ jobs:
         run: .venv/bin/python tools/qualify_core.py gate --outdir core-dist
 
       - name: Store the distributions that passed
-        if: inputs.keep-distributions
+        # The archives of one platform are published; the other only has to pass.
+        if: inputs.keep-distributions && runner.os == 'Linux'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: core-package-distributions

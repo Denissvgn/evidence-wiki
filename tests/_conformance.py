@@ -786,7 +786,12 @@ def stem_function(module: ModuleType, script: str, name: str) -> Any:
                     if (isinstance(item, ModuleType) and getattr(item, "__file__", None)
                         and Path(item.__file__).resolve() == path)
                     or (type(item) is FunctionType and Path(item.__code__.co_filename).resolve() == path)]
-            kept[path] = held[0] if held else vars(load_isolated_module_uncached(f"conformance_sibling_{script}", path))
+            if held:
+                kept[path] = held[0]
+            elif module.__package__:  # an installed package: its sibling is a submodule, with relative imports
+                kept[path] = vars(importlib.import_module(f"{module.__package__}.{script}"))
+            else:
+                kept[path] = vars(load_isolated_module_uncached(f"conformance_sibling_{script}", path))
         space = kept[path]
     found = space.get(name)
     if not (type(found) is FunctionType and found.__closure__ is None and found.__qualname__ == name

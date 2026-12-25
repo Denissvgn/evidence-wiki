@@ -4317,20 +4317,26 @@ def test_define_tests_gives_a_module_every_test_at_once():
     suite = conformance.define_tests(module_file, namespace)
     names = {conformance.OWNERSHIP_TEST, *conformance.TESTS}
     assert names == {name for name in namespace if name.startswith("test_")}
-    assert [item.stem for item in suite.files] == [SHIPPED_STEM]
+    assert SHIPPED_STEM in [item.stem for item in suite.files]
     for name in conformance.TESTS:
         (mark,) = namespace[name].pytestmark
         assert mark.name == "parametrize" and mark.args[1], name
-    document = suite.files[0].document
-    groups = namespace["test_vectors"].pytestmark[0].args[1]
-    functions = list(dict.fromkeys(item["target"] for item in document["vectors"]))
-    # One test for each tree and function, and between them every vector once for each tree, in file order.
-    assert [str(group) for group in groups] == [f"{target.name}/{SHIPPED_STEM}/{function}"
-                                                for target in conformance.TARGETS for function in functions]
-    for target in conformance.TARGETS:
-        held = [item["id"] for group in groups if group.target is target for item in group.vectors]
-        assert sorted(held) == sorted(item["id"] for item in document["vectors"]) and len(set(held)) == len(held)
-    assert all(item["target"] == group.function for group in groups for item in group.vectors)
+    every = namespace["test_vectors"].pytestmark[0].args[1]
+    assert len({str(group) for group in every}) == len(every)
+    seen = 0
+    for file in suite.files:
+        document = file.document
+        groups = [group for group in every if group.stem == file.stem]
+        seen += len(groups)
+        functions = list(dict.fromkeys(item["target"] for item in document["vectors"]))
+        # One test for each tree and function, and between them every vector once for each tree, in file order.
+        assert [str(group) for group in groups] == [f"{target.name}/{file.stem}/{function}"
+                                                    for target in conformance.TARGETS for function in functions]
+        for target in conformance.TARGETS:
+            held = [item["id"] for group in groups if group.target is target for item in group.vectors]
+            assert sorted(held) == sorted(item["id"] for item in document["vectors"]) and len(set(held)) == len(held)
+        assert all(item["target"] == group.function for group in groups for item in group.vectors)
+    assert seen == len(every)
 
 
 def sample_groups(file=None) -> dict:

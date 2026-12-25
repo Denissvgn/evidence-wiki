@@ -89,12 +89,12 @@ Three results are easy to over-read:
 
 ### `computation`
 
-- `computation.configuration_id`: computes an identifier for a parsed configuration that ignores key order; does not check that the configuration is meaningful; raises `ComputationInvalid` for cycles, unsupported types, more than 65,536 values or more than 32 levels, and `ValueError` for unpaired surrogates or integers of more than 4,300 digits.
+- `computation.configuration_id`: computes an identifier for a parsed configuration that ignores key order; does not check that the configuration is meaningful; raises `ComputationInvalid` for cycles, unsupported types, more than 65,536 values or more than 32 levels, keys that are not text, NaN or infinity, and `ValueError` for unpaired surrogates or integers of more than 4,300 digits.
 - `computation.declaration`: checks a computation declaration's form, references and expression syntax, and with `config` that its input and output paths are allowed, and returns a copy; does not check that times, time zones, cron expressions or lookup table names are valid, reads no sources and computes nothing; raises `ComputationInvalid`.
 - `computation.definition_id`: computes the identifier of a declaration; does not validate it; raises as `canonical_bytes` does.
 - `computation.schemas`: returns the JSON schemas of declarations and results; validates nothing; raises nothing.
 - `computation.validate_result`: checks that a result has the expected form and that its `result_id` matches its contents; does not recompute any value, validate the declaration inside it, or check its other identifiers or sources; raises `ComputationInvalid`.
-- `computation.validate_yaml`: refuses YAML that is too large, too deep or does not parse, and duplicate or non-text keys and aliases in a `computation` block at any depth, and an alias that repeats such a block; does not refuse other aliases, or check the declaration itself; raises `ComputationInvalid`, or `RecursionError` for very deep nesting.
+- `computation.validate_yaml`: refuses YAML that is too large, too deep or does not parse, and duplicate or non-text keys and aliases in a `computation` block at any depth, two `computation` keys in one mapping, and an alias that repeats a mapping or list holding such a block; does not notice a second block that YAML merge keys (`<<`) bring in, does not refuse other aliases, among them one that repeats only the block's own value, or check the declaration itself; raises `ComputationInvalid`, or `RecursionError` for very deep nesting.
 
 ### `expressions`
 
@@ -150,6 +150,31 @@ Three results are easy to over-read:
 - `temporal.qualify_time`: refuses a source whose stated times do not allow its use at a cutoff; does not show that those times are true; raises `EvidenceInvalid`.
 - `temporal.request_document`: checks the form of a temporal request and the number of its entries and returns it; does not run it or limit its total size; raises `EvidenceInvalid`.
 - `temporal.source_times`: parses a source's temporal claims and checks their order and referenced files; does not show that they are true; raises `EvidenceInvalid`.
+
+## Recorded outcomes
+
+Outcomes of the code behind these modules, values returned and errors raised for
+chosen inputs, are recorded from the scripts the package is built from. A build must
+reproduce them exactly in the installed package, on Linux and macOS. They cover the
+chosen inputs, not every input.
+
+They hold for the PyYAML and tzdata versions installed when the build was checked,
+while the extras allow other versions; with PyYAML 6.0.2 built without LibYAML,
+for example, some YAML refusals read differently.
+
+`evidence_wiki_core.identity()`, written by hand in the package's `__init__.py`,
+reports facts of the installation and has no recorded outcomes.
+
+These private parts have no recorded outcomes of their own. What they decide is
+checked only as far as the recorded outcomes of other parts happen to reach it.
+
+| Private module | What rests on it |
+| --- | --- |
+| `_html_usability_profile` | the check of the usability revision of a captured HTML page in `records.validate_normalized_record` |
+| `_market_simulation` | `snapshots.verify_snapshot`, for a bundle that declares a simulated market result |
+| `_review_dependency_contract` | nothing public: `computation` loads it and calls none of it |
+| `_review_dependency_shapes` | nothing public: `computation` loads it and calls none of it |
+| `_snapshot_qualifications` | `snapshots.qualify_source`, and `snapshots.verify_snapshot` when it is given that as its qualifier |
 
 ## Version mapping
 

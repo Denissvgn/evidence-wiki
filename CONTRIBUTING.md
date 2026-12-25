@@ -193,7 +193,8 @@ the publisher. Diagnostic reports remain separate from those packages.
 publishing workflow skips the other's tags. On every pull request that is not a
 draft, in either CI mode, `Required CI` needs the `Core distribution` job. It
 builds the wheel and source archive twice, checks their names, contents and
-metadata, installs them with pip into new environments and uses every module.
+metadata, installs them with pip into new environments, uses every module and
+reproduces the recorded outcomes with the installed package, on Linux and macOS.
 To run it locally, with access to a package index:
 
 ```bash
