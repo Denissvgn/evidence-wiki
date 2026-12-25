@@ -366,13 +366,15 @@ def test_the_digest_of_a_fixed_input_never_changes():
     assert _core_source.source_digest({"_b": b"", "_a": b"x\r\ny"}) == "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
-def test_every_public_function_has_a_line_in_the_readme():
+def test_every_public_function_and_class_with_methods_has_a_line_in_the_readme():
     lines = (ROOT / TOOL.DISTRIBUTION / "README.md").read_text(encoding="utf-8").splitlines()
     functions = {"identity()"}
     for public, module in MAP["modules"].items():
         for alias, (stem, name) in module["names"].items():
             tree = ast.parse((SCRIPTS / f"{stem}.py").read_bytes())
-            if any(isinstance(node, ast.FunctionDef) and node.name == name for node in tree.body):
+            defined = next((node for node in tree.body if getattr(node, "name", None) == name), None)
+            methods = [node.name for node in getattr(defined, "body", []) if isinstance(node, ast.FunctionDef)]
+            if isinstance(defined, ast.FunctionDef) or any(not method.startswith("_") for method in methods):
                 functions.add(f"{public}.{alias}")
     listed, section = [], None
     for line in lines:

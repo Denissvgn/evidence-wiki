@@ -104,10 +104,10 @@ def _json_type_name(value: Any) -> str:
 def normalize_pointer(pointer: Any) -> str:
     """The RFC 6901 form of an author's pointer.
 
-    The leading ``/`` is optional because the CR's own example writes
-    ``supplier_quote/price``; it is prepended when absent. The empty pointer is left
-    empty: under the RFC it refers to the whole document, while ``/`` refers to the
-    member whose key is the empty string, so the two must not be conflated.
+    The leading ``/`` is optional, so that ``supplier_quote/price`` is accepted; it is
+    prepended when absent. The empty pointer is left empty: under the RFC it refers to
+    the whole document, while ``/`` refers to the member whose key is the empty string,
+    so the two must not be conflated.
     """
     text = pointer if isinstance(pointer, str) else ""
     if text == "" or text.startswith("/"):

@@ -83,7 +83,7 @@ def _evidence_root(value):
 
 def _overlaps(target, root):
     """Whether target is root or lies below it, also where letter case and Unicode form do not count, as on macOS."""
-    # Case folding can leave another form behind, so the text is normalized before and after it.
+    # Canonical caseless matching as Unicode defines it: decompose, fold the case, decompose.
     target, root = (unicodedata.normalize("NFD", unicodedata.normalize("NFD", value).casefold()) for value in (target, root))
     return target == root or target.startswith(root + "/")
 
@@ -341,7 +341,8 @@ def declaration(value, config=None):
         forbidden = [normalized, config.get("sources", {}).get("cards_dir", "sources/cards"), wiki + "/questions",
                      *raw_roots]
         if destinations:
-            forbidden = [_evidence_root(root) for root in forbidden]
+            # Some readers strip white space at the edges of a name and some keep it, so both names are protected.
+            forbidden = [name for root in forbidden for name in (_evidence_root(root), PurePosixPath(root).as_posix())]
         for item in [*value["aggregations"].values(), *value["invariants"].values()]:
             if item["selector"] is not None:
                 require(PurePosixPath(item["selector"]["source_glob"]).parent.as_posix() == normalized, "computation_selector_outside_normalized")
