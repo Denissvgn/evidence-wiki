@@ -730,7 +730,50 @@ declares("raw-root-with-another-accent", writes("wiki/\u00e9tude/o.md"),
          {"outputs": {"default_dir": "wiki/\u00e9tude"}, **raw_root("wiki/etude")})
 declares("raw-roots-that-only-look-alike", writes("wiki/\u0131\uff41/o.md"),
          {"outputs": {"default_dir": "wiki/\u0131\uff41"}, "raw": {"source_roots": ["wiki/i\uff41", "wiki/\u0131a"]}})
+# White space at the edge of a directory name: some readers drop it, as inventory and normalization do, and
+# some keep it, as the selector does. Outputs may go to neither name.
+BOTH_NAMES = ("forbidden = [name for root in forbidden for name in (_evidence_root(root), PurePosixPath(root).as_posix())]",
+              "without it only the text of the configuration is protected")
+AS_NORMALIZED = {"sources": {"normalized_dir": "wiki/data "}}
+
+
+def edge(slug, output, config, *, setup=(), **changes):
+    """An output refused for one of the two names; the output directory is the one the output lies in."""
+    value = definition(aggregations={"o": aggregation(output_target=output, **changes)})
+    folder = output.rpartition("/")[0]
+    CASES.refusal("declaration", slug, args=[value, {"outputs": {"default_dir": folder}, **config}], raises=INVALID,
+                  message=OUTSIDE_SCOPE, guard=NOT_FORBIDDEN, setup=setup)
+
+
+for kind, config, changes in (("normalized-sources", AS_NORMALIZED, {"selector": selector("wiki/data /*.md")}),
+                              ("cards-directory", cards("wiki/data "), {}), ("raw-root", raw_root("wiki/data "), {})):
+    edge(f"{kind}-with-a-space-at-the-end", "wiki/data /o.md", config, **changes)
+    edge(f"{kind}-without-its-space-at-the-end", "wiki/data/o.md", config, setup=BOTH_NAMES, **changes)
+edge("questions-of-a-wiki-with-a-space-in-front", " wiki/questions/o.md", {"wiki": {"root": " wiki"}})
+edge("first-raw-root-with-a-no-break-space", "wiki/data\u00a0/o.md",
+     {"raw": {"source_roots": ["wiki/data\u00a0", "raw"]}})
+edge("first-raw-root-without-its-no-break-space", "wiki/data/o.md",
+     {"raw": {"source_roots": ["wiki/data\u00a0", "raw"]}}, setup=BOTH_NAMES)
+# The name that keeps its white space is compared like any other: slashes and letter case do not count.
+edge("raw-root-with-a-space-in-front-and-slashes", " wiki/outputs/o.md",
+     {"wiki": {"root": " wiki"}, **raw_root(" wiki//outputs/")}, setup=BOTH_NAMES)
+edge("raw-root-with-a-space-in-another-letter-case", "wiki/data /o.md", raw_root("wiki/DATA "), setup=ONE_SPELLING)
+# What a root refers to is decided without the white space at its edges.
+rejects("raw-root-is-absolute-after-a-space", writes("wiki/outputs/o.md"), ROOT_INVALID,
+        ["not parsed.is_absolute()", READ_ROOT], raw_root(" /wiki/outputs"))
+rejects("raw-root-goes-up-before-a-space", writes("wiki/outputs/o.md"), ROOT_INVALID,
+        ['".." not in parsed.parts', READ_ROOT], raw_root("raw/.. "))
+# White space elsewhere, or more of it, makes another name.
+declares("output-directory-with-a-space-the-raw-root-lacks", writes("wiki/data /o.md"),
+         {"outputs": {"default_dir": "wiki/data "}, **raw_root("wiki/data")})
+declares("output-directory-with-a-space-in-front-the-raw-root-lacks", writes("wiki/ data/o.md"),
+         {"outputs": {"default_dir": "wiki/ data"}, **raw_root("wiki/data")})
+declares("output-directory-with-another-number-of-spaces", writes("wiki/data  /o.md"),
+         {"outputs": {"default_dir": "wiki/data  "}, **raw_root("wiki/data ")})
+declares("raw-roots-with-a-space-inside", writes("wiki/outputs/o.md"),
+         {"raw": {"source_roots": ["wiki /outputs", "wiki/out puts"]}})
 # The wiki, the output directory and the normalized sources are compared as they are written.
+declares("wiki-with-a-space-in-front", writes(" wiki/outputs/o.md"), {"wiki": {"root": " wiki"}})
 rejects("output-directory-in-another-letter-case", writes("wiki/Outputs/o.md"), OUTSIDE_SCOPE, UNDER_ROOT, {})
 rejects("wiki-root-in-another-letter-case", writes("Wiki/outputs/o.md"), OUTSIDE_SCOPE, ROOT_IN_WIKI,
         {"outputs": {"default_dir": "Wiki/outputs"}})
