@@ -10,14 +10,15 @@ Usage, from the checkout that is qualified:
 the standard library. ``gate`` needs the repository's development environment and a
 package index. It builds the wheel and the source archive twice, checks their names,
 members and metadata, and installs them with pip into new virtual environments, where
-``_core_probe.py`` uses them. DIR receives the two archives only after every check
-has passed.
+``_core_probe.py`` uses them and ``_core_vectors.py`` runs the conformance vectors on
+the installed modules. DIR receives the two archives only after every check has passed.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import collections
 import email.parser
 import hashlib
 import json
@@ -31,6 +32,7 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -50,8 +52,20 @@ PROJECT_NAME = "evidence-wiki-core"
 TAG_PREFIX = "core-v"
 CHANGELOG = f"{build_core.DISTRIBUTION}/CHANGELOG.md"
 PROBE = "tools/_core_probe.py"
-# The wheel with each set of extras, and the source archive with the extra that needs the most.
-INSTALLATIONS = (("wheel", None), ("wheel", "records"), ("wheel", "snapshots"), ("sdist", "snapshots"))
+RUNNER = "tools/_core_vectors.py"
+# What the runner imports from the repository; with the vector files, all that is copied beside it.
+HARNESS = ("tests/__init__.py", "tests/_conformance.py", "tests/_script_loader.py")
+VECTORS = "tests/fixtures/core-conformance"
+# The README section that names each shipped script without a vector file, one in each table row.
+RECORDED_HEADING = "## Recorded outcomes"
+# The extra that must be able to run every vector.
+COMPLETE_EXTRA = "snapshots"
+# The wheel with each set of extras, the source archive with the extra that needs the most, and the
+# wheel as a project meets it that has a newer packet engine than the pinned one of its own.
+INSTALLATIONS = (("wheel", None, None), ("wheel", "records", None), ("wheel", "snapshots", None),
+                 ("sdist", "snapshots", None), ("wheel", "records", f"{build_core.ENGINE_DISTRIBUTION}==6.4.0"))
+# How many installations are made and used at once.
+PARALLEL = 3
 # What each distribution an extra may install is imported as.
 IMPORT_NAMES = {"llm-wiki-engine": "llm_wiki_engine", "pyyaml": "yaml", "tzdata": "tzdata"}
 
@@ -61,6 +75,7 @@ class Refusal(SystemExit):
 
     def __init__(self, problem: str) -> None:
         super().__init__(f"core qualification failed: {problem}")
+        self.problem = problem
 
 
 def project(root: Path) -> dict:
@@ -175,12 +190,25 @@ def check_archives(wheel: Path, sdist: Path, tree: dict[str, bytes], metadata: d
         raise Refusal(f"an archive cannot be accepted: {error}") from error
 
 
-def installation_expectation(root: Path, extra: str | None) -> dict:
-    """What an installation with ``extra`` must be, apart from the sample inputs."""
+def requirements_of(metadata: dict) -> dict[str, dict[str, str]]:
+    """For each extra, the distributions it installs and the specifier of each."""
+    return {name: {build_core._distribution_name(specifier): specifier for specifier in specifiers}
+            for name, specifiers in metadata["optional-dependencies"].items()}
+
+
+def installed_by(metadata: dict, extra: str | None, beside: str | None) -> dict[str, str]:
+    """What an installation holds besides the package: each distribution and the specifier that decides it."""
+    installed = dict(requirements_of(metadata)[extra]) if extra else {}
+    if beside:
+        installed[build_core._distribution_name(beside)] = beside
+    return installed
+
+
+def installation_expectation(root: Path, extra: str | None, beside: str | None = None) -> dict:
+    """What an installation with ``extra``, and ``beside`` installed with it, must be, apart from the sample inputs."""
     metadata = project(root)
-    requirements = {name: {build_core._distribution_name(specifier) for specifier in specifiers}
-                    for name, specifiers in metadata["optional-dependencies"].items()}
-    installed = requirements[extra] if extra else set()
+    requirements = {name: set(specifiers) for name, specifiers in requirements_of(metadata).items()}
+    installed = set(installed_by(metadata, extra, beside))
     modules = {name: module["extra"] for name, module in build_core.load_map(root)["modules"].items()}
     # The function that ``evidence_wiki.contract()`` calls on the installed scripts.
     digest = runpy.run_path(str(root / "src/evidence_wiki/_core_source.py"))["installed_source_digest"]
@@ -203,7 +231,7 @@ def sample_inputs(root: Path) -> dict:
             "packet": encoded(packet("v1-json-without-knowledge"))}
 
 
-def install(artifact: Path, extra: str | None, directory: Path) -> Path:
+def install(artifact: Path, extra: str | None, directory: Path, beside: str | None = None) -> Path:
     """Install ``artifact`` into a new environment and return its interpreter.
 
     pip, never another installer: the packet engine checks the files that were installed.
@@ -211,18 +239,148 @@ def install(artifact: Path, extra: str | None, directory: Path) -> Path:
     run([sys.executable, "-m", "venv", str(directory)], cwd=directory.parent)
     python = directory / "bin" / "python"
     requirement = f"{PROJECT_NAME}{f'[{extra}]' if extra else ''} @ {artifact.as_uri()}"
-    run([str(python), "-I", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", requirement],
-        cwd=directory.parent)
+    run([str(python), "-I", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", requirement,
+         *([beside] if beside else [])], cwd=directory.parent)
     return python
 
 
 def exercise(python: Path, expectation: dict, scratch: Path) -> None:
     """Run a copy of the probe from a folder outside the checkout."""
     outside = scratch / "outside"
-    outside.mkdir(exist_ok=True)
+    outside.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(REPO_ROOT / PROBE, outside / "probe.py")
     (outside / "expectation.json").write_text(json.dumps(expectation), encoding="utf-8", newline="\n")
     run([str(python), "-I", "probe.py", "expectation.json"], cwd=outside)
+
+
+def vector_files(root: Path, scripts: list[str]) -> dict[str, Path]:
+    """The vector file of each shipped script that has one."""
+    found = {stem: root / VECTORS / f"{stem}.json" for stem in scripts}
+    return {stem: path for stem, path in found.items() if path.is_file()}
+
+
+def check_unfrozen(root: Path, scripts: list[str]) -> None:
+    """Require the README to name exactly the shipped scripts that no vector file covers.
+
+    The section must also name each hand-written module of the package: no vector file can cover one.
+    """
+    readme = (root / build_core.DISTRIBUTION / "README.md").read_text(encoding="utf-8")
+    section = re.search(rf"^{RECORDED_HEADING}\n(.*?)(?=^## |\Z)", readme, re.MULTILINE | re.DOTALL)
+    named = set(re.findall(r"^\| `(_\w+)` \|", section[1] if section else "", re.MULTILINE))
+    unfrozen = set(scripts) - set(vector_files(root, scripts))
+    if named != unfrozen:
+        raise Refusal(f"{build_core.DISTRIBUTION}/README.md, {RECORDED_HEADING!r}, must name the shipped scripts "
+                      f"without a vector file; missing: {sorted(unfrozen - named)}, "
+                      f"named but not so: {sorted(named - unfrozen)}")
+    handwritten = sorted(path.name for path in (root / build_core.PACKAGE_FILES).glob("*.py"))
+    unnamed = [name for name in handwritten if f"`{name}`" not in section[1]] if section else handwritten
+    if unnamed:
+        raise Refusal(f"{build_core.DISTRIBUTION}/README.md, {RECORDED_HEADING!r}, must name the hand-written "
+                      f"modules of the package: {unnamed}")
+
+
+def pinned_versions(metadata: dict) -> dict[str, str]:
+    """The version of the packet engine that the package pins; with any other, a vector that needs it cannot run."""
+    return {name: specifier.partition("==")[2] for specifiers in requirements_of(metadata).values()
+            for name, specifier in specifiers.items() if name == build_core.ENGINE_DISTRIBUTION}
+
+
+def built_expectation(root: Path, covered: list[str], tree: dict[str, bytes]) -> dict:
+    """What the runner holds an installation to: the files of the build tree and the names of the ``covered`` modules."""
+    modules = build_core.load_map(root)["modules"]
+    return {"files": {path: hashlib.sha256(content).hexdigest() for path, content in tree.items()
+                      if path.startswith(f"{build_core.PACKAGE}/")},
+            "public": {name: modules[name]["names"] for name in covered}}
+
+
+def run_vectors(python: Path, root: Path, folder: Path, built: dict) -> dict:
+    """Run a copy of the vector runner, the harness and the vector files from a folder outside the checkout."""
+    scripts = build_core.load_map(root)["scripts"]
+    (folder / "tests").mkdir(parents=True)
+    (folder / VECTORS).mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / RUNNER, folder / "run_vectors.py")
+    for name in HARNESS:
+        shutil.copyfile(REPO_ROOT / name, folder / name)
+    for path in vector_files(root, scripts).values():
+        shutil.copyfile(path, folder / VECTORS / path.name)
+    inputs = {"checkout": str(root), "scripts": scripts, "pinned": pinned_versions(project(root))} | built
+    (folder / "expectation.json").write_text(json.dumps(inputs), encoding="utf-8", newline="\n")
+    run([str(python), "-I", "-X", f"pycache_prefix={folder / 'bytecode'}", "run_vectors.py", "expectation.json"],
+        cwd=folder)
+    report = folder / "report.json"
+    if not report.is_file():
+        raise Refusal("the vector runner ended without a report")
+    return json.loads(report.read_text(encoding="utf-8"))
+
+
+def vector_expectation(root: Path, extra: str | None, beside: str | None) -> dict:
+    """What an installation must run of each vector file and what it may leave out, from the files themselves."""
+    metadata = project(root)
+    installed = installed_by(metadata, extra, beside)
+    engine = installed.get(build_core.ENGINE_DISTRIBUTION, "").partition("==")[2]
+    pinned = pinned_versions(metadata)
+    expected = {}
+    for stem, path in vector_files(root, build_core.load_map(root)["scripts"]).items():
+        raw = path.read_bytes()
+        document = json.loads(raw)
+        capture = document["capture"]
+        reasons = collections.Counter()
+        for vector in document["vectors"]:
+            needs = vector.get("needs", [])
+            missing = [name for name in [name for name, *_ in capture["dependencies"]] + needs
+                       if build_core._distribution_name(name) not in installed]
+            if missing:
+                reasons[f"not installed: {', '.join(missing)}"] += 1
+            elif build_core.ENGINE_DISTRIBUTION in needs and engine != pinned[build_core.ENGINE_DISTRIBUTION]:
+                reasons[f"{build_core.ENGINE_DISTRIBUTION} {engine} is installed, not the pinned "
+                        f"{pinned[build_core.ENGINE_DISTRIBUTION]}"] += 1
+        # Whether the file's own distributions are here: without them the script may run nothing at all.
+        there = all(build_core._distribution_name(name) in installed for name, *_ in capture["dependencies"])
+        expected[stem] = {"sha256": hashlib.sha256(raw).hexdigest(), "total": len(document["vectors"]),
+                          "ran": len(document["vectors"]) - sum(reasons.values()), "left_out": dict(reasons),
+                          "there": there}
+    return expected
+
+
+def check_vectors(expected: dict, report: dict, complete: bool) -> list[str]:
+    """What keeps a report of the runner from being the whole of the vectors, each with its recorded outcome."""
+    problems = []
+    if sorted(report) != sorted(expected):
+        problems.append(f"the vector files run are not the checkout's; not run: {sorted(set(expected) - set(report))}, "
+                        f"unknown: {sorted(set(report) - set(expected))}")
+    for stem in sorted(set(report) & set(expected)):
+        found, wanted = report[stem], expected[stem]
+        if (found["sha256"], found["total"]) != (wanted["sha256"], wanted["total"]):
+            problems.append(f"{stem}: the vector file run is not the checkout's")
+        if found["failed"]:
+            captured = "".join(f"; {difference}" for difference in found["other"])
+            problems.append(f"{stem}: {len(found['failed'])} vectors differ, the first: {found['failed'][0]}{captured}")
+        if found["ran"] + sum(found["left_out"].values()) != found["total"]:
+            problems.append(f"{stem}: {found['ran']} run and {sum(found['left_out'].values())} left out are not "
+                            f"{found['total']}")
+        if wanted["there"] and not found["ran"]:
+            problems.append(f"{stem}: nothing ran, although its dependencies are installed")
+        if (found["ran"], found["left_out"]) != (wanted["ran"], wanted["left_out"]):
+            problems.append(f"{stem}: ran {found['ran']} and left out {found['left_out']}, expected "
+                            f"{wanted['ran']} and {wanted['left_out']}")
+        if complete and found["left_out"]:
+            problems.append(f"{stem}: this installation must run every vector, but left out {found['left_out']}")
+    return problems
+
+
+def vector_lines(report: dict) -> list[str]:
+    """One line for each script: how many vectors ran, and how many were left out and why."""
+    lines = []
+    for stem, found in sorted(report.items()):
+        left = "".join(f", {count} left out ({reason})" for reason, count in sorted(found["left_out"].items()))
+        other = "".join(f"; {difference}" for difference in found["other"])
+        failed = f", {len(found['failed'])} differ, the first: {found['failed'][0]}" if found["failed"] else ""
+        lines.append(f"  {stem}: {found['ran']} of {found['total']} ran{left}{failed}{other}")
+    return lines
+
+
+def title(kind: str, extra: str | None, beside: str | None) -> str:
+    return f"the {kind}" + (f" with [{extra}]" if extra else "") + (f" and {beside} beside it" if beside else "")
 
 
 def gate(root: Path, outdir: Path | None) -> dict[str, str]:
@@ -230,19 +388,47 @@ def gate(root: Path, outdir: Path | None) -> dict[str, str]:
     if outdir is not None and outdir.exists() and (not outdir.is_dir() or any(outdir.iterdir())):
         raise Refusal(f"{outdir} must be a new or empty directory")
     metadata = project(root)
+    check_unfrozen(root, build_core.load_map(root)["scripts"])
     with tempfile.TemporaryDirectory(prefix="evidence-wiki-core-qualify-") as directory:
         scratch = Path(directory).resolve()
         if scratch.is_relative_to(root.resolve()):
             raise Refusal("the temporary directory must be outside the repository")
         wheel, sdist = build_twice(root, scratch, metadata["version"])
-        check_archives(wheel, sdist, build_core.plan(root), metadata)
+        tree = build_core.plan(root)
+        check_archives(wheel, sdist, tree, metadata)
         digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (wheel, sdist)}
         run([sys.executable, "-m", "twine", "check", "--strict", str(wheel), str(sdist)], cwd=scratch)
         samples = sample_inputs(root)
-        for number, (kind, extra) in enumerate(INSTALLATIONS):
-            print(f"Installing the {kind}" + (f" with [{extra}]" if extra else ""), flush=True)
-            python = install({"wheel": wheel, "sdist": sdist}[kind], extra, scratch / f"environment-{number}")
-            exercise(python, installation_expectation(root, extra) | samples, scratch)
+
+        # All of this before the threads start: the source digest is computed with runpy, which is not thread-safe.
+        expected = []
+        for _, extra, beside in INSTALLATIONS:
+            installation = installation_expectation(root, extra, beside)
+            expected.append((installation | samples, built_expectation(root, installation["covered"], tree),
+                             vector_expectation(root, extra, beside)))
+
+        def qualify(number: int, kind: str, extra: str | None, beside: str | None) -> dict:
+            print(f"Installing {title(kind, extra, beside)}", flush=True)
+            python = install({"wheel": wheel, "sdist": sdist}[kind], extra, scratch / f"environment-{number}", beside)
+            use = scratch / f"use-{number}"
+            exercise(python, expected[number][0], use)
+            return run_vectors(python, root, use / "vectors", expected[number][1])
+
+        with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+            futures = [pool.submit(qualify, number, *installation)
+                       for number, installation in enumerate(INSTALLATIONS)]
+        problems = []
+        for (kind, extra, beside), (_, _, vectors), future in zip(INSTALLATIONS, expected, futures, strict=True):
+            name = title(kind, extra, beside)
+            try:
+                report = future.result()
+            except (Exception, Refusal) as error:  # said with the others, so that one failure hides none
+                problems.append(f"{name}: {getattr(error, 'problem', None) or f'{type(error).__name__}: {error}'}")
+                continue
+            print(f"Vectors run on {name}:", *vector_lines(report), sep="\n", flush=True)
+            problems += [f"{name}: {problem}" for problem in check_vectors(vectors, report, extra == COMPLETE_EXTRA)]
+        if problems:
+            raise Refusal("the installations do not pass:\n  " + "\n  ".join(problems))
         if any(hashlib.sha256((wheel.parent / name).read_bytes()).hexdigest() != digest
                for name, digest in digests.items()):
             raise Refusal("an archive changed while it was qualified")

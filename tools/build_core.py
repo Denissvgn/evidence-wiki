@@ -56,6 +56,11 @@ ENGINE_DISTRIBUTION = "llm-wiki-engine"
 # Imports that need an installed distribution; ``zoneinfo`` needs zone data, which not every system has.
 IMPORT_NEEDS = {"yaml": "pyyaml", ENGINE_PACKAGE: ENGINE_DISTRIBUTION, "zoneinfo": "tzdata"}
 THIRD_PARTY_ALLOWED = ("yaml",)
+# The public names that differ from the script's own name; any other difference is a wrong map entry.
+RENAMED = {
+    ("quotes", "resolve_location_hint"): ("_core_quotes", "resolve_anchor"),
+    ("structured", "anchor_value_matches"): ("_core_structured", "expected_matches"),
+}
 # A fixed time for archive members, whatever the caller's environment says.
 SOURCE_DATE_EPOCH = "1580601600"
 
@@ -408,6 +413,9 @@ def plan(root: Path = REPO_ROOT) -> dict[str, bytes]:
                 problems.append(f"{public}.{name}: script {stem} is not listed in module-map.json")
             elif stem in definitions and original not in definitions[stem]:
                 problems.append(f"{public}.{name}: {stem}.py does not define {original}")
+            elif name != original and RENAMED.get((public, name)) != (stem, original):
+                problems.append(f"{public}.{name}: is not the name of {stem}.{original}, and build_core.py lists "
+                                "no such renaming")
         if module["extra"] is not None and module["extra"] not in extras:
             problems.append(f"{public}: extra {module['extra']!r} is not declared in the distribution's pyproject")
             continue

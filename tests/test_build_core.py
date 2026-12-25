@@ -184,8 +184,11 @@ REFUSALS = {
     "name-annotated-only": (declare("GHOST: int"), "_core_canonical.py does not define GHOST"),
     "name-deleted": (declare("GHOST = 1\ndel GHOST"), "_core_canonical.py does not define GHOST"),
     "name-conditional": (declare("if False:\n    GHOST = 1"), "_core_canonical.py does not define GHOST"),
-    "name-is-a-keyword": (set_name("canonical", "class", "_core_canonical", "content_id"),
-                          "the generated module does not compile"),
+    "name-is-a-keyword": (set_name("canonical", "class", "_core_canonical", "content_id"), "lists no such renaming"),
+    "name-of-another-function": (set_name("structured", "resolve_pointer", "_core_structured", "verify_anchor"),
+                                 "structured.resolve_pointer: is not the name of _core_structured.verify_anchor"),
+    "renaming-of-another-function": (set_name("quotes", "resolve_location_hint", "_core_quotes", "quote_match"),
+                                     "lists no such renaming"),
     "module-is-a-keyword": (edit_map(lambda m: m["modules"].__setitem__("class", m["modules"]["errors"])),
                             "cannot be a public module name"),
     "schema": (replace(MODULE_MAP, "module-map/v1", "module-map/v2"), "not a evidence-core-module-map/v1 document"),
@@ -228,6 +231,12 @@ def test_each_fault_is_refused_for_its_own_reason(damaged, case):
         TOOL.plan(damaged)
     assert refused.value.problems
     assert all(expected in problem for problem in refused.value.problems), refused.value.problems
+
+
+def test_every_listed_renaming_is_in_the_map():
+    renamed = {(public, name): tuple(target) for public, module in MAP["modules"].items()
+               for name, target in module["names"].items() if name != target[1]}
+    assert renamed == TOOL.RENAMED
 
 
 def test_the_check_reports_a_refusal_and_writes_nothing(damaged, monkeypatch, capsys):

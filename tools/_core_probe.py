@@ -187,7 +187,9 @@ def main(argv: list[str]) -> None:
     if "snapshots" in set(modules) - set(covered) and "yaml" in inputs["present"]:
         module = importlib.import_module(f"{PACKAGE}.snapshots")
         error = refused(lambda: module.qualify_source(*packet_source(inputs)), module.SnapshotInvalid)
-        check(str(error) == "snapshot_packet_validator_missing", f"without the engine, the packet gave {error}")
+        # An engine that is installed where the extra is not can only be another version than the pinned one.
+        reason = "version_mismatch" if "llm_wiki_engine" in inputs["present"] else "missing"
+        check(str(error) == f"snapshot_packet_validator_{reason}", f"without the engine, the packet gave {error}")
 
     print(f"{DISTRIBUTION} {inputs['version']}: {len(covered)} of {len(modules)} modules used from {directory}")
 
