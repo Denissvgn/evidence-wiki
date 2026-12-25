@@ -333,6 +333,17 @@
 
 ### Fixed
 
+- Fewer readability reviews stop on slow computers. Before EvidenceWiki stores a review
+  step or its result, it asks the host for the selected configuration, and that observation
+  is valid for at most 30 seconds. When it expired during the final checks, the step was
+  refused, or the run ended without using the result, for the reason
+  `qualification_probe_expired`. EvidenceWiki now asks the host once more and repeats the
+  final checks before it stores anything, so the host's `qualification_configuration` can be
+  called a second time for each of the two writes. The limit of 30 seconds is unchanged. A
+  review still stops when the second observation expires too, when the first one expires
+  before the final checks, or when handing the input to the reviewer takes longer than its
+  own limit.
+
 - Check answers against their evidence in five places where filled-in fields were
   enough. **A workspace that reported `ship` can now report `no_ship`:**
   - Publication readiness counts a quote or anchor that does not verify on every

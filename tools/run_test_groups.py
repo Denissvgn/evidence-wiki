@@ -36,28 +36,53 @@ COMBINED_MODULES = (
 # Each of these runs complete native research drives or builds a native session for every case,
 # so its runtime alone approaches a group's process limit. Each forms a group of its own.
 ISOLATED_MODULES = frozenset({
-    "tests/test_calculation_session_drive.py",
     "tests/test_coverage_session_drive.py",
     "tests/test_current_host_observation_changes.py",
-    "tests/test_readability_execution.py",
-    "tests/test_readability_execution_material.py",
     "tests/test_refresh_changed_source_cycles.py",
     "tests/test_repair_continuations_exhaustion_reference.py",
     "tests/test_repair_continuations_reference.py",
-    "tests/test_repair_continuations_refusal_reference.py",
     "tests/test_repair_peer_reference.py",
+    "tests/test_review_packet_execution.py",
     "tests/test_semantic_judging.py",
     "tests/test_semantic_judging_unknown_advisory.py",
     "tests/test_unaccepted_source_review.py",
 })
-# Each of these holds real work against a wall-clock bound of its own, so a busy neighbour could
-# fail it without a defect. A group with one of them runs with no other group beside it.
+# Every case of these functions runs such a drive of its own, but their modules hold more than one,
+# which together would come close to the process limit. Each case forms a group of its own; the
+# other tests of the module stay together. A test that shares a module's costly fixture does not
+# belong here: the fixture would be built twice.
+ISOLATED_TESTS = frozenset({
+    "tests/test_agent_host_context.py::test_installed_closed_stdin_full_scripted_journey",
+    "tests/test_artifact_delivery_execution.py::test_current_native_brief_is_published_once_before_terminal",
+    "tests/test_calculation_session_drive.py::test_automatic_calculation_generated_refs_and_native_independent_acceptance",
+    "tests/test_coverage_session_reference.py::test_authenticated_simulated_critic_blocks_terminal_without_native_review",
+    "tests/test_coverage_session_reference.py::test_completed_counter_replay_withholds_stale_content_without_new_work",
+    "tests/test_execution_session.py::test_public_failed_semantic_review_repairs_and_reevaluates",
+    "tests/test_readability_execution.py::test_native_qualified_readability_keeps_scope_and_obtains_current_brief",
+    "tests/test_readability_execution_material.py::test_hostile_readability_prose_cannot_be_applied_or_sign_a_review",
+    "tests/test_readability_execution_material.py::test_native_qualified_readability_keeps_scope_and_obtains_current_brief",
+    "tests/test_repair_continuations_refusal_reference.py::"
+    "test_native_refuses_authenticated_wrong_source_or_computational_unit_repair",
+    "tests/test_review_services.py::test_actual_accepted_release_loses_only_expired_alternate_target_qualification",
+    "tests/test_review_services.py::test_automatic_host_service_generation_review_and_exact_terminal_replay",
+    "tests/test_review_services.py::test_predispatch_missing_runtime_service_uses_approved_actual_alternate",
+    "tests/test_semantic_judging.py::test_public_finite_wrong_value_cannot_release_synthetic_model_passes",
+    "tests/test_unattended_example.py::test_wheel_only_headless_repair_export_refresh_and_separate_fixture_authority",
+})
+# Each of these needs much of a wall-clock bound, its own or the process limit, and cannot be
+# divided. A busy neighbour could then fail it without a defect, so its group runs alone.
 SOLO_MODULES = frozenset({
+    "tests/test_native_review_dependencies.py",
+    "tests/test_refresh_changed_source_cycles.py",
     "tests/test_review_dependency_workload.py",
+})
+# The same for the isolated tests; every one of these is listed above as well.
+SOLO_TESTS = frozenset({
+    "tests/test_agent_host_context.py::test_installed_closed_stdin_full_scripted_journey",
 })
 # A solo group idles the other workers, so it weighs as if a second group ran beside it.
 SOLO_WEIGHT = 2
-# Measured seconds per module. They choose a shard and an order, never a selection or a limit.
+# Measured seconds per module and per isolated case. They choose a shard and an order, never a selection or a limit.
 # tools/measure_suite_durations.py refreshes them when the shards drift apart.
 DURATIONS = Path("tools/suite_durations.json")
 ASSIGNMENTS = ("round-robin", "balanced")
@@ -76,18 +101,27 @@ def source_identity(root: Path) -> dict:
     return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(files)}
 
 
-def groups(nodes: list[str], limit: int) -> list[list[str]]:
-    """Keep each module intact; release its process state between bounded groups.
+def function_of(node: str) -> str:
+    return node.split("[", 1)[0]
 
-    Groups follow collection order. An isolated module ends the group before it and
-    forms its own, whatever its node count.
+
+def unit_of(node: str) -> str:
+    """What a test is grouped and measured with: its own case if isolated, else its module."""
+    return node if function_of(node) in ISOLATED_TESTS else node.split("::", 1)[0]
+
+
+def groups(nodes: list[str], limit: int) -> list[list[str]]:
+    """Keep each module intact apart from its isolated cases; release process state between groups.
+
+    Groups follow the first test of each module or isolated case in collection order. An
+    isolated one ends the group before it and forms its own, whatever its node count.
     """
-    modules: dict[str, list[str]] = {}
+    units: dict[str, list[str]] = {}
     for node in nodes:
-        modules.setdefault(node.split("::", 1)[0], []).append(node)
+        units.setdefault(unit_of(node), []).append(node)
     result, current = [], []
-    for name, members in modules.items():
-        if name in ISOLATED_MODULES:
+    for name, members in units.items():
+        if name in ISOLATED_MODULES or "::" in name:
             if current:
                 result.append(current)
                 current = []
@@ -102,24 +136,20 @@ def groups(nodes: list[str], limit: int) -> list[list[str]]:
     return result
 
 
-def modules_of(members: list[str]) -> set[str]:
-    return {node.split("::", 1)[0] for node in members}
-
-
 def is_solo(members: list[str]) -> bool:
-    return not SOLO_MODULES.isdisjoint(modules_of(members))
+    return any(node.split("::", 1)[0] in SOLO_MODULES or function_of(node) in SOLO_TESTS for node in members)
 
 
 def group_seconds(root: Path, planned: list[list[str]]) -> list[float]:
-    """Estimate each group from the measured modules; a new module counts by its tests."""
+    """Estimate each group from its measured modules and isolated cases; a new one counts by its tests."""
     measured = json.loads((root / DURATIONS).read_text(encoding="utf-8"))
     modules, per_test = measured["modules"], measured["unmeasured_test_seconds"]
     if not all(type(value) in (int, float) and 0 <= value < float("inf") for value in (*modules.values(), per_test)):
         raise ValueError("suite durations must be finite and not negative")
     result = []
     for members in planned:
-        names = modules_of(members)
-        unmeasured = sum(node.split("::", 1)[0] not in modules for node in members)
+        names = {unit_of(node) for node in members}
+        unmeasured = sum(unit_of(node) not in modules for node in members)
         result.append(float(sum(modules.get(name, 0) for name in sorted(names)) + unmeasured * per_test))
     return result
 
@@ -430,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
     identity = source_identity(root)
     git = shutil.which("git")
     commit = subprocess.run([git, "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, encoding="utf-8", check=False) if git else None  # noqa: S603
-    report = {"strategy": "fresh processes; intact modules grouped around a target count",
+    report = {"strategy": "fresh processes; modules, apart from isolated cases, grouped around a target count",
               "limits": ["No complete-suite single-interpreter claim.",
                          "Two combined module orders cover selected shared caches and registries only.",
                          "A module larger than the target runs alone; timeout is per process.",

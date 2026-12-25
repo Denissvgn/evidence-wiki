@@ -349,3 +349,336 @@ def test_new_application_job_expiry_during_full_closing_refuses_before_writes(pr
     with pytest.raises(UsageError) as expired:
         execution.apply(session, "attempt")
     assert expired.value.details["reason"] == "application_deadline_expired"
+
+
+def expired():
+    return UsageError("READABILITY_REFUSED", "Readability operation refused.", details={"reason": "qualification_probe_expired"}, recoverable=False)
+
+
+def renew_late(monkeypatch, session, records, calls, probe):
+    """The first final check finds its probe too old; ``outcomes`` decides the later ones.
+
+    ``order`` lists what happens from the second host call on. Checks and writes must hold the gate.
+    """
+    outcomes, checked, order, late, held = [expired()], [], [], [], []
+    @contextmanager
+    def gate(*_a, **_k):
+        held.append(True)
+        try:
+            yield
+        finally:
+            held.pop()
+    def commit(_session, witness, inputs, view):
+        assert held
+        checked.append((witness, view, inputs))
+        order.append("check")
+        if len(checked) == 2 and late:
+            monkeypatch.setattr(execution, "datetime", late[0])
+        if outcomes:
+            raise outcomes.pop(0)
+    @contextmanager
+    def renewed(current, spent):
+        assert current is session and not held
+        calls["callback"] += 1
+        order[:] = ["host"]
+        yield SimpleNamespace(spent=spent, consume=lambda _session: {"probe": probe, "domain_ref": "domain"})
+    def append(_session, kind, identity, data):
+        assert held
+        order.append(kind)
+        records.append({"kind": kind, "request_id": identity, "data": data})
+    session.context = SimpleNamespace(require_grant=order.append)
+    monkeypatch.setattr(native, "require_machine_compatible", lambda *_: order.append("machine"))
+    monkeypatch.setattr(native, "gate", gate)
+    monkeypatch.setattr(native, "append", append)
+    monkeypatch.setattr(execution, "_commit_current", commit)
+    monkeypatch.setattr(probes, "renewed", renewed)
+    return outcomes, checked, order, late
+
+
+def clock_at(moment):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+    return Clock
+
+
+@pytest.fixture
+def renewal(preparation, monkeypatch):
+    session, records, calls, exact = preparation
+    return session, records, calls, exact, *renew_late(monkeypatch, session, records, calls, {"original_time": "renewed"})
+
+
+def test_an_expired_probe_is_renewed_once_and_keeps_the_prepared_step(renewal):
+    session, records, calls, exact, _outcomes, checked, order, _late = renewal
+    attempt, action = execution.prepare_step(session, "operation", "basis")
+    assert attempt.document() == exact["attempt"] and action["operation"] == "evaluate"
+    assert calls == {"callback": 2, "identity": 1}
+    assert order == ["host", "research_session.host_job.evaluate", "machine", "check",
+        "execution_advance", "execution_readability_probe", "execution_attempt"]
+    assert records[1]["data"]["probe"] == {"original_time": "renewed"}
+    assert records[0]["data"]["readability_preparation"]["probe_record"] == records[1]["data"]
+    (first, view, inputs), (second, same, again) = checked
+    assert second.spent is first and same == view and again is inputs is not None
+
+
+def test_a_job_that_ends_during_the_second_check_is_not_stored(renewal):
+    session, records, _calls, exact, _outcomes, checked, _order, late = renewal
+    late.append(clock_at(datetime.fromisoformat(exact["attempt"]["job"]["deadline_utc"])))
+    with pytest.raises(UsageError) as refused:
+        execution.prepare_step(session, "operation", "basis")
+    assert refused.value.details["reason"] == "application_deadline_expired" and records == [] and len(checked) == 2
+
+
+def test_a_second_expired_probe_refuses_and_stores_nothing(renewal):
+    session, records, calls, _exact, outcomes, *_rest = renewal
+    outcomes.append(expired())
+    with pytest.raises(UsageError) as refused:
+        execution.prepare_step(session, "operation", "basis")
+    assert refused.value.details["reason"] == "qualification_probe_expired"
+    assert records == [] and calls == {"callback": 2, "identity": 1}
+
+
+@pytest.mark.parametrize("error", [
+    UsageError("READABILITY_REFUSED", "Readability operation refused.", details={"reason": "current_qualification_or_basis_changed"}),
+    UsageError("CURRENT_SOURCE_CHANGED", "Controlled owner found changed bytes.", details={"reason": "qualification_probe_expired"}),
+    ValueError("qualification_probe_expired")])
+def test_no_other_refusal_is_answered_with_a_new_probe(renewal, error):
+    session, records, calls, _exact, outcomes, *_rest = renewal
+    outcomes[:] = [error]
+    with pytest.raises(type(error)) as refused:
+        execution.prepare_step(session, "operation", "basis")
+    assert refused.value is error
+    assert records == [] and calls == {"callback": 1, "identity": 1}
+
+
+@pytest.fixture
+def application(preparation, monkeypatch):
+    """A completed review whose first final check finds its probe too old."""
+    from evidence_wiki.mutation_contracts import digest
+    session, records, calls, _exact = preparation
+    now = datetime.now(timezone.utc)
+    attempt = SimpleNamespace(attempt_id="attempt", config_ref="readability", input_document={"packet": {}},
+        job={"issued_utc": (now - timedelta(seconds=60)).isoformat(), "deadline_utc": (now + timedelta(seconds=60)).isoformat()},
+        worker_document=lambda: {"exact": "worker"})
+    records.append({"kind": "execution_input_handoff", "data": {"attempt_id": "attempt",
+        "worker_sha256": digest(attempt.worker_document()).removeprefix("sha256:")}})
+    row = {"purpose": "readability", "readability_parent": {"basis_id": "basis", "binding": {}, "order_seed": "00"},
+        "original_id": "original"}
+    receipt = {"output": {}, "completed_utc": (now - timedelta(seconds=30)).isoformat()}
+    session._check = lambda *_a, **_k: None
+    session.policy = None
+    session.execution.profile.readability = SimpleNamespace(config_ref="readability", max_input_bytes=524288, max_output_bytes=65536)
+    asked, state = [], {"qualification": "qualified"}
+    def observation(_policy, _profile, checked_utc, *, domain, probe):
+        asked.append((checked_utc, domain, probe))
+        return {"state": state["qualification"]}
+    session.execution.qualifications = SimpleNamespace(readability_observation=observation)
+    reduced = []
+    monkeypatch.setattr(execution, "owned", lambda *_: (row, attempt, receipt))
+    monkeypatch.setattr(execution, "_recover_applied_marker", lambda *_: False)
+    monkeypatch.setattr(execution, "_model_observed", lambda *_: None)
+    monkeypatch.setattr(execution, "_eligible", lambda *_: None)
+    monkeypatch.setattr(execution, "qualification", lambda *_: {"state": "qualified"})
+    monkeypatch.setattr(execution, "reduce", lambda *_a, **_k: reduced.append(True) or {"state": "issues", "issues": []})
+    monkeypatch.setattr(execution, "project", lambda *_: {})
+    monkeypatch.setattr(execution, "observe_domain", lambda *_: {"semantic_basis_id": "domain"})
+    monkeypatch.setattr(native, "_document", lambda *_: {"state": {"current": "answering"}})
+    monkeypatch.setattr(native, "owner", lambda *_: SimpleNamespace(TERMINAL_STATES={"complete"}))
+    @contextmanager
+    def prepared(current, request):
+        calls["callback"] += 1
+        yield SimpleNamespace(require_request=lambda *_: None, consume=lambda *_: pytest.fail("An expired probe was used"))
+    monkeypatch.setattr(probes, "prepared", prepared)
+    @contextmanager
+    def held(_session):
+        yield SimpleNamespace(_basis_id="basis", _native_observation="inputs", _native_view={"basis_id": "basis"},
+            bind_readability_eligibility=lambda: None, document=lambda: {})
+    monkeypatch.setattr(execution, "_held_current", held)
+    probe = {"observed_utc": (now - timedelta(seconds=5)).isoformat(), "expires_utc": (now + timedelta(seconds=25)).isoformat()}
+    outcomes, checked, order, late = renew_late(monkeypatch, session, records, calls, probe)
+    monkeypatch.setattr(execution, "readability_credential", lambda *_: order.append("credential"))
+    return SimpleNamespace(session=session, records=records, calls=calls, outcomes=outcomes, checked=checked, order=order,
+        late=late, probe=probe, asked=asked, reduced=reduced, state=state, attempt=attempt)
+
+
+def test_an_application_whose_probe_expired_is_checked_again_under_a_renewed_one(application):
+    case = application
+    execution.apply(case.session, "attempt")
+    assert case.order == ["host", "check", "credential", "execution_readability_probe", "execution_application", "execution_applied"]
+    assert case.calls["callback"] == 2 and case.reduced == [True]
+    (first, view, inputs), (second, same, again) = case.checked
+    assert second.spent is first and same == view == {"basis_id": "basis"} and again == inputs == "inputs"
+    stored = {row["kind"]: row["data"] for row in case.records}
+    assert stored["execution_readability_probe"]["probe"] == case.probe
+    assert case.asked == [(stored["execution_application"]["checked_utc"], {"semantic_basis_id": "domain"}, case.probe)]
+
+
+@pytest.mark.parametrize("second,reason", [("expired", "qualification_probe_expired"),
+    ("changed", "current_qualification_or_basis_changed"), ("outside_probe", "current_qualification_or_basis_changed"),
+    ("unqualified", "current_qualification_or_basis_changed"), ("job_over", "application_deadline_expired"),
+    ("other_result", "application_replay_changed")])
+def test_a_renewed_application_that_fails_its_check_stores_nothing(application, second, reason):
+    case = application
+    if second == "expired":
+        case.outcomes.append(expired())
+    elif second == "changed":
+        case.outcomes.append(UsageError("READABILITY_REFUSED", "Readability operation refused.", details={"reason": reason}))
+    elif second == "outside_probe":
+        case.probe["expires_utc"] = case.probe["observed_utc"]
+    elif second == "unqualified":
+        case.state["qualification"] = "unknown"
+    elif second == "job_over":
+        case.late.append(clock_at(datetime.fromisoformat(case.attempt.job["deadline_utc"])))
+    else:
+        case.records.append({"kind": "execution_application", "data": {"attempt_id": "attempt", "result": "another"}})
+    before = list(case.records)
+    with pytest.raises(UsageError) as refused:
+        execution.apply(case.session, "attempt")
+    assert refused.value.details["reason"] == reason
+    assert case.records == before and case.calls["callback"] == 2
+
+
+@pytest.fixture
+def host(monkeypatch):
+    """A spent witness of a session whose host answers, and every request the host received."""
+    from evidence_wiki import run_policy
+    records, requests = [], []
+    state = {"deadline": datetime.now(timezone.utc) + timedelta(seconds=600), "during": lambda: None, "gated": False,
+        "denied": None, "policy_failure": None, "overrun": False}
+    def required(name):
+        assert state["gated"]
+        if state["denied"] == name:
+            raise UsageError("DENIED", "Controlled refusal.", details={"reason": name})
+    configuration = dict.fromkeys(("execution_profile_sha256", "config_ref", "controller_ref", "model_ref", "prompt_version",
+        "model_revision", "model_settings_sha256", "rubric_sha256", "suite_sha256", "split_ref", "reference_assessment_ref",
+        "domain_descriptor_sha256"), "selected") | {"active": True, "execution_kind": "model"}
+    def answer(request):
+        assert not state["gated"], "the host was called while the workspace was locked"
+        requests.append(request)
+        state["during"]()
+        return {"request": request, "configuration": configuration}
+    plan = SimpleNamespace(probe_lifetime_seconds=30, probe_seconds=5, config_ref="readability",
+        selected_profile=lambda *_: required("profile"))
+    session = SimpleNamespace(policy=SimpleNamespace(to_dict=dict), context=SimpleNamespace(require_grant=required),
+        _check=lambda operation, **_k: required(operation),
+        execution=SimpleNamespace(profile=SimpleNamespace(sha256="profile", readability=plan),
+            qualifications=SimpleNamespace(sha256="registry"), executor=SimpleNamespace(qualification_configuration=answer)))
+    @contextmanager
+    def gate(_session):
+        state["gated"] = True
+        try:
+            yield
+        finally:
+            state["gated"] = False
+    monkeypatch.setattr(native, "gate", gate)
+    monkeypatch.setattr(native, "retained", lambda *_: detached(records))
+    monkeypatch.setattr(native, "deadline", lambda *_: state["deadline"])
+    monkeypatch.setattr(native, "require_machine_compatible", lambda *_: required("machine"))
+    monkeypatch.setattr(native, "current", lambda *_: {})
+    monkeypatch.setattr(native, "policy_observation", lambda *_: {})
+    monkeypatch.setattr(native, "execution_budget_overrun", lambda *_: state["overrun"])
+    monkeypatch.setattr(run_policy, "_owner_observation", lambda *_: {})
+    monkeypatch.setattr(run_policy, "_hard_policy_failure", lambda *_: state["policy_failure"])
+    monkeypatch.setattr(native, "_document", lambda *_: {"state": {"current": state.get("run", "answering")}})
+    monkeypatch.setattr(native, "owner", lambda *_: SimpleNamespace(TERMINAL_STATES={"complete"}))
+    monkeypatch.setattr("evidence_wiki.service_authentication.readability_credential", lambda *_: required("credential"))
+    past = datetime.now(timezone.utc) - timedelta(seconds=40)
+    spent = probes._ProbeObservation(session, "operation", "basis", {"semantic_basis_id": "domain"},
+        {"observed_utc": past.isoformat(), "expires_utc": (past + timedelta(seconds=30)).isoformat()}, records)
+    spent._consumed = True
+    return session, spent, records, requests, state
+
+
+def reason_of(refused):
+    return refused.value.details["reason"]
+
+
+def test_a_renewed_probe_is_a_fresh_host_observation_of_the_same_domain(host):
+    session, spent, _records, requests, _state = host
+    with probes.renewed(session, spent) as fresh:
+        fresh.require_request(session, "operation")
+        probe = fresh.retention(session)["probe"]
+        assert probe["reasons"] == [] and probe["configuration"]["active"] is True
+        assert probe["semantic_basis_id"] == "domain" and fresh._basis == "basis"
+        life = datetime.fromisoformat(probe["expires_utc"]) - datetime.fromisoformat(probe["observed_utc"])
+        assert life == timedelta(seconds=30)
+        with pytest.raises(UsageError) as nested, probes.renewed(session, spent):
+            pytest.fail("a probe was renewed inside another one")
+        assert reason_of(nested) == "probe_observation_nested"
+    assert [row["request_id"] for row in requests] == ["operation"]
+    with pytest.raises(UsageError):
+        fresh.require(session)
+
+
+def test_a_renewed_probe_cannot_be_renewed_again(host):
+    session, spent, _records, requests, _state = host
+    with probes.renewed(session, spent) as fresh:
+        pass
+    with pytest.raises(UsageError) as refused, probes.renewed(session, fresh):
+        pytest.fail("a probe was renewed twice")
+    assert reason_of(refused) == "qualification_probe_expired" and len(requests) == 1
+
+
+@pytest.mark.parametrize("change,reason", [("live_witness", "probe_observation_not_owned"), ("other_session", "probe_observation_not_owned"),
+    ("journal", "probe_observation_not_owned"), ("run_ended", "run_terminal"), ("session_over", "qualification_probe_expired"),
+    ("clock_back", "qualification_probe_expired"), ("policy", "preterminal_policy_not_eligible"),
+    ("budget", "preterminal_policy_not_eligible")])
+def test_nothing_is_asked_when_a_renewal_cannot_help(host, change, reason):
+    session, spent, records, requests, state = host
+    if change == "live_witness":
+        spent._consumed = False
+    elif change == "other_session":
+        spent._session = object()
+    elif change == "journal":
+        records.append({"kind": "another process"})
+    elif change == "run_ended":
+        state["run"] = "complete"
+    elif change == "clock_back":
+        ahead = datetime.now(timezone.utc) + timedelta(seconds=20)
+        spent._probe_bytes = canonical({"observed_utc": ahead.isoformat(), "expires_utc": (ahead + timedelta(seconds=30)).isoformat()})
+    elif change == "policy":
+        state["policy_failure"] = ("stop_budget", "budget_exhausted")
+    elif change == "budget":
+        state["overrun"] = True
+    else:
+        state["deadline"] = datetime.now(timezone.utc)
+    with pytest.raises(UsageError) as refused, probes.renewed(session, spent):
+        pytest.fail("a changed session received a new probe")
+    assert reason_of(refused) == reason and requests == []
+
+
+def test_a_clock_that_catches_up_during_the_checks_still_gives_no_new_probe(host, monkeypatch):
+    session, spent, _records, requests, _state = host
+    now = datetime.now(timezone.utc)
+    ahead = now + timedelta(seconds=1)
+    spent._probe_bytes = canonical({"observed_utc": ahead.isoformat(), "expires_utc": (ahead + timedelta(seconds=30)).isoformat()})
+    monkeypatch.setattr(probes, "datetime", clock_at(now))
+    monkeypatch.setattr(native, "current", lambda *_: monkeypatch.setattr(probes, "datetime", clock_at(now + timedelta(seconds=3))) or {})
+    with pytest.raises(UsageError) as refused, probes.renewed(session, spent):
+        pytest.fail("a probe from the future was renewed")
+    assert reason_of(refused) == "qualification_probe_expired" and requests == []
+
+
+@pytest.mark.parametrize("right", ["advance", "research_session.host_job.evaluate", "machine", "profile", "credential"])
+def test_the_second_host_call_needs_every_right_of_the_first(host, right):
+    session, spent, _records, requests, state = host
+    state["denied"] = right
+    with pytest.raises(UsageError) as refused, probes.renewed(session, spent):
+        pytest.fail("the host was asked without " + right)
+    assert reason_of(refused) == right and requests == []
+
+
+@pytest.mark.parametrize("change", ["journal", "profile", "registry"])
+def test_a_change_during_the_second_host_call_is_refused(host, change):
+    session, spent, records, _requests, state = host
+    def during():
+        if change == "journal":
+            records.append({"kind": "written by the host"})
+        else:
+            selected = session.execution.profile if change == "profile" else session.execution.qualifications
+            selected.sha256 = "changed"
+    state["during"] = during
+    with probes.renewed(session, spent) as fresh, pytest.raises(UsageError) as refused:
+        fresh.require_request(session, "operation")
+    assert reason_of(refused) == "probe_observation_not_owned"

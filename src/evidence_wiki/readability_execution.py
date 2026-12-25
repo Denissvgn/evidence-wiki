@@ -14,7 +14,7 @@ from ._ordered_clock import ordered
 from .agent_execution import BoundedSubprocessExecutor, ExecutionAttempt, _utc
 from .brief_projection import project, substance
 from .calibration_registry import CalibratedEvaluators
-from .errors import EvidenceWikiError
+from .errors import EvidenceWikiError, UsageError
 from .mutation_contracts import canonical, detached, digest
 from .readability_context import create, reduce
 from .readability_contracts import (
@@ -655,9 +655,17 @@ def _commit_current(session, witness, observed_inputs, expected_view):
     return current
 
 
+def _approved_probe(session, witness, observed_inputs, view, job):
+    """The final checks of one prepared write, and the live probe they ran under."""
+    _commit_current(session, witness, observed_inputs, view)
+    if ordered(datetime.now(timezone.utc)) >= min(native.deadline(session), _utc(job["deadline_utc"])):
+        refuse("application_deadline_expired")
+    return witness.consume(session)
+
+
 def prepare_step(session, request_id, expected_basis_id):
     """One fresh post-callback resolution prepares one recoverable native commit."""
-    from .readability_probes import prepared
+    from .readability_probes import prepared, ran_out, renewed
     with native.gate(session):
         existing = prefix_attempt(session, request_id, expected_basis_id)
         if existing is not None:
@@ -680,33 +688,47 @@ def prepare_step(session, request_id, expected_basis_id):
                     return None, native._terminal_action(session, view, "abstained", "unsupported_claim")
                 attempt_record = _prepare_reservation(session, request_id, action, view, observed)
                 owner_inputs = observed._native_observation
-            _commit_current(session, witness, owner_inputs, view)
             job = attempt_record["attempt"]["job"]
-            if ordered(datetime.now(timezone.utc)) >= min(native.deadline(session), _utc(job["deadline_utc"])):
-                refuse("application_deadline_expired")
-            probe_record = witness.consume(session)
-            preparation = {"attempt_record": attempt_record, "probe_record": probe_record,
-                "predecessor_records_ref": digest_records(records)}
-            preparation = stored_preparation(preparation, session.execution)
-            restored_preparation(preparation, session.execution)
-            intent_data = {"advance_id": request_id, "before_basis_id": expected_basis_id, "action": action,
-                "consumes_step": view["execution"]["steps_used"] < session.execution.profile.total_steps,
-                "readability_preparation": preparation}
-            commit_rows = [("execution_advance", native.child_id(request_id, "advance_intent"), intent_data),
-                ("execution_readability_probe", native.child_id(request_id, "readability_probe"), probe_record),
-                ("execution_attempt", native.child_id(request_id, "intent"), attempt_record)]
-            simulated = list(records)
-            for kind, identity, data in commit_rows:
-                record = session.execution.seal_record(session, kind, identity, data, records=simulated)
-                check_persisted_record(record)
-                simulated.append(record)
-            # This intent is the durable identity point. Any partial prefix is
-            # refused or reconciled; no job/nonce/packet is regenerated under it.
-            for kind, identity, data in commit_rows:
-                native.append(session, kind, identity, data)
-            attempt = session.execution.attempt(attempt_record["attempt"])
-            _admit_input_dispatch(session, request_id, attempt)
-            return attempt, action
+            try:
+                probe_record = _approved_probe(session, witness, owner_inputs, view, job)
+            except UsageError as error:
+                if not ran_out(error):
+                    raise
+            else:
+                return _store_step(session, request_id, view, records, action, attempt_record, probe_record)
+    # Nothing is stored yet. Only the final checks have to fit into the life of a second probe.
+    with renewed(session, witness) as witness:
+        with native.gate(session):
+            session.context.require_grant("research_session.host_job.evaluate")
+            native.require_machine_compatible(session)
+            probe_record = _approved_probe(session, witness, owner_inputs, view, job)
+            return _store_step(session, request_id, view, records, action, attempt_record, probe_record)
+
+
+def _store_step(session, request_id, view, records, action, attempt_record, probe_record):
+    """Write one approved step, its probe and its attempt in recoverable order."""
+    preparation = {"attempt_record": attempt_record, "probe_record": probe_record,
+        "predecessor_records_ref": digest_records(records)}
+    preparation = stored_preparation(preparation, session.execution)
+    restored_preparation(preparation, session.execution)
+    intent_data = {"advance_id": request_id, "before_basis_id": view["basis_id"], "action": action,
+        "consumes_step": view["execution"]["steps_used"] < session.execution.profile.total_steps,
+        "readability_preparation": preparation}
+    commit_rows = [("execution_advance", native.child_id(request_id, "advance_intent"), intent_data),
+        ("execution_readability_probe", native.child_id(request_id, "readability_probe"), probe_record),
+        ("execution_attempt", native.child_id(request_id, "intent"), attempt_record)]
+    simulated = list(records)
+    for kind, identity, data in commit_rows:
+        record = session.execution.seal_record(session, kind, identity, data, records=simulated)
+        check_persisted_record(record)
+        simulated.append(record)
+    # This intent is the durable identity point. Any partial prefix is
+    # refused or reconciled; no job/nonce/packet is regenerated under it.
+    for kind, identity, data in commit_rows:
+        native.append(session, kind, identity, data)
+    attempt = session.execution.attempt(attempt_record["attempt"])
+    _admit_input_dispatch(session, request_id, attempt)
+    return attempt, action
 
 
 def _recover_applied_marker(session, row, attempt, observation):
@@ -772,7 +794,7 @@ def apply(session, attempt_id):
             refuse("application_deadline_expired")
         _model_observed(session, attempt, observation)
     probe_request_id = native.child_id(attempt_id, "readability_application")
-    from .readability_probes import prepared
+    from .readability_probes import prepared, ran_out, renewed
     with prepared(session, probe_request_id) as witness:
         with native.gate(session):
             witness.require_request(session, probe_request_id)
@@ -795,27 +817,41 @@ def apply(session, attempt_id):
                     current_brief=project(observed.document()), order_seed=bytes.fromhex(parent["order_seed"]),
                     max_input_bytes=plan.max_input_bytes, max_output_bytes=plan.max_output_bytes)
                 domain = observe_domain(project(observed.document()))
-            _commit_current(session, witness, observed._native_observation, observed._native_view)
-            if ordered(datetime.now(timezone.utc)) >= min(native.deadline(session), _utc(attempt.job["deadline_utc"])):
-                refuse("application_deadline_expired")
-            probe_record = witness.consume(session)
-            existing = [event["data"] for event in native.retained(session) if event["kind"] == "execution_application"
-                and event["data"]["attempt_id"] == attempt_id]
-            checked_utc = ordered(datetime.now(timezone.utc)).isoformat()
-            if (session.execution.qualifications.readability_observation(session.policy, session.execution.profile,
-                    checked_utc, domain=domain, probe=probe_record["probe"])["state"] != "qualified"
-                    or _application_checked_at({"checked_utc": checked_utc}, probe_record["probe"], attempt, observation, checked_utc) is None):
-                refuse("current_qualification_or_basis_changed")
-            readability_credential(session)
-            application = {"attempt_id": attempt_id, "operation": "readability", "original_id": row["original_id"],
-                "result": result, "checked_utc": checked_utc}
-            if existing and existing != [application]:
-                refuse("application_replay_changed")
-            native.append(session, "execution_readability_probe", native.child_id(probe_request_id, "readability_probe"), probe_record)
-            if not existing:
-                native.append(session, "execution_application", native.child_id(attempt_id, "application"), application)
-            native.append(session, "execution_applied", native.child_id(attempt_id, "applied"),
-                {"attempt_id": attempt_id, "operation": "readability", "original_id": row["original_id"], "profile_ref": attempt.config_ref})
+            owner_inputs, view = observed._native_observation, observed._native_view
+            try:
+                probe_record = _approved_probe(session, witness, owner_inputs, view, attempt.job)
+            except UsageError as error:
+                if not ran_out(error):
+                    raise
+            else:
+                return _store_application(session, row, attempt, observation, result, domain, probe_request_id, probe_record)
+    # Nothing is stored yet. Only the final checks have to fit into the life of a second probe.
+    with renewed(session, witness) as witness:
+        with native.gate(session):
+            probe_record = _approved_probe(session, witness, owner_inputs, view, attempt.job)
+            _store_application(session, row, attempt, observation, result, domain, probe_request_id, probe_record)
+
+
+def _store_application(session, row, attempt, observation, result, domain, probe_request_id, probe_record):
+    """Write one approved result with the probe that covers its check time."""
+    attempt_id = attempt.attempt_id
+    existing = [event["data"] for event in native.retained(session) if event["kind"] == "execution_application"
+        and event["data"]["attempt_id"] == attempt_id]
+    checked_utc = ordered(datetime.now(timezone.utc)).isoformat()
+    if (session.execution.qualifications.readability_observation(session.policy, session.execution.profile,
+            checked_utc, domain=domain, probe=probe_record["probe"])["state"] != "qualified"
+            or _application_checked_at({"checked_utc": checked_utc}, probe_record["probe"], attempt, observation, checked_utc) is None):
+        refuse("current_qualification_or_basis_changed")
+    readability_credential(session)
+    application = {"attempt_id": attempt_id, "operation": "readability", "original_id": row["original_id"],
+        "result": result, "checked_utc": checked_utc}
+    if existing and existing != [application]:
+        refuse("application_replay_changed")
+    native.append(session, "execution_readability_probe", native.child_id(probe_request_id, "readability_probe"), probe_record)
+    if not existing:
+        native.append(session, "execution_application", native.child_id(attempt_id, "application"), application)
+    native.append(session, "execution_applied", native.child_id(attempt_id, "applied"),
+        {"attempt_id": attempt_id, "operation": "readability", "original_id": row["original_id"], "profile_ref": attempt.config_ref})
 
 
 

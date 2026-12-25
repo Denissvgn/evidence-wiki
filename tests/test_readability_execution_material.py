@@ -1,6 +1,6 @@
 """Native readability with a material repair, and hostile readability prose.
 
-Each test runs a complete native research drive, so this module forms a suite group of its own.
+Each test runs a complete native research drive and forms a suite group of its own.
 """
 
 from types import SimpleNamespace

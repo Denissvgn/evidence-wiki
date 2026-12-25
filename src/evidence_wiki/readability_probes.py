@@ -9,11 +9,34 @@ from datetime import datetime, timedelta, timezone
 
 from .brief_projection import project
 from .calibration_probes import configuration_document
+from .errors import UsageError
 from .mutation_contracts import canonical, detached, digest
 from .readability_reference import observe_domain
 from .research_execution import bounded_host_call
 from .research_journal_contracts import detached_records
 from .resolution_operations import _held_current
+
+
+def _require_host_call(session, plan):
+    """The rights, run state and policy a configuration callback needs, checked under a gate."""
+    from . import execution_session as native
+    session._check("advance", write=True)
+    session.context.require_grant("research_session.host_job.evaluate")
+    native.require_machine_compatible(session)
+    plan.selected_profile(session.policy, session.execution.profile)
+    from .service_authentication import readability_credential
+    readability_credential(session)
+    document = native._document(session)
+    if document["state"]["current"] in native.owner("run_controller").TERMINAL_STATES:
+        from .readability_contracts import refuse
+        refuse("run_terminal")
+    view, records = native.current(session), native.retained(session)
+    from .run_policy import _hard_policy_failure, _owner_observation
+    policy = session.policy.to_dict()
+    observation = _owner_observation(policy, native.policy_observation(session, view))
+    if _hard_policy_failure(policy, observation) is not None or native.execution_budget_overrun(session, records):
+        from .readability_contracts import refuse
+        refuse("preterminal_policy_not_eligible")
 
 
 def _observe(session, request_id):
@@ -22,28 +45,20 @@ def _observe(session, request_id):
     if plan is None:
         return
     with native.gate(session):
-        session._check("advance", write=True)
-        session.context.require_grant("research_session.host_job.evaluate")
-        native.require_machine_compatible(session)
-        plan.selected_profile(session.policy, session.execution.profile)
-        from .service_authentication import readability_credential
-        readability_credential(session)
-        document = native._document(session)
-        if document["state"]["current"] in native.owner("run_controller").TERMINAL_STATES:
-            from .readability_contracts import refuse
-            refuse("run_terminal")
-        view, records = native.current(session), native.retained(session)
-        from .run_policy import _hard_policy_failure, _owner_observation
-        policy = session.policy.to_dict()
-        observation = _owner_observation(policy, native.policy_observation(session, view))
-        if _hard_policy_failure(policy, observation) is not None or native.execution_budget_overrun(session, records):
-            from .readability_contracts import refuse
-            refuse("preterminal_policy_not_eligible")
+        _require_host_call(session, plan)
     with _held_current(session) as observed:
         domain = observe_domain(project(observed.document()))
         basis = observed._basis_id
     if domain["state"] != "observed":
         return
+    return _ProbeObservation(session, request_id, basis, domain, _ask_host(session, request_id, domain),
+        native.retained(session))
+
+
+def _ask_host(session, request_id, domain):
+    """Observe the selected configuration once, outside every gate."""
+    from . import execution_session as native
+    plan = session.execution.profile.readability
     now = datetime.now(timezone.utc)
     expires = min(now + timedelta(seconds=plan.probe_lifetime_seconds), native.deadline(session))
     request = {"schema_version": "research-readability-probe-request/v1", "nonce": secrets.token_hex(16),
@@ -69,7 +84,7 @@ def _observe(session, request_id):
                 probe["configuration"] = configuration_document(returned["configuration"])
             except (Exception, SystemExit):
                 probe["reasons"].append("qualification_probe_invalid")
-    return _ProbeObservation(session, request_id, basis, domain, probe, native.retained(session))
+    return probe
 
 
 _ACTIVE = ContextVar("native_readability_probe_observation", default=None)
@@ -84,6 +99,7 @@ class _ProbeObservation:
         self._records = detached_records(records)
         self._profile, self._registry = session.execution.profile.sha256, session.execution.qualifications.sha256
         self._thread, self._consumed = threading.get_ident(), False
+        self._renewal = False
 
     def require(self, session):
         from . import execution_session as native
@@ -142,6 +158,51 @@ def prepared(session, request_id):
     value = _observe(session, request_id)
     if value is None:
         refuse("current_brief_not_supported")
+    token = _ACTIVE.set(value)
+    try:
+        yield value
+    finally:
+        value._consumed = True
+        _ACTIVE.reset(token)
+
+
+def ran_out(error):
+    """Whether a probe was refused for its time alone; ``renewed`` still tells old from not yet valid."""
+    return (type(error) is UsageError and error.error_code == "READABILITY_REFUSED"
+        and type(error.details) is dict and error.details.get("reason") == "qualification_probe_expired")
+
+
+@contextmanager
+def renewed(session, spent):
+    """One further observation after a probe ran out before anything was stored.
+
+    A probe lives at most 30 s, and on a slow host preparing a write and checking it can take
+    longer. The caller keeps what it prepared and repeats its complete final check under the
+    new witness. That check compares the workspace, the basis and the policy with the prepared
+    state, and the witness still requires the journal, profile and registry of the first one,
+    so nothing that changed in between is stored. The time limit of a probe stays as it is,
+    and a second probe that runs out refuses.
+    """
+    from . import execution_session as native
+    from .readability_contracts import refuse
+    if type(spent) is not _ProbeObservation or spent._session is not session or not spent._consumed:
+        refuse("probe_observation_not_owned")
+    if _ACTIVE.get() is not None:
+        refuse("probe_observation_nested")
+    # A clock that went back did not make the probe old. It could catch up while the gate waits.
+    if spent._renewal or datetime.now(timezone.utc) < datetime.fromisoformat(json.loads(spent._probe_bytes)["observed_utc"]):
+        refuse("qualification_probe_expired")
+    with native.gate(session):
+        _require_host_call(session, session.execution.profile.readability)
+        # No probe outlives its session.
+        if datetime.now(timezone.utc) >= native.deadline(session):
+            refuse("qualification_probe_expired")
+        if native.retained(session) != spent._records:
+            refuse("probe_observation_not_owned")
+    domain = json.loads(spent._domain_bytes)
+    value = _ProbeObservation(session, spent._request_id, spent._basis, domain,
+        _ask_host(session, spent._request_id, domain), spent._records)
+    value._profile, value._registry, value._renewal = spent._profile, spent._registry, True
     token = _ACTIVE.set(value)
     try:
         yield value
