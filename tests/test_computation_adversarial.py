@@ -61,6 +61,81 @@ def test_escaped_duplicate_keys_and_yaml_aliases_are_not_a_downgrade(tmp_path):
         evaluate(tmp_path)
 
 
+def test_a_computation_block_from_a_merge_key_is_not_a_second_definition(tmp_path):
+    workspace(tmp_path)
+    path = tmp_path / "research.yml"
+    path.write_text(path.read_text() + "\n<<: {computation: null}\n")
+    with pytest.raises(EvidenceWikiError) as caught:
+        evaluate(tmp_path)
+    assert caught.value.details["reason"] == "computation_yaml_duplicate_key"
+
+
+def configured(root, target=None, **sections):
+    """A workspace whose configuration sections are replaced, or changed where a mapping is given."""
+    data = definition()
+    data["aggregations"]["observations"] = {**aggregation(), "output_target": target}
+    config = workspace(root, data)
+    for name, value in sections.items():
+        config[name] = {**config[name], **value} if isinstance(value, dict) else value
+    (root / "research.yml").write_text(yaml.safe_dump(config, sort_keys=False))
+
+
+@pytest.mark.parametrize("value", [None, [], "text"])
+@pytest.mark.parametrize("section", ["sources", "wiki", "outputs", "raw"])
+def test_a_configuration_section_that_is_no_mapping_refuses(tmp_path, section, value):
+    configured(tmp_path, **{section: value})
+    with pytest.raises(EvidenceWikiError) as caught:
+        evaluate(tmp_path)
+    assert caught.value.details["reason"] == "computation_configuration_section_invalid"
+
+
+@pytest.mark.parametrize("roots", ["wiki", "wiki/outputs", None, {"wiki/outputs": True}])
+def test_source_roots_that_are_no_list_refuse(tmp_path, roots):
+    configured(tmp_path, "wiki/outputs/totals.md", raw={"source_roots": roots})
+    with pytest.raises(EvidenceWikiError) as caught:
+        evaluate(tmp_path)
+    assert caught.value.details["reason"] == "computation_source_roots_invalid"
+
+
+ROOTS = pytest.mark.parametrize("section,key", [("raw", "source_roots"), ("sources", "cards_dir")])
+
+
+def evidence_at(root, target, section, key, value):
+    configured(root, target, **{section: {key: ["raw", value] if key == "source_roots" else value}})
+
+
+@ROOTS
+@pytest.mark.parametrize("root", ["wiki/outputs", "./wiki/outputs", "wiki//outputs/", "wiki/./outputs", "wiki\\outputs", " wiki/outputs "])
+def test_an_evidence_root_is_protected_in_every_spelling(tmp_path, section, key, root):
+    evidence_at(tmp_path, "wiki/outputs/totals.md", section, key, root)
+    with pytest.raises(EvidenceWikiError) as caught:
+        evaluate(tmp_path)
+    assert caught.value.details["reason"] == "computation_output_outside_derived_scope"
+
+
+@ROOTS
+@pytest.mark.parametrize("root", ["wiki/../wiki/outputs", "/wiki/outputs", ".", "", " ", 5, None])
+def test_an_output_refuses_when_an_evidence_root_names_no_directory_of_the_workspace(tmp_path, section, key, root):
+    evidence_at(tmp_path, "wiki/outputs/totals.md", section, key, root)
+    with pytest.raises(EvidenceWikiError) as caught:
+        evaluate(tmp_path)
+    assert caught.value.details["reason"] == "computation_evidence_root_invalid"
+
+
+@ROOTS
+@pytest.mark.parametrize("root", [".", "./wiki/outputs", 5, None])
+def test_evidence_roots_are_not_compared_without_an_output(tmp_path, section, key, root):
+    evidence_at(tmp_path, None, section, key, root)
+    assert evaluate(tmp_path)["status"] == "passed"
+
+
+@ROOTS
+@pytest.mark.parametrize("root", ["./raw/data", "raw/data/", "raw/.private", "raw/" + "d" * 510])
+def test_an_evidence_root_elsewhere_leaves_an_output_accepted(tmp_path, section, key, root):
+    evidence_at(tmp_path, "wiki/outputs/totals.md", section, key, root)
+    assert evaluate(tmp_path)["status"] == "passed"
+
+
 @pytest.mark.parametrize("kind", ["records", "groups"])
 def test_excess_records_or_groups_never_return_a_truncated_total(tmp_path, kind):
     data = definition()

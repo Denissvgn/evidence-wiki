@@ -48,7 +48,7 @@ def qualify_capture(files, config, view, *, purpose, consumer):
     sources = config.get("sources", {})
     manifest = artifact_path(sources.get("manifest_path", "sources/manifest.jsonl"))
     normalized_dir = artifact_path(sources.get("normalized_dir", "sources/normalized"))
-    raw_roots = ["raw", *config.get("raw", {}).get("source_roots", [])]
+    raw_roots = ["raw", *bounded_list(config.get("raw", {}).get("source_roots", []))]
     raw_roots = [artifact_path(value).rstrip("/") for value in bounded_list(raw_roots)]
     require(manifest in files, "assessment_source_manifest_missing")
     records = []

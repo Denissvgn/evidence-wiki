@@ -266,6 +266,47 @@ def test_aliases_outside_computation_data_are_accepted(text):
     contract.validate_yaml(text)
 
 
+@pytest.mark.parametrize("text", [
+    "<<: {computation: {a: 1}}\ncomputation: {a: 2}\n",
+    "computation: {a: 2}\n<<: {computation: {a: 1}}\n",
+    "<<: {computation: 1}\n<<: {computation: 2}\n",
+    "<<: [{computation: 1}, {computation: 2}]\n",
+    "<<: {<<: [{b: 1}, {computation: 1}]}\ncomputation: 2\n",
+    "!!merge m: {computation: 1}\ncomputation: 2\n",
+    "base: &b {computation: 1}\n<<: *b\ncomputation: 2\n",
+    "a: [{<<: {computation: 1}, computation: 2}]\n",
+])
+def test_a_second_computation_block_from_a_merge_key_is_a_duplicate(text):
+    contract = load_script("yaml_computation_contract", "_computation_contract.py")
+    with pytest.raises(contract.ComputationInvalid, match="^computation_yaml_duplicate_key$"):
+        contract.validate_yaml(text)
+
+
+@pytest.mark.parametrize("text", [
+    "computation: {a: 1}\n? !!str {=: computation}\n: {a: 2}\n",
+    "? !!str {=: computation}\n: {a: &x [1], b: *x}\n",
+    "computation: 1\n? !!value {=: computation}\n: 2\n",
+    "a: [{? !!str {=: computation} : 1}]\n",
+])
+def test_a_mapping_that_the_loader_reads_as_a_text_key_is_refused(text):
+    contract = load_script("yaml_computation_contract", "_computation_contract.py")
+    with pytest.raises(contract.ComputationInvalid, match="^computation_yaml_key_invalid$"):
+        contract.validate_yaml(text)
+
+
+@pytest.mark.parametrize("text", [
+    "<<: {computation: {a: 1}}\n",
+    "<<: [{a: 1}, {computation: 1}, {b: 2}]\n",
+    "'<<': {computation: 1}\ncomputation: 2\n",
+    "<<: {a: {computation: 1}}\ncomputation: 2\n",
+    "- {computation: 1}\n- {computation: 2}\n",
+    "<<: {a: [{computation: 1}, {computation: 2}]}\n",
+])
+def test_merge_keys_that_hide_no_computation_block_are_accepted(text):
+    contract = load_script("yaml_computation_contract", "_computation_contract.py")
+    contract.validate_yaml(text)
+
+
 @pytest.mark.parametrize("text", ['a: "\\UFFFFFFFF"\n', "%YAML " + "9" * 5_000 + ".1\n---\na: 1\n"],
                          ids=["character-over-the-unicode-range", "version-number-too-long"])
 def test_text_the_parser_stops_on_with_a_value_error_is_invalid_yaml(text):

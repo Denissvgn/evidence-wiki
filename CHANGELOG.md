@@ -426,6 +426,28 @@
   cannot hold is now refused as `computation_yaml_invalid` instead of raising
   `ValueError`.
 
+- Refuse a `research.yml` that would leave computation data or evidence directories
+  unprotected.
+  - A second `computation` block that a merge key brings in, as in
+    `<<: {computation: ...}`, replaced or was replaced by the first without notice. It is
+    now refused as `computation_yaml_duplicate_key`. A key written as a mapping that the
+    loader turns into text, as in `? !!str {=: computation}`, had the same effect and is
+    refused as `computation_yaml_key_invalid`.
+  - `raw.source_roots` written as one text instead of a list was read letter by letter,
+    so a computation could declare an output inside that directory. It is now refused as
+    `computation_source_roots_invalid`. The check of raw files before a review refuses it
+    as `invalid_list_bound`.
+  - A raw root or `sources.cards_dir` in another spelling, such as `./wiki/outputs`, did
+    not protect that directory in the check of declared outputs. It is now read as
+    inventory reads it. A value that names no directory inside the workspace, such as
+    `../raw`, an absolute path or an empty text, is refused as
+    `computation_evidence_root_invalid` when a computation declares an output. Writing
+    an output still needs the plain spelling, such as `raw/data`.
+  - An empty `sources:`, `wiki:`, `outputs:` or `raw:` section, or one that is not a
+    mapping, stopped a computation with `AttributeError` or a reason that did not name the
+    cause. It is now refused as `computation_configuration_section_invalid`. Remove the
+    empty section or fill it in.
+
 - Refuse a source whose provenance file cannot be read. A
   `<raw path>.provenance.yml` that was not valid YAML, or not a mapping, counted
   as a missing file, so a restriction it stated, such as `evidence_usable: false`
