@@ -123,14 +123,14 @@ CASES.value("path", "glob-space-non-ascii-and-delete-character", args=["a b/é*?
 CASES.value("path", "lone-surrogate-is-accepted", args=["a/\ud800"])
 CASES.value("path", "at-the-length-limit", args=["a" * 512])
 refused("path", "over-the-length-limit", ["a" * 513], PATH, LENGTH)
-refused("path", "empty", [""], PATH, LENGTH, backstop=["bool(parsed.parts)", AS_WRITTEN])
+refused("path", "empty", [""], PATH, LENGTH, backstop=[("bool(parsed.parts)", 1), AS_WRITTEN])
 refused("path", "none", [None], PATH, ("type(value) is str", 2))
 refused("path", "backslash", ["a\\b"], PATH, r'"\\" not in value')
 refused("path", "colon", ["C:/a"], PATH, '":" not in value')
 refused("path", "absolute", ["/a/b"], PATH, 'not value.startswith("/")')
 for slug, text in (("control-character", "a/b\x1f"), ("nul", "a\x00b"), ("tab", "a\tb"), ("lf", "a\n"), ("cr", "a\rb")):
     refused("path", slug, [text], PATH, PRINTABLE)
-refused("path", "current-directory", ["."], PATH, "bool(parsed.parts)")
+refused("path", "current-directory", ["."], PATH, ("bool(parsed.parts)", 1))
 for slug, text in (("double-slash", "a//b"), ("trailing-slash", "a/"), ("leading-dot-slash", "./a"),
                    ("inner-dot-part", "a/./b")):
     refused("path", slug, [text], PATH, AS_WRITTEN)
@@ -152,7 +152,7 @@ refused("pointer", "no-leading-slash", ["a/b"], POINTER, ROOTED)
 refused("pointer", "uri-fragment", ["#/a"], POINTER, ROOTED)
 refused("pointer", "unknown-escape", ["/a~2"], POINTER, ESCAPES)
 refused("pointer", "trailing-tilde", ["/a~0~"], POINTER, ESCAPES)
-refused("pointer", "none", [None], POINTER, ("type(value) is str", 3))
+refused("pointer", "none", [None], POINTER, ("type(value) is str", 4))
 
 # ----------------------------------------------------------------------------- schemas
 CASES.value("schemas", "both-schemas")
@@ -579,7 +579,7 @@ OUTSIDE_SCOPE = "computation_output_outside_derived_scope"
 PARENT = 'PurePosixPath(item["selector"]["source_glob"]).parent.as_posix() == normalized'
 UNDER_ROOT = 'output.startswith(output_root + "/")'
 ROOT_IN_WIKI = 'output_root.startswith(wiki + "/")'
-NOT_FORBIDDEN = 'not any(output == root or output.startswith(root.rstrip("/") + "/") for root in forbidden)'
+NOT_FORBIDDEN = "not any(_overlaps(output, root) for root in forbidden)"
 SUFFIX = 'PurePosixPath(output).suffix in {".md", ".json"}'
 
 
@@ -635,6 +635,120 @@ rejects("configured-wiki-root-invalid", definition(), PATH,
 rejects("configured-output-directory-invalid", definition(), PATH,
         [VISIBLE, 'path(config.get("outputs", {}).get("default_dir", wiki + "/outputs"))'],
         {"outputs": {"default_dir": "wiki/.out"}})
+
+# The four sections that hold directories are mappings, whether or not the declaration names an output.
+SECTION_INVALID = "computation_configuration_section_invalid"
+IS_MAPPING = "isinstance(config.get(section, {}), dict)"
+for section in ("sources", "wiki", "outputs", "raw"):
+    rejects(f"empty-section-{section}", definition(), SECTION_INVALID, IS_MAPPING, {section: None})
+rejects("section-is-a-list", definition(), SECTION_INVALID, IS_MAPPING, {"wiki": []})
+rejects("section-is-text", definition(), SECTION_INVALID, IS_MAPPING, {"raw": "raw"})
+declares("empty-section-that-holds-no-directory", definition(), {"integrations": None, "raw": {}})
+
+# Text is not read letter by letter, nor a mapping key by key.
+ROOTS_INVALID = "computation_source_roots_invalid"
+IS_LIST = "isinstance(raw_roots, list)"
+for slug, roots in (("text", "wiki/outputs"), ("none", None), ("a-mapping", {"wiki/outputs": True})):
+    rejects(f"raw-roots-are-{slug}", writes("wiki/outputs/o.md"), ROOTS_INVALID, IS_LIST,
+            {"raw": {"source_roots": roots}})
+rejects("raw-roots-are-text-without-an-output", definition(), ROOTS_INVALID, IS_LIST,
+        {"raw": {"source_roots": "raw"}})
+declares("no-raw-roots", writes("wiki/outputs/o.md"), {"raw": {"source_roots": []}})
+
+# A raw root or the cards directory is read as inventory reads it, once the declaration names an output.
+ROOT_INVALID = "computation_evidence_root_invalid"
+READ_ROOT = "_evidence_root(root)"
+
+
+def raw_root(value):
+    return {"raw": {"source_roots": ["raw", value]}}
+
+
+def cards(value):
+    return {"sources": {"cards_dir": value}}
+
+
+for slug, config, guard in (
+        ("raw-root-is-a-number", raw_root(5), ("type(value) is str", 3)),
+        ("raw-root-is-empty-text", raw_root(""), ("bool(parsed.parts)", 2)),
+        ("raw-root-is-a-space", raw_root(" "), ("bool(parsed.parts)", 2)),
+        ("raw-root-is-the-workspace", raw_root("."), ("bool(parsed.parts)", 2)),
+        ("raw-root-is-absolute", raw_root("/wiki/outputs"), "not parsed.is_absolute()"),
+        ("raw-root-is-absolute-with-a-backslash", raw_root("\\wiki\\outputs"), "not parsed.is_absolute()"),
+        ("raw-root-goes-up", raw_root("wiki/../wiki/outputs"), '".." not in parsed.parts'),
+        ("raw-root-goes-up-with-backslashes", raw_root("wiki\\..\\wiki\\outputs"), '".." not in parsed.parts'),
+        ("cards-directory-is-none", cards(None), ("type(value) is str", 3)),
+        ("cards-directory-is-the-workspace", cards("./"), ("bool(parsed.parts)", 2)),
+        ("cards-directory-goes-up", cards("../cards"), '".." not in parsed.parts')):
+    rejects(slug, writes("wiki/outputs/o.md"), ROOT_INVALID, [guard, READ_ROOT], config)
+rejects("graph-output-with-a-raw-root-that-is-the-workspace", definition(
+    graphs={"g": graph(output_page="wiki/outputs/g.md")}), ROOT_INVALID, [("bool(parsed.parts)", 2), READ_ROOT],
+    raw_root("."))
+declares("roots-are-not-read-without-an-output", definition(aggregations=WITH_TOTAL),
+         {"raw": {"source_roots": [".", "/a", "../b", 5, None]}, "sources": {"cards_dir": None}})
+for slug, root in (("dot", "./wiki/outputs"), ("double-slash", "wiki//outputs/"), ("inner-dot", "wiki/./outputs"),
+                   ("backslash", "wiki\\outputs"), ("white-space", "\u00a0 wiki/outputs\n"),
+                   ("parent-directory", "wiki")):
+    rejects(f"raw-root-spelled-with-{slug}", writes("wiki/outputs/o.md"), OUTSIDE_SCOPE, NOT_FORBIDDEN,
+            raw_root(root))
+rejects("cards-directory-spelled-with-dot", writes("wiki/outputs/o.md"), OUTSIDE_SCOPE, NOT_FORBIDDEN,
+        cards("./wiki/outputs"))
+for slug, root in (("dot", "./raw/data"), ("trailing-slash", "raw/data/"), ("hidden", "raw/.private"),
+                   ("name-that-only-starts-alike", "wiki/output"), ("deeper-directory", "wiki/outputs/o.md/x"),
+                   ("over-the-length-of-a-path", "raw/" + "d" * 510)):
+    declares(f"raw-root-elsewhere-{slug}", writes("wiki/outputs/o.md"), raw_root(root))
+
+# Names that differ only in letter case or Unicode form count as one directory, as on macOS.
+ONE_SPELLING = ('target, root = (unicodedata.normalize("NFD", unicodedata.normalize("NFD", value).casefold()) '
+                'for value in (target, root))', "without it the two names are compared as they are written")
+
+
+def one_directory(slug, output, config, **changes):
+    value = definition(aggregations={"o": aggregation(output_target=output, **changes)})
+    CASES.refusal("declaration", slug, args=[value, config], raises=INVALID, message=OUTSIDE_SCOPE,
+                  guard=NOT_FORBIDDEN, setup=ONE_SPELLING)
+
+
+one_directory("raw-root-in-another-letter-case", "wiki/outputs/o.md", raw_root("wiki/Outputs"))
+one_directory("parent-raw-root-in-another-letter-case", "wiki/outputs/o.md", raw_root("WIKI"))
+one_directory("output-is-the-cards-directory-in-another-letter-case", "wiki/outputs/cards.md",
+              cards("wiki/outputs/CARDS.md"))
+one_directory("questions-in-another-letter-case", "wiki/Questions/o.md", {"outputs": {"default_dir": "wiki/Questions"}})
+one_directory("normalized-sources-in-another-letter-case", "wiki/outputs/n/o.md",
+              {"sources": {"normalized_dir": "wiki/outputs/N"}}, selector=selector("wiki/outputs/N/*.md"))
+for slug, folder, root in (
+        ("composed-and-upper-case", "\u00e9tude", "\u00c9tude"),
+        ("composed-and-decomposed", "\u00e9tude", "e\u0301tude"),
+        ("sharp-s-and-double-s", "stra\u00dfe", "STRASSE"),
+        # Composed before they are folded, these two would keep different forms.
+        ("letter-with-two-marks", "\u0390", "\u0399\u0308\u0301"),
+        # Folding turns the mark below into a letter, so the marks have to be put in order before it.
+        ("mark-that-folds-to-a-letter", "\u03b1\u0308\u0345", "\u1fb3\u0308")):
+    one_directory(f"one-name-{slug}", f"wiki/{folder}/o.md",
+                  {"outputs": {"default_dir": f"wiki/{folder}"}, **raw_root(f"wiki/{root}")})
+declares("raw-root-with-another-accent", writes("wiki/\u00e9tude/o.md"),
+         {"outputs": {"default_dir": "wiki/\u00e9tude"}, **raw_root("wiki/etude")})
+declares("raw-roots-that-only-look-alike", writes("wiki/\u0131\uff41/o.md"),
+         {"outputs": {"default_dir": "wiki/\u0131\uff41"}, "raw": {"source_roots": ["wiki/i\uff41", "wiki/\u0131a"]}})
+# The wiki, the output directory and the normalized sources are compared as they are written.
+rejects("output-directory-in-another-letter-case", writes("wiki/Outputs/o.md"), OUTSIDE_SCOPE, UNDER_ROOT, {})
+rejects("wiki-root-in-another-letter-case", writes("Wiki/outputs/o.md"), OUTSIDE_SCOPE, ROOT_IN_WIKI,
+        {"outputs": {"default_dir": "Wiki/outputs"}})
+rejects("selector-in-another-letter-case", definition(aggregations={
+    "o": aggregation(selector=selector("sources/Normalized/*.md"))}), OUTSIDE_NORMALIZED, PARENT, {})
+# Every output is held against every root, not only the last of each.
+rejects("first-output-in-the-first-raw-root", definition(
+    aggregations={"o": aggregation(output_target="wiki/outputs/a/o.md")},
+    graphs={"g": graph(output_page="wiki/outputs/g.md")}), OUTSIDE_SCOPE, NOT_FORBIDDEN,
+    {"raw": {"source_roots": ["wiki/outputs/a", "raw"]}})
+# Where several checks would refuse, the first in this order names the reason.
+rejects("section-before-raw-roots-and-paths", definition(), SECTION_INVALID, IS_MAPPING,
+        {"raw": {"source_roots": "raw"}, "sources": {"normalized_dir": "/n"}, "outputs": None})
+rejects("raw-roots-before-paths", definition(), ROOTS_INVALID, IS_LIST,
+        {"raw": {"source_roots": "raw"}, "sources": {"normalized_dir": "/n"}})
+rejects("raw-root-before-selectors-and-outputs", definition(aggregations={
+    "o": aggregation(selector=selector("other/*.md"), output_target="wiki/o.md")}), ROOT_INVALID,
+    [("bool(parsed.parts)", 2), READ_ROOT], raw_root("."))
 
 # ----------------------------------------------------------------------------- definition_id
 CASES.value("definition_id", "empty-mapping", args=[{}])
@@ -825,3 +939,52 @@ for slug, text in (("two-computation-blocks", "computation: {a: 1}\ncomputation:
                    ("duplicate-inside-the-block", "computation: {a: 1, a: 2}\n"),
                    ("duplicate-deep-inside-the-block", "computation: {t: [{a: 1, 'a': 2}]}\n")):
     denies(slug, text, DUPLICATE, UNIQUE)
+
+# A mapping that a merge key brings in shares its keys with the mapping it is merged into, however deep it stands.
+for slug, text in (("merged-block-before-a-block", "<<: {computation: {a: 1}}\ncomputation: {a: 2}\n"),
+                   ("merged-block-after-a-block", "computation: {a: 2}\n<<: {computation: {a: 1}}\n"),
+                   ("blocks-from-two-merge-keys", "<<: {computation: 1}\n<<: {computation: 2}\n"),
+                   ("blocks-from-one-merge-list", "<<: [{computation: 1}, {computation: 2}]\n"),
+                   ("merged-block-below-a-second-merge-key",
+                    "<<: {<<: [{b: 1}, {computation: 1}]}\ncomputation: 2\n"),
+                   ("merge-key-written-as-a-tag", "!!merge m: {computation: 1}\ncomputation: 2\n"),
+                   ("merged-alias-of-a-mapping-with-a-block", "base: &b {computation: 1}\n<<: *b\ncomputation: 2\n"),
+                   ("merged-block-further-down", "a: [{<<: {computation: 1}, computation: 2}]\n")):
+    denies(slug, text, DUPLICATE, UNIQUE)
+denies("second-block-under-a-key-tagged-as-a-value", "!!value computation: 1\ncomputation: 2\n", DUPLICATE, UNIQUE)
+denies("merged-alias-that-repeats-the-only-block", "base: &b {computation: 1}\n<<: *b\n", ALIAS, NOT_REPEATED)
+accepts("one-merged-block", "<<: {computation: {a: 1}}\n")
+accepts("one-block-in-a-merge-list", "<<: [{a: 1}, {computation: 1}, {b: 2}]\n")
+accepts("block-under-a-quoted-merge-key", "'<<': {computation: 1}\ncomputation: 2\n")
+accepts("block-below-a-merged-key", "<<: {a: {computation: 1}}\ncomputation: 2\n")
+accepts("blocks-in-a-list-below-a-merged-key", "<<: {a: [{computation: 1}, {computation: 2}]}\n")
+
+# The loader makes text of a mapping key with either tag: {=: computation} is read as "computation". The check goes by
+# the tag, whatever the key holds.
+NOT_READ_AS_TEXT = 'key.tag not in {"tag:yaml.org,2002:str", "tag:yaml.org,2002:value"}'
+for slug, text in (("mapping-key-tagged-as-text", "computation: {a: 1}\n? !!str {=: computation}\n: {a: 2}\n"),
+                   ("mapping-key-tagged-as-a-value", "computation: 1\n? !!value {=: computation}\n: 2\n"),
+                   ("only-block-under-a-mapping-key", "? !!str {=: computation}\n: {a: &x [1], b: *x}\n"),
+                   ("mapping-key-tagged-as-text-further-down", "a: [{? !!str {=: computation} : 1}]\n"),
+                   ("mapping-key-with-any-other-content", "? !!str {b: 1}\n: c\n"),
+                   ("sequence-key-tagged-as-text", "? !!str [computation]\n: c\n")):
+    denies(slug, text, KEY, NOT_READ_AS_TEXT)
+denies("mapping-key-tagged-as-text-inside", "computation: {? !!str {b: c} : 1}\n", KEY,
+       ("isinstance(key, yaml.ScalarNode)", 1), backstop=NOT_READ_AS_TEXT)
+accepts("mapping-key-with-no-tag", "? {=: computation}\n: 1\ncomputation: 2\n")
+accepts("value-key-that-is-not-a-mapping", "=: 1\ncomputation: {a: 1}\n")
+
+# ----------------------------------------------------------------------------- ledger
+CASES.restate("pointer:none", "a check of the same text now stands above this one, so its guard has another "
+              'occurrence number; guards were [["type(value) is str", 3]]')
+SECOND_PARTS = "a check of the same text now stands below this one, which so needs an occurrence number; "
+CASES.restate("path:current-directory", SECOND_PARTS + 'guards were [["bool(parsed.parts)", null]]')
+CASES.restate("path:empty", SECOND_PARTS + "backstops were " + json.dumps(
+    [["bool(parsed.parts)", None], ["parsed.as_posix() == value", None]]))
+for slug in ("output-among-the-questions", "output-among-the-normalized-sources", "output-is-the-cards-directory",
+             "output-under-a-raw-root-written-with-a-slash", "output-among-the-default-cards",
+             "output-under-the-default-raw-root"):
+    CASES.restate(f"declaration:{slug}", "evidence directories are now compared without regard to letter case and "
+                  "Unicode form, so the guard that refuses has another text; guards were " + json.dumps(
+                      [['not any(output == root or output.startswith(root.rstrip("/") + "/") for root in forbidden)',
+                        None]]))

@@ -127,6 +127,27 @@ def test_an_evidence_root_is_protected_in_every_unicode_form(folder, root):
         CONTRACT.declaration(data, config)
 
 
+@pytest.mark.parametrize("name,folder", [("wiki/data\u00a0", "wiki/data\u00a0"), ("wiki/data\u00a0", "wiki/data"),
+                                         ("wiki/data ", "wiki/data "), ("wiki/data ", "wiki/data")])
+@pytest.mark.parametrize("section,key", [("sources", "normalized_dir"), ("sources", "cards_dir"), ("raw", "source_roots")])
+def test_white_space_at_the_edge_of_a_directory_name_keeps_both_names_protected(section, key, name, folder):
+    """Normalization writes to the stripped name; the computation reads the name as it is written."""
+    data = definition()
+    data["aggregations"]["observations"] = {**aggregation(), "output_target": folder + "/totals.md"}
+    config = {"outputs": {"default_dir": folder}, section: {key: [name] if key == "source_roots" else name}}
+    if key == "normalized_dir":
+        data["aggregations"]["observations"]["selector"]["source_glob"] = name + "/*.md"
+    with pytest.raises(ValueError, match="^computation_output_outside_derived_scope$"):
+        CONTRACT.declaration(data, config)
+
+
+def test_white_space_before_the_wiki_root_keeps_its_questions_protected():
+    data = definition()
+    data["aggregations"]["observations"] = {**aggregation(), "output_target": " wiki/questions/totals.md"}
+    with pytest.raises(ValueError, match="^computation_output_outside_derived_scope$"):
+        CONTRACT.declaration(data, {"wiki": {"root": " wiki"}, "outputs": {"default_dir": " wiki/questions"}})
+
+
 @pytest.mark.parametrize("target", ["wiki/outputs/totals.md", "wiki/outputs"])
 @pytest.mark.parametrize("config", [{"raw": {"source_roots": ["raw", "Wiki/Outputs"]}}, {"sources": {"cards_dir": "wiki/OUTPUTS"}},
                                     {"sources": {"normalized_dir": "WIKI"}}])

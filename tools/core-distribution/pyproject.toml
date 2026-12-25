@@ -12,6 +12,8 @@ requires-python = ">=3.14"
 classifiers = [
   "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
 ]
 
 # The base install has no dependencies; each specifier is the same text as in the repository's root pyproject.
@@ -29,6 +31,7 @@ snapshots = [
 Homepage = "https://github.com/Denissvgn/evidence-wiki"
 Repository = "https://github.com/Denissvgn/evidence-wiki"
 Issues = "https://github.com/Denissvgn/evidence-wiki/issues"
+Changelog = "https://github.com/Denissvgn/evidence-wiki/blob/main/tools/core-distribution/CHANGELOG.md"
 
 # The build tree is generated, so no version-control ignore file may decide what ships.
 [tool.hatch.build]
