@@ -58,6 +58,12 @@ def test_only_exact_empty_coordination_inode_is_not_raw_evidence(host, relative,
         assert caught.value.details["reason"] == "assessment_unapproved_raw_input"
 
 
+def test_source_roots_given_as_text_do_not_leave_a_raw_root_unchecked():
+    core = owner("_publication_usage")
+    with pytest.raises(core.EvidenceInvalid, match="^invalid_list_bound$"):
+        core.qualify_capture({}, {"raw": {"source_roots": "evidence"}}, None, purpose="research", consumer="evidence-wiki")
+
+
 def test_copied_resolver_refuses_unreviewed_claim_as_json(host):
     path = host.root / "wiki/questions/vendor-product-spec.md"
     path.write_text(path.read_text().replace("status: answered", "status: open"))

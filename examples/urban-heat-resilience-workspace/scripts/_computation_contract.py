@@ -8,6 +8,7 @@ import json
 import math
 import re
 import string
+import unicodedata
 from datetime import date, datetime
 from pathlib import PurePosixPath
 
@@ -70,6 +71,21 @@ def path(value):
     require(bool(parsed.parts) and parsed.as_posix() == value and all(part not in {".", ".."} and not part.startswith(".") for part in parsed.parts),
             "computation_path_invalid")
     return value
+
+
+def _evidence_root(value):
+    """A protected directory as inventory reads it, so that "./raw//data/" stands for "raw/data"."""
+    require(type(value) is str, "computation_evidence_root_invalid")
+    parsed = PurePosixPath(value.strip().replace("\\", "/"))
+    require(bool(parsed.parts) and not parsed.is_absolute() and ".." not in parsed.parts, "computation_evidence_root_invalid")
+    return parsed.as_posix()
+
+
+def _overlaps(target, root):
+    """Whether target is root or lies below it, also where letter case and Unicode form do not count, as on macOS."""
+    # Case folding can leave another form behind, so the text is normalized before and after it.
+    target, root = (unicodedata.normalize("NFD", unicodedata.normalize("NFD", value).casefold()) for value in (target, root))
+    return target == root or target.startswith(root + "/")
 
 
 def pointer(value):
@@ -315,17 +331,23 @@ def declaration(value, config=None):
             require(action["target"] in value[section], "computation_action_target_unknown")
     require(len(destinations) == len(set(destinations)), "computation_output_collision")
     if config is not None:
+        for section in ("sources", "wiki", "outputs", "raw"):
+            require(isinstance(config.get(section, {}), dict), "computation_configuration_section_invalid")
+        raw_roots = config.get("raw", {}).get("source_roots", ["raw"])
+        require(isinstance(raw_roots, list), "computation_source_roots_invalid")
         normalized = path(config.get("sources", {}).get("normalized_dir", "sources/normalized"))
         wiki = path(config.get("wiki", {}).get("root", "wiki"))
         output_root = path(config.get("outputs", {}).get("default_dir", wiki + "/outputs"))
         forbidden = [normalized, config.get("sources", {}).get("cards_dir", "sources/cards"), wiki + "/questions",
-                     *config.get("raw", {}).get("source_roots", ["raw"])]
+                     *raw_roots]
+        if destinations:
+            forbidden = [_evidence_root(root) for root in forbidden]
         for item in [*value["aggregations"].values(), *value["invariants"].values()]:
             if item["selector"] is not None:
                 require(PurePosixPath(item["selector"]["source_glob"]).parent.as_posix() == normalized, "computation_selector_outside_normalized")
         for output in destinations:
             require(output.startswith(output_root + "/") and output_root.startswith(wiki + "/")
-                    and not any(output == root or output.startswith(root.rstrip("/") + "/") for root in forbidden)
+                    and not any(_overlaps(output, root) for root in forbidden)
                     and PurePosixPath(output).suffix in {".md", ".json"}, "computation_output_outside_derived_scope")
     return json.loads(canonical_bytes(value))
 
@@ -381,9 +403,10 @@ def validate_yaml(text):
         raise ComputationInvalid("computation_yaml_invalid") from None
     # Nodes are taken in document order, so a node met again is an alias, wherever its anchor stands.
     # Keys are taken too, for the anchors they can hold, but do not count towards the bound.
-    pending, inspected, met = [(tree, False, True, 0, frozenset())], 0, set()
+    # A mapping that a merge key brings in shares the keys seen in the mapping it is merged into.
+    pending, inspected, met = [(tree, False, True, 0, frozenset(), None)], 0, set()
     while pending:
-        node, inside, counted, depth, ancestors = pending.pop()
+        node, inside, counted, depth, ancestors, merged_into = pending.pop()
         if node is None:
             continue
         inspected += counted
@@ -395,17 +418,21 @@ def validate_yaml(text):
         ancestors = ancestors | {id(node)}
         parts = []
         if isinstance(node, yaml.MappingNode):
-            seen = set()
+            seen = set() if merged_into is None else merged_into
             for key, child in node.value:
                 if inside:
                     require(isinstance(key, yaml.ScalarNode) and key.tag == "tag:yaml.org,2002:str"
                             and key.value != "<<", "computation_yaml_key_invalid")
+                # The loader makes text of a mapping with either tag: {=: computation} becomes "computation".
+                require(isinstance(key, yaml.ScalarNode)
+                        or key.tag not in {"tag:yaml.org,2002:str", "tag:yaml.org,2002:value"}, "computation_yaml_key_invalid")
                 label = key.value if isinstance(key, yaml.ScalarNode) else None
                 if inside or label == "computation":
                     require(label not in seen, "computation_yaml_duplicate_key")
                 seen.add(label)
-                parts.append((key, inside, False, depth + 1, ancestors))
-                parts.append((child, inside or label == "computation", True, depth + 1, ancestors))
+                parts.append((key, inside, False, depth + 1, ancestors, None))
+                parts.append((child, inside or label == "computation", True, depth + 1, ancestors,
+                              seen if key.tag == "tag:yaml.org,2002:merge" else None))
         elif isinstance(node, yaml.SequenceNode):
-            parts.extend((child, inside, True, depth + 1, ancestors) for child in node.value)
+            parts.extend((child, inside, True, depth + 1, ancestors, merged_into) for child in node.value)
         pending.extend(reversed(parts))

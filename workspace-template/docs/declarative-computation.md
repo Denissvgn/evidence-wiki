@@ -65,7 +65,8 @@ computation:
 
 Unknown versions and fields refuse. YAML duplicate keys, recursive aliases and
 aliases inside computation data refuse, also when the anchor stands outside the
-`computation` block. Pack declarations merge through the
+`computation` block. A second `computation` block that a merge key (`<<`) brings
+in counts as a duplicate. Pack declarations merge through the
 existing configuration owner: the pack overlays the starter, then project
 profile values override named fields; nested mappings merge and lists replace.
 An empty mapping does not delete inherited rules. Pack refresh keeps its
@@ -233,8 +234,11 @@ evidence-wiki computation dispatch --target WORKSPACE --expected-result-id RESUL
 Pass the same `--as-of` when one was used to obtain the result. Dry-run creates
 no locks, questions or artifacts. Writes are limited to declared Markdown/JSON
 destinations under the configured `outputs.default_dir`, inside the wiki and
-outside raw, normalized, card and question roots. JSON files require owned
-output state. Markdown updates replace only an owned generated block and
+outside raw, normalized, card and question roots. A destination also refuses when
+its folder differs from one of these roots only in letter case or Unicode form,
+on Linux as well. The `sources`, `wiki`, `outputs` and `raw` sections of
+`research.yml` must be mappings and `raw.source_roots` a list. JSON files require
+owned output state. Markdown updates replace only an owned generated block and
 preserve surrounding prose; edited generated blocks refuse.
 
 The existing descriptor-anchored file publisher and workspace lock owner
