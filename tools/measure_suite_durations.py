@@ -2,8 +2,9 @@
 """Derive the per-module durations that balance suite shards from retained suite diagnostics.
 
 Download the ``suite-diagnostics-*`` artifacts of several complete runs and pass their
-directories. Each module keeps the median of its runs on its slowest platform. The numbers
-only place groups on shards and order them; an outdated file costs balance, never coverage.
+directories. Each module keeps the median of its runs on its slowest platform, and so does each
+case that forms a group of its own. The numbers only place groups on shards and order them; an
+outdated file costs balance, never coverage.
 """
 
 from __future__ import annotations
@@ -17,11 +18,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.run_test_groups import DURATIONS, ROOT  # noqa: E402
+from tools.run_test_groups import DURATIONS, ROOT, unit_of  # noqa: E402
 
 
 def module_seconds(manifest: Path) -> tuple[str, dict[str, float]]:
-    """Sum the reported phases of every test by module for one completed shard."""
+    """Sum the reported phases of every test by module or isolated case for one completed shard."""
     report = json.loads(manifest.read_text(encoding="utf-8"))
     if report["status"] != "passed":
         raise ValueError(f"{manifest}: only passed shards measure complete modules")
@@ -31,7 +32,7 @@ def module_seconds(manifest: Path) -> tuple[str, dict[str, float]]:
         for line in progress.read_text(encoding="utf-8").splitlines():
             event = json.loads(line)
             if event["event"] == "report":
-                totals[event["nodeid"].split("::", 1)[0]] += event["seconds"]
+                totals[unit_of(event["nodeid"])] += event["seconds"]
     return report["runtime"]["system"], totals
 
 

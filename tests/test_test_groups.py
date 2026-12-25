@@ -1,5 +1,6 @@
 """The grouped suite gate retains failures and its complete execution inventory."""
 
+import ast
 import json
 import os
 import shutil
@@ -80,6 +81,29 @@ def test_isolated_modules_form_their_own_groups_in_collection_order(monkeypatch)
     assert [node for group in result for node in group] == nodes
 
 
+def test_each_case_of_an_isolated_test_forms_its_own_group_and_its_module_stays_together(monkeypatch):
+    monkeypatch.setattr(GROUPS, "ISOLATED_TESTS", frozenset({"b.py::long", "c.py::Class::long"}))
+    nodes = ["a.py::a", "b.py::x", "b.py::long[1]", "b.py::long[a::b[2]]", "b.py::longer", "c.py::Class::long", "c.py::Class::y", "d.py::z"]
+    result = GROUPS.groups(nodes, 48)
+    assert result == [["a.py::a", "b.py::x", "b.py::longer"], [nodes[2]], [nodes[3]], [nodes[5]], ["c.py::Class::y", "d.py::z"]]
+    assert sorted(node for group in result for node in group) == sorted(nodes)
+
+
+def test_only_the_groups_of_solo_tests_run_alone(monkeypatch):
+    monkeypatch.setattr(GROUPS, "SOLO_MODULES", frozenset({"a.py"}))
+    monkeypatch.setattr(GROUPS, "SOLO_TESTS", frozenset({"b.py::long"}))
+    assert GROUPS.is_solo(["z.py::t", "a.py::t"]) and GROUPS.is_solo(["b.py::long[1]"])
+    assert not GROUPS.is_solo(["b.py::longer", "b.py::short"])
+
+
+def test_isolated_and_solo_tests_exist_and_a_solo_test_never_takes_its_module_along():
+    assert GROUPS.SOLO_TESTS <= GROUPS.ISOLATED_TESTS
+    for name in GROUPS.ISOLATED_TESTS:
+        module, function = name.split("::")
+        tree = ast.parse((ROOT / module).read_text(encoding="utf-8"))
+        assert any(isinstance(node, ast.FunctionDef) and node.name == function for node in tree.body), name
+
+
 def test_every_isolated_module_is_a_collected_test_module():
     assert GROUPS.ISOLATED_MODULES
     for name in GROUPS.ISOLATED_MODULES:
@@ -123,6 +147,12 @@ def test_balanced_shards_separate_the_long_groups_and_count_new_tests(tmp_path):
     assert GROUPS.group_seconds(tmp_path, planned) == [100, 1, 90, 10]
     # Round-robin would give both long groups to the first shard.
     assert GROUPS.assign(tmp_path, planned, 2, "balanced") == [[1, 2], [3, 4]]
+
+
+def test_an_isolated_case_counts_with_its_own_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(GROUPS, "ISOLATED_TESTS", frozenset({"a.py::long"}))
+    measured(tmp_path, {"a.py": 5, "a.py::long[1]": 300}, per_test=2)
+    assert GROUPS.group_seconds(tmp_path, [["a.py::t", "a.py::u"], ["a.py::long[1]"], ["a.py::long[new]"]]) == [5, 300, 2]
 
 
 def test_a_solo_group_weighs_for_the_workers_it_idles(tmp_path, monkeypatch):

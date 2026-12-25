@@ -34,6 +34,14 @@ def test_each_module_keeps_the_median_run_of_its_slowest_platform(tmp_path, caps
     assert "2 modules" in capsys.readouterr().out
 
 
+def test_an_isolated_case_is_measured_apart_from_its_module(tmp_path, monkeypatch):
+    monkeypatch.setattr("tools.run_test_groups.ISOLATED_TESTS", frozenset({"tests/test_a.py::two"}))
+    output = tmp_path / "durations.json"
+    assert main([run_directory(tmp_path / "run", (1, 2, 30)), "--output", str(output)]) == 0
+    assert json.loads(output.read_text(encoding="utf-8"))["modules"] == {
+        "tests/test_a.py": 1.0, "tests/test_a.py::two": 2.0, "tests/test_b.py": 30.0}
+
+
 @pytest.mark.parametrize("damage", ["failed", "interrupted", "no_manifest", "no_progress"])
 def test_incomplete_evidence_leaves_the_committed_durations_unchanged(tmp_path, capsys, damage):
     output = tmp_path / "durations.json"
