@@ -9,6 +9,10 @@ every other byte unchanged; each public module is a generated re-export. The
 files in ``tools/core-distribution/package/`` are the hand-written part of the
 package. The generated ``_build`` module records which script source was built.
 
+The command ``python -m evidence_wiki_core`` describes its operations. The build
+runs it from the planned tree, in a temporary folder outside the repository, and
+ships the answer as ``operations.json`` for hosts that do not run Python.
+
 Usage:
 
     python3 tools/build_core.py --check          # validate, write nothing
@@ -23,6 +27,7 @@ from __future__ import annotations
 import argparse
 import ast
 import codecs
+import functools
 import json
 import keyword
 import os
@@ -40,9 +45,13 @@ DISTRIBUTION = "tools/core-distribution"
 PACKAGE = "evidence_wiki_core"
 PACKAGE_FILES = f"{DISTRIBUTION}/package"
 # What the package folder must hold; it may hold further modules.
-REQUIRED_PACKAGE_FILES = ("__init__.py", "py.typed")
+REQUIRED_PACKAGE_FILES = ("__init__.py", "__main__.py", "py.typed")
 # The generated module that records what was built.
 BUILD_MODULE = "_build"
+# The generated file that holds what the command's ``describe`` answers.
+OPERATIONS_FILE = "operations.json"
+# How long the command may take to describe itself.
+DESCRIBE_SECONDS = 60
 # The script that declares the snapshot contracts a build verifies.
 VERIFIER_STEM = "_snapshot_verifier"
 SNAPSHOT_CONTRACT_PREFIX = "evidence-snapshot-contract/"
@@ -254,14 +263,19 @@ def _snapshot_contracts(source: bytes) -> tuple[list[str], list[str]]:
     return sorted(contracts), others
 
 
-def _foreign_imports(source: bytes, siblings: set[str]) -> list[str]:
+def _foreign_imports(source: bytes, siblings: set[str], package: set[str] | None) -> list[str]:
     """Imports of a hand-written package file that are neither standard library nor in the package."""
     foreign = set()
+    # ``package`` holds the names that ``__init__.py`` defines, which ``from . import`` reaches too.
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             names, known = [alias.name for alias in node.names], sys.stdlib_module_names
         elif isinstance(node, ast.ImportFrom) and node.level:
-            names, known = [node.module] if node.module else [alias.name for alias in node.names], siblings
+            names, known = [node.module], siblings
+            if not node.module:
+                names = [alias.name for alias in node.names]
+                # Without a readable ``__init__.py``, which is reported itself, its names cannot be checked.
+                known = siblings | (set(names) if package is None else package)
             if node.level > 1:
                 known = frozenset()
         elif isinstance(node, ast.ImportFrom):
@@ -278,6 +292,10 @@ def package_files(root: Path, scripts: set[str], public: set[str]) -> tuple[dict
     directory = root / PACKAGE_FILES
     generated = scripts | public | {BUILD_MODULE}
     siblings = generated | {path.stem for path in directory.glob("*.py")}
+    try:
+        package = module_names((directory / "__init__.py").read_bytes())[0]
+    except (OSError, SyntaxError, ValueError):
+        package = None  # reported below as missing or as a file that cannot be compiled
     for path in sorted(directory.iterdir() if directory.is_dir() else ()):
         where = f"{PACKAGE_FILES}/{path.name}"
         if path.name == "__pycache__":
@@ -300,7 +318,7 @@ def package_files(root: Path, scripts: set[str], public: set[str]) -> tuple[dict
             problems.append(f"{where}: cannot be compiled: {error}")
             continue
         problems += [f"{where}: imports {name}, which is neither standard library nor in the package"
-                     for name in _foreign_imports(files[path.name], siblings)]
+                     for name in _foreign_imports(files[path.name], siblings, package)]
         if path.name == "__init__.py":
             problems += [f"{where}: defines {name}, which collides with a generated name"
                          for name in sorted(bound & (generated | {"__version__"}))]
@@ -364,6 +382,46 @@ def build_module(version: str, digest: str, contracts: list[str]) -> bytes:
              f"VERSION = {json.dumps(version)}", f"SOURCE_DIGEST = {json.dumps(digest)}", "SNAPSHOT_CONTRACTS = (",
              *(f"    {json.dumps(contract)}," for contract in contracts), ")", ""]
     return "\n".join(lines).encode("utf-8")
+
+
+@functools.lru_cache(maxsize=4)  # one plan is made many times, and an equal tree gives an equal answer
+def _described_operations(files: tuple[tuple[str, bytes], ...]) -> bytes:
+    """What ``describe`` of the command in these files of a build tree answers, as canonical JSON."""
+    program = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+               f"runpy.run_module({PACKAGE!r}, run_name='__main__', alter_sys=True)")
+    with tempfile.TemporaryDirectory(prefix="evidence-wiki-core-describe-") as directory:
+        source = Path(directory).resolve()
+        if source.is_relative_to(REPO_ROOT):
+            raise Refusal([f"{source}: the temporary directory must be outside the repository"])
+        write_tree(dict(files), source)
+        try:
+            completed = subprocess.run(  # noqa: S603 -- this interpreter, isolated, on the files that were just planned.
+                [sys.executable, "-I", "-S", "-B", "-c", program, str(source)], cwd=source, env={}, check=False,
+                input=b'{"operation":"describe","request":{}}', capture_output=True, timeout=DESCRIBE_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise _undescribed(f"it did not end within {DESCRIBE_SECONDS} seconds") from None
+    errors = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+    if completed.returncode != 0:
+        said = errors or completed.stdout.decode("utf-8", "replace").strip().splitlines()
+        raise _undescribed(f"exit code {completed.returncode}: {said[-1] if said else 'no output'}")
+    if completed.stderr:
+        raise _undescribed(f"it wrote to standard error: {errors[-1] if errors else 'blank lines'}")
+    try:
+        result = json.loads(completed.stdout)["result"]
+        refused = result["refusal"]
+        operations = None if refused is not None else result["operations"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise _undescribed(f"its output is not the answer of describe: {type(error).__name__}: {error}") from error
+    if refused is not None:
+        raise _undescribed(f"it refused: {json.dumps(refused)}")
+    if not operations:
+        raise _undescribed("it names no operation")
+    # The same form as ``canonical_bytes``, which the command itself writes.
+    return (json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _undescribed(why: str) -> Refusal:
+    return Refusal([f"{PACKAGE}/{OPERATIONS_FILE}: the command cannot describe itself, {why}"])
 
 
 def plan(root: Path = REPO_ROOT) -> dict[str, bytes]:
@@ -460,6 +518,8 @@ def plan(root: Path = REPO_ROOT) -> dict[str, bytes]:
                 problems.append(f"{path}: the generated module does not compile: {error}")
     if problems:
         raise Refusal(problems)
+    package = tuple(sorted((path, content) for path, content in tree.items() if path.startswith(f"{PACKAGE}/")))
+    tree[f"{PACKAGE}/{OPERATIONS_FILE}"] = _described_operations(package)
     return tree
 
 

@@ -10,6 +10,7 @@ Nothing here reads a file, a clock or a network, and no result says that a claim
 the same as its quote, and whether a source is any good, are listed as not checked. ``schemas`` gives the shape
 of every request and result, ``FINDINGS`` what each code means and what to do next, and ``LIMITS`` the bounds.
 ``FINDINGS``, ``LIMITS`` and ``REFUSALS`` also hold what the checks on answers in ``_core_answers`` report and accept.
+``LIMITS`` and ``REFUSALS`` hold the bounds and refusals of the search for passages in ``_core_passages``, too.
 
 The texts in a result come from the claims and the sources. Whoever shows them to a model treats them as data.
 """
@@ -79,6 +80,10 @@ LIMITS = {
     "answer_units": 2048,
     "citations": 16_384,  # the numbers that the citations of an answer name
     "calculations_per_answer": 64,
+    "passage_text_bytes": 2 << 20,  # all texts that passages are looked for in, in UTF-8
+    "query_characters": 4096,
+    "passage_width": 4096,
+    "passages": 16,
 }
 
 LEVELS = ("note", "unclear", "problem")
@@ -103,6 +108,8 @@ FINDINGS = {
          "The quote stands more than once in the text or at the location named."),
         ("quote_not_at_anchor", "problem", "exact", "fix_location", "The source holds the quote, but not at the location named."),
         ("anchor_not_found", "problem", "exact", "fix_location", "The location named does not select exactly one part of the source."),
+        ("anchor_not_in_given_part", "unclear", "exact", "find_evidence",
+         "The source is incomplete, and the part given has no such location."),
         ("quote_follows_negation", "unclear", "guess", "fix_quote", "The words in front of the quote may reverse its meaning."),
         ("comparison_text_present", "problem", "exact", "fix_claim", "A source said to lack the quote holds it."),
         ("comparison_unclear", "unclear", "guess", "ask_person",
@@ -127,7 +134,7 @@ FINDINGS = {
         ("number_not_found", "problem", "guess", "fix_claim", "The number is neither in the evidence nor in a calculation."),
         ("calculation_wrong", "problem", "exact", "fix_claim", "The calculation gives another result."),
         ("calculation_input_not_found", "problem", "exact", "record_calculation",
-         "An input of the calculation is not in the quote or fact it names."),
+         "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
          "The calculation cannot be read, uses more than + - * / and the numbers 100 and 1000, or does not use every input."),
         ("calculation_unused", "problem", "exact", "record_calculation", "The text does not hold the result of the calculation."),
@@ -302,14 +309,18 @@ class _Text:
             self._numbers = NumberIndex(self.raw)
         return self._numbers
 
-    def named_part(self, hint: str) -> tuple[int, int] | None:
-        """Where the page or section that ``resolve_anchor`` selects starts and ends. A title is no part of a text."""
+    def named_part(self, hint: str) -> tuple[tuple[int, int] | None, str]:
+        """Where the page or section that ``resolve_anchor`` selects starts and ends, and the status of the hint.
+
+        A title is no part of a text, so a hint that means the title is never found, and no more of a text would help.
+        """
         if not hint or _core_quotes.resolve_anchor({}, "", hint)[1]["type"] == "title":
-            return None
+            return None, "never"
         if self._markers is None or self._headings is None:
             self._markers, self._headings = _core_quotes._page_markers(self.raw), _core_quotes._headings(self.raw)
         page = _core_quotes._page_span(self.raw, hint, self._markers)
-        return (_core_quotes._section_span(self.raw, hint, self._headings) if page is None else page)[0]
+        span, anchor = _core_quotes._section_span(self.raw, hint, self._headings) if page is None else page
+        return span, anchor["status"]
 
     def has_line(self, words: str) -> bool:
         """Whether a line of the text, normalized, is exactly these words, whatever full stop ends it."""
@@ -383,10 +394,14 @@ class _Source:
             )
         hint = location["hint"]
         if hint not in self._hinted:
-            spans = [(index, text.named_part(hint)) for index, text in enumerate(self.texts)]
+            spans = [(index, text.named_part(hint)[0]) for index, text in enumerate(self.texts)]
             parts = [(index, *span) for index, span in spans if span is not None]
             self._hinted[hint] = self._part(*parts[0]) if len(parts) == 1 else None
         return self._hinted[hint]
+
+    def lacks(self, hint: str) -> bool:
+        """Whether no text has a page or section that a hint names, not even one of several."""
+        return all(text.named_part(hint)[1] == "not_found" for text in self.texts)
 
     def _part(self, index: int, start: int, end: int) -> _Part:
         if (index, start, end) not in self._parts:
@@ -624,6 +639,7 @@ class _Evidence:
 
     def __init__(self, given: dict[str, Any], path: str, sources: dict[str, _Source]) -> None:
         self.given, self.path, self.stands = given, path, False
+        self.may_stand = False  # it is not in the given part of a source that is incomplete
         self.findings: list[dict[str, Any]] = []
         self.quote: str = given["quote"]
         self._same_words: _SameWords | None = None
@@ -655,11 +671,13 @@ class _Evidence:
         part = None if location is None else source.selected(location)
         misplaced = location is not None and part is None
         if misplaced:
-            self._note("anchor_not_found", "location")
+            unseen = not source.complete and "hint" in location and source.lacks(location["hint"])
+            self._note("anchor_not_in_given_part" if unseen else "anchor_not_found", "location")
         hit, broken = _look_up(source, self.quote, part)
         if part is not None and hit is None and broken is None and any(_look_up(source, self.quote)):
             self._note("quote_not_at_anchor", "location")
             return
+        self.may_stand = hit is None and not source.complete
         if hit is not None:
             self.stands = True
             self._describe(source, hit, misplaced)
@@ -912,25 +930,32 @@ def _same_number_otherwise(mine: str, other: str) -> bool:
 _TOKEN = re.compile(r"\s*(?:([-+*/])|(\()|(\))|([A-Za-z][A-Za-z0-9_]*|\d+(?![A-Za-z_\d])))")
 
 
-def _is_arithmetic(expression: str, names: Iterable[str]) -> bool:
-    """Whether an expression is made of names, whole numbers, ``+ - * /`` and parentheses, in an order that can be one.
+def _neutral(expression: str, names: dict[str, str]) -> str | None:
+    """The expression with each input's name replaced by its neutral one, or nothing if it is not arithmetic.
 
-    Anything else is not handed to the parser of the language, which has more to say about it than an error.
+    It must be made of names of inputs, whole numbers, ``+ - * /`` and parentheses, in an order that can be one.
+    Anything else is not handed to the parser of the language, which has more to say about it than an error. No name
+    of an input reaches it either, so that a name such as ``from`` is one like any other.
     """
-    at, known, operand_next = 0, set(names) - {"is", "in", "not", "and", "or", "if", "else"}, True
-    expression = expression.strip()
-    while at < len(expression):
-        token = _TOKEN.match(expression, at)
+    stripped = expression.strip()
+    lead = len(expression) - len(expression.lstrip())
+    parts, copied, at, operand_next = [], 0, 0, True
+    while at < len(stripped):
+        token = _TOKEN.match(stripped, at)
         if token is None:
-            return False
+            return None
         sign, opening, closing, operand = token.groups()
-        if operand is not None and (not operand_next or not (operand.isdecimal() or operand in known)):
-            return False
+        if operand is not None:
+            if not operand_next or not (operand.isdecimal() or operand in names):
+                return None
+            if operand in names:
+                parts += [expression[copied : lead + token.start(4)], names[operand]]
+                copied = lead + token.end(4)
         if (opening and not operand_next) or (closing and operand_next) or (sign and operand_next and sign != "-"):
-            return False
+            return None
         operand_next = bool(sign or opening)
         at = token.end()
-    return not operand_next
+    return None if operand_next else "".join([*parts, expression[copied:]])
 
 
 def _operations(node: ast.AST, inputs: set[str]) -> int | None:
@@ -971,11 +996,15 @@ def _calculation(given: dict[str, Any], evidence: dict[int, Any], key: str) -> t
     ``evidence`` holds for each text an input may name by ``key`` something that tells with ``has`` which numbers it has.
     """
     stated, inputs = _one_number(given["result"]), {}
-    names = [name for name in given["inputs"] if _computation_expression.NAME.fullmatch(name)]
-    if stated is None or len(names) < len(given["inputs"]) or not _is_arithmetic(given["expression"], names):
+    # In sorted order, so that which fault is reported first does not depend on the order of the object.
+    neutral = {name: f"v{index}" for index, name in enumerate(sorted(given["inputs"]))}
+    if stated is None or not all(map(_computation_expression.NAME.fullmatch, neutral)):
+        return "calculation_not_allowed", None
+    expression = _neutral(given["expression"], neutral)
+    if expression is None:
         return "calculation_not_allowed", None
     try:
-        tree = _computation_expression.parse(given["expression"])
+        tree = _computation_expression.parse(expression)
     except ValueError, RecursionError:
         return "calculation_not_allowed", None
     used: set[str] = set()
@@ -984,22 +1013,22 @@ def _calculation(given: dict[str, Any], evidence: dict[int, Any], key: str) -> t
         operations is None
         or operations > LIMITS["operations_per_calculation"]
         or not used
-        or used != set(given["inputs"])
+        or used != set(neutral.values())
     ):
         return "calculation_not_allowed", None
-    for name in sorted(given["inputs"]):  # which fault is reported first does not depend on the order of the object
+    for name, plain in neutral.items():
         source = given["inputs"][name]
         number = _one_number(source["number"])
         if number is None:
             return "calculation_not_allowed", None
         if source[key] not in evidence or not evidence[source[key]].has(number):
             return "calculation_input_not_found", None
-        inputs[name] = _computation_expression.Value(number.value)
+        inputs[plain] = _computation_expression.Value(number.value)
     try:
-        value = _computation_expression.Evaluator(_POLICY).evaluate(given["expression"], inputs).value
+        value = _computation_expression.Evaluator(_POLICY).evaluate(expression, inputs).value
     except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
         return "calculation_not_allowed", None
-    if value != stated.value and not rounds_to(value, stated.value, max(0, stated.places), whole_zeros=False):
+    if value != stated.value and not rounds_to(value, stated.value, stated.places, whole_zeros=False):
         return "calculation_wrong", None
     return None, stated
 
@@ -1094,7 +1123,7 @@ class _Numbers:
                         ratio, change = do.divide(left, right), do.divide(do.subtract(left, right), right).copy_abs()
                         found |= dict.fromkeys((ratio, do.multiply(ratio, 100), do.multiply(change, 100)))
             self._results_of_two = found
-        wanted, places = number.value.copy_abs(), max(0, number.places)
+        wanted, places = number.value.copy_abs(), number.places
         if not wanted:
             return False
         return wanted in self._results_of_two or any(
@@ -1142,14 +1171,18 @@ def _check_claim(claim: dict[str, Any], path: str, sources: dict[str, _Source]) 
     findings += [finding for item in evidence for finding in item.findings]
     # Only a quote that stands whole in its source shows a number.
     near = {index: NumberIndex(item.quote) for index, item in enumerate(evidence) if item.stands}
+    # A quote that may stand in the part of a source that is not given shows none, but is no fault of a calculation.
+    perhaps = {index: NumberIndex(item.quote) for index, item in enumerate(evidence) if item.may_stand}
     stated, results = read_numbers(text), []
     for index, given in enumerate(claim["calculations"]):
-        code, number = _calculation(given, near, "evidence_index")
+        code, number = _calculation(given, near | perhaps, "evidence_index")
         if number is not None and all(compare_numbers(mine, number) != SAME for mine in stated):
             code = "calculation_unused"
         if code is not None:
             findings.append(_finding(code, f"{path}/calculations/{index}"))
-        elif number is not None:
+        elif number is not None and perhaps.keys().isdisjoint(
+            source["evidence_index"] for source in given["inputs"].values()
+        ):
             results.append(number)
     compared = any(given["absent_from"] for given in claim["evidence"])
     rows: list[dict[str, Any]] = []
@@ -1431,62 +1464,160 @@ def schemas() -> dict[str, dict[str, Any]]:
 
 def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
     """The shape of a calculation. ``taken_from`` says where the number of each input is from."""
-    record, text = _core_requests.record, _core_requests.text
-    return record(
-        result=text(128),
-        expression=text(1024),
-        inputs=_core_requests.mapping(
-            record(**taken_from, number=text(128)), name=64, most=LIMITS["inputs_per_calculation"]
+    record, text, described = _core_requests.record, _core_requests.text, _core_requests.described
+    one_input = record(
+        **taken_from,
+        number=described(
+            text(128),
+            "The number as it is written where it is taken from, with its percent sign or scale word: 25% counts as "
+            "25 and 150 million as 150000000.",
         ),
+    )
+    return described(
+        record(
+            result=described(
+                text(128),
+                "The number that the text states, as it is written there, with its percent sign or scale word, as in "
+                "25% or 150 million. It may be what the expression gives, rounded to the decimals it shows, as 31.3 million "
+                "for 31260000.",
+            ),
+            expression=described(
+                text(1024),
+                "How the result follows from the inputs: their names, + - * /, parentheses and the numbers 100 "
+                'and 1000, such as "(new - old) / old * 100".',
+            ),
+            inputs=described(
+                _core_requests.mapping(one_input, name=64, most=LIMITS["inputs_per_calculation"]),
+                "The numbers of the expression by name. A name starts with a letter and holds ASCII letters, digits "
+                "and _. The expression uses every one of them.",
+            ),
+        ),
+        "How one number of the text follows from numbers of the evidence.",
     )
 
 
 def _request_schemas() -> dict[str, dict[str, Any]]:
-    record, listing, text, integer = (
+    record, listing, text, integer, described = (
         _core_requests.record,
         _core_requests.listing,
         _core_requests.text,
         _core_requests.integer,
+        _core_requests.described,
     )
     given = text(LIMITS["id_characters"], 1)
     # The model writes these, so an empty one is a finding and no refusal.
     named = text(LIMITS["id_characters"])
     place = integer(0, LIMITS["text_bytes"])
     texts = listing(text(LIMITS["text_bytes"]), LIMITS["texts_per_source"], 1)
-    location = _core_requests.either(
-        _core_requests.NULL,
-        record(hint=text(512)),
-        record(text_index=integer(0, LIMITS["texts_per_source"] - 1), start=place, end=place),
+    location = described(
+        _core_requests.either(
+            described(_core_requests.NULL, "No location: the quote may stand anywhere in the source."),
+            described(
+                record(
+                    hint=described(
+                        text(512),
+                        'A page, as "page 3" or "p. 3", which is found by a line that holds nothing but its marker, '
+                        'such as "Page 3", "p. 3" or "<!-- page: 3 -->"; or a section, by the words of its Markdown '
+                        "heading, a part of them, or words that contain them. Exactly one part of the source must fit. For texts that are one page each, use "
+                        "text_index.",
+                    )
+                ),
+                "The page or the section that the quote is said to stand in.",
+            ),
+            described(
+                record(
+                    text_index=described(
+                        integer(0, LIMITS["texts_per_source"] - 1), "Which of the source's texts, counted from 0."
+                    ),
+                    start=described(place, "Where the part starts, in Unicode code points from 0."),
+                    end=described(place, "Where the part ends, not included, in Unicode code points."),
+                ),
+                "The part of one text that the quote is said to stand in.",
+            ),
+        ),
+        "Where the quote is said to stand in its source.",
     )
     evidence = record(
-        source=named,
-        quote=text(LIMITS["quote_characters"]),
+        source=described(named, "The id of the source that the quote is from."),
+        quote=described(text(LIMITS["quote_characters"]), "Words copied from the source."),
         location=location,
-        absent_from=listing(named, LIMITS["absent_from_per_quote"]),
+        absent_from=described(
+            listing(named, LIMITS["absent_from_per_quote"]),
+            "Ids of sources that are said to lack this quote, for a claim of a difference; otherwise empty.",
+        ),
     )
-    calculation = _calculation_shape(evidence_index=integer(0, LIMITS["evidence_per_claim"] - 1))
+    calculation = _calculation_shape(
+        evidence_index=described(
+            integer(0, LIMITS["evidence_per_claim"] - 1), "Which quote of this claim has the number, counted from 0."
+        )
+    )
     claims = listing(
-        record(
-            id=given,
-            text=text(LIMITS["claim_characters"]),
-            evidence=listing(evidence, LIMITS["evidence_per_claim"]),
-            calculations=listing(calculation, LIMITS["calculations_per_claim"]),
+        described(
+            record(
+                id=described(given, "Your name for the claim, different for every claim of a list."),
+                text=described(text(LIMITS["claim_characters"]), "What is claimed."),
+                evidence=described(
+                    listing(evidence, LIMITS["evidence_per_claim"]), "The quotes that the claim rests on."
+                ),
+                calculations=described(
+                    listing(calculation, LIMITS["calculations_per_claim"]),
+                    "For numbers of the claim that are not in a quote but follow from numbers in them.",
+                ),
+            ),
+            "One claim with what it rests on.",
         ),
         LIMITS["claims"],
     )
     statements = listing(
-        record(id=given, text=text(LIMITS["statement_characters"]), sources=listing(given, LIMITS["sources"])),
+        record(
+            id=described(given, "Your name for the statement, different for every one."),
+            text=described(text(LIMITS["statement_characters"]), "The text whose numbers are looked for."),
+            sources=described(
+                listing(given, LIMITS["sources"]), "Ids of the sources that the numbers of the text should be in."
+            ),
+        ),
         LIMITS["statements"],
     )
     fields = {
-        "check_claims": {"claims": claims},
-        "check_numbers": {"statements": statements},
-        "compare_rounds": {"before": claims, "after": claims},
+        "check_claims": {"claims": described(claims, "The claims to check.")},
+        "check_numbers": {"statements": described(statements, "Texts without quotes.")},
+        "compare_rounds": {
+            "before": described(claims, "The claims as they were."),
+            "after": described(claims, "The claims as they are now. A claim is matched to an earlier one by its id."),
+        },
     }
-    sources = listing(record(id=given, complete=_core_requests.BOOLEAN, texts=texts), LIMITS["sources"])
+    source = record(
+        id=described(given, "Your name for the source, different for every one. Quotes and statements use it."),
+        complete=described(
+            _core_requests.BOOLEAN,
+            "true if texts hold the whole source. With false, a quote, a number or a hinted page or section that is "
+            "not found is reported as unclear, not as a problem, and whether the source lacks a quote is unknown.",
+        ),
+        texts=described(
+            texts,
+            "The text of the source, in one string or in several. A location names a string by text_index; a hint "
+            "finds a page only where a line marks it.",
+        ),
+    )
+    sources = described(listing(source, LIMITS["sources"]), "The sources that the request refers to.")
+    purposes = {
+        "check_claims": "Decides for each claim whether its quotes stand whole in the sources they name, whether "
+        "its numbers are in the evidence or follow from a calculation, and whether the sources said to lack a quote "
+        "lack it. Use it on claims that a model wrote with quotes. It does not check that a claim means the same as "
+        "its quote, or that a source is any good.",
+        "check_numbers": "Decides whether the numbers of texts without quotes are in the sources named for each "
+        "text. Use it on summaries and other text that quotes nothing. A number found anywhere in a source passes; "
+        "whether it means the same there is not checked.",
+        "compare_rounds": "Checks an earlier and a later version of some claims and says what became of every "
+        "earlier finding. Use it after a model revised claims that check_claims found fault with. It does not check "
+        "that a new number or quote says the same as the one it replaced.",
+    }
     return {
-        operation: record(
-            schema_version=_core_requests.choice(_core_requests.version(operation, "request")), sources=sources, **own
+        operation: _core_requests.document(
+            described(
+                record(schema_version=_core_requests.request_version(operation), sources=sources, **own),
+                purposes[operation],
+            )
         )
         for operation, own in fields.items()
     }
@@ -1494,122 +1625,321 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
 
 def _result_shape(operation: str, **fields: Any) -> dict[str, Any]:
     """The shape of a result: its version, why the request was refused, its hash, and the fields of its own."""
-    record, choice, either, null = (
+    record, choice, either, described, null = (
         _core_requests.record,
         _core_requests.choice,
         _core_requests.either,
+        _core_requests.described,
         _core_requests.NULL,
     )
+    name = _core_requests.version(operation, "result")
     limit = either(_core_requests.integer(-_core_requests.MAX_INTEGER), null)
-    return record(
-        schema_version=choice(_core_requests.version(operation, "result")),
-        refusal=either(record(code=choice(*REFUSALS), path=_core_requests.text(), limit=limit), null),
-        request_sha256=either(_DIGEST, null),
-        **fields,
+    refused = record(
+        code=choice(*REFUSALS),
+        path=described(_core_requests.text(), "A JSON pointer to the place in the request."),
+        limit=described(limit, "The limit that was broken, if the code has one."),
+    )
+    return _core_requests.document(
+        record(
+            schema_version=described(choice(name), f"Always {name}: names the shape of this result."),
+            refusal=described(either(refused, null), "null, or why the request was not answered."),
+            request_sha256=described(
+                either(_DIGEST, null), "The SHA-256 of the request as canonical JSON; null if the request was refused."
+            ),
+            **fields,
+        )
+    )
+
+
+def _outcome_shape(lead: str) -> dict[str, Any]:
+    return _core_requests.explained(
+        lead,
+        {
+            "no_findings": "there is none, which does not mean that the text is true",
+            "note": "nothing is wrong, something is worth knowing",
+            "unclear": "something may be wrong",
+            "problem": "something is wrong",
+            "refused": "the request was not answered",
+        },
     )
 
 
 def _finding_shape(seen: dict[str, Any]) -> dict[str, Any]:
     """The shape of a finding. ``seen`` is the shape of the place that shows what was found."""
-    record, choice, either, null = (
+    record, choice, either, described, explained, null = (
         _core_requests.record,
         _core_requests.choice,
         _core_requests.either,
+        _core_requests.described,
+        _core_requests.explained,
         _core_requests.NULL,
     )
     text, natural = _core_requests.text(), _core_requests.integer()
+    place = record(
+        path=described(text, "A JSON pointer to the field of the request that the finding is about."),
+        start=described(
+            either(natural, null), "Where in that text it starts, in Unicode code points from 0; null for the field."
+        ),
+        end=described(
+            either(natural, null), "Where it ends, not included, in Unicode code points; null for the field."
+        ),
+        text=described(either(text, null), "The text from start to end; null for the field."),
+    )
     return record(
         code=choice(*FINDINGS),
-        level=choice(*LEVELS),
-        rule=choice("exact", "guess"),
-        next_step=choice("fix_claim", "fix_quote", "fix_location", "find_evidence", "record_calculation", "ask_person"),
-        place=record(path=text, start=either(natural, null), end=either(natural, null), text=either(text, null)),
-        seen=either(seen, null),
+        level=explained(
+            "How serious it is.",
+            {
+                "note": "nothing is wrong, it is worth knowing",
+                "unclear": "it may be wrong",
+                "problem": "it is wrong by the rule that found it",
+            },
+        ),
+        rule=explained(
+            "What kind of rule found it.",
+            {"exact": "it follows from the texts", "guess": "a rule of thumb, which can be mistaken"},
+        ),
+        next_step=explained(
+            "What to do next.",
+            {
+                "fix_claim": "change the claim, statement or answer",
+                "fix_quote": "change the quote",
+                "fix_location": "change or drop the location",
+                "find_evidence": "bring the missing part of a source, or other evidence",
+                "record_calculation": "add or correct a calculation",
+                "ask_person": "let a person judge",
+            },
+        ),
+        place=described(place, "Where in the request the finding is."),
+        seen=described(either(seen, null), "What shows what was found, or null."),
     )
 
 
-def _number_shape(*found: str) -> dict[str, Any]:
-    """The shape of a number of a text, with the places it can have been found in."""
-    natural = _core_requests.integer()
+def _number_shape(found: dict[str, str]) -> dict[str, Any]:
+    """The shape of a number of a text. ``found`` says where it can have been found, each with what that means."""
+    described, natural = _core_requests.described, _core_requests.integer()
     return _core_requests.record(
         text=_core_requests.text(),
-        start=natural,
-        end=natural,
-        kind=_core_requests.choice("number", "percent", "points", "date", "time"),
-        found=_core_requests.choice(*found),
+        start=described(natural, "Where the number starts in its text, in Unicode code points from 0."),
+        end=described(natural, "Where it ends, not included, in Unicode code points."),
+        kind=_core_requests.explained(
+            "What was read.",
+            {
+                "number": "a plain number",
+                "percent": "a percentage",
+                "points": "percentage points",
+                "date": "a date",
+                "time": "a time of day",
+            },
+        ),
+        found=_core_requests.explained("Where the number was found.", found),
     )
 
 
 def _result_schemas() -> dict[str, dict[str, Any]]:
     """The shapes of the results. They name no limit, so a raised limit of a request changes no result's version."""
-    record, listing, choice, either = (
+    record, listing, choice, either, described, explained = (
         _core_requests.record,
         _core_requests.listing,
         _core_requests.choice,
         _core_requests.either,
+        _core_requests.described,
+        _core_requests.explained,
     )
     text, natural, null = _core_requests.text(), _core_requests.integer(), _core_requests.NULL
-    digest, outcome = _DIGEST, _OUTCOME
-    position = {"text_index": natural, "start": natural, "end": natural, "line": _core_requests.integer(1)}
+    digest = _DIGEST
+    position = {
+        "text_index": described(natural, "Which of the source's texts, counted from 0."),
+        "start": described(natural, "Where it starts in that text, in Unicode code points from 0."),
+        "end": described(natural, "Where it ends, not included, in Unicode code points."),
+        "line": described(_core_requests.integer(1), "The line it starts in, counted from 1."),
+    }
     finding = _finding_shape(record(source=text, **position, text=text))
-    evidence = record(
-        source=text,
-        quote_sha256=digest,
-        match=either(choice(*_core_quotes._MATCH_TYPES), null),
-        position=either(record(**position), null),
-        sentence=either(text, null),
-        also_in_texts=listing(natural),
-        comparisons=listing(
-            record(
-                source=text,
-                status=choice("absent", "present", "unclear", "unknown", "not_checked"),
-                position=either(record(**position), null),
+    comparison = record(
+        source=described(text, "The id of the source said to lack the quote."),
+        status=explained(
+            "Whether the source lacks the quote.",
+            {
+                "absent": "it does",
+                "present": "it holds the quote",
+                "unclear": "it holds the words with its numbers in another notation",
+                "unknown": "it is incomplete, and the part given does not hold the quote",
+                "not_checked": "the request has no such source, or the quote is blank",
+            },
+        ),
+        position=described(either(record(**position), null), "Where it holds the quote exactly as written, or null."),
+    )
+    matched = _core_requests.explained(
+        "How the quote was found.",
+        dict(
+            zip(
+                _core_quotes._MATCH_TYPES,
+                (
+                    "as written",
+                    "after Unicode forms, quote marks, dashes, blanks and letter case were made alike",
+                    "as normalized, with words joined that a hyphen breaks at the end of a line",
+                ),
+                strict=True,
             )
         ),
     )
-    number = _number_shape("evidence", "calculation", "rounded", "unclear", "source", "computed", "unknown", "nowhere")
+    evidence = record(
+        source=text,
+        quote_sha256=digest,
+        match=described(
+            either(matched, null),
+            "Also set for a quote that was found only cut, which a finding then says. null if the quote was not found, "
+            "or stands only outside the location named.",
+        ),
+        position=described(
+            either(record(**position), null),
+            "Where the quote stands, if it was found once and exactly as written; else null.",
+        ),
+        sentence=described(
+            either(text, null), "The sentence around the quote, in the form in which it was found, or null."
+        ),
+        also_in_texts=described(listing(natural), "The other texts of the source that hold the quote whole, from 0."),
+        comparisons=listing(comparison),
+    )
+    number = _number_shape(
+        {
+            "evidence": "in a quote of the claim",
+            "calculation": "it is the result of a recorded calculation",
+            "rounded": "a quote or source has a more exact number that rounds to it",
+            "unclear": "a quote or source has a number that may be it",
+            "source": "in a source that is named, not in a quote",
+            "computed": "not found, but it could follow from numbers of the quotes",
+            "unknown": "not found, and a source is incomplete",
+            "nowhere": "not found",
+        }
+    )
     judged = {
-        "outcome": outcome,
         "findings": listing(finding),
         "numbers": listing(number),
-        "checked": listing(choice("quotes", "comparisons", "numbers", "calculations")),
-        "not_checked": listing(choice(*_GAPS)),
+        "checked": described(
+            listing(
+                explained(
+                    "What was checked.",
+                    {
+                        "quotes": "the quotes against their sources",
+                        "comparisons": "the sources said to lack a quote",
+                        "numbers": "the numbers of the text",
+                        "calculations": "the recorded calculations",
+                    },
+                )
+            ),
+            "What was checked.",
+        ),
+        "not_checked": described(listing(choice(*_GAPS)), "What the check says nothing about."),
     }
+    own_outcome = _outcome_shape("The highest level among its findings.")
+    counts = record(before=natural, after=natural)
     round_of = record(
         id=text,
-        state=choice("same", "changed", "removed", "added"),
+        state=explained(
+            "What became of the claim.",
+            {
+                "same": "it is unchanged",
+                "changed": "it is different",
+                "removed": "only the earlier version has it",
+                "added": "only the later version has it",
+            },
+        ),
         claim_sha256=record(before=either(digest, null), after=either(digest, null)),
-        earlier=listing(record(finding=finding, became=choice("corrected", "weaker", "open", "removed"))),
-        outcome=either(outcome, null),
-        findings=listing(finding),
-        **{name: record(before=natural, after=natural) for name in ("number_count", "quote_count", "quote_length")},
+        earlier=listing(
+            record(
+                finding=finding,
+                became=explained(
+                    "What became of this earlier finding.",
+                    {
+                        "corrected": "nothing is left to report at its place",
+                        "weaker": "something of a lower level is",
+                        "open": "something of at least the same level is",
+                        "removed": "its place is gone",
+                    },
+                ),
+            )
+        ),
+        outcome=described(either(own_outcome, null), "That of the later version; null if the claim was removed."),
+        findings=described(listing(finding), "The findings about the later version."),
+        number_count=described(counts, "How many numbers the claim's text has."),
+        quote_count=described(counts, "How many quotes the claim has."),
+        quote_length=described(counts, "How many characters its quotes have together."),
     )
     sources = listing(
         record(id=text, complete=_core_requests.BOOLEAN, texts=listing(record(sha256=digest, characters=natural)))
     )
+    highest = "The highest level among all findings."
     own = {
-        "check_claims": {"claims": listing(record(id=text, claim_sha256=digest, evidence=listing(evidence), **judged))},
-        "check_numbers": {"statements": listing(record(id=text, text_sha256=digest, **judged))},
-        "compare_rounds": {"removed_findings": natural, "claims": listing(round_of)},
+        "check_claims": {
+            "outcome": _outcome_shape(highest),
+            "claims": listing(
+                record(
+                    id=text,
+                    claim_sha256=digest,
+                    outcome=own_outcome,
+                    evidence=listing(evidence),
+                    **judged,
+                )
+            ),
+        },
+        "check_numbers": {
+            "outcome": _outcome_shape(highest),
+            "statements": listing(record(id=text, text_sha256=digest, outcome=own_outcome, **judged)),
+        },
+        "compare_rounds": {
+            "outcome": _outcome_shape(
+                "The highest level among the findings about the later claims, and unclear at least if an earlier "
+                "finding was removed."
+            ),
+            "removed_findings": described(natural, "How many earlier findings have no place any more."),
+            "claims": listing(round_of),
+        },
     }
-    return {
-        operation: _result_shape(operation, outcome=outcome, sources=sources, **fields)
-        for operation, fields in own.items()
-    }
+    return {operation: _result_shape(operation, sources=sources, **fields) for operation, fields in own.items()}
 
 
-# Every reason to refuse a request.
-REFUSALS = (
-    "field_missing", "field_unknown", "field_type", "value_not_allowed", "name_not_allowed", "too_short", "too_long", "too_few", "too_many",
-    "out_of_range", "id_repeated", "id_unknown", "text_not_unicode", "too_much_text", "too_much_search", "too_many_quotes",
-    "too_many_numbers", "too_many_units", "too_many_citations",
-)  # fmt: skip
-_GAPS = (
-    "meaning", "quality_of_sources", "hedges", "negation_in_other_languages", "cause_of_difference", "numbers", "choice_of_calculation",
-    "words_in_scripts_without_spaces", "units", "numbers_in_words", "numbers_in_names", "omissions", "headings",
-)  # fmt: skip
+# Every reason to refuse a request, and what it means.
+REFUSALS = {
+    "field_missing": "A field that the request must have is missing.",
+    "field_unknown": "An object has a field that the request does not have.",
+    "field_type": "A value is of another type than its field takes.",
+    "value_not_allowed": "A text is none of the values that its field takes.",
+    "name_not_allowed": "A name in an object is not one that can be used there, for example as it is too long.",
+    "too_short": "A text is shorter than its limit, or holds nothing that can be worked with.",
+    "too_long": "A text is longer than its limit.",
+    "too_few": "A list or object has fewer entries than it needs.",
+    "too_many": "A list or object has more entries than its limit.",
+    "out_of_range": "A whole number is below or above its limits.",
+    "id_repeated": "Two entries of a list have the same id.",
+    "id_unknown": "A statement names a source id that no source has.",
+    "text_not_unicode": "A text holds half of a surrogate pair.",
+    "too_much_text": "The texts together take more bytes than the limit.",
+    "too_much_search": "The quotes and numbers ask for more searching than the limit.",
+    "too_many_quotes": "The claims have more quotes than the limit.",
+    "too_many_numbers": "The texts have more numbers than the limit.",
+    "too_many_units": "The answer has more headings, table rows and sentences than the limit.",
+    "too_many_citations": "The citations of the answer name more numbers than the limit.",
+}
+# What a check can say nothing about, as ``not_checked`` names it.
+_GAPS = {
+    "meaning": "Whether a text means the same as what it is checked against.",
+    "quality_of_sources": "Whether the sources or facts are right.",
+    "hedges": "Whether words around a quote, such as may or about, change what it says.",
+    "negation_in_other_languages": "Words that may reverse a quote are looked for in English and Russian only.",
+    "cause_of_difference": "Why sources differ, or whether the difference is what the claim says.",
+    "numbers": "The numbers of a claim that has no quote were not looked for.",
+    "choice_of_calculation": "Whether a recorded calculation is the right one for its number.",
+    "words_in_scripts_without_spaces": "Where words start and end in scripts written without blanks.",
+    "units": "Whether a number that was found has the same unit and stands for the same thing.",
+    "numbers_in_words": "Numbers that the checked text writes as words.",
+    "numbers_in_names": "Digits that are part of a name or an address.",
+    "omissions": "Whether an important fact was left out.",
+    "headings": "Whether a heading or lead-in that cites nothing is supported by the facts.",
+    "relevance": "Whether a passage answers the question.",
+    "whole_words": "The words of the question were found only inside other words.",
+}
 _DIGEST = {**_core_requests.text(), "pattern": "^sha256:[0-9a-f]{64}$"}
-_OUTCOME = _core_requests.choice("no_findings", *LEVELS, "refused")
 _REQUESTS = _request_schemas()
 _RESULTS = _result_schemas()
 

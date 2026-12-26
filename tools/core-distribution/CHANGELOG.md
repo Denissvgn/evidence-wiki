@@ -13,5 +13,13 @@
   Unicode versions it runs on. `evidence_wiki.contract()` reports the same digest
   for the same source.
 - Type information (`py.typed`).
+- `claims`, `answers` and `passages`: checks on the quotes, numbers, comparisons
+  and citations of what a model wrote, and a search for the passages that fit a
+  question. Their request schemas describe each operation and field. No extra is
+  needed.
+- `python -m evidence_wiki_core`: runs these on a JSON request from standard input
+  and writes the result as one line of JSON.
+- `operations.json` in the package: the descriptions and schemas of the
+  operations, for hosts that do not run Python.
 - Without PyYAML, importing a module that needs an extra raises
   `ModuleNotFoundError` with a message that names the extra.

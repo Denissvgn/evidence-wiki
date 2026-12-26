@@ -80,6 +80,7 @@ def test_equal_passages_keep_the_earliest():
 
 def test_memory_stays_small_when_a_source_repeats_one_word():
     body = 'ratio ' * 50_000
+    module.excerpt(body, 'ratio', width=4096)  # loads the script, which takes memory of its own
     tracemalloc.start()
     try:
         module.excerpt(body, 'ratio', width=4096)

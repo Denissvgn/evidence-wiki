@@ -23,6 +23,7 @@ _core_claims.py
 _core_market.py
 _core_numbers.py
 _core_packets.py
+_core_passages.py
 _core_quotes.py
 _core_records.py
 _core_requests.py
