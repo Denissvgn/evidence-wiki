@@ -67,6 +67,26 @@ def test_the_first_fault_is_named_by_code_place_and_limit(request_, code, path, 
     assert R.shape_refusal(request_, SCHEMA) == {"code": code, "path": path, "limit": limit}
 
 
+@pytest.mark.parametrize(
+    "fields, code, path",
+    [
+        ({"name": 1, "count": 0}, "field_type", "/name"),
+        ({"count": 0, "extra": 1}, "field_unknown", ""),
+        ({"values": {"b": 9, "a": "x"}}, "field_type", "/values/a"),
+        ({"values": {"abcde": 1, "a": 9}}, "out_of_range", "/values/a"),
+        ({"values": {1: 1, "a": 9}}, "name_not_allowed", "/values"),
+    ],
+)
+def test_the_order_of_an_object_does_not_decide_which_fault_is_named(fields, code, path):
+    turned = {name: dict(reversed(item.items())) if type(item) is dict else item for name, item in fields.items()}
+    for request_ in (
+        {**GOOD, **fields},
+        {**dict(reversed(turned.items())), **{k: v for k, v in GOOD.items() if k not in fields}},
+    ):
+        refused = R.shape_refusal(request_, SCHEMA)
+        assert (refused["code"], refused["path"]) == (code, path)
+
+
 def test_a_request_of_the_right_shape_is_not_refused():
     assert R.shape_refusal(GOOD, SCHEMA) is None
     assert R.shape_refusal(changed(place={"start": 0, "end": 9}), SCHEMA) is None

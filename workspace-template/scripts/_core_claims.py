@@ -9,6 +9,7 @@ later version of the claims and says what became of every earlier finding.
 Nothing here reads a file, a clock or a network, and no result says that a claim is true: whether a claim means
 the same as its quote, and whether a source is any good, are listed as not checked. ``schemas`` gives the shape
 of every request and result, ``FINDINGS`` what each code means and what to do next, and ``LIMITS`` the bounds.
+``FINDINGS``, ``LIMITS`` and ``REFUSALS`` also hold what the checks on answers in ``_core_answers`` report and accept.
 
 The texts in a result come from the claims and the sources. Whoever shows them to a model treats them as data.
 """
@@ -32,6 +33,7 @@ from _core_numbers import (
     NAMED,
     NUMBER_WORDS,
     OPEN_SCALE,
+    PERCENT_SIGNS,
     PERCENT_WORDS,
     POINT_WORDS,
     RAISED,
@@ -69,6 +71,14 @@ LIMITS = {
     "claim_characters": 4096,
     "quote_characters": 4096,
     "id_characters": 256,
+    "facts": 512,
+    "values_per_fact": 64,
+    "fact_characters": 8192,  # a text, a value, and the finished line of a fact
+    "fact_bytes": 1 << 20,  # all lines of the facts, in UTF-8
+    "answer_characters": 65_536,
+    "answer_units": 2048,
+    "citations": 16_384,  # the numbers that the citations of an answer name
+    "calculations_per_answer": 64,
 }
 
 LEVELS = ("note", "unclear", "problem")
@@ -111,16 +121,21 @@ FINDINGS = {
         ("number_may_be_a_word", "unclear", "guess", "fix_claim",
          "A number up to 12 that the evidence does not have in digits; it may have it as a word."),
         ("number_looks_computed", "unclear", "guess", "record_calculation",
-         "The number is not in the evidence but could follow from numbers in the quotes."),
+         "The number is not in the evidence but could follow from numbers in the quotes or cited facts."),
         ("number_not_in_given_part", "unclear", "exact", "find_evidence",
          "The number is not in the evidence, and a source named is incomplete."),
         ("number_not_found", "problem", "guess", "fix_claim", "The number is neither in the evidence nor in a calculation."),
         ("calculation_wrong", "problem", "exact", "fix_claim", "The calculation gives another result."),
         ("calculation_input_not_found", "problem", "exact", "record_calculation",
-         "An input of the calculation is not in the quote it names."),
+         "An input of the calculation is not in the quote or fact it names."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
          "The calculation cannot be read, uses more than + - * / and the numbers 100 and 1000, or does not use every input."),
         ("calculation_unused", "problem", "exact", "record_calculation", "The text does not hold the result of the calculation."),
+        ("answer_blank", "problem", "exact", "fix_claim", "The answer has no text."),
+        ("sentence_uncited", "problem", "guess", "fix_claim", "The sentence or table row cites no fact."),
+        ("citation_unknown", "problem", "exact", "fix_claim", "The citation names a number that no fact has."),
+        ("number_in_other_fact", "problem", "exact", "fix_claim",
+         "The number is in a fact the sentence does not cite, or follows by a recorded calculation from one."),
     )
 }  # fmt: skip
 
@@ -130,28 +145,49 @@ NEGATIONS = (
     "lack(?:s|ed)? of", "lack(?:s|ed)? evidence", "rather than", "instead of", "unlikely", "untrue", "false",
     "den(?:y|ies|ied)", "refut(?:e|es|ed)", "disprov(?:e|es|ed)", "rul(?:e|es|ed) out", "не", "нет", "ни", "без", "никогда",
 )  # fmt: skip
-# Words that a full stop follows without ending the sentence.
+# Words that a full stop follows without ending the sentence, then those of which that is so only if a small letter or
+# a digit comes next, and those that need a digit: "e.g. North", "5 p.m. on", "no. 5".
 ABBREVIATIONS = frozenset(
-    "dr mr mrs ms prof st vs etc e.g i.e fig figs no nos approx al inc ltd co jr sr dept est ca cf eq ref refs vol pp sec ch ed eds"
-    " u.s u.k т.е т.д т.п т.к г гг руб млн млрд тыс др им ул см стр рис табл".split()
+    "dr mr mrs ms prof st vs etc e.g i.e fig figs approx al inc ltd co jr sr dept est ca cf eq ref refs vol pp sec ch ed eds"
+    " u.s u.k z.b d.h i.d.r u.a bzw vgl ggf evtl sog bspw mio mrd str ex т.е т.д т.п т.к т.н г гг руб долл млн млрд тыс др им ул см стр"
+    " рис табл напр".split()
+)
+_ABBREVIATIONS_WITHIN = frozenset("a.m p.m corp ph.d min max avg incl excl inkl exkl env usw u.s.a мин макс".split())
+_ABBREVIATIONS_OF_DIGITS = frozenset(
+    "no nos nr jan feb mar apr jun jul aug sep sept oct nov dec dez okt mär янв фев февр мар апр июн июл авг сен сент окт ноя нояб дек".split()
+)
+# A number with a point is an ordinal behind one of these words, in front of a month, and in front of "und 2.".
+_BEFORE_ORDINAL = re.compile(
+    r"(?<!\w)(?<!\bi )(?:am|vom|zum|zur|im|beim|den|dem|der|des|das|die|jede[mnrs]?|\d{1,2}\. (?:und|oder|bis|sowie))\s{1,2}\d{1,2}\Z",
+    re.IGNORECASE,
+)
+_AFTER_ORDINAL = re.compile(
+    r"\s{1,2}(?:(?:Januar|Februar|März|Mai|Juni|Juli|Oktober|Dezember)\b|(?:April|August|September|November)\s{1,2}\d{4}(?!\d)"
+    r"|(?:und|oder|bis|sowie)\s(?:(?:zum|zur|am|im|den|dem|der)\s)?\d{1,2}\.)"
 )
 _NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b", re.IGNORECASE)
 _CLAUSE_END = re.compile(r"[;:]|,\s+(?:but|however|yet|while|whereas|но|однако|а)\b|\b(?:but|however)\b", re.IGNORECASE)
 _SPACELESS = re.compile(f"[{SPACELESS}]")
 # What changes a number that ends in front of it, and what may do so.
 _BELONGS_TO_NUMBER = re.compile(
-    rf"\s?(?:%|‰|(?i:{'|'.join([*PERCENT_WORDS[1:], *POINT_WORDS, *SCALE_WORDS])})\b)|['’]\d{{3}}(?!\d)|{RAISED}"
+    rf"\s?(?:[{PERCENT_SIGNS}‰]|(?i:{'|'.join([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS])})\b)|['’]\d{{3}}(?!\d)|{RAISED}"
 )
 _MAY_BELONG_TO_NUMBER = re.compile(rf"\s?{OPEN_SCALE}|[ \u00a0\u202f\u2009]\d{{3}}(?!\d)")
 _MORE_NUMBER_WORDS = frozenset(
     "half twice double doubled triple tripled quarter dozen thousand million billion".split()
 )
+# Behind the end of a sentence may come closing quotation marks, of which some languages open with what others close.
 _SENTENCE_END = re.compile(
-    r"(?<![.!?…])[.!?…]+[\"'”’»)\]]*(?=\s|$)|[。！？]+[」』”’）]*|\n[ \t]*\n|\n(?=[ \t]*(?:[-*•#|]|\d{1,3}[.)]\s))"
+    r"(?<![.!?…])[.!?…]+(?:[\"'”’»“‘«)\]]|[ \u00a0\u202f]»(?!\w))*(?=\s|$)"
+    # A particle goes on with the sentence, as in 「…。」と; しかし starts one.
+    r"|[。！？]++(?:[」』”’）]++(?!と(?!ころ|くに|はいえ|りわけ)|って|など|から|[のがを]|に(?!もかか)|や(?!はり)|は(?!い)|で(?![もは])|も(?![しち]))|(?![」』”’）]))"
+    r"|\n[ \t]*\n|\n(?=[ \t]*(?:[-*•#|]|\d{1,3}[.)]\s))"
 )
+_QUOTATION_MARK = re.compile("[\"'”’»“‘«]")
+_NEXT = re.compile(r"\s*+(\S?)")
 _DECIMAL = re.compile(r"\d[.,]\d")
 # A minus sign in front of a number, not the dash of a range or a name.
-_MINUS = re.compile(r"(?<![\w)\]%])[-−–]")
+_MINUS = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}])[-−–]")
 # Thousands: "1'" in front of "200", and with a blank "1 " in front of "200" or "120" in front of " 000".
 _THREE_DIGITS = re.compile(r"\d{3}(?!\d)")
 _GROUP_BEFORE = re.compile(r"\d['’]")
@@ -160,7 +196,8 @@ _PLAIN_GROUP_AFTER = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3
 _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]")
 # "can" is a part of "can't".
 _NOT = re.compile(r"['’][tT](?!\w)")
-_LIST_MARKER = re.compile(r"\s*\d{1,3}\.")
+_LIST_MARKER = re.compile(r"\d{1,3}(?:\.\d{1,3})*\.")
+_BLANKS = re.compile(r"\s*+")
 _LAST_WORD = re.compile(r"[^\s(\[«“\"]*\Z")
 # A run of digits with what separates or groups them. It starts at the start of its digits, and nothing is read twice.
 _DIGITS = re.compile(
@@ -189,29 +226,49 @@ def sentences(text: str, start: int = 0, end: int | None = None) -> list[tuple[i
     """Where the sentences between two places of a text start and end, without the blanks around them.
 
     A sentence ends at ``.``, ``!``, ``?``, ``…`` or their Chinese and Japanese forms, at an empty line, and before
-    the item of a list, a heading or a table row. The point of an abbreviation, an initial, a decimal or a list
-    number does not end one.
+    the item of a list, a heading or a table row. The point of an abbreviation, an initial, a decimal, a list number
+    or an ordinal as in "am 14. März" does not end one.
     """
     end = len(text) if end is None else end
     found, at = [], start
+    first = _BLANKS.match(text, at, end).end()  # once for each sentence, however many points it has
     for match in _SENTENCE_END.finditer(text, start, end):
-        if match.group()[0] == ".":
-            word = _LAST_WORD.search(text, max(at, match.start() - 16), match.start())
-            last = word.group().lower() if word else ""
-            if _LIST_MARKER.fullmatch(text, at, match.end()):
-                continue
-            # "no." is an abbreviation only before a number, and a point inside quotation marks ends their sentence.
-            if last in ("no", "nos") and not text[match.end() : match.end() + 2].strip().isdigit():
-                last = ""
-            if not re.search("[\"'”’»]", match.group()) and (
-                last in ABBREVIATIONS or (len(last) == 1 and last.isalpha())
-            ):
-                continue
+        if match.group()[0] in ".!?…" and _goes_on(text, at, first, match, end):
+            continue
         found.append((at, match.end()))
         at = match.end()
+        first = _BLANKS.match(text, at, end).end()
     found.append((at, end))
     trimmed = [_trimmed(text, *span) for span in found]
     return [span for span in trimmed if span[0] < span[1]]
+
+
+def _goes_on(text: str, start: int, first: int, match: re.Match[str], end: int) -> bool:
+    """Whether a sentence goes on behind a sign that can end it. It starts at ``start``, its first word at ``first``."""
+    signs, after = match.group(), _NEXT.match(text, match.end(), end)[1]
+    quoted = _QUOTATION_MARK.search(signs) is not None
+    if after.islower() and (quoted or signs[0] == "…" or signs[:2] == ".."):
+        return True  # "Is it?" he asked; "North [...] is the fastest"
+    if signs[0] != ".":
+        return False
+    if _LIST_MARKER.fullmatch(text, first, match.end()):
+        return True
+    if quoted:  # a point inside quotation marks ends their sentence
+        return False
+    last = _LAST_WORD.search(text, max(start, match.start() - 16), match.start()).group().lower()
+    return (
+        last in ABBREVIATIONS
+        or (len(last) == 1 and last.isalpha())
+        or (last in _ABBREVIATIONS_WITHIN and (after.islower() or after.isdecimal()))
+        or (last in _ABBREVIATIONS_OF_DIGITS and after.isdecimal())
+        or (last.isdecimal() and len(last) <= 2 and _is_ordinal(text, start, match.start(), match.end()))
+    )
+
+
+def _is_ordinal(text: str, start: int, point: int, end: int) -> bool:
+    """Whether a number with a point behind it is an ordinal, as German writes them."""
+    before = _BEFORE_ORDINAL.search(text, max(start, point - 16), point)
+    return before is not None or _AFTER_ORDINAL.match(text, end) is not None
 
 
 def _trimmed(text: str, start: int, end: int) -> tuple[int, int]:
@@ -485,7 +542,7 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
     elif _is_word_character(needle[0]):
         before.append(rf"(?<!{word}{back})")
     if needle[0].isdecimal():
-        before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})", rf"(?<!(?<![\w)\]%])[-−–]{back})"]
+        before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})", rf"(?<!{_MINUS.pattern}{back})"]
         if _THREE_DIGITS.match(needle):
             before.append(rf"(?<!\d['’]{back})")
     if needle[0] in ".," and needle[1].isdecimal():
@@ -908,10 +965,10 @@ def _shape(node: ast.AST) -> tuple[Any, ...]:
     return type(node), named, *(_shape(child) for child in ast.iter_child_nodes(node))
 
 
-def _calculation(given: dict[str, Any], evidence: dict[int, NumberIndex], key: str) -> tuple[str | None, Number | None]:
+def _calculation(given: dict[str, Any], evidence: dict[int, Any], key: str) -> tuple[str | None, Number | None]:
     """The code for what is wrong with a calculation, or the number it gives.
 
-    ``evidence`` holds the numbers of each text an input may name by ``key``.
+    ``evidence`` holds for each text an input may name by ``key`` something that tells with ``has`` which numbers it has.
     """
     stated, inputs = _one_number(given["result"]), {}
     names = [name for name in given["inputs"] if _computation_expression.NAME.fullmatch(name)]
@@ -930,7 +987,8 @@ def _calculation(given: dict[str, Any], evidence: dict[int, NumberIndex], key: s
         or used != set(given["inputs"])
     ):
         return "calculation_not_allowed", None
-    for name, source in given["inputs"].items():
+    for name in sorted(given["inputs"]):  # which fault is reported first does not depend on the order of the object
+        source = given["inputs"][name]
         number = _one_number(source["number"])
         if number is None:
             return "calculation_not_allowed", None
@@ -952,6 +1010,11 @@ def _one_number(text: str) -> Number | None:
 
 
 # --------------------------------------------------------------------------- numbers
+
+
+def _values_of(text: str) -> list[Decimal]:
+    """The numbers of a text without their signs, to add or divide. Dates and times are none."""
+    return [number.value.copy_abs() for number in read_numbers(text) if number.kind not in ("date", "time")]
 
 
 class _Numbers:
@@ -992,6 +1055,10 @@ class _Numbers:
             if relation in places:
                 source, index, span = places[relation]
                 return found, code, source.seen(index, *span)
+        return self._judge_missing(number)
+
+    def _judge_missing(self, number: Number) -> tuple[str, str, None]:
+        """What a number is that the evidence does not have in any form."""
         if number.kind not in ("date", "time") and self._could_follow(number):
             return "computed", "number_looks_computed", None
         if not self._complete:
@@ -1000,13 +1067,15 @@ class _Numbers:
             return "nowhere", "number_may_be_a_word", None
         return "nowhere", "number_not_found", None
 
+    def _values(self) -> Iterable[list[Decimal]]:
+        """The numbers of each quote, one quote after the other."""
+        return (_values_of(index.text) for index in self._near)
+
     def _first_numbers(self, count: int) -> list[Decimal]:
         """The first different numbers of the quotes, without their signs. Later quotes are not read if they are enough."""
         first: dict[Decimal, None] = {}
-        for index in self._near:
-            first |= dict.fromkeys(
-                number.value.copy_abs() for number in read_numbers(index.text) if number.kind not in ("date", "time")
-            )
+        for values in self._values():
+            first |= dict.fromkeys(values)
             if len(first) >= count:
                 break
         return list(first)[:count]
@@ -1360,6 +1429,18 @@ def schemas() -> dict[str, dict[str, Any]]:
     return {operation: {"request": request, "result": _RESULTS[operation]} for operation, request in _REQUESTS.items()}
 
 
+def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
+    """The shape of a calculation. ``taken_from`` says where the number of each input is from."""
+    record, text = _core_requests.record, _core_requests.text
+    return record(
+        result=text(128),
+        expression=text(1024),
+        inputs=_core_requests.mapping(
+            record(**taken_from, number=text(128)), name=64, most=LIMITS["inputs_per_calculation"]
+        ),
+    )
+
+
 def _request_schemas() -> dict[str, dict[str, Any]]:
     record, listing, text, integer = (
         _core_requests.record,
@@ -1383,15 +1464,7 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
         location=location,
         absent_from=listing(named, LIMITS["absent_from_per_quote"]),
     )
-    calculation = record(
-        result=text(128),
-        expression=text(1024),
-        inputs=_core_requests.mapping(
-            record(evidence_index=integer(0, LIMITS["evidence_per_claim"] - 1), number=text(128)),
-            name=64,
-            most=LIMITS["inputs_per_calculation"],
-        ),
-    )
+    calculation = _calculation_shape(evidence_index=integer(0, LIMITS["evidence_per_claim"] - 1))
     claims = listing(
         record(
             id=given,
@@ -1419,6 +1492,54 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
     }
 
 
+def _result_shape(operation: str, **fields: Any) -> dict[str, Any]:
+    """The shape of a result: its version, why the request was refused, its hash, and the fields of its own."""
+    record, choice, either, null = (
+        _core_requests.record,
+        _core_requests.choice,
+        _core_requests.either,
+        _core_requests.NULL,
+    )
+    limit = either(_core_requests.integer(-_core_requests.MAX_INTEGER), null)
+    return record(
+        schema_version=choice(_core_requests.version(operation, "result")),
+        refusal=either(record(code=choice(*REFUSALS), path=_core_requests.text(), limit=limit), null),
+        request_sha256=either(_DIGEST, null),
+        **fields,
+    )
+
+
+def _finding_shape(seen: dict[str, Any]) -> dict[str, Any]:
+    """The shape of a finding. ``seen`` is the shape of the place that shows what was found."""
+    record, choice, either, null = (
+        _core_requests.record,
+        _core_requests.choice,
+        _core_requests.either,
+        _core_requests.NULL,
+    )
+    text, natural = _core_requests.text(), _core_requests.integer()
+    return record(
+        code=choice(*FINDINGS),
+        level=choice(*LEVELS),
+        rule=choice("exact", "guess"),
+        next_step=choice("fix_claim", "fix_quote", "fix_location", "find_evidence", "record_calculation", "ask_person"),
+        place=record(path=text, start=either(natural, null), end=either(natural, null), text=either(text, null)),
+        seen=either(seen, null),
+    )
+
+
+def _number_shape(*found: str) -> dict[str, Any]:
+    """The shape of a number of a text, with the places it can have been found in."""
+    natural = _core_requests.integer()
+    return _core_requests.record(
+        text=_core_requests.text(),
+        start=natural,
+        end=natural,
+        kind=_core_requests.choice("number", "percent", "points", "date", "time"),
+        found=_core_requests.choice(*found),
+    )
+
+
 def _result_schemas() -> dict[str, dict[str, Any]]:
     """The shapes of the results. They name no limit, so a raised limit of a request changes no result's version."""
     record, listing, choice, either = (
@@ -1428,18 +1549,9 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         _core_requests.either,
     )
     text, natural, null = _core_requests.text(), _core_requests.integer(), _core_requests.NULL
-    digest = {**text, "pattern": "^sha256:[0-9a-f]{64}$"}
-    level, outcome = choice(*LEVELS), choice("no_findings", *LEVELS, "refused")
+    digest, outcome = _DIGEST, _OUTCOME
     position = {"text_index": natural, "start": natural, "end": natural, "line": _core_requests.integer(1)}
-    finding = record(
-        code=choice(*FINDINGS),
-        level=level,
-        rule=choice("exact", "guess"),
-        next_step=choice("fix_claim", "fix_quote", "fix_location", "find_evidence", "record_calculation", "ask_person"),
-        place=record(path=text, start=either(natural, null), end=either(natural, null), text=either(text, null)),
-        seen=either(record(source=text, **position, text=text), null),
-    )
-    limit = either(_core_requests.integer(-_core_requests.MAX_INTEGER), null)
+    finding = _finding_shape(record(source=text, **position, text=text))
     evidence = record(
         source=text,
         quote_sha256=digest,
@@ -1455,13 +1567,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
             )
         ),
     )
-    number = record(
-        text=text,
-        start=natural,
-        end=natural,
-        kind=choice("number", "percent", "points", "date", "time"),
-        found=choice("evidence", "calculation", "rounded", "unclear", "source", "computed", "unknown", "nowhere"),
-    )
+    number = _number_shape("evidence", "calculation", "rounded", "unclear", "source", "computed", "unknown", "nowhere")
     judged = {
         "outcome": outcome,
         "findings": listing(finding),
@@ -1487,14 +1593,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         "compare_rounds": {"removed_findings": natural, "claims": listing(round_of)},
     }
     return {
-        operation: record(
-            schema_version=choice(_core_requests.version(operation, "result")),
-            refusal=either(record(code=choice(*REFUSALS), path=text, limit=limit), null),
-            request_sha256=either(digest, null),
-            outcome=outcome,
-            sources=sources,
-            **fields,
-        )
+        operation: _result_shape(operation, outcome=outcome, sources=sources, **fields)
         for operation, fields in own.items()
     }
 
@@ -1503,12 +1602,14 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
 REFUSALS = (
     "field_missing", "field_unknown", "field_type", "value_not_allowed", "name_not_allowed", "too_short", "too_long", "too_few", "too_many",
     "out_of_range", "id_repeated", "id_unknown", "text_not_unicode", "too_much_text", "too_much_search", "too_many_quotes",
-    "too_many_numbers",
+    "too_many_numbers", "too_many_units", "too_many_citations",
 )  # fmt: skip
 _GAPS = (
     "meaning", "quality_of_sources", "hedges", "negation_in_other_languages", "cause_of_difference", "numbers", "choice_of_calculation",
-    "words_in_scripts_without_spaces", "units", "numbers_in_words", "numbers_in_names",
+    "words_in_scripts_without_spaces", "units", "numbers_in_words", "numbers_in_names", "omissions", "headings",
 )  # fmt: skip
+_DIGEST = {**_core_requests.text(), "pattern": "^sha256:[0-9a-f]{64}$"}
+_OUTCOME = _core_requests.choice("no_findings", *LEVELS, "refused")
 _REQUESTS = _request_schemas()
 _RESULTS = _result_schemas()
 

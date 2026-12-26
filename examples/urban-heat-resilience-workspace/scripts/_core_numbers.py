@@ -31,7 +31,8 @@ OPEN_SCALES = {
     "k": 3, "m": 6, "mn": 6, "mio": 6, "b": 9, "bn": 9, "mrd": 9, "t": 12, "tn": 12,
     "百": 2, "千": 3, "万": 4, "萬": 4, "百万": 6, "百萬": 6, "千万": 7, "千萬": 7, "亿": 8, "億": 8,
 }  # fmt: skip
-PERCENT_WORDS = ("%", "percent", "pct", "per cent", "процент", "процента", "процентов")
+PERCENT_SIGNS = "%％"
+PERCENT_WORDS = ("percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent")
 POINT_WORDS = ("percentage point", "percentage points", "pp")
 MONTHS = (
     ("January", "Jan", "января", "январь"), ("February", "Feb", "февраля", "февраль"), ("March", "Mar", "марта", "март"),
@@ -76,8 +77,8 @@ def _any_of(words: Iterable[str]) -> str:
 # or after a point starts no number, but a script without blanks between words may have its letters there.
 _LETTER = rf"[^\W\d_{SPACELESS}]"
 _GROUPED = rf"(?:[{_FIXED_BLANKS} ]\d{{3}})+(?!\d)(?:[{_SEPARATORS}]\d+)?"
-_SIGN = rf"(?<![\w)\]%])(?P<sign>[{_SIGNS}])"
-_UNIT = _any_of([*PERCENT_WORDS[1:], *POINT_WORDS, *SCALE_WORDS])
+_SIGN = rf"(?<![\w)\]{PERCENT_SIGNS}])(?P<sign>[{_SIGNS}])"
+_UNIT = _any_of([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS])
 OPEN_SCALE = (
     rf"(?:(?i:{_any_of(scale for scale in OPEN_SCALES if scale.isascii())})\b"
     rf"|{_any_of(scale for scale in OPEN_SCALES if not scale.isascii())})"
@@ -86,7 +87,7 @@ OPEN_SCALE = (
 _REST = (
     rf"(?:[eE](?P<exponent>[-+−–]\d{{1,3}}(?!\d)|\d{{1,3}}(?![^\W_])))?(?![eE][-+−–]?\d)"
     rf"(?P<power>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{{1,3}}+(?![⁰¹²³⁴⁵⁶⁷⁸⁹])|\^\{{?[-+−]?\d{{1,3}}(?!\d)\}}?|[{_FRACTIONS}])?(?!\^|{_LETTER}+\d)"
-    rf"(?P<unit>\s?(?:%|‰|(?i:{_UNIT})\b|{OPEN_SCALE}))?"
+    rf"(?P<unit>\s?(?:[{PERCENT_SIGNS}‰]|(?i:{_UNIT})\b|{OPEN_SCALE}))?"
 )
 # The digits are taken all or not at all: "120x80" is a name and not the number 12.
 _NUMBERS = (
@@ -101,7 +102,11 @@ _SCANS = tuple(
     re.compile("(" + re.sub(r"\?P<(?:exponent|power|unit)>", "?:", pattern.pattern) + ")") for pattern in _NUMBERS
 )
 _RAISED = re.compile(RAISED)
-_ADDRESS = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}://[^\s\"'<>|\\^`{}]+", re.IGNORECASE)
+# An address ends where a script without blanks or its punctuation goes on.
+_ADDRESS = re.compile(
+    rf"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,30}}://[^\s\"'<>|\\^`{{}}{SPACELESS}\u3000-\u303f\uff00-\uffef]+",
+    re.IGNORECASE,
+)
 _MARKER = re.compile(
     r"(?m)^[ \t]*(?:#{1,6}[ \t]+)?(?:\d{1,3}(?:\.\d{1,3})*[.)](?=[ \t])|(?<=#[ \t])\d{1,3}(?:\.\d{1,3})*(?=[ \t]))"
 )
@@ -143,7 +148,7 @@ _PART_BEFORE = _word_beside(
 )
 # ... "two million", "two percent", "two thirds", "two point five", "two and a half".
 _PART_AFTER = _word_beside(
-    rf"\s?[%‰]|{_APART}(?:(?:{_SCALE_WORD}|{_any_of([*PERCENT_WORDS[1:], *POINT_WORDS])}|dozen|(?:{_any_of(_FRACTION_WORDS)})s"
+    rf"\s?[{PERCENT_SIGNS}‰]|{_APART}(?:(?:{_SCALE_WORD}|{_any_of([*PERCENT_WORDS, *POINT_WORDS])}|dozen|(?:{_any_of(_FRACTION_WORDS)})s"
     rf"|point{_APART}{_NUMBER_WORD}|and{_APART}(?:an?|{_NUMBER_WORD}){_APART}(?:half|quarter|{_any_of(_FRACTION_WORDS)})s?)\b)"
 )
 # "twenty-four" is neither 20 nor 4, and "a hundred and four" neither 100 nor 4.
@@ -413,7 +418,7 @@ def _numbers_of(match: re.Match[str], decimal: str | None, row: bool) -> list[Nu
             mark, others = f"^{power}", [*others, _ARITHMETIC.power(value, power)]
     if unit in POINT_WORDS:
         kind, end = "points", match.end()
-    elif unit in PERCENT_WORDS or unit == "‰":
+    elif unit in PERCENT_WORDS or unit in (*PERCENT_SIGNS, "‰"):
         kind, end, shift = "percent", match.end(), shift - (unit == "‰")
     elif unit in SCALE_WORDS:
         others, shift, end = [*others, value], shift + SCALE_WORDS[unit], match.end()
@@ -471,10 +476,11 @@ def compare_numbers(wanted: Number, seen: Number) -> str | None:
         return UNCLEAR if any(wanted.value == reading[2] for reading in (seen.value, *seen.others)) else None
     if seen.kind == "time":
         return None
+    if (wanted.kind, wanted.mark, wanted.text.split()) == (seen.kind, seen.mark, seen.text.split()):
+        return SAME  # even if the rest of one text shows another decimal sign than that of the other
     mine = {value.copy_abs() for value in (wanted.value, *wanted.others)}
     theirs = {value.copy_abs() for value in (seen.value, *seen.others)}
-    certain = (wanted.firm and seen.firm) or wanted.text.split() == seen.text.split()
-    if certain and wanted.kind == seen.kind:
+    if wanted.firm and seen.firm and wanted.kind == seen.kind:
         # "1.5 M" and "1.5 B" are read as 1.5 and are not the same.
         alike = SAME if wanted.mark == seen.mark else UNCLEAR
         if wanted.value == seen.value:
@@ -548,6 +554,7 @@ class _Moments:
         self.all = moments
         self.dates = [moment for moment in first.values() if moment.kind == "date"]
         self._by_day: dict[int | None, Number] = {}
+        # The dates of a text by year, month and day, by month and day, and by year and month.
         self._by_date: dict[tuple[Any, ...], list[Number]] = {}
         self._by_time: dict[tuple[int | None, ...], Number] = {}
         for moment in first.values():
@@ -557,8 +564,8 @@ class _Moments:
                 continue
             for year, month, day in (moment.value, *moment.others):
                 self._by_day.setdefault(day, moment)
-                self._by_date.setdefault(("day", month, day), []).append(moment)
-                self._by_date.setdefault(("month", year, month), []).append(moment)
+                for key in ((year, month, day), ("day", month, day), ("month", year, month)):
+                    self._by_date.setdefault(key, []).append(moment)
 
     def with_day(self, value: Decimal) -> Number | None:
         """The first date on some day of a month."""
@@ -569,11 +576,11 @@ class _Moments:
         if wanted.kind == "time":
             seen = self._by_time.get(wanted.value[:2] if wanted.value[2] is None else wanted.value)
             return [] if seen is None else [seen]
-        keys = [
-            key
-            for year, month, day in (wanted.value, *wanted.others)
-            for key in (("day", month, day), ("day", month, None), ("month", year, month))
-        ]
+        keys: list[tuple[Any, ...]] = []
+        for year, month, day in (wanted.value, *wanted.others):
+            keys += [(year, month, day), (None, month, day), (year, month, None)]
+            # Only a date without a year can be one of any year, and only one without a day any day of its month.
+            keys += [("day", month, day)] if year is None else [("month", year, month)] if day is None else []
         found = {date.start: date for key in keys for date in self._by_date.get(key, ())}
         return [found[start] for start in sorted(found)]
 
@@ -735,9 +742,8 @@ class NumberIndex:
     def _closest(self, wanted: Number) -> tuple[str, tuple[int, int]] | None:
         readings = [reading.copy_abs() for reading in (wanted.value, *wanted.others)]
         same, _ = self._table(digits_of(format(readings[0], "f")))
-        key = (wanted.kind, wanted.mark, wanted.value)
-        found = [same.get((*key, None), {})] if wanted.firm else []
-        found.append(same.get((*key, tuple(wanted.text.split())), {}))
+        found = [same.get((wanted.kind, wanted.mark, wanted.value), {})] if wanted.firm else []
+        found.append(same.get((wanted.kind, wanted.mark, tuple(wanted.text.split())), {}))
         if (place := self._first(found)) is not None:
             return SAME, place
         rounded, nearly = self._rounded_from(wanted) if wanted.firm else ({}, {})
@@ -785,9 +791,11 @@ class NumberIndex:
                 number, group = self._number(index), self._group[index]
                 if number is None:
                     continue
-                key = (number.kind, number.mark, number.value)
-                for words in (*((None,) if number.firm else ()), tuple(number.text.split())):
-                    same.setdefault((*key, words), {}).setdefault(group, index)
+                keys: list[tuple[Any, ...]] = [(number.kind, number.mark, tuple(number.text.split()))]
+                if number.firm:
+                    keys.append((number.kind, number.mark, number.value))
+                for key in keys:
+                    same.setdefault(key, {}).setdefault(group, index)
                 for reading in (number.value, *number.others):
                     unclear.setdefault((number.kind, reading.copy_abs()), {}).setdefault(group, index)
             self._tables[digits] = same, unclear

@@ -611,6 +611,48 @@ def test_an_index_finds_what_comparing_with_every_number_finds():
     assert seen == {"same", "rounded", "unclear", None}
 
 
+def test_an_address_ends_where_chinese_text_goes_on():
+    text = "见https://e.org/a81，北方99分。见https://e.org/b82北方98分"
+    assert [number.text for number in N.read_numbers(text)] == ["99", "98"]
+
+
+def test_looking_a_date_up_agrees_with_comparing_every_date():
+    choose = random.Random(11)  # noqa: S311
+
+    def date():
+        day, month, year = choose.randrange(1, 14), choose.choice([3, 4, 5]), choose.choice([2024, 2025, 2026])
+        name = {3: "March", 4: "April", 5: "May"}[month]
+        return choose.choice(
+            [
+                f"{day} {name} {year}",
+                f"{name} {day}, {year}",
+                f"{day} {name}",
+                f"{name} {day}",
+                f"{name} {year}",
+                f"{year}-{month:02}-{day:02}",
+                f"{day:02}/{month:02}/{year}",
+                f"{day:02}.{month:02}.{year}",
+            ]
+        )
+
+    seen = {}
+    for _ in range(3000):
+        text = "; ".join(date() for _ in range(choose.randrange(1, 7)))
+        dates, index = N.read_numbers(text), N.NumberIndex(text)
+        for _ in range(4):
+            wanted = one(date())
+            relations = [N.compare_numbers(wanted, other) for other in dates]
+            closest = next((name for name in ("same", "unclear") if name in relations), None)
+            found = index.relation(wanted)
+            if closest is not None:
+                first = dates[relations.index(closest)]
+                assert found == (closest, (first.start, first.end)), (text, wanted)
+            else:  # the day alone, with its year behind it, can still make it unclear
+                assert found is None or found[0] == "unclear", (text, wanted)
+            seen[closest] = seen.get(closest, 0) + 1
+    assert min(seen[name] for name in ("same", "unclear", None)) > 500
+
+
 @pytest.mark.parametrize(
     "piece",
     ["1", "1,", "1 ", "1.", "1:", "1/1/", "-", " ", "\n", "1 May 2020 ", "10:15:04 ", "http://1 ", "three", "٣"],
