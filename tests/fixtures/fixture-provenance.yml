@@ -320,3 +320,223 @@ fixtures:
     transformations: Only the documents the conformance vectors need were copied, with their case names, from the wheel agent_wiki_cli-6.2.0-py3-none-any.whl (sha256 538afaac...b9381dcb2) into one file. One more document is derived from a copied one (the path policy receipt changed and the packet identifier recomputed); it is marked as derived in the file.
     shipped_paths:
       - tests/fixtures/qualified-context-packets/**
+  - <<: *synthetic_defaults
+    stable_id: labelled-pairs-statements
+    source_work: Project-authored statements about openly licensed works, right and wrong on purpose, with places in the passages, and what the checks said to them
+    created_at: 2026-12-27
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/pairs.jsonl
+      - tests/fixtures/labelled-pairs/shares.json
+      - tests/fixtures/labelled-pairs/SOURCES.md
+  - stable_id: labelled-pairs-insects-2017
+    classification: redistributable_third_party
+    source_work: "More than 75 percent decline over 27 years in total flying insect biomass in protected areas. PLOS ONE 12(10), 2017"
+    origin_url: https://doi.org/10.1371/journal.pone.0185809
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Caspar A. Hallmann, Martin Sorg, Eelke Jongejans, Henk Siepel, Nick Hofland, Heinz Schwan, Werner Stenmans, Andreas Müller, Hubert Sumser, Thomas Hörren, Dave Goulson, Hans de Kroon"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/insects-2017.en.json
+  - stable_id: labelled-pairs-insects-2024
+    classification: redistributable_third_party
+    source_work: "No recovery in the biomass of flying insects over the last decade in German nature protected areas. Ecology and Evolution 14(3), 2024"
+    origin_url: https://doi.org/10.1002/ece3.11182
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Roland Mühlethaler, Sebastian Köthe, Thomas Hörren, Martin Sorg, Lisa Eichler, Gerlind U. C. Lehmann"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/insects-2024.en.json
+  - stable_id: labelled-pairs-climate-2023
+    classification: redistributable_third_party
+    source_work: "Indicators of Global Climate Change 2023: annual update of key indicators of the state of the climate system and human influence. Earth System Science Data 16, 2024"
+    origin_url: https://doi.org/10.5194/essd-16-2625-2024
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Piers M. Forster and 58 others"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/climate-2023.en.json
+  - stable_id: labelled-pairs-climate-2024
+    classification: redistributable_third_party
+    source_work: "Indicators of Global Climate Change 2024: annual update of key indicators of the state of the climate system and human influence. Earth System Science Data 17, 2025"
+    origin_url: https://doi.org/10.5194/essd-17-2641-2025
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Piers M. Forster and 60 others"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/climate-2024.en.json
+  - stable_id: labelled-pairs-prices-2026-09
+    classification: redistributable_third_party
+    source_work: "Consumer price inflation, UK: September 2026. Statistical bulletin, 2026"
+    origin_url: https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/september2026
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Office for National Statistics"
+    license: OGL-UK-3.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/prices-2026-09.en.json
+  - stable_id: labelled-pairs-prices-2026-10
+    classification: redistributable_third_party
+    source_work: "Consumer price inflation, UK: October 2026. Statistical bulletin, 2026"
+    origin_url: https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/october2026
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Office for National Statistics"
+    license: OGL-UK-3.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/prices-2026-10.en.json
+  - stable_id: labelled-pairs-long-contexts
+    classification: redistributable_third_party
+    source_work: "Lost in the Middle: How Language Models Use Long Contexts. Transactions of the Association for Computational Linguistics 12, 2024"
+    origin_url: https://doi.org/10.1162/tacl_a_00638
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Nelson F. Liu, Kevin Lin, John Hewitt, Ashwin Paranjape, Michele Bevilacqua, Fabio Petroni, Percy Liang"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/long-contexts.en.json
+  - stable_id: labelled-pairs-overweight
+    classification: redistributable_third_party
+    source_work: "Übergewicht und Adipositas bei Erwachsenen in Deutschland – Ergebnisse der Studie GEDA 2019/2020-EHIS; English edition: Overweight and obesity among adults in Germany - Results from GEDA 2019/2020-EHIS. Journal of Health Monitoring 7(3), Robert Koch-Institut, 2022"
+    origin_url: https://edoc.rki.de/handle/176904/10231
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Anja Schienkiewitz, Ronny Kuhnert, Miriam Blume, Gert B.M. Mensink"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/overweight.de.json
+      - tests/fixtures/labelled-pairs/passages/overweight.en.json
+  - stable_id: labelled-pairs-lyme
+    classification: redistributable_third_party
+    source_work: "Surveillance for Lyme disease in Canada, 2009–2019; French edition: Surveillance de la maladie de Lyme au Canada, 2009 à 2019. Canada Communicable Disease Report 48(5), Public Health Agency of Canada, 2022"
+    origin_url: https://doi.org/10.14745/ccdr.v48i05a05
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Salima Gasmi, Jules Koffi, Mark Nelder, Curtis Russell, Scott Graham-Derham, Lisa Lachance, Bijay Adhikari, Jacqueline Badcock, Shamara Baidoobonso, Beverly Billard, Beth Halfyard, Stéphanie Jodoin, Mayank Singal, Annie-Claude Bourgeois"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/lyme.en.json
+      - tests/fixtures/labelled-pairs/passages/lyme.fr.json
+  - stable_id: labelled-pairs-iron
+    classification: redistributable_third_party
+    source_work: "Estado de hierro y propuesta de ajuste de hemoglobina por altitud en niños de 6 a 8 meses residentes en Lima, Arequipa, Cusco y Puno. Revista Peruana de Medicina Experimental y Salud Pública 40(4), 2023"
+    origin_url: https://doi.org/10.17843/rpmesp.2023.404.12573
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Juan Pablo Aparco, Gabriela Santos-Antonio, William Bautista-Olortegui, Katherine Alvis-Chirinos, Patricia Velarde-Delgado, Paul Hinojosa-Mamani, Gilmer Solis-Sanchez, Flor Eliana Santa Cruz, Nelly Zavaleta"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/iron.es.json
+  - stable_id: labelled-pairs-anaemia-criteria
+    classification: redistributable_third_party
+    source_work: "¿Cuánto ha cambiado la prevalencia de anemia en mujeres peruanas con los criterios de la OMS 2024? análisis de la ENDES 2023. Revista Peruana de Medicina Experimental y Salud Pública 41(3), 2024"
+    origin_url: https://doi.org/10.17843/rpmesp.2024.413.13993
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Akram Hernández-Vásquez, Jamee Guerra Valencia, Rodrigo Vargas-Fernández"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/anaemia-criteria.es.json
+  - stable_id: labelled-pairs-glaciers
+    classification: redistributable_third_party
+    source_work: "Результаты геодезических измерений баланса массы некоторых ледников Заилийского Алатау. Лёд и снег 62(4), 2022"
+    origin_url: https://doi.org/10.31857/S2076673422040149
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "А. Л. Кокарев, В. П. Капица, Т. Больх, И. В. Северский, Н. Е. Касаткин, М. Шахгеданова, З. С. Усманова"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/glaciers.ru.json
+  - stable_id: labelled-pairs-snow-dust
+    classification: redistributable_third_party
+    source_work: "Микроэлементы в пыли снежного покрова на примере городов Тюмень и Тобольск. Лёд и снег 63(3), 2023"
+    origin_url: https://doi.org/10.31857/S2076673423030146
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "А. В. Захарченко, А. А. Тигеев"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/snow-dust.ru.json
+  - stable_id: labelled-pairs-climate-japan
+    classification: redistributable_third_party
+    source_work: "気候変動監視レポート. Web edition, read in December 2026"
+    origin_url: https://www.data.jma.go.jp/cpdinfo/monitor/index.html
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "気象庁 (Japan Meteorological Agency)"
+    license: LicenseRef-Public-Data-License-1.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://www.digital.go.jp/resources/open_data/public_data_license_v1.0
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
+    shipped_paths:
+      - tests/fixtures/labelled-pairs/passages/climate-japan.ja.json

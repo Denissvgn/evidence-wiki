@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 The EvidenceWiki source distribution contains project-authored synthetic test fixtures under
-`tests/fixtures/`. Those fixtures are covered by this repository's MIT license.
+`tests/fixtures/`, and the third-party fixtures named below. The project-authored fixtures are covered by this repository's MIT license.
 All other project-authored source code, documentation, templates, and examples
 are also released under the repository MIT license.
 Provider names, standards designations, publication identifiers, and reserved or
@@ -20,7 +20,7 @@ content, its entry must record the source work, version, origin and terms URLs,
 retrieval date, rights holder where known, redistribution permission,
 attribution, transformations, and every shipped path before the content lands.
 
-Two fixtures are the exceptions, each recorded in the inventory as
+The following fixtures are the exceptions, each recorded in the inventory as
 `redistributable_third_party`.
 
 `tests/fixtures/retired-scripts/shipped-versions.tar.xz` (inventory entry
@@ -46,6 +46,14 @@ path policy receipt is changed and the packet identifier recomputed, and the fil
 marks it as derived. The complete permission and copyright notice is in
 `tests/fixtures/retired-scripts/LICENSE-agent-wiki-cli.txt`. The packets serve as inputs to
 conformance tests of the pinned validator; no workspace script imports them.
+
+`tests/fixtures/labelled-pairs/passages/` holds paragraphs of 14 openly licensed publications, one inventory
+entry for each: `labelled-pairs-insects-2017`, `labelled-pairs-insects-2024`, `labelled-pairs-climate-2023`, `labelled-pairs-climate-2024`, `labelled-pairs-prices-2026-09`, `labelled-pairs-prices-2026-10`, `labelled-pairs-long-contexts`, `labelled-pairs-overweight`, `labelled-pairs-lyme`, `labelled-pairs-iron`, `labelled-pairs-anaemia-criteria`, `labelled-pairs-glaciers`, `labelled-pairs-snow-dust`, `labelled-pairs-climate-japan`.
+They are not covered by this repository's MIT license. Eleven are licensed under Creative Commons Attribution 4.0
+International, two under the Open Government Licence v3.0 and one under the Public Data License 1.0 of Japan.
+`tests/fixtures/labelled-pairs/SOURCES.md` gives the title, the authors, the source and the licence of each, and says
+what was changed. The statements about them in `pairs.jsonl` were written for this project; many are wrong on
+purpose and say nothing about the works or their authors.
 
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.
