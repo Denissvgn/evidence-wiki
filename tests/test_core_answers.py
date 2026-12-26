@@ -1068,6 +1068,7 @@ def test_an_awkward_answer_takes_linear_time(piece):
         "**" + "a*" * 30_000,
         "a|b\n|-|\n" + "|" * 60_000,
     ],
+    ids=["blanks and points", "citations and points", "a long citation", "stars", "bars"],
 )
 def test_long_runs_in_an_answer_take_linear_time(answer):
     timed(answering(answer))
