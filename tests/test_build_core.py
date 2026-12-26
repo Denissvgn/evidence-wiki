@@ -36,7 +36,10 @@ MISSING_YAML = "No module named 'yaml', which evidence_wiki_core.{0} needs; inst
 
 
 # Core scripts that only the workspace's own commands use; no verification code reaches them.
-NOT_SHIPPED = {"_academic_identity", "_request_kinds", "_request_scope"}
+WORKSPACE_ONLY = {"_academic_identity", "_request_kinds", "_request_scope"}
+# The checks on claims, which no public module of the package offers yet.
+NOT_OFFERED = {"_core_claims", "_core_numbers", "_core_requests"}
+NOT_SHIPPED = WORKSPACE_ONLY | NOT_OFFERED
 
 
 def test_the_map_ships_the_core_scripts_and_the_snapshot_qualifier():

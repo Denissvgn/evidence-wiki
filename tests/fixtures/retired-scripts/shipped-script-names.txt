@@ -18,10 +18,13 @@ _computation_service.py
 _core_artifacts.py
 _core_bounds.py
 _core_canonical.py
+_core_claims.py
 _core_market.py
+_core_numbers.py
 _core_packets.py
 _core_quotes.py
 _core_records.py
+_core_requests.py
 _core_shapes.py
 _core_signatures.py
 _core_structured.py

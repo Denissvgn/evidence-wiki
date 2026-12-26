@@ -1,0 +1,1438 @@
+"""What a claim's quotes, numbers and comparisons are found to be, and that nothing passes for more than it is."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import warnings
+from decimal import ROUND_UP, Decimal, localcontext
+from pathlib import Path
+
+import pytest
+
+from tests._script_loader import load_isolated_module_uncached
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "workspace-template" / "scripts"
+C = load_isolated_module_uncached("_core_claims_under_test", SCRIPTS / "_core_claims.py")
+TASK = "Search takes 2.4 seconds on the project list. There were 24 tests. Two customers asked for a faster filter."
+SEARCH = "Search takes 2.4 seconds on the project list."
+SCORES = "Accuracy was 81.4 for North and 79 for South."
+
+
+def source(name, *texts, complete=True):
+    return {"id": name, "complete": complete, "texts": list(texts)}
+
+
+def quote(name, text, location=None, absent=()):
+    return {"source": name, "quote": text, "location": location, "absent_from": list(absent)}
+
+
+def claim(text, *evidence, calculations=(), name="c"):
+    return {"id": name, "text": text, "evidence": list(evidence), "calculations": list(calculations)}
+
+
+def calculation(result, expression, **inputs):
+    return {
+        "result": result,
+        "expression": expression,
+        "inputs": {name: {"evidence_index": 0, "number": number} for name, number in inputs.items()},
+    }
+
+
+def request(operation, sources, **fields):
+    return {"schema_version": f"evidence-{operation.replace('_', '-')}-request/v1", "sources": sources, **fields}
+
+
+def answer(operation, given):
+    """The result of a request; every one fits its schema and is the same when asked again."""
+    before = copy.deepcopy(given)
+    result = getattr(C, operation)(given)
+    assert given == before, "the request was changed"
+    assert C._core_requests.shape_refusal(json.loads(json.dumps(result)), C.schemas()[operation]["result"]) is None
+    return result
+
+
+def check(sources, *claims):
+    result = answer("check_claims", request("check_claims", sources, claims=list(claims)))
+    assert result["refusal"] is None
+    return result["claims"]
+
+
+def codes(checked):
+    return [finding["code"] for finding in checked["findings"]]
+
+
+def one(evidence_text, claim_text, quoted, **options):
+    """The codes for one claim with one quote from one text."""
+    calculations = options.pop("calculations", ())
+    return codes(
+        check(
+            [source("s", evidence_text, **options)], claim(claim_text, quote("s", quoted), calculations=calculations)
+        )[0]
+    )
+
+
+# ------------------------------------------------------------------------ quotes
+
+
+@pytest.mark.parametrize(
+    "text, quoted, expected",
+    [
+        ("The mean rose by 12.4 degrees in May.", "2.4 degrees in May", ["quote_cuts_number"]),
+        ("It fell to -2.4 degrees at night.", "2.4 degrees at night", ["quote_cuts_number"]),
+        ("In all 1,200 patients took part.", "200 patients took part", ["quote_cuts_number"]),
+        ("It rose from 7 to 12.4 at noon.", "It rose from 7 to 12", ["quote_cuts_number"]),
+        ("The response was 12% in arm A.", "The response was 12", ["quote_cuts_number"]),
+        ("The firm earned 2.4 million in May.", "The firm earned 2.4", ["quote_cuts_number"]),
+        ("Доход вырос до 2,4 млн рублей.", "Доход вырос до 2,4", ["quote_cuts_number"]),
+        ("The drug was ineffective in mice.", "effective in mice", ["quote_cuts_word"]),
+        ("They do not differ, and it can't be.", "They do not differ, and it can", ["quote_cuts_word"]),
+        ("the cafe\u0301 on the corner", "on the cafe", ["quote_not_found"]),
+        ("we met at the cafe\u0301 on Monday", "we met at the cafe", ["quote_cuts_word"]),
+        ("There is no evidence that coffee causes cancer.", "coffee causes cancer", ["quote_follows_negation"]),
+        ("Нет доказательств, что кофе вызывает рак.", "кофе вызывает рак", ["quote_follows_negation"]),
+        ("It isn't true, but coffee causes cancer.", "coffee causes cancer", []),
+        ("There is no bread. Later coffee causes cancer.", "coffee causes cancer", []),
+        ("The mean rose by 12.4 degrees in May.", "The mean  rose by 12.4 DEGREES", []),
+        ("The evi-\ndence shows growth this year.", "evidence shows growth", []),
+        ("The evi-\u00a0\ndence shows growth this year.", "evidence shows growth", []),
+        ("The mean rose by 12.4 degrees in May.", "the mean sank by 12.4", ["quote_not_found"]),
+        ("The mean rose by 12.4 degrees in May.", " \u00ad\n", ["quote_blank"]),
+        ("There were 24 tests and more.", "24", ["quote_short"]),
+        ("Two customers asked for it.", "customers", ["quote_short"]),
+        ("We saw 12.4 degrees in May.", ".4 degrees in May", ["quote_cuts_number"]),
+        ("The mean rose by 12.4 degrees.", "The mean rose by 12.", ["quote_cuts_number"]),
+        ("The mean rose by 12. Then more.", "The mean rose by 12.", []),
+        ("All of the big cats ran.", "the big cat", ["quote_cuts_word"]),
+        ("All of the bigger cats ran.", "the big cats", ["quote_not_found"]),
+        ("All of the big cats ran.", "the big cats", []),
+        ("All of the big cat ran.", "the big cat", ["quote_short"]),
+        ("All of the thousand cats ran.", "thousand cats", ["quote_short"]),
+        ("It is not a b c d e f g h coffee causes cancer.", "coffee causes cancer", ["quote_follows_negation"]),
+        ("It is not a b c d e f g h i coffee causes cancer.", "coffee causes cancer", []),
+        ("In the 19 2005 words were written.", "2005 words were written", []),
+        ("数数数", "数数", ["quote_short"]),
+        ("a list\nTotal:  85.15\nand more", "Total: 85.15", []),
+        ("That is all. Yes! It is.", "Yes!", []),
+        ("The rate is 12. The rate is 12. Then more.", "The rate is 12", ["quote_ambiguous"]),
+        ("It was 12.4 degrees. Now 2.4 degrees is right.", "2.4 degrees is right", []),
+        ("Бюджет 1 200 рублей на год", "200 рублей на год", ["quote_may_cut_number"]),
+        ("Бюджет 1\u202f200 рублей на год", "200 рублей на год", ["quote_may_cut_number"]),
+        ("数据显示温度上升了百分之五。", "温度上升了百分", []),
+        ("ผลการทดลองแสดงให้เห็นว่าอุณหภูมิสูงขึ้น", "แสดงให้เห็นว่า", []),
+        ('{"delta":-2.4,"unit":"C" here}', '2.4,"unit":"C" here', ["quote_cuts_number"]),
+        ("|-2.4| points are there", "2.4| points are there", ["quote_cuts_number"]),
+        ("On pages 12-24 there are words.", "24 there are words", []),
+        ("It rose by 5 pct in May.", "It rose by 5", ["quote_cuts_number"]),
+        ("It rose by 5 pp in May.", "It rose by 5", ["quote_cuts_number"]),
+        ("It rose by 5‰ in May.", "It rose by 5", ["quote_cuts_number"]),
+        ("It fell by a factor of 10⁻³ in all.", "It fell by a factor of 10", ["quote_may_cut_number"]),
+        ("It is called model-3 and has 10⁻³ of it.", "IT is called model", []),
+        ("2.4 degrees in May it was.", "4 degrees in May", ["quote_cuts_number"]),
+        ("1 200 francs were paid.", "200 francs were paid", ["quote_may_cut_number"]),
+        ("It fell by a factor of 10^-3 in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
+        ("It fell by a factor of 10^{-3} in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
+        ("It stands on the pages 10-30 there.", "It STANDS on the pages 10", []),
+        ("It fell by a factor of 10³ in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
+        ("It took about 3½ hours in all.", "It took about 3", ["quote_cuts_number"]),
+        ("It rose by 5 ppl in May.", "It rose by 5", []),
+        ("The sum was 2.4 bn in May.", "The sum was 2.4", ["quote_may_cut_number"]),
+        ("The sum was 2.4 bnd in May.", "The sum was 2.4", []),
+        ("1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
+        ("In all 1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
+        ("In all 1'2000 francs were paid.", "2000 francs were paid", []),
+        ("In 24万元 of them it rose", "In 24", ["quote_short", "quote_may_cut_number"]),
+        ("1’200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
+        ("The sum was 120'000 francs.", "The sum was 120", ["quote_cuts_number"]),
+        ("The sum was 120 000 francs.", "The sum was 120", ["quote_may_cut_number"]),
+        ("The sum was 1 120 000 francs.", "The sum was 1 120", ["quote_may_cut_number"]),
+        ("The sum was 120 0000 francs.", "The sum was 120", []),
+        ("We saw in 2005 100 words.", "We saw in 2005", []),
+        ("दवा निष्प्रभावी है और सस्ती है", "प्रभावी है और सस्ती है", ["quote_cuts_word"]),
+        ("we met at the cafe\u0301s of Paris", "we met at the cafe\u0301", ["quote_cuts_word"]),
+        ("we met at the cafe\u0301 of Paris", "we met at the cafe\u0301", []),
+        ("There is no proof that it works. So it works here.", "it works", ["quote_ambiguous", "quote_short"]),
+        ("No proof that it works here. And it works here.", "it works here", ["quote_ambiguous"]),
+    ],
+)
+def test_a_quote_counts_only_where_it_stands_whole(text, quoted, expected):
+    assert one(text, "x", quoted) == expected
+
+
+def test_the_sentence_of_a_quote_ends_where_the_next_one_starts():
+    checked = check([source("s", "他来了。她走了！我看见了。")], claim("x", quote("s", "她走了！")))[0]
+    assert (codes(checked), checked["evidence"][0]["sentence"]) == ([], "她走了！")
+
+
+def test_a_quote_missing_from_an_incomplete_source_is_never_called_wrong():
+    assert one("The drug was ineffective in", "x", "a quite different text", complete=False) == [
+        "quote_not_in_given_part"
+    ]
+    assert one("The drug was ineffective in", "x", "effective in", complete=False) == ["quote_not_in_given_part"]
+    assert one("", "x", "any quote at all", complete=False) == ["quote_not_in_given_part"]
+
+
+def test_a_position_is_an_exact_slice_and_comes_with_its_sentence():
+    text = "First line.\nDr. Smith saw 12.4 degrees, e.g. in May. Then nothing."
+    evidence = check([source("s", "other", text)], claim("x", quote("s", "saw 12.4 degrees")))[0]["evidence"][0]
+    place = evidence["position"]
+    assert text[place["start"] : place["end"]] == "saw 12.4 degrees"
+    assert (place["text_index"], place["line"], evidence["match"]) == (1, 2, "exact")
+    assert evidence["sentence"] == "Dr. Smith saw 12.4 degrees, e.g. in May."
+
+
+def test_a_quote_that_matches_only_when_normalized_has_no_position():
+    evidence = check([source("s", TASK)], claim("x", quote("s", SEARCH.upper())))[0]["evidence"][0]
+    assert (evidence["match"], evidence["position"]) == ("normalized", None)
+    assert evidence["sentence"] == SEARCH.lower()
+
+
+def test_a_quote_in_several_texts_of_a_source_is_no_finding():
+    checked = check([source("s", "nothing", TASK, SEARCH)], claim("x", quote("s", SEARCH)))[0]
+    assert codes(checked) == []
+    assert (checked["evidence"][0]["position"]["text_index"], checked["evidence"][0]["also_in_texts"]) == (1, [2])
+
+
+REPEATED = "# One\nThe rate is 12 here.\n# Two\nThe rate is 12 here.\nAn ineffective drug.\n"
+
+
+@pytest.mark.parametrize(
+    "quoted, location, expected",
+    [
+        ("The rate is 12", None, ["quote_ambiguous"]),
+        ("The rate is 12", {"hint": "One"}, []),
+        ("The rate is 12", {"text_index": 0, "start": 30, "end": 60}, []),
+        ("the RATE is 12", {"text_index": 0, "start": 30, "end": 60}, []),
+        ("An ineffective drug", {"hint": "One"}, ["quote_not_at_anchor"]),
+        ("The rate is 12", {"hint": "Three"}, ["anchor_not_found"]),
+        ("The rate is 12", {"hint": ""}, ["anchor_not_found"]),
+        ("The rate is 12", {"hint": "title"}, ["anchor_not_found"]),
+        ("The rate is 12", {"text_index": 1, "start": 0, "end": 5}, ["anchor_not_found"]),
+        ("The rate is 12", {"text_index": 0, "start": 5, "end": 5}, ["anchor_not_found"]),
+        ("The rate is 12", {"text_index": 0, "start": 0, "end": 5000}, ["anchor_not_found"]),
+    ],
+)
+def test_a_location_names_the_place_of_a_quote(quoted, location, expected):
+    assert codes(check([source("s", REPEATED)], claim("x", quote("s", quoted, location)))[0]) == expected
+
+
+@pytest.mark.parametrize("quoted", ["effective drug of all", "EFFECTIVE drug of all"])
+def test_the_edge_of_a_passage_hides_no_cut(quoted):
+    text = "An ineffective drug of all the tested ones."
+    start = text.index("effective")
+    location = {"text_index": 0, "start": start, "end": start + 30}
+    found = codes(check([source("s", text)], claim("x", quote("s", quoted, location)))[0])
+    assert found in (["quote_cuts_word"], ["quote_not_at_anchor"])
+
+
+@pytest.mark.parametrize("cut", ["12.4 degrees was", "2.4 degrees was", "4 degrees was", ".4 degrees was"])
+def test_a_passage_that_starts_inside_a_number_does_not_make_it_whole(cut):
+    text = "It is said that 12.4 degrees was right"
+    start = text.index(cut)
+    location = {"text_index": 0, "start": start, "end": len(text)}
+    for quoted in (cut, cut.upper()):
+        found = codes(check([source("s", text)], claim("x", quote("s", quoted, location)))[0])
+        assert (found == []) is cut.startswith("12"), (quoted, found)
+
+
+@pytest.mark.parametrize(
+    "quoted", ["said that it was 1", "said that it was 12", "said that it was 12.", "said that it wa"]
+)
+def test_a_passage_that_ends_inside_a_number_or_word_does_not_make_it_whole(quoted):
+    text = "It is said that it was 12.4 degrees"
+    location = {"text_index": 0, "start": 0, "end": text.index(quoted) + len(quoted)}
+    for written in (quoted, quoted.upper()):
+        assert codes(check([source("s", text)], claim("x", quote("s", written, location)))[0]), written
+    location["end"] = text.index("12") + 1
+    assert codes(check([source("s", text)], claim("x", quote("s", "SAID THAT IT WAS", location)))[0]) == []
+
+
+def test_a_position_in_a_named_part_counts_from_the_start_of_the_text():
+    texts = "The rate is 12 here.", "# One\nother\n# Two\nThe rate is 12 here."
+    for location in ({"hint": "Two"}, {"text_index": 1, "start": 12, "end": 38}):
+        evidence = check([source("s", *texts)], claim("x", quote("s", "rate is 12", location)))[0]["evidence"][0]
+        assert (evidence["position"]["text_index"], evidence["position"]["line"]) == (1, 4)
+        assert texts[1][evidence["position"]["start"] :] == "rate is 12 here."
+        assert evidence["also_in_texts"] == []
+
+
+def test_lines_are_counted_in_a_long_text():
+    text = "\n".join(f"line {number} of the text" for number in range(1, 12_001))
+    for number in (1, 2_979, 2_980, 6_000, 12_000):
+        evidence = check([source("s", text)], claim("x", quote("s", f"line {number} of the")))[0]["evidence"][0]
+        assert evidence["position"]["line"] == number
+
+
+def test_a_cut_quote_comes_with_the_sentence_that_shows_it():
+    checked = check(
+        [source("s", "One. An ineffective drug of all. Two.")], claim("x", quote("s", "effective drug of all"))
+    )[0]
+    evidence = checked["evidence"][0]
+    assert (evidence["match"], evidence["position"]) == ("exact", None)
+    assert evidence["sentence"] == "An ineffective drug of all."
+
+
+def test_a_section_named_title_is_not_what_a_title_hint_means():
+    given = claim("x", quote("s", "The rate is 12", {"hint": "Title"}))
+    assert codes(check([source("s", "# Title\nThe rate is 12 here.")], given)[0]) == ["anchor_not_found"]
+
+
+def test_a_hint_that_two_texts_have_selects_nothing():
+    checked = check(
+        [source("s", "# One\nThe rate is 12", "# One\nmore")], claim("x", quote("s", "The rate is 12", {"hint": "One"}))
+    )[0]
+    assert codes(checked) == ["anchor_not_found"]
+
+
+def test_a_whole_place_is_found_behind_many_cut_ones():
+    for cut, rest, quoted, expected in (
+        ("x1 ", "total 1 item", "1", ["quote_short"]),
+        ("12.5 ", "then 12 is it", "12", ["quote_short"]),
+        ("12% -12 (−12) 12 million 12,5 5.12 ", "then 12 is it", "12", ["quote_short"]),
+        ("can't ", "be. So it can be", "can", ["quote_short"]),
+        ("12.5 ", "it is 12. Then", "12.", ["quote_short"]),
+        ("2.5 ", "it is .5 of it", ".5", ["quote_short"]),
+        ("x1 ", "", "1", ["quote_cuts_word"]),
+        ("e\u0301 ", "then e is it", "e", ["quote_short"]),
+        ("e\u0301 ", "", "e", ["quote_cuts_word"]),
+    ):
+        assert one(cut * 3_000 + rest, "x", quoted) == expected, (cut, quoted)
+    assert one("x1 " * 5_000, "x", "x1 " * 30 + "x") == ["quote_cuts_word"]
+
+
+def test_a_quote_behind_many_cut_places_counts_in_every_check():
+    quoted = "The nightly job of the reconciliation service reported that the import"
+    sources = [source("s", quoted + " is done"), source("o", (quoted + "er was busy\n") * 400 + quoted + " is done")]
+    checked = check(sources, claim("x", quote("s", quoted, None, ["o"]), quote("o", quoted)))[0]
+    assert codes(checked) == ["comparison_text_present"]
+    assert checked["evidence"][0]["comparisons"][0]["status"] == "present"
+    assert checked["evidence"][1]["position"]["line"] == 401
+
+
+@pytest.mark.parametrize(
+    "text, first, last, quoted, expected",
+    [
+        ("There is no evidence that coffee causes any cancer. More.", "coffee", None, "coffee causes any cancer", "quote_follows_negation"),
+        ("There is no evidence that coffee causes any cancer. More.", "coffee", None, "COFFEE causes any cancer", "quote_follows_negation"),
+        ("So the rate rose by 5 % in May", "the", " %", "the rate rose by 5", "quote_cuts_number"),
+        ("So the rate rose by 5 % in May", "the", " %", "the rate ROSE by 5", "quote_cuts_number"),
+        ("It was -2.4 degrees on the hill", "2.4", None, "2.4 degrees on the hill", "quote_cuts_number"),
+        ("It was -2.4 degrees on the hill", "2.4", None, "2.4 DEGREES on the hill", "quote_cuts_number"),
+        ("The sum was 120 000 francs", "The", " 000", "The SUM was 120", "quote_may_cut_number"),
+    ],
+)  # fmt: skip
+def test_what_stands_beside_a_location_still_counts(text, first, last, quoted, expected):
+    location = {"text_index": 0, "start": text.index(first), "end": text.index(last) if last else len(text)}
+    assert codes(check([source("s", text)], claim("x", quote("s", quoted, location)))[0]) == [expected]
+
+
+@pytest.mark.parametrize(
+    "quoted, start, end, expected",
+    [
+        ("one two three", "one", " four", []),
+        ("ONE two three", "one", " four", []),
+        ("two three four", "one", " four", ["quote_not_at_anchor"]),
+        ("TWO three four", "one", " four", ["quote_not_at_anchor"]),
+        ("two three four", "three", " five", ["quote_not_at_anchor"]),
+        ("TWO three four", "three", " five", ["quote_not_at_anchor"]),
+    ],
+)
+def test_what_stands_outside_a_location_is_not_at_it(quoted, start, end, expected):
+    text = "Now zero one two three four five."
+    location = {"text_index": 0, "start": text.index(start), "end": text.index(end)}
+    assert codes(check([source("s", text)], claim("x", quote("s", quoted, location)))[0]) == expected
+
+
+def test_the_sentence_around_a_quote_has_an_end():
+    long = "word " * 1000
+    checked = check([source("s", long + "a quote of words " + long)], claim("x", quote("s", "a quote of words")))[0]
+    assert len(checked["evidence"][0]["sentence"]) == 2 * 1000 + len("a quote of words")
+
+
+def test_the_quick_search_finds_the_same_whole_places():
+    choose = random.Random(3)  # noqa: S311
+    pieces = [
+        "12",
+        "12.4",
+        ".",
+        ",",
+        "12",
+        "1",
+        "2",
+        ".",
+        ",",
+        " ",
+        "-",
+        "−",
+        "%",
+        " million",
+        "²",
+        "⁻³",
+        "'120",
+        "½",
+        "x",
+        "Ab",
+        "e",
+        "\u0301",
+        "数",
+        "ก",
+        "'t",
+        "’t",
+        "_",
+        "(",
+        "=",
+        "½",
+    ]
+    for _ in range(9_000):
+        text = "".join(choose.choice(pieces) for _ in range(choose.randrange(1, 9)))
+        start = choose.randrange(len(text))
+        needle = text[start : start + choose.randrange(1, 5)]
+        at = text.find(needle)
+        while at >= 0:
+            quick = C._whole_place(needle, text.isascii()).match(text, at) is not None
+            assert quick is (C._cut(text, at, at + len(needle)) is None), (text, needle, at)
+            at = text.find(needle, at + 1)
+
+
+def test_quotes_agree_with_the_verdict_on_one_quote():
+    """The same quotes are missing, and the same locations, as for ``verify_quote``; only whole words are asked for on top."""
+    choose = random.Random(5)  # noqa: S311
+    pieces = [
+        "alpha",
+        "Beta",
+        "ﬁnd",
+        "“x”",
+        "12.4",
+        "-2.4",
+        "1,200",
+        "no",
+        "\u00ad",
+        "-\n",
+        "-\u3000\n",
+        "\u00a0",
+        "\ufe32\n",
+        "\n\n",
+        " ",
+        "  ",
+    ]
+    pieces += [".", ",", "größe", "データ", "e\u0301", "(", "–", "it"]
+
+    def text(size):
+        return "".join(choose.choice(pieces) + choose.choice(["", "", " "]) for _ in range(size))
+
+    same = {"quote_not_found", "anchor_not_found", "quote_not_at_anchor"}
+    seen = set()
+    for _ in range(3000):
+        body = "".join(f"{head}{text(choose.randrange(1, 7))}\n" for head in ("# One\n", "page 1\n", "# Two\n"))
+        start = choose.randrange(len(body))
+        quoted = body[start : start + choose.randrange(1, 12)] if choose.random() < 0.8 else text(2)
+        quoted = quoted.swapcase() if choose.random() < 0.3 else quoted
+        hint = choose.choice([None, "One", "Two", "page 1", "Three"])
+        if not C._core_quotes.normalize_quote_text(quoted):
+            continue
+        verdict = C._core_quotes.verify_quote({}, body, quoted, hint)["result"]
+        found = codes(check([source("s", body)], claim("x", quote("s", quoted, hint and {"hint": hint})))[0])
+        assert [code for code in found if code in same] == ([verdict] if verdict in same else []), (body, quoted, hint)
+        seen.add(verdict)
+    assert seen == same | {"verified", "quote_ambiguous"}
+
+
+# ------------------------------------------------------------------------ numbers
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Search takes 2.4 seconds.", []),
+        ("Search takes 42 seconds.", ["number_not_found"]),
+        ("Search takes 4.2 seconds.", ["number_not_found"]),
+        ("Search takes 24 seconds.", ["number_only_in_source"]),
+        ("Search takes about 2 seconds.", ["number_rounded"]),
+        ("Search takes -2.4 seconds.", ["number_unclear"]),
+        ("Search takes 7 seconds.", ["number_may_be_a_word"]),
+        ("Search takes 13 seconds.", ["number_not_found"]),
+        ("Search doubled, says GPT-4.", []),
+    ],
+)
+def test_a_number_is_looked_for_in_the_quote_and_then_in_the_source(text, expected):
+    assert one(TASK, text, SEARCH) == expected
+
+
+def test_a_number_word_of_the_quote_counts_like_the_number():
+    assert one(TASK, "2 customers want it.", "Two customers asked for a faster filter.") == []
+    assert one(TASK, "2 customers want it.", "There were 24 tests.") == ["number_only_in_source"]
+
+
+@pytest.mark.parametrize(
+    "text, quoted, expected",
+    [
+        ("It took 20 seconds.", "It took twenty-four seconds.", ["number_not_found"]),
+        ("2 customers left.", "two million customers left it", ["number_may_be_a_word"]),
+        ("100 customers left.", "three hundred customers left", ["number_not_found"]),
+        ("It rose by 50%.", "fifty customers left the shop", ["number_not_found"]),
+        ("1 customer complained.", "No one complained about it", ["number_may_be_a_word"]),
+        ("It took 20 seconds.", "It took twenty whole seconds.", []),
+        ("It cost $2M.", "It cost two dollars at the most", ["number_unclear"]),
+        ("50 customers left.", "In the last quarter fifty customers left.", []),
+        ("20 B cells", "there were twenty B cells in it", ["number_unclear"]),
+        ("It lost 1.5E−3 in all.", "It lost 1.5E−5 in all.", ["number_not_found"]),
+        ("The loss was 1.5e-3.", "the loss was 1.5e-5 here", ["number_not_found"]),
+        ("The loss was 0.0015.", "the loss was 1.5e-3 here", []),
+        ("It cost $1.5M.", "It cost $1.5B in all.", ["number_unclear"]),
+        ("There were 10² of them.", "10³ of them were there", ["number_unclear"]),
+        ("There were 10 of them.", "10^6 of them were there", ["number_unclear"]),
+        ("There were 10^6 of them.", "10⁶ of them were there", []),
+        ("It was ٢٤ in all.", "كان المجموع ٢٤ ريال في التقرير", []),
+        ("There were 24 guests.", "客は24人でした、とても多い", []),
+        ("売上は99です", "売上は24ですという報告", ["number_not_found"]),
+        ("7 users left.", "All users of GPT-7 have left", ["number_unclear"]),
+        ("Use 8080 for it.", "open http://localhost:8080/ in it", ["number_unclear"]),
+    ],
+)
+def test_only_the_same_number_confirms_one(text, quoted, expected):
+    assert one(quoted, text, quoted) == expected
+
+
+def test_digits_in_a_name_elsewhere_in_the_source_are_unclear():
+    text = "All of the users have left. They had GPT-7."
+    checked = check([source("s", text)], claim("7 users left.", quote("s", "All of the users have left.")))[0]
+    assert [(finding["code"], finding["seen"]["text"]) for finding in checked["findings"]] == [("number_unclear", "7")]
+    assert [row["found"] for row in checked["numbers"]] == ["unclear"]
+
+
+def test_a_number_of_a_cut_or_missing_quote_does_not_count():
+    assert one("The mean rose by 12.4 degrees in May.", "It rose by 2.4.", "2.4 degrees in May") == [
+        "quote_cuts_number",
+        "number_not_found",
+    ]
+    assert one("Nothing of the kind.", "It rose by 2.4.", "it rose by 2.4 degrees") == [
+        "quote_not_found",
+        "number_not_found",
+    ]
+
+
+def test_a_number_that_could_follow_from_the_quote_asks_for_the_calculation():
+    assert one(SCORES, "North is 2.4 points ahead.", SCORES) == ["number_looks_computed"]
+    assert one(SCORES, "North is 3 % ahead.", SCORES) == ["number_looks_computed"]
+
+
+@pytest.mark.parametrize("number", ["160.4", "2.4", "1.03", "103 %", "3.04 %"])
+def test_sums_differences_ratios_and_changes_of_two_numbers_could_follow(number):
+    assert one(SCORES, f"It is {number} then.", SCORES) == ["number_looks_computed"]
+
+
+def test_the_first_sixteen_numbers_of_the_quotes_are_combined():
+    numbers = [str(5000 + 2**power) for power in range(17)]
+    for count, expected in ((16, "number_looks_computed"), (17, "number_not_found")):
+        text = "It was " + "; ".join(numbers[:count]) + " in all."
+        wanted = int(numbers[0]) + int(numbers[count - 1])
+        assert one(text, f"It was {wanted} in all.", text) == [expected]
+
+
+@pytest.mark.parametrize(
+    "text, number, expected",
+    [
+        ("It was 60.4 here and 39.5 there.", "100", "number_looks_computed"),
+        ("It was 60.4 here and 39.5 there.", "99.9", "number_looks_computed"),
+        ("It was 39.5 here and 60.4 there.", "20.9", "number_looks_computed"),
+        ("It was 39.5 here and 60.4 there.", "-20.9", "number_looks_computed"),
+        ("It was 39.5 here and 60.4 there.", "99.8", "number_not_found"),
+        ("It was 5.2 here and 5.4 there.", "0", "number_may_be_a_word"),
+        ("It was 5.2 here and 5.4 there.", "12", "number_may_be_a_word"),
+        ("It was 5.2 here and 5.4 there.", "13", "number_not_found"),
+        ("It was 5.2 here and 5.4 there.", "7.7", "number_not_found"),
+    ],
+)
+def test_a_result_of_two_numbers_is_told_from_a_wrong_one(text, number, expected):
+    assert one(text, f"It was {number} in all.", text) == [expected]
+
+
+def test_a_sum_that_only_rounds_to_whole_zeros_does_not_count():
+    text = "It was 60.4 here and 36 there."
+    assert one(text, "It was 100 in all.", text) == ["number_not_found"]
+    given = [calculation("100", "a + b", a="60.4", b="36")]
+    assert "calculation_wrong" in one(text, "It was 100 in all.", text, calculations=given)
+
+
+def test_a_number_missing_from_an_incomplete_source_is_never_called_wrong():
+    assert one("It takes long, very", "It takes 24 seconds.", "It takes long", complete=False) == [
+        "number_not_in_given_part"
+    ]
+
+
+def test_a_finding_shows_the_number_and_where_a_source_has_it():
+    checked = check([source("s", "x", "one\n" + TASK)], claim("Search takes 24 seconds.", quote("s", SEARCH)))[0]
+    finding = checked["findings"][0]
+    assert finding["place"] == {"path": "/claims/0/text", "start": 13, "end": 15, "text": "24"}
+    assert finding["seen"] == {"source": "s", "text_index": 1, "start": 61, "end": 63, "line": 2, "text": "24"}
+    assert checked["numbers"] == [{"text": "24", "start": 13, "end": 15, "kind": "number", "found": "source"}]
+
+
+def test_the_first_source_and_text_with_a_number_is_shown():
+    sources = [source("a", "none", "x 77 y 77"), source("b", "77")]
+    for names, place in ((("a", "b"), ("a", 1, 2)), (("b", "a"), ("b", 0, 0))):
+        seen = check(sources, claim("It was 77.", *(quote(name, "another text here") for name in names)))[0][
+            "findings"
+        ][-1]["seen"]
+        assert (seen["source"], seen["text_index"], seen["start"]) == place
+
+
+# ------------------------------------------------------------------------ calculations
+
+
+@pytest.mark.parametrize(
+    "text, given, expected",
+    [
+        ("North is 2.4 points ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["number_from_calculation"]),
+        ("North is 3 % ahead.", calculation("3 %", "(a - b) / b * 100", a="81.4", b="79"), ["number_from_calculation"]),
+        ("Together 160.4.", calculation("160.4", "-(-a - b)", a="81.4", b="79"), ["number_from_calculation"]),
+        (
+            "North is 99 points ahead.",
+            calculation("99", "a - b", a="81.4", b="79"),
+            ["calculation_wrong", "number_not_found"],
+        ),
+        (
+            "North is 2.4 points ahead.",
+            calculation("2.4", "a - b", a="81.5", b="79"),
+            ["calculation_input_not_found", "number_looks_computed"],
+        ),
+        ("North is ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused"]),
+        (
+            "Together about 100.",
+            calculation("100", "a + 1000 / a", a="81.4"),
+            ["calculation_wrong", "number_not_found"],
+        ),
+    ],
+)
+def test_a_calculation_is_done_again(text, given, expected):
+    assert one(SCORES, text, SCORES, calculations=[given]) == expected
+
+
+@pytest.mark.parametrize(
+    "expression, inputs",
+    [
+        ("90", {}),
+        ("100 - 10", {}),
+        ("a * 0 + 90", {"a": "79"}),
+        ("max(a, 90)", {"a": "79"}),
+        ("90 if a > 0 else 0", {"a": "79"}),
+        ("a - a + 100", {"a": "79"}),
+        ("a / a * 100", {"a": "79"}),
+        ("a + 1000 / 100", {"a": "79"}),
+        ("a ** 2", {"a": "79"}),
+        ("a % 100", {"a": "79"}),
+        ("a", {"a": "79", "b": "81.4"}),
+        ("a + b", {"a": "79"}),
+        ("a +", {"a": "79"}),
+        ("a / (a - 1000 / a)" + " + a" * 20, {"a": "79"}),
+        ("a", {"a": "about"}),
+        ("a", {"a": "14:30"}),
+        ("a", {"a b": "79"}),
+    ],
+)
+def test_a_calculation_cannot_be_made_to_fit(expression, inputs):
+    given = calculation("90 %", expression)
+    given["inputs"] = {name: {"evidence_index": 0, "number": number} for name, number in inputs.items()}
+    assert one(SCORES, "Cut by 90 %.", SCORES, calculations=[given]) == ["calculation_not_allowed", "number_not_found"]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["1if a else b", "a is b", "a if a else b", "100(a)", "100 (a)", "a b", "(a - b", "a - b)", "a - b +", "* a", "+a - b", "a // b", "a ** b", "a.b", "a - b # c", "a - 0x10", "a - 1e2", "()", "a,", "a\\\n- b", "é - a"],
+)  # fmt: skip
+def test_what_is_no_arithmetic_is_never_parsed(expression):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert one(SCORES, "x", SCORES, calculations=[calculation("2.4", expression, a="81.4", b="79")]) == [
+            "calculation_not_allowed"
+        ]
+
+
+def test_a_result_of_many_digits_is_compared_exactly():
+    text = "It fell from 3 to 2 of them."
+    for result, expected in (("." + "9" * 28, "calculation_wrong"), ("1", "number_from_calculation")):
+        found = one(text, f"By {result} it fell.", text, calculations=[calculation(result, "a - b", a="3", b="2")])
+        assert expected in found
+
+
+def test_a_calculation_is_rounded_only_to_the_decimals_of_its_result():
+    rounded = calculation("81", "a", a="81.4")
+    assert one(SCORES, "About 81 or so.", SCORES, calculations=[rounded]) == ["number_from_calculation"]
+    # 160.4 is 200 rounded to hundreds, which a source may be, but no calculation gives.
+    hundreds = calculation("200", "a + b", a="81.4", b="79")
+    found = one(SCORES, "Together 200.", SCORES, calculations=[hundreds])
+    assert found == ["calculation_wrong", "number_not_found"]
+
+
+@pytest.mark.parametrize("operations, expected", [(16, "number_from_calculation"), (17, "calculation_not_allowed")])
+def test_a_calculation_has_a_limit_of_operations(operations, expected):
+    value = Decimal("81.4") + 79 * operations
+    given = calculation(str(value), "a" + " + b" * operations, a="81.4", b="79")
+    assert one(SCORES, f"It is {value}.", SCORES, calculations=[given])[0] == expected
+
+
+@pytest.mark.parametrize("result", ["about", "", "2.4 and 5", "14:30"])
+def test_the_result_of_a_calculation_is_one_number(result):
+    given = calculation(result, "a", a="79")
+    assert one(SCORES, "x", SCORES, calculations=[given]) == ["calculation_not_allowed"]
+
+
+def test_a_division_by_zero_is_a_finding():
+    assert (
+        one(
+            "It was 5 and then 0 again.",
+            "x 7",
+            "It was 5 and then 0",
+            calculations=[calculation("7", "a / b", a="5", b="0")],
+        )[0]
+        == "calculation_not_allowed"
+    )
+
+
+def test_an_input_counts_only_from_a_quote_that_stands_in_its_source():
+    given = {**calculation("2.4", "a - b", a="81.4", b="79")}
+    checked = check([source("s", "Nothing.")], claim("2.4 points ahead", quote("s", SCORES), calculations=[given]))[0]
+    assert "calculation_input_not_found" in codes(checked)
+    given["inputs"]["a"]["evidence_index"] = 7
+    checked = check([source("s", SCORES)], claim("2.4 points ahead", quote("s", SCORES), calculations=[given]))[0]
+    assert "calculation_input_not_found" in codes(checked)
+
+
+# ------------------------------------------------------------------------ comparisons
+
+
+@pytest.mark.parametrize(
+    "other, complete, status, expected",
+    [
+        ("Total: 85.15 for all", True, "present", ["comparison_text_present"]),
+        ("TOTAL:  85.15 for all", True, "present", ["comparison_text_present"]),
+        ("Total: 185.15 for all", True, "absent", ["comparison_numbers_only"]),
+        ("Total: 0 for all, 85.15 in part", True, "absent", ["comparison_numbers_only"]),
+        ("Subtotal: 12 for all", True, "absent", []),
+        ("Nothing like it", True, "absent", []),
+        ("In whole: 12 for all of us, and no Total: at all", True, "absent", []),
+        ("Total: 12 in part and for all of us", True, "absent", []),
+        ("Nothing like it", False, "unknown", ["comparison_unknown"]),
+        ("Total: 185.15 for all", False, "unknown", ["comparison_unknown"]),
+        ("Total: 85.15 for all", False, "present", ["comparison_text_present"]),
+    ],
+)
+def test_another_source_lacks_a_quote_only_if_it_is_whole(other, complete, status, expected):
+    sources = [source("a", "Total: 85.15 for all of us"), source("b", other, complete=complete)]
+    checked = check(sources, claim("They differ.", quote("a", "Total: 85.15 for all", None, ["b"])))[0]
+    assert codes(checked) == expected
+    assert [row["status"] for row in checked["evidence"][0]["comparisons"]] == [status]
+    assert "cause_of_difference" in checked["not_checked"]
+
+
+def test_the_same_number_in_another_notation_is_unclear():
+    sources = [source("a", "Total: 1085.15 for all"), source("b", "x\nTotal: 1,085.15 for all")]
+    checked = check(sources, claim("They differ.", quote("a", "Total: 1085.15 for all", None, ["b"])))[0]
+    assert codes(checked) == ["comparison_unclear"]
+    assert checked["findings"][0]["place"]["path"] == "/claims/0/evidence/0/absent_from/0"
+    seen = {"source": "b", "text_index": 0, "start": 2, "end": 25, "line": 2, "text": "Total: 1,085.15 for all"}
+    assert checked["findings"][0]["seen"] == seen
+
+
+def test_a_comparison_shows_where_the_other_source_has_the_text():
+    text = "credit notes netted: 8"
+    sources = [source("a", text), source("b", "x", "one\n" + text), source("c", text.capitalize())]
+    rows = check(sources, claim("Only a.", quote("a", text, None, ["b", "c"])))[0]["evidence"][0]["comparisons"]
+    assert rows == [
+        {"source": "b", "status": "present", "position": {"text_index": 1, "start": 4, "end": 26, "line": 2}},
+        {"source": "c", "status": "present", "position": None},
+    ]
+    checked = check(sources, claim("Only a.", quote("a", " ", None, ["b"])))[0]
+    assert checked["evidence"][0]["comparisons"] == [{"source": "b", "status": "not_checked", "position": None}]
+    assert codes(checked) == ["quote_blank"]
+
+
+@pytest.mark.parametrize(
+    "other, expected",
+    [
+        ("7 of 1,085.15 rows, 12 left", ["comparison_unclear"]),
+        ("7 of 1,085.16 rows, 12 left", ["comparison_numbers_only"]),
+        ("7 of rows, 12 left", []),
+        ("7 of 5 rows, 12 leftovers", []),
+        ("7 of 5 rows, 12 left; 7 of 1,085.15 rows, 12 left", ["comparison_unclear"]),
+    ],
+)
+def test_all_numbers_of_a_quote_are_compared_at_the_place_of_its_words(other, expected):
+    quoted = "7 of 1085.15 rows, 12 left"
+    checked = check([source("a", quoted), source("b", other)], claim("x", quote("a", quoted, None, ["b"])))[0]
+    assert codes(checked) == expected
+
+
+def test_a_quote_without_words_is_not_compared_by_its_numbers():
+    sources = [source("a", "12.4; 13.5; 14.6"), source("b", "1; 2; 3")]
+    assert codes(check(sources, claim("x", quote("a", "12.4; 13.5; 14.6", None, ["b"])))[0]) == []
+
+
+@pytest.mark.parametrize(
+    "other, expected, seen",
+    [
+        ("Subtotal: 99 for all; Total: 13 for all", "comparison_numbers_only", "Total: 13 for all"),
+        ("Total: 13 for allies; Total: 14 for all", "comparison_numbers_only", "Total: 14 for all"),
+        ("Total: 1 085.15 for all", "comparison_numbers_only", "Total: 1 085.15 for all"),
+        ("Total: 12.0 for all", "comparison_unclear", "Total: 12.0 for all"),
+        ("See. TOTAL:   13\n\nfor  all", "comparison_numbers_only", "TOTAL:   13\n\nfor  all"),
+        ("99, 98 and Total: 13 for all, 97", "comparison_numbers_only", "Total: 13 for all"),
+        ("Total: 13 for all, Total: 12.0 for all", "comparison_unclear", "Total: 12.0 for all"),
+        ("Total: 120 for all, Total: 14 for all", "comparison_numbers_only", "Total: 120 for all"),
+    ],
+)
+def test_a_comparison_shows_whole_words_and_whole_numbers(other, expected, seen):
+    sources = [source("a", "Total: 12 for all"), source("b", other)]
+    findings = check(sources, claim("x", quote("a", "Total: 12 for all", None, ["b"])))[0]["findings"]
+    assert [(finding["code"], finding["seen"]["text"]) for finding in findings] == [(expected, seen)]
+
+
+@pytest.mark.parametrize(
+    "quoted, other, seen",
+    [
+        ("12 große Straßen", "Wir sahen 13 GROSSE STRASSEN dort", "13 GROSSE STRASSEN"),
+        ("im Café 12 Gäste", "Dort im Cafe\u0301 13 Ga\u0308ste", "im Cafe\u0301 13 Ga\u0308ste"),
+        ("12 of 13 rows on 14 days", "5 12 of 15 rows on 16 days 7", "12 of 15 rows on 16 days"),
+        ("12 数据", "有13 数据显示", "13 数据"),
+        ("row 12 row", "row 7 row 12.0 row 8", "row 12.0 row"),
+    ],
+)
+def test_a_comparison_shows_the_words_as_the_other_source_has_them(quoted, other, seen):
+    sources = [source("a", quoted), source("b", other)]
+    findings = check(sources, claim("x", quote("a", quoted, None, ["b"])))[0]["findings"]
+    assert [finding["seen"]["text"] for finding in findings if finding["code"].startswith("comparison")] == [seen]
+
+
+@pytest.mark.parametrize("rows, expected", [(25, "comparison_numbers_only"), (26, "comparison_unclear")])
+def test_too_many_ways_to_write_numbers_leave_a_comparison_open(rows, expected):
+    """Each row has the digits of the quote and another last number; forty numbers of each are compared."""
+    other = "; ".join("row " + "1 a " * 39 + f"10{'0' * row} b" for row in range(rows))
+    quoted = "row " + "1 a " * 39 + "1 b"
+    findings = check([source("a", quoted), source("b", other)], claim("x", quote("a", quoted, None, ["b"])))[0][
+        "findings"
+    ]
+    assert [(finding["code"], finding["seen"] is None) for finding in findings] == [(expected, rows == 26)]
+
+
+def test_the_words_of_a_quote_are_found_wherever_a_reader_finds_them():
+    """The places come from strings of characters; going through the text piece by piece finds the same ones."""
+    choose = random.Random(17)  # noqa: S311
+    pieces = ["total: ", "Total: ", " of ", " rows", "a ", "x", "; ", "\n", " - ", "ß", "12", "12.0", "1,085.15", "1085.15", "1 200", "120", "7", "数", "é", "e\u0301", "'s", "("]  # fmt: skip
+    counted = dict.fromkeys(("notation", "numbers", None), 0)
+
+    def tokens(text):
+        parts = C._DIGITS.split(text)
+        return [C._fold(words) for words in parts[::2]], parts[1::2]
+
+    for _ in range(4000):
+        text = "".join(choose.choice(pieces) for _ in range(choose.randrange(1, 25)))
+        start = choose.randrange(len(text))
+        quoted = "".join(
+            choose.choice(["12", "120", "7"]) if part.isdecimal() and choose.random() < 0.4 else part
+            for part in C._DIGITS.split(text[start : start + choose.randrange(2, 24)])
+        )
+        (words, mine), (between, numbers) = tokens(quoted), tokens(text)
+        words[0], words[-1] = words[0].lstrip(), words[-1].rstrip()
+        between[0], between[-1] = " " + between[0], between[-1] + " "
+        expected = None
+        for at in range(len(numbers) - len(mine) + 1) if mine and any(map(str.isalpha, "".join(words))) else ():
+            found = between[at : at + len(words)]
+            if found[1:-1] != words[1:-1]:
+                continue
+            if C._ends_with_words(found[0], words[0]) and C._starts_with_words(found[-1], words[-1]):
+                others = numbers[at : at + len(mine)]
+                alike = list(map(C.digits_of, mine)) == list(map(C.digits_of, others))
+                alike = alike and all(map(C._same_number_otherwise, mine, others, strict=True))
+                expected = "notation" if alike or expected == "notation" else "numbers"
+        kind, span = (
+            C._SameWords(quoted).look(C._Text(text)) if C._core_quotes.normalize_quote_text(quoted) else (None, None)
+        )
+        assert kind == expected, (text, quoted)
+        assert (span is None) is (kind is None)
+        counted[kind] += 1
+    assert min(counted.values()) > 100
+
+
+def test_one_other_source_with_the_text_is_enough():
+    sources = [source("a", "credit notes netted: 8"), source("b", "nothing"), source("c", "credit notes netted: 8")]
+    checked = check(sources, claim("Only a.", quote("a", "credit notes netted: 8", None, ["b", "c", "d"])))[0]
+    assert [(finding["code"], finding["place"]["path"][-1]) for finding in checked["findings"]] == [
+        ("comparison_text_present", "1"),
+        ("source_unknown", "2"),
+    ]
+    assert [row["status"] for row in checked["evidence"][0]["comparisons"]] == ["absent", "present", "not_checked"]
+
+
+def test_a_number_of_a_compared_source_is_not_called_wrong():
+    sources = [source("a", "Total: 85.15 for all"), source("b", "Total: 185.15 for all")]
+    checked = check(sources, claim("85.15 with it, 185.15 without.", quote("a", "Total: 85.15 for all", None, ["b"])))[
+        0
+    ]
+    assert codes(checked) == ["comparison_numbers_only", "number_only_in_source"]
+
+
+# ------------------------------------------------------------------------ claims
+
+
+def test_a_blank_claim_and_one_without_evidence_are_findings():
+    checked = check([], claim(" "), claim("It was 5.", name="d"))
+    assert [codes(row) for row in checked] == [["claim_blank", "evidence_missing"], ["evidence_missing"]]
+    assert checked[1]["numbers"] == []
+    assert "numbers" in checked[1]["not_checked"]
+
+
+def test_a_source_nobody_gave_is_a_finding():
+    assert codes(check([], claim("x", quote("nope", "some words here")))[0]) == ["source_unknown"]
+    assert codes(check([], claim("x", quote("", "some words here")))[0]) == ["source_unknown"]
+
+
+def test_the_outcome_is_the_highest_level():
+    sources = [source("s", TASK)]
+    rows = [claim("2.4 seconds", quote("s", SEARCH), name="a"), claim("24 seconds", quote("s", SEARCH), name="b")]
+    rows += [claim("7 seconds", quote("s", SEARCH), name="c"), claim("99 seconds", quote("s", SEARCH), name="d")]
+    outcomes = ["no_findings", "note", "unclear", "problem"]
+    assert [row["outcome"] for row in check(sources, *rows)] == outcomes
+    for size, outcome in enumerate(outcomes, 1):
+        assert answer("check_claims", request("check_claims", sources, claims=rows[:size]))["outcome"] == outcome
+    assert answer("check_claims", request("check_claims", [], claims=[]))["outcome"] == "no_findings"
+
+
+def test_a_result_says_what_was_and_what_was_not_checked():
+    sources = [source("s", SCORES)]
+    given = calculation("2.4", "a - b", a="81.4", b="79")
+    full = check(sources, claim("Half of GPT-4: 2.4", quote("s", SCORES, None, ["s"]), calculations=[given]))[0]
+    assert full["checked"] == ["quotes", "comparisons", "numbers", "calculations"]
+    assert full["not_checked"] == [
+        "meaning", "quality_of_sources", "hedges", "negation_in_other_languages", "cause_of_difference", "choice_of_calculation",
+        "units", "numbers_in_words", "numbers_in_names",
+    ]  # fmt: skip
+    bare = check(sources, claim("Plain words", quote("s", SCORES)))[0]
+    assert (bare["checked"], bare["not_checked"]) == (
+        ["quotes"],
+        ["meaning", "quality_of_sources", "hedges", "negation_in_other_languages"],
+    )
+
+
+def test_a_result_names_the_contents_it_is_about():
+    given = request("check_claims", [source("s", "é", "")], claims=[claim("x", quote("s", "é"))])
+    result = answer("check_claims", given)
+    assert result["sources"] == [
+        {
+            "id": "s",
+            "complete": True,
+            "texts": [
+                {"sha256": "sha256:" + hashlib.sha256("é".encode()).hexdigest(), "characters": 1},
+                {"sha256": "sha256:" + hashlib.sha256(b"").hexdigest(), "characters": 0},
+            ],
+        }
+    ]
+    other = copy.deepcopy(given)
+    other["claims"][0]["evidence"][0]["absent_from"] = ["s"]
+    changed = answer("check_claims", other)
+    assert changed["request_sha256"] != result["request_sha256"]
+    assert changed["claims"][0]["claim_sha256"] != result["claims"][0]["claim_sha256"]
+
+
+# ------------------------------------------------------------------------ numbers of texts without quotes
+
+
+def test_numbers_of_a_text_are_looked_for_in_the_sources_it_names():
+    sources = [source("title", "Speed up 7 pages"), source("text", TASK)]
+    statements = [
+        {"id": "a", "text": "## 1. Goal\n1. Cut latency by 90%.\n2. Tell 2 customers.", "sources": ["title", "text"]},
+        {"id": "b", "text": "There are 7 pages and 24 tests.", "sources": ["text"]},
+        {"id": "c", "text": "", "sources": []},
+    ]
+    result = answer("check_numbers", request("check_numbers", sources, statements=statements))
+    assert [codes(row) for row in result["statements"]] == [["number_not_found"], ["number_may_be_a_word"], []]
+    assert result["statements"][0]["findings"][0]["place"]["path"] == "/statements/0/text"
+    assert result["outcome"] == "problem"
+    assert [row["found"] for row in result["statements"][1]["numbers"]] == ["nowhere", "source"]
+
+
+# ------------------------------------------------------------------------ two rounds
+
+
+def became(before, after, sources=None):
+    sources = sources or [source("s", TASK)]
+    result = answer(
+        "compare_rounds", request("compare_rounds", sources, before=[before], after=[after] if after else [])
+    )
+    return [(fate["finding"]["code"], fate["became"]) for row in result["claims"] for fate in row["earlier"]], result
+
+
+@pytest.mark.parametrize(
+    "text, expected, outcome",
+    [
+        ("Search takes 2.4 seconds.", "corrected", "no_findings"),
+        ("Search takes 24 seconds.", "weaker", "note"),
+        ("Search takes 3 seconds.", "weaker", "unclear"),
+        ("Search takes 98 seconds.", "open", "problem"),
+        ("Search takes 99 seconds now.", "open", "problem"),
+        ("Search is slow.", "removed", "unclear"),
+    ],
+)
+def test_a_deleted_number_is_no_repair(text, expected, outcome):
+    fates, result = became(claim("Search takes 99 seconds.", quote("s", SEARCH)), claim(text, quote("s", SEARCH)))
+    assert fates == [("number_not_found", expected)]
+    assert (result["outcome"], result["removed_findings"]) == (outcome, int(expected == "removed"))
+
+
+def test_nobody_can_tell_which_number_was_kept_when_fewer_came_than_went():
+    before = claim("Between 98 and 99 seconds.", quote("s", SEARCH))
+    assert (
+        became(before, claim("It takes 2.4 seconds.", quote("s", SEARCH)))[0] == [("number_not_found", "removed")] * 2
+    )
+    fates, _ = became(before, claim("Between 2.4 and 99 seconds.", quote("s", SEARCH)))
+    assert fates == [("number_not_found", "corrected"), ("number_not_found", "open")]
+
+
+@pytest.mark.parametrize(
+    "evidence, expected",
+    [
+        ([quote("s", SEARCH)], "corrected"),
+        ([quote("s", "customers")], "weaker"),
+        ([quote("s", "another invented text")], "open"),
+        ([quote("t", "the customer will cancel")], "open"),
+        ([], "removed"),
+    ],
+)
+def test_a_quote_is_repaired_by_a_better_one(evidence, expected):
+    fates, _ = became(claim("x", quote("s", "the customer will cancel")), claim("x", *evidence))
+    assert fates == [("quote_not_found", expected)]
+
+
+def test_a_number_takes_the_place_only_of_one_of_its_kind():
+    before = claim("Up 99 % in 98 days.", quote("s", SEARCH))
+    fates, _ = became(before, claim("Up 2.4 in 2.4 days.", quote("s", SEARCH)))
+    assert fates == [("number_not_found", "removed"), ("number_not_found", "corrected")]
+
+
+def test_a_comparison_that_was_taken_out_is_removed():
+    sources = [source("s", TASK), source("t", TASK)]
+    before = claim("x", quote("s", SEARCH, None, ["t"]))
+    assert became(before, claim("x", quote("s", SEARCH)), sources)[0] == [("comparison_text_present", "removed")]
+    assert became(before, before, sources)[0] == [("comparison_text_present", "open")]
+
+
+def test_a_calculation_is_found_by_its_place_in_the_list():
+    sources = [source("s", SCORES)]
+    before = claim("2.4 ahead", quote("s", SCORES), calculations=[calculation("2.4", "a * 0", a="79")])
+    after = claim("2.4 ahead", quote("s", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])
+    assert became(before, after, sources)[0][0] == ("calculation_not_allowed", "corrected")
+    assert became(before, claim("2.4 ahead", quote("s", SCORES)), sources)[0][0] == (
+        "calculation_not_allowed",
+        "removed",
+    )
+
+
+def test_missing_evidence_and_blank_claims_are_followed_too():
+    assert became(claim(" "), claim("x", quote("s", SEARCH)))[0] == [
+        ("claim_blank", "corrected"),
+        ("evidence_missing", "corrected"),
+    ]
+    assert became(claim("x"), claim("y"))[0] == [("evidence_missing", "open")]
+    assert became(claim("x"), None)[0] == [("evidence_missing", "removed")]
+
+
+HERE = "# One\nThe rate is 12 here.\n# Two\nNothing like it.\n"
+RATE = "The rate is 12"
+SAME = claim("x", quote("s", RATE, {"hint": "One"}), quote("s", RATE, {"hint": "Two"}))
+WRONG, RIGHT = calculation("24", "a * 100 / 100 / 1000", a="12"), calculation("12", "a * 100 / 100", a="12")
+
+
+@pytest.mark.parametrize(
+    "before, after, expected",
+    [
+        # Taking the evidence away repairs no number.
+        (claim("99 seconds", quote("s", RATE)), claim("99 seconds"), [("number_not_found", "open")]),
+        # The same quote at two places stays two quotes.
+        (SAME, SAME, [("quote_not_at_anchor", "open")]),
+        (SAME, {**SAME, "text": "y"}, [("quote_not_at_anchor", "open")]),
+        (SAME, {**SAME, "evidence": SAME["evidence"][::-1]}, [("quote_not_at_anchor", "open")]),
+        # A comparison that is no longer made is not repaired.
+        (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", " ", None, ["t"])), [("comparison_text_present", "open")]),
+        # Calculations in another order stay the same calculations.
+        (claim("12 or 24", quote("s", RATE), calculations=[WRONG, RIGHT]), claim("24 or 12", quote("s", RATE), calculations=[RIGHT, WRONG]), [("calculation_wrong", "open"), ("number_not_found", "open")]),
+        # Evidence that stands nowhere is as good as none.
+        (claim("x"), claim("x", quote("s", "not in there at all")), [("evidence_missing", "open")]),
+        (claim("x"), claim("x", quote("s", RATE, {"hint": "Three"})), [("evidence_missing", "open")]),
+        (claim("x"), claim("x", quote("s", RATE)), [("evidence_missing", "corrected")]),
+        (claim(" ", quote("s", RATE)), claim("99 of them", quote("s", RATE)), [("claim_blank", "open")]),
+        # A copy of the quote beside it hides neither the wrong place nor the comparison.
+        (claim("x", quote("s", RATE, {"hint": "Two"})), claim("x", quote("s", RATE, {"hint": "One"}), quote("s", RATE, {"hint": "Two"}, ["s"])), [("quote_not_at_anchor", "open")]),
+        (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", RATE), quote("s", RATE, None, ["t", "s"])), [("comparison_text_present", "open")]),
+        (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", RATE), quote("s", RATE, {"hint": "One"}, ["s", "t"])), [("comparison_text_present", "open")]),
+        (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", RATE), quote("t", RATE, None, ["t"])), [("comparison_text_present", "removed")]),
+        # A quote or number that is written once less is still there.
+        (claim("x", quote("s", "not there"), quote("s", "not there")), claim("x", quote("s", "not there")), [("quote_not_found", "open")] * 2),
+        (claim("99 and 99", quote("s", RATE)), claim("99 of them", quote("s", RATE)), [("number_not_found", "open")] * 2),
+    ],
+)  # fmt: skip
+def test_only_a_repair_counts_as_one(before, after, expected):
+    assert became(before, after, [source("s", HERE), source("t", RATE + " here.")])[0] == expected
+
+
+def test_every_claim_of_both_rounds_has_a_row():
+    sources = [source("s", TASK)]
+    before = [
+        claim("99 or 98", quote("s", SEARCH), name="a"),
+        claim("x", quote("s", SEARCH), name="b"),
+        claim("gone", name="c"),
+    ]
+    after = [
+        claim("new", quote("s", TASK), quote("s", SEARCH), name="d"),
+        before[1],
+        claim("7", quote("s", SEARCH), name="a"),
+    ]
+    result = answer("compare_rounds", request("compare_rounds", sources, before=before, after=after))
+    assert [(row["id"], row["state"], row["outcome"]) for row in result["claims"]] == [
+        ("a", "changed", "unclear"), ("b", "same", "no_findings"), ("c", "removed", None), ("d", "added", "no_findings"),
+    ]  # fmt: skip
+    first = result["claims"][0]
+    assert (first["number_count"], first["quote_count"]) == ({"before": 2, "after": 1}, {"before": 1, "after": 1})
+    assert result["claims"][3]["number_count"] == {"before": 0, "after": 0}
+    assert result["claims"][2]["quote_count"] == {"before": 0, "after": 0}
+    assert result["claims"][3]["quote_length"] == {"before": 0, "after": len(TASK) + len(SEARCH)}
+    assert result["claims"][0]["findings"][0]["place"]["path"] == "/after/2/text"
+    assert result["claims"][0]["earlier"][0]["finding"]["place"]["path"] == "/before/0/text"
+
+
+# ------------------------------------------------------------------------ requests
+
+
+T, U = source("t", TASK), source("u", "Search takes 5 seconds on the project list.")
+CASES = {
+    "source_unknown": ([T], claim("x", quote("nope", SEARCH))),
+    "quote_blank": ([T], claim("x", quote("t", " "))),
+    "quote_not_found": ([T], claim("x", quote("t", "the customer will cancel"))),
+    "quote_not_in_given_part": ([source("t", TASK, complete=False)], claim("x", quote("t", "the customer will cancel"))),
+    "quote_cuts_number": ([T], claim("x", quote("t", "4 seconds on the project list"))),
+    "quote_cuts_word": ([T], claim("x", quote("t", "conds on the project list"))),
+    "quote_may_cut_number": ([source("t", "It cost 1 200 francs in all")], claim("x", quote("t", "200 francs in all"))),
+    "quote_follows_negation": ([source("t", "It is not true that tea cures a cold")], claim("x", quote("t", "tea cures a cold"))),
+    "quote_ambiguous": ([source("t", TASK + TASK)], claim("x", quote("t", SEARCH))),
+    "quote_not_at_anchor": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Two"}))),
+    "anchor_not_found": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Three"}))),
+    "quote_short": ([T], claim("x", quote("t", "tests"))),
+    "comparison_text_present": ([T, source("u", TASK)], claim("x", quote("t", SEARCH, None, ["u"]))),
+    "comparison_numbers_only": ([T, U], claim("x", quote("t", SEARCH, None, ["u"]))),
+    "comparison_unclear": ([T, source("u", TASK.replace("2.4", "2.40"))], claim("x", quote("t", SEARCH, None, ["u"]))),
+    "comparison_unknown": ([T, source("u", "x", complete=False)], claim("x", quote("t", SEARCH, None, ["u"]))),
+    "number_from_calculation": ([source("t", SCORES)], claim("2.4 ahead", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
+    "number_rounded": ([T], claim("About 2 seconds.", quote("t", SEARCH))),
+    "number_only_in_source": ([T], claim("24 tests", quote("t", SEARCH))),
+    "number_unclear": ([T], claim("2.4 %", quote("t", SEARCH))),
+    "number_looks_computed": ([source("t", SCORES)], claim("2.4 ahead", quote("t", SCORES))),
+    "number_may_be_a_word": ([T], claim("7 seconds", quote("t", SEARCH))),
+    "number_not_in_given_part": ([source("t", TASK, complete=False)], claim("98 seconds", quote("t", SEARCH))),
+    "number_not_found": ([T], claim("98 seconds", quote("t", SEARCH))),
+    "calculation_not_allowed": ([T], claim("x", quote("t", SEARCH), calculations=[calculation("1", "a / a", a="2.4")])),
+    "calculation_unused": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
+    "calculation_input_not_found": ([T], claim("x", quote("t", SEARCH), calculations=[calculation("3.4", "a + b", a="2.4", b="1")])),
+    "calculation_wrong": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("3", "a - b", a="81.4", b="79")])),
+    "claim_blank": ([T], claim(" ", quote("t", SEARCH))),
+    "evidence_missing": ([T], claim("x")),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("code", list(C.FINDINGS))
+def test_every_finding_is_reached_and_described(code):
+    """Each code has a case here, and its description comes from the one table."""
+    assert set(CASES) == set(C.FINDINGS)
+    sources, given = CASES[code]
+    assert code in codes(check(sources, given)[0])
+    assert C.FINDINGS[code]["level"] in C.LEVELS
+    assert C.FINDINGS[code]["meaning"].endswith(".")
+    schema = C.schemas()["check_claims"]["result"]["properties"]["claims"]["items"]["properties"]["findings"]["items"]
+    assert schema["properties"]["code"]["enum"] == list(C.FINDINGS)
+
+
+def limited(**fields):
+    base = request("check_claims", [source("s", "x")], claims=[claim("x", quote("s", "x"))])
+    return {**base, **fields}
+
+
+BIG = "x" * (C.LIMITS["text_bytes"] // 2)
+
+
+@pytest.mark.parametrize(
+    "given, code, path",
+    [
+        (limited(claims=None), "field_type", "/claims"),
+        (limited(schema_version="evidence-check-claims-request/v2"), "value_not_allowed", "/schema_version"),
+        (limited(sources=[source("s", "x"), source("s", "y")]), "id_repeated", "/sources/1/id"),
+        (limited(claims=[claim("x"), claim("y")]), "id_repeated", "/claims/1/id"),
+        (limited(sources=[source("s")]), "too_few", "/sources/0/texts"),
+        (limited(sources=[source("s", BIG, BIG, "é")]), "too_much_text", "/sources"),
+        (limited(claims=[claim("x" * 4097)]), "too_long", "/claims/0/text"),
+        (limited(claims=[claim("1 " * 257)]), "too_many_numbers", ""),
+        (limited(claims=[claim("x", *[quote("s", "x")] * 16, name=str(index)) for index in range(65)]), "too_many_quotes", ""),
+        (limited(sources=[source("s", BIG)], claims=[claim("x", *[quote("s", "x")] * 16, name=str(index)) for index in range(5)]), "too_much_search", ""),
+        (limited(sources=[source(str(index), *["x"] * 64) for index in range(64)], claims=[claim("1 2 " * 20, quote("0", "x", None, map(str, range(16))))]), "too_much_search", ""),
+    ],
+)  # fmt: skip
+def test_a_request_over_a_limit_is_refused_by_name(given, code, path):
+    result = answer("check_claims", given)
+    assert (result["refusal"]["code"], result["refusal"]["path"]) == (code, path)
+    assert (result["outcome"], result["claims"], result["sources"], result["request_sha256"]) == (
+        "refused",
+        [],
+        [],
+        None,
+    )
+
+
+def placed(**location):
+    return limited(claims=[claim("x", quote("s", "x", location))])
+
+
+def summed(**fields):
+    given = {**calculation("1", "a", a="1"), **fields}
+    return limited(claims=[claim("x", quote("s", "x"), calculations=[given])])
+
+
+@pytest.mark.parametrize(
+    "request_with, most",
+    [
+        (lambda size: placed(hint="h" * size), 512),
+        (lambda size: placed(text_index=size, start=0, end=1), 63),
+        (lambda size: summed(result="1" * size), 128),
+        (lambda size: summed(expression="a" * size), 1024),
+        (lambda size: summed(inputs={"a" * size: {"evidence_index": 0, "number": "1"}}), 64),
+        (lambda size: summed(inputs={"a": {"evidence_index": size, "number": "1"}}), 15),
+        (lambda size: summed(inputs={"a": {"evidence_index": 0, "number": "1" * size}}), 128),
+        (lambda size: summed(inputs={f"a{index}": {"evidence_index": 0, "number": "1"} for index in range(size)}), 16),
+        (lambda size: limited(claims=[claim("x", quote("s", "x" * size))]), 4096),
+        (lambda size: limited(claims=[claim("x", *[quote("s", "x")] * size)]), 16),
+        (lambda size: limited(sources=[source("s" * size, "x")]), 256),
+        (lambda size: limited(sources=[source("s", *["x"] * size)]), 64),
+        (lambda size: limited(sources=[source(str(index), "x") for index in range(size)]), 64),
+        (lambda size: limited(claims=[claim("x", name=str(index)) for index in range(size)]), 256),
+    ],
+)  # fmt: skip
+def test_every_limit_of_a_field_is_the_last_size_that_passes(request_with, most):
+    assert answer("check_claims", request_with(most))["refusal"] is None
+    assert answer("check_claims", request_with(most + 1))["refusal"] is not None
+
+
+def test_a_request_at_a_limit_is_answered():
+    most = C.LIMITS["numbers"]
+    sources = [source("s", "x" * C.LIMITS["text_bytes"])]
+    assert len(check(sources, claim("7 " * most, quote("s", "x")))[0]["numbers"]) == most
+    assert C.schemas()["check_claims"]["request"]["properties"]["claims"]["maxItems"] == C.LIMITS["claims"]
+
+
+def test_the_work_of_a_request_is_counted_for_every_text_and_quote():
+    """A tiny text costs a search, too: 4 KiB for each quote and each number."""
+    sources = [source(str(index), *["x"] * 64) for index in range(17)]
+    texts = 64 * 17
+    fits = C.LIMITS["search_bytes"] // (texts * 4097)
+    for count, expected in ((fits, None), (fits + 1, "too_much_search")):
+        quotes = [quote("0", "x", None, map(str, range(1, 17)))] * count
+        claims = [claim("x", *quotes[index : index + 16], name=str(index)) for index in range(0, count, 16)]
+        refused = C._over_a_limit(request("check_claims", sources, claims=claims))
+        assert (refused and refused["code"]) == expected
+    searched = 4097 * texts
+    fits = (C.LIMITS["search_bytes"] - searched) // (texts * 4096)
+    for count, expected in ((fits, None), (fits + 1, "too_much_search")):
+        given = claim("7 " * count, quote("0", "x", None, map(str, range(1, 17))))
+        refused = C._over_a_limit(request("check_claims", sources, claims=[given]))
+        assert (refused and refused["code"]) == expected
+
+
+def test_a_statement_may_name_only_given_sources():
+    given = request("check_numbers", [], statements=[{"id": "a", "text": "x", "sources": ["nope"]}])
+    assert answer("check_numbers", given)["refusal"] == {
+        "code": "id_unknown",
+        "path": "/statements/0/sources/0",
+        "limit": None,
+    }
+    refused = answer("compare_rounds", {})
+    assert (refused["refusal"]["code"], refused["claims"], refused["removed_findings"]) == ("field_missing", [], 0)
+
+
+VALUES = [
+    None,
+    1,
+    -1,
+    1.5,
+    True,
+    "",
+    [],
+    {},
+    10**30,
+    "\ud800",
+    [None],
+    {"": 1},
+    "9" * 4000,
+    "1e999",
+    "\x00",
+    float("nan"),
+]
+WORDS = (
+    "credit notes 2.4 24 12.4 -2.4 1,200 12% 85.15 25.12.2026 10:15:04 not Dr. \n - 1. # page 2 ; 数据 größe three % "
+    "٢٤ ½ 10² 1.5e-3 1e999 9e9999999999 0⁰ thouſand тᲃсяч 1’200 000 [5,120] 5‰ http://a.b/5 v1.2.3 e\u0301 \u0301 İ ß "
+    + "9"
+    * 60
+).split(" ")
+
+
+def test_no_request_raises():
+    choose = random.Random(11)  # noqa: S311
+
+    def text(size):
+        return " ".join(choose.choice(WORDS) for _ in range(choose.randrange(size)))
+
+    def damaged(value):
+        if choose.random() < 0.006:
+            return choose.choice(VALUES)
+        if isinstance(value, dict):
+            return {
+                (choose.choice(["\ud800", "", "x" * 300, "a~/b"]) if choose.random() < 0.003 else key): damaged(item)
+                for key, item in value.items()
+            }
+        return [damaged(item) for item in value] if isinstance(value, list) else value
+
+    answered = 0
+    for _ in range(3000):
+        names = ["a", "b"]
+        sources = [source(name, text(20), complete=choose.random() < 0.7) for name in names]
+
+        def claims(sources=sources):
+            rows = []
+            for name in "xy":
+                body = choose.choice(sources)
+                start = choose.randrange(len(body["texts"][0]) + 1)
+                given = quote(
+                    body["id"],
+                    body["texts"][0][start : start + choose.randrange(40)],
+                    None,
+                    [item for item in ("a", "b") if choose.random() < 0.4],
+                )
+                given["location"] = choose.choice(
+                    [None, None, {"hint": "page 2"}, {"text_index": 0, "start": start, "end": start + 9}]
+                )
+                expression = choose.choice(["a - b", "a / b * 100", "a", "1", "a -", "a / b"])
+                sums = [calculation(choose.choice(WORDS), expression, a=choose.choice(WORDS), b=choose.choice(WORDS))]
+                rows.append(
+                    claim(text(8), *[given] * choose.randrange(3), calculations=sums * choose.randrange(2), name=name)
+                )
+            return rows
+
+        operation = choose.choice(["check_claims", "check_numbers", "compare_rounds"])
+        fields = {
+            "check_claims": {"claims": claims()},
+            "check_numbers": {"statements": [{"id": "t", "text": text(9), "sources": names}]},
+            "compare_rounds": {"before": claims(), "after": claims()},
+        }[operation]
+        given = damaged(request(operation, sources, **fields))
+        result = getattr(C, operation)(given)
+        assert C._core_requests.shape_refusal(result, C.schemas()[operation]["result"]) is None
+        json.dumps(result, ensure_ascii=False).encode()
+        answered += result["refusal"] is None
+    assert answered > 1000
+
+
+def test_the_decimal_settings_of_the_caller_change_nothing():
+    text = "It fell from 81.4 to 79, by 2.4 or 2.948 %, from 123456789012345678901234567890.5 to 1/3."
+    sums = [calculation("2.9 %", "(a - b) / a * 100", a="81.4", b="79"), calculation("81", "a / b", a="81.4", b="79")]
+    given = request("check_claims", [source("s", text)], claims=[
+        claim("By 3 %, 2.95 %, 160.4 and 123456789012345678901234567890.4", quote("s", text), calculations=sums)
+    ])  # fmt: skip
+    expected = answer("check_claims", given)
+    with localcontext(prec=2, rounding=ROUND_UP, Emax=3, Emin=-3) as host:
+        host.traps = dict.fromkeys(host.traps, True)
+        host.clear_flags()
+        assert answer("check_claims", given) == expected
+        assert not any(host.flags.values())
+
+
+def test_the_same_request_gives_the_same_bytes_in_another_process():
+    text = "1 200 a, 1.2 thousand b, 12.5 and 12,5 and 12.49, 1200 c, 1,2 тыс, 12 %, 12 of 1.234, 2,345 on 3 May and 3.5.2026"
+    rows = [
+        claim(f"It was {number}.", quote("s", "12.5 and 12,5", None, ["t"]), name=number)
+        for number in ("1200", "12", "12.4", "0.12", "2.3", "3 May 2026")
+    ]
+    given = request("check_claims", [source("s", text), source("t", text.replace("5", "6"))], claims=rows)
+    code = (
+        "import json, sys, _core_claims; sys.stdout.write(json.dumps(_core_claims.check_claims(json.load(sys.stdin))))"
+    )
+    outputs = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            input=json.dumps(given), capture_output=True, text=True, check=True, timeout=120,
+            env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(SCRIPTS)},
+        ).stdout
+        for seed in ("0", "1", "2")
+    }  # fmt: skip
+    assert outputs == {json.dumps(answer("check_claims", given))}
+
+
+@pytest.mark.parametrize(
+    "piece", ["1", "1,", "1 ", "1/1/", " ", "\n", "-\n", ". ", "no ", "x1 ", "1 May 2020 ", "a", "数", "Total: 1 "]
+)
+def test_an_awkward_source_takes_linear_time(piece):
+    text = piece * (400_000 // len(piece))
+    given = claim(
+        "It was 5 on 3 May 2020, or 7 % and 1,234.",
+        quote("s", (piece * 9).strip() + "Total: 5", None, ["t"]),
+        quote("t", piece * 3),
+    )
+    started = time.process_time()
+    check([source("s", text), source("t", text)], given)
+    # A quadratic search over 400,000 characters takes minutes.
+    assert time.process_time() - started < 20
+
+
+PLACES = [f"24 {a}{b}{c}{d}" for a in "abcdefgh" for b in "abcdefgh" for c in "abcdefgh" for d in "abcdefgh"]
+AWKWARD = {
+    "an address": ("a." * 200_000 + " http://b", ["It was 5."], ["not here at all"], None),
+    "many units": (" ".join(PLACES * 12), ["2.4% 240% 0.24% 0.024% " * 60], ["24 aaaa"], None),
+    "names": (" ".join(f"x{number} " * 257 for number in range(100, 300)), ["; ".join(map(str, range(100, 300)))], ["x100 x100"], None),
+    "numbers behind names": (" ".join(f"x{number} " * 257 + str(number) for number in range(100, 300)), ["; ".join(map(str, range(100, 300)))], ["x100 x100"], None),
+    "nearly the same words": ("1 a " * 100_000, ["x"], ["1 a " * (20 + size) + "2 a a" for size in range(16)], None),
+    "points": ("x" + "." * 4000 + "y", ["x"] * 16, ["." * (4000 - size) for size in range(16)], None),
+    "headings": ("# a\n" * 50_000, ["x"] * 16, ["a b c"] * 16, [{"hint": f"h{index}"} for index in range(16)]),
+    "quotes of numbers": (" ".join(map(str, range(1000, 1700))), ["7.77 8.88"] * 16, [" ".join(map(str, range(1000 + size, 1700))) for size in range(16)], None),
+    "times": (" ".join(f"14:30:00.{index:06d}" for index in range(26_000)), ["14:30:01 " * 200], ["14:30:00.000001"], None),
+    "a long quote cut often": ("x1 " * 130_000, ["x"] * 4, ["x1 " * (300 + size) + "x" for size in range(16)], None),
+    "passages": ("words and 12 more. " * 21_000, ["x"], ["WORDS and"] * 16, [{"text_index": 0, "start": index, "end": 398_000} for index in range(16)]),
+    "many notations": (" ".join(f"ax 24.{'0' * size}{end} b" for size in range(20) for end in range(1000)) + " ax 2.4 b ax 240 b" * 5_000, ["x"], ["ax 24 b", "ax 240 b", "ax 0.24 b"], None),
+    "versions": ("1." * 200_000, ["3 and 7 and 1.1"], ["1.1.1"], None),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", list(AWKWARD))
+def test_an_awkward_request_takes_linear_time(name):
+    text, texts, quoted, locations = AWKWARD[name]
+    evidence = [quote("s", item, locations and locations[index], ["t"]) for index, item in enumerate(quoted)]
+    claims = [claim(item, *evidence, name=str(index)) for index, item in enumerate(texts)]
+    started = time.process_time()
+    checked = check([source("s", text), source("t", text)], *claims)
+    assert time.process_time() - started < 20
+    assert any(number in item for item in texts for number in "0123456789") is bool(checked[0]["numbers"])
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("One. Two! Three? Four", ["One.", "Two!", "Three?", "Four"]),
+        ("Dr. Smith came, e.g. J. Doe. He left.", ["Dr. Smith came, e.g. J. Doe.", "He left."]),
+        ("It is 2.4 m. Then", ["It is 2.4 m. Then"]),
+        ("a\nb\n\nc", ["a\nb", "c"]),
+        ("Lead\n- one\n- two\n1. three. Four", ["Lead", "- one", "- two", "1. three.", "Four"]),
+        ("他来了。她走了！", ["他来了。", "她走了！"]),
+        ('He said "no." Then left.', ['He said "no."', "Then left."]),
+        ("The answer is no. See no. 5 of it.", ["The answer is no.", "See no. 5 of it."]),
+        ("  ", []),
+    ],
+)
+def test_sentences_end_where_a_reader_sees_it(text, expected):
+    assert [text[start:end] for start, end in C.sentences(text)] == expected

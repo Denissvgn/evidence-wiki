@@ -1,0 +1,1573 @@
+#!/usr/bin/env python3
+"""Checks on claims a model wrote: their quotes, their numbers, and what other sources lack.
+
+``check_claims`` decides for each claim whether its quotes stand whole in the sources they name, whether its
+numbers are in the evidence or follow from a recorded calculation, and whether the sources said to lack a quote
+lack it. ``check_numbers`` does the second for texts without quotes. ``compare_rounds`` checks an earlier and a
+later version of the claims and says what became of every earlier finding.
+
+Nothing here reads a file, a clock or a network, and no result says that a claim is true: whether a claim means
+the same as its quote, and whether a source is any good, are listed as not checked. ``schemas`` gives the shape
+of every request and result, ``FINDINGS`` what each code means and what to do next, and ``LIMITS`` the bounds.
+
+The texts in a result come from the claims and the sources. Whoever shows them to a model treats them as data.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import unicodedata
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from decimal import ROUND_HALF_EVEN, Context, Decimal
+from functools import lru_cache
+from itertools import islice
+from typing import Any
+
+import _computation_expression
+import _core_quotes
+import _core_requests
+from _core_numbers import (
+    NAMED,
+    NUMBER_WORDS,
+    OPEN_SCALE,
+    PERCENT_WORDS,
+    POINT_WORDS,
+    RAISED,
+    ROUNDED,
+    SAME,
+    SCALE_WORDS,
+    SPACELESS,
+    UNCLEAR,
+    Number,
+    NumberIndex,
+    compare_numbers,
+    digits_of,
+    has_names_with_digits,
+    read_numbers,
+    rounds_to,
+)
+
+LIMITS = {
+    "sources": 64,
+    "texts_per_source": 64,
+    "text_bytes": 4 << 20,  # all texts of all sources, in UTF-8
+    # For every quote the size of the texts it is looked for in, and 4 KiB for each of them; for every number of a text
+    # 4 KiB for each text of its sources, which are gone through once.
+    "search_bytes": 128 << 20,
+    "claims": 256,
+    "quotes": 1024,
+    "numbers": 256,
+    "evidence_per_claim": 16,
+    "absent_from_per_quote": 16,
+    "calculations_per_claim": 16,
+    "inputs_per_calculation": 16,
+    "operations_per_calculation": 16,
+    "statements": 64,
+    "statement_characters": 65_536,
+    "claim_characters": 4096,
+    "quote_characters": 4096,
+    "id_characters": 256,
+}
+
+LEVELS = ("note", "unclear", "problem")
+FINDINGS = {
+    code: {"level": level, "rule": rule, "next_step": next_step, "meaning": meaning}
+    for code, level, rule, next_step, meaning in (
+        ("claim_blank", "problem", "exact", "fix_claim", "The claim has no text."),
+        ("evidence_missing", "problem", "exact", "find_evidence", "The claim comes without a quote."),
+        ("source_unknown", "problem", "exact", "fix_quote", "No source of the request has this id."),
+        ("quote_blank", "problem", "exact", "fix_quote", "The quote has no text."),
+        ("quote_not_found", "problem", "exact", "fix_quote", "The source does not hold the quote."),
+        ("quote_not_in_given_part", "unclear", "exact", "find_evidence",
+         "The source is incomplete, and the part given does not hold the quote whole."),
+        ("quote_cuts_number", "problem", "exact", "fix_quote",
+         "The quote starts or ends inside a number, or leaves out its sign, percent sign or scale word."),
+        ("quote_cuts_word", "problem", "exact", "fix_quote", "The quote starts or ends inside a word."),
+        ("quote_may_cut_number", "unclear", "guess", "fix_quote",
+         "What stands beside a number at an end of the quote may belong to it, as in 1 200 or 2.4 m."),
+        ("quote_short", "unclear", "guess", "fix_quote",
+         "The quote has fewer than 3 words or 12 characters and is no whole sentence or line."),
+        ("quote_ambiguous", "unclear", "exact", "fix_location",
+         "The quote stands more than once in the text or at the location named."),
+        ("quote_not_at_anchor", "problem", "exact", "fix_location", "The source holds the quote, but not at the location named."),
+        ("anchor_not_found", "problem", "exact", "fix_location", "The location named does not select exactly one part of the source."),
+        ("quote_follows_negation", "unclear", "guess", "fix_quote", "The words in front of the quote may reverse its meaning."),
+        ("comparison_text_present", "problem", "exact", "fix_claim", "A source said to lack the quote holds it."),
+        ("comparison_unclear", "unclear", "guess", "ask_person",
+         "A source said to lack the quote holds its words, with its numbers in another notation."),
+        ("comparison_unknown", "unclear", "exact", "find_evidence",
+         "A source said to lack the quote is incomplete, and the part given does not hold it."),
+        ("comparison_numbers_only", "note", "exact", "ask_person",
+         "A source said to lack the quote holds the same words with other numbers."),
+        ("number_only_in_source", "note", "exact", "fix_quote",
+         "The number is in a source the claim names, but in none of its quotes."),
+        ("number_from_calculation", "note", "exact", "ask_person",
+         "The number is the result of a recorded calculation. Whether that is the right calculation is not checked."),
+        ("number_rounded", "note", "guess", "fix_claim", "The evidence has a more exact number that rounds to this one."),
+        ("number_unclear", "unclear", "guess", "fix_claim",
+         "The evidence has a number that may be this one, with another sign, unit or notation, or in a name."),
+        ("number_may_be_a_word", "unclear", "guess", "fix_claim",
+         "A number up to 12 that the evidence does not have in digits; it may have it as a word."),
+        ("number_looks_computed", "unclear", "guess", "record_calculation",
+         "The number is not in the evidence but could follow from numbers in the quotes."),
+        ("number_not_in_given_part", "unclear", "exact", "find_evidence",
+         "The number is not in the evidence, and a source named is incomplete."),
+        ("number_not_found", "problem", "guess", "fix_claim", "The number is neither in the evidence nor in a calculation."),
+        ("calculation_wrong", "problem", "exact", "fix_claim", "The calculation gives another result."),
+        ("calculation_input_not_found", "problem", "exact", "record_calculation",
+         "An input of the calculation is not in the quote it names."),
+        ("calculation_not_allowed", "problem", "exact", "record_calculation",
+         "The calculation cannot be read, uses more than + - * / and the numbers 100 and 1000, or does not use every input."),
+        ("calculation_unused", "problem", "exact", "record_calculation", "The text does not hold the result of the calculation."),
+    )
+}  # fmt: skip
+
+# Regular expressions for words in front of a quote that may reverse it, in English and Russian.
+NEGATIONS = (
+    "no", "not", "never", "none", "neither", "nor", "without", "cannot", "fails? to", "failed to", "failure to",
+    "lack(?:s|ed)? of", "lack(?:s|ed)? evidence", "rather than", "instead of", "unlikely", "untrue", "false",
+    "den(?:y|ies|ied)", "refut(?:e|es|ed)", "disprov(?:e|es|ed)", "rul(?:e|es|ed) out", "не", "нет", "ни", "без", "никогда",
+)  # fmt: skip
+# Words that a full stop follows without ending the sentence.
+ABBREVIATIONS = frozenset(
+    "dr mr mrs ms prof st vs etc e.g i.e fig figs no nos approx al inc ltd co jr sr dept est ca cf eq ref refs vol pp sec ch ed eds"
+    " u.s u.k т.е т.д т.п т.к г гг руб млн млрд тыс др им ул см стр рис табл".split()
+)
+_NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b", re.IGNORECASE)
+_CLAUSE_END = re.compile(r"[;:]|,\s+(?:but|however|yet|while|whereas|но|однако|а)\b|\b(?:but|however)\b", re.IGNORECASE)
+_SPACELESS = re.compile(f"[{SPACELESS}]")
+# What changes a number that ends in front of it, and what may do so.
+_BELONGS_TO_NUMBER = re.compile(
+    rf"\s?(?:%|‰|(?i:{'|'.join([*PERCENT_WORDS[1:], *POINT_WORDS, *SCALE_WORDS])})\b)|['’]\d{{3}}(?!\d)|{RAISED}"
+)
+_MAY_BELONG_TO_NUMBER = re.compile(rf"\s?{OPEN_SCALE}|[ \u00a0\u202f\u2009]\d{{3}}(?!\d)")
+_MORE_NUMBER_WORDS = frozenset(
+    "half twice double doubled triple tripled quarter dozen thousand million billion".split()
+)
+_SENTENCE_END = re.compile(
+    r"(?<![.!?…])[.!?…]+[\"'”’»)\]]*(?=\s|$)|[。！？]+[」』”’）]*|\n[ \t]*\n|\n(?=[ \t]*(?:[-*•#|]|\d{1,3}[.)]\s))"
+)
+_DECIMAL = re.compile(r"\d[.,]\d")
+# A minus sign in front of a number, not the dash of a range or a name.
+_MINUS = re.compile(r"(?<![\w)\]%])[-−–]")
+# Thousands: "1'" in front of "200", and with a blank "1 " in front of "200" or "120" in front of " 000".
+_THREE_DIGITS = re.compile(r"\d{3}(?!\d)")
+_GROUP_BEFORE = re.compile(r"\d['’]")
+_PLAIN_GROUP_BEFORE = re.compile(r"(?<![\d.,])\d{1,3}[ \u00a0\u202f\u2009]\Z")
+_PLAIN_GROUP_AFTER = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})*\Z")
+_FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]")
+# "can" is a part of "can't".
+_NOT = re.compile(r"['’][tT](?!\w)")
+_LIST_MARKER = re.compile(r"\s*\d{1,3}\.")
+_LAST_WORD = re.compile(r"[^\s(\[«“\"]*\Z")
+# A run of digits with what separates or groups them. It starts at the start of its digits, and nothing is read twice.
+_DIGITS = re.compile(
+    r"(\d(?<!\d\d)(?<!\d[.,]\d)(?:\d{0,2}(?:[ \u00a0\u202f\u2009]\d{3}){1,6}(?!\d)(?:[.,]\d++)?|\d*+(?:[.,]\d++)*+))"
+)
+
+# How far a sentence is looked for on each side of a quote.
+_SENTENCE_REACH = 1000
+# So many places of a quote are looked at one by one before the text is searched for whole places only.
+_FEW_PLACES = 4
+# So many numbers of another source are compared with those of a quote that have the same digits.
+_MOST_COMPARED_NUMBERS = 1024
+_BLOCK = 1 << 16
+
+_ARITHMETIC = Context(
+    prec=100, rounding=ROUND_HALF_EVEN, Emin=-999_999, Emax=999_999, capitals=1, clamp=0, flags=[], traps=[]
+)
+_POLICY = {"mode": "rounded", "precision": 28, "scale": None, "rounding": "ROUND_HALF_EVEN"}
+_FACTORS = (100, 1000)
+
+
+# --------------------------------------------------------------------------- texts
+
+
+def sentences(text: str, start: int = 0, end: int | None = None) -> list[tuple[int, int]]:
+    """Where the sentences between two places of a text start and end, without the blanks around them.
+
+    A sentence ends at ``.``, ``!``, ``?``, ``…`` or their Chinese and Japanese forms, at an empty line, and before
+    the item of a list, a heading or a table row. The point of an abbreviation, an initial, a decimal or a list
+    number does not end one.
+    """
+    end = len(text) if end is None else end
+    found, at = [], start
+    for match in _SENTENCE_END.finditer(text, start, end):
+        if match.group()[0] == ".":
+            word = _LAST_WORD.search(text, max(at, match.start() - 16), match.start())
+            last = word.group().lower() if word else ""
+            if _LIST_MARKER.fullmatch(text, at, match.end()):
+                continue
+            # "no." is an abbreviation only before a number, and a point inside quotation marks ends their sentence.
+            if last in ("no", "nos") and not text[match.end() : match.end() + 2].strip().isdigit():
+                last = ""
+            if not re.search("[\"'”’»]", match.group()) and (
+                last in ABBREVIATIONS or (len(last) == 1 and last.isalpha())
+            ):
+                continue
+        found.append((at, match.end()))
+        at = match.end()
+    found.append((at, end))
+    trimmed = [_trimmed(text, *span) for span in found]
+    return [span for span in trimmed if span[0] < span[1]]
+
+
+def _trimmed(text: str, start: int, end: int) -> tuple[int, int]:
+    part = text[start:end]
+    return start + len(part) - len(part.lstrip()), end - len(part) + len(part.rstrip()) if part.strip() else start
+
+
+class _Text:
+    """One text of a source and what is made of it, each once: its forms, its numbers, its lines."""
+
+    def __init__(self, raw: str) -> None:
+        self.raw = raw
+        self._forms: tuple[str, str, str] | None = None
+        self._numbers: NumberIndex | None = None
+        self._lines: str | None = None
+        self._breaks: list[int] = [0]
+        self._between: _BetweenNumbers | None = None
+        self._markers: list[re.Match[str]] | None = None
+        self._headings: list[tuple[re.Match[str], str]] | None = None
+
+    def form(self, step: int) -> str:
+        if step == 0:
+            return self.raw
+        if self._forms is None:
+            self._forms = _core_quotes._quote_forms(self.raw)
+        return self._forms[step]
+
+    @property
+    def numbers(self) -> NumberIndex:
+        if self._numbers is None:
+            self._numbers = NumberIndex(self.raw)
+        return self._numbers
+
+    def named_part(self, hint: str) -> tuple[int, int] | None:
+        """Where the page or section that ``resolve_anchor`` selects starts and ends. A title is no part of a text."""
+        if not hint or _core_quotes.resolve_anchor({}, "", hint)[1]["type"] == "title":
+            return None
+        if self._markers is None or self._headings is None:
+            self._markers, self._headings = _core_quotes._page_markers(self.raw), _core_quotes._headings(self.raw)
+        page = _core_quotes._page_span(self.raw, hint, self._markers)
+        return (_core_quotes._section_span(self.raw, hint, self._headings) if page is None else page)[0]
+
+    def has_line(self, words: str) -> bool:
+        """Whether a line of the text, normalized, is exactly these words, whatever full stop ends it."""
+        if self._lines is None:
+            plain = _core_quotes._plain(self.raw)
+            self._lines = "\n".join(["", *(" ".join(line.split()) for line in plain.split("\n")), ""]).casefold()
+        return any(f"\n{words}{end}\n" in self._lines for end in ("", ".", "!", "?"))
+
+    @property
+    def between_numbers(self) -> _BetweenNumbers:
+        if self._between is None:
+            self._between = _BetweenNumbers(self.raw)
+        return self._between
+
+    def line(self, place: int) -> int:
+        """The number of the line a place is in, counted from 1."""
+        block = place // _BLOCK
+        while len(self._breaks) <= block:
+            start = (len(self._breaks) - 1) * _BLOCK
+            self._breaks.append(self._breaks[-1] + self.raw.count("\n", start, start + _BLOCK))
+        return self._breaks[block] + self.raw.count("\n", block * _BLOCK, place) + 1
+
+    def position(self, index: int, start: int, end: int) -> dict[str, int]:
+        return {"text_index": index, "start": start, "end": end, "line": self.line(start)}
+
+
+class _Part:
+    """A part of a text that a quote names as its location, with the rest of the sentences at its ends."""
+
+    def __init__(self, index: int, text: _Text, start: int, end: int) -> None:
+        self.index = index
+        first, last = _around(text.raw, start, start + 1)[0], _around(text.raw, end - 1, end)[1]
+        self._raw = text.raw, start, end
+        self._before, self._inside = _Text(text.raw[first:start]), _Text(text.raw[first:end])
+        self._whole = _Text(text.raw[first:last])
+
+    def region(self, step: int) -> tuple[str, int, int]:
+        """A form that shows what stands beside the part, and where the part starts and ends in it.
+
+        In the form as written that is the whole text. Where normalizing joins the part to what stands beside it, the
+        sentences at its ends count as well.
+        """
+        if step == 0:
+            return self._raw
+        form, before, inside = self._whole.form(step), self._before.form(step), self._inside.form(step)
+        return (
+            form,
+            len(before) if form.startswith(before) else 0,
+            len(inside) if form.startswith(inside) else len(form),
+        )
+
+
+class _Source:
+    """One source: its texts, and the parts of them that quotes name as their location."""
+
+    def __init__(self, given: dict[str, Any]) -> None:
+        self.id: str = given["id"]
+        self.complete: bool = given["complete"]
+        self.texts = [_Text(text) for text in given["texts"]]
+        self._hinted: dict[str, _Part | None] = {}
+        self._parts: dict[tuple[int, int, int], _Part] = {}
+
+    def selected(self, location: dict[str, Any]) -> _Part | None:
+        """The one part of the source that a location selects."""
+        if "text_index" in location:
+            index, start, end = location["text_index"], location["start"], location["end"]
+            return (
+                self._part(index, start, end)
+                if index < len(self.texts) and start < end <= len(self.texts[index].raw)
+                else None
+            )
+        hint = location["hint"]
+        if hint not in self._hinted:
+            spans = [(index, text.named_part(hint)) for index, text in enumerate(self.texts)]
+            parts = [(index, *span) for index, span in spans if span is not None]
+            self._hinted[hint] = self._part(*parts[0]) if len(parts) == 1 else None
+        return self._hinted[hint]
+
+    def _part(self, index: int, start: int, end: int) -> _Part:
+        if (index, start, end) not in self._parts:
+            self._parts[index, start, end] = _Part(index, self.texts[index], start, end)
+        return self._parts[index, start, end]
+
+    def seen(self, index: int, start: int, end: int) -> dict[str, Any]:
+        text = self.texts[index]
+        return {"source": self.id, **text.position(index, start, end), "text": text.raw[start:end]}
+
+
+# --------------------------------------------------------------------------- findings
+
+
+def _finding(
+    code: str, path: str, place: tuple[int, int, str] | None = None, seen: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    start, end, text = (None, None, None) if place is None else place
+    known = FINDINGS[code]
+    return {
+        "code": code,
+        "level": known["level"],
+        "rule": known["rule"],
+        "next_step": known["next_step"],
+        "place": {"path": path, "start": start, "end": end, "text": text},
+        "seen": seen,
+    }
+
+
+def _rank(level: str) -> int:
+    return LEVELS.index(level) if level in LEVELS else -1
+
+
+def _outcome(findings: Iterable[dict[str, Any]]) -> str:
+    """The highest level among some findings, or ``no_findings``."""
+    return max((finding["level"] for finding in findings), key=_rank, default="no_findings")
+
+
+# --------------------------------------------------------------------------- quotes
+
+
+def _is_word_character(character: str) -> bool:
+    """Whether a character is a part of a word, in a script that has blanks between words. An accent is one, too."""
+    letter = character.isalnum() or unicodedata.category(character)[0] == "M"
+    return letter and _SPACELESS.match(character) is None
+
+
+def _joined(left: str, right: str) -> bool:
+    """Whether two neighbouring characters belong to one word."""
+    if not left or not right:
+        return False
+    return unicodedata.category(right)[0] == "M" or (_is_word_character(left) and _is_word_character(right))
+
+
+def _splits(text: str, place: int) -> str | None:
+    """What a cut between two characters goes through: ``number`` for 12|4, 12.|4 or 12|.4, ``word``, or nothing."""
+    left, right = text[max(0, place - 1) : place], text[place : place + 1]
+    if (left.isdecimal() and right.isdecimal()) or _DECIMAL.fullmatch(text, max(0, place - 2), place + 1):
+        return "number"
+    if left and _DECIMAL.fullmatch(text, place - 1, place + 2):
+        return "number"
+    return "word" if _joined(left, right) else None
+
+
+def _cut(text: str, start: int, end: int) -> str | None:
+    """What a passage of a text cuts at one of its ends: ``number``, ``word`` or nothing."""
+    wounds = {_splits(text, start), _splits(text, end)}
+    if start and text[start].isdecimal() and _MINUS.match(text, start - 1):
+        wounds.add("number")
+    if _GROUP_BEFORE.match(text, max(0, start - 2)) and start > 1 and _THREE_DIGITS.match(text, start):
+        wounds.add("number")
+    if text[end - 1].isdecimal() and _BELONGS_TO_NUMBER.match(text, end):
+        wounds.add("number")
+    if text[end - 1].isalpha() and _NOT.match(text, end):
+        wounds.add("word")
+    return "number" if "number" in wounds else "word" if "word" in wounds else None
+
+
+def _may_cut_number(text: str, start: int, end: int) -> bool:
+    """Whether what stands beside a passage may belong to a number at one of its ends, as in 1 200 or 2.4 m."""
+    before = _THREE_DIGITS.match(text, start) and _PLAIN_GROUP_BEFORE.search(text, max(0, start - 5), start)
+    after = _MAY_BELONG_TO_NUMBER.match(text, end) if text[end - 1].isdecimal() else None
+    if after and after.group()[-1].isdecimal():  # digits, which make a group of thousands only after three or fewer
+        after = _PLAIN_GROUP_AFTER.search(text, max(start, end - 20), end)
+    return bool(before or after)
+
+
+def _hides_power(raw: str, form: str, end: int) -> bool:
+    """Whether a passage of a normalized form ends in a number that may have a power: "10-3" was "10⁻³" perhaps."""
+    number = form[end - 1].isdecimal() and _FLAT_POWER.match(form, end) is not None
+    return number and _RAISED_POWER.search(raw) is not None
+
+
+@dataclass(frozen=True, slots=True)
+class _Hit:
+    """A quote that stands whole in some texts: the form it matches in, and the number, form and places of each."""
+
+    step: int
+    needle: str
+    places: list[tuple[int, str, list[int]]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Broken:
+    """The first place where a quote is only a part of a longer word or number."""
+
+    step: int
+    needle: str
+    form: str
+    start: int
+    wound: str
+
+
+def _occurrences(text: str, needle: str, start: int, end: int) -> tuple[list[int], tuple[int, str] | None]:
+    """The first two whole places of a passage, and its first cut place with what it cuts."""
+    whole: list[int] = []
+    broken: tuple[int, str] | None = None
+    looked, at = 0, text.find(needle, start, end)
+    while at >= 0 and len(whole) < 2:
+        looked += 1
+        wound = _cut(text, at, at + len(needle))
+        if wound is None:
+            whole.append(at)
+        elif broken is None:
+            broken = at, wound
+        # Whole places are counted as quote_match counts them, without overlap.
+        rest = at + (len(needle) if wound is None else 1)
+        if looked < _FEW_PLACES:
+            at = text.find(needle, rest, end)
+        else:
+            match = _whole_place(needle, text.isascii()).search(text, rest, end)
+            at = -1 if match is None else match.start()
+    return whole, broken
+
+
+@lru_cache(maxsize=64)
+def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
+    """A pattern for the places of a passage that ``_cut`` finds nothing cut at.
+
+    It starts with the passage itself, which a long text is searched for in one go; what must not stand in front of it is
+    asked for afterwards, by looking back over its whole length. ``plain`` says that the text has only ASCII characters
+    and so no combining marks.
+    """
+    passage, back = re.escape(needle), rf"[\s\S]{{{len(needle)}}}"
+    word, before, after = r"[^\W_]", [], []
+    if not plain:
+        marks = _marks()
+        word, after = rf"(?:[^\W_{SPACELESS}]|(?![{SPACELESS}])[{marks}])", [rf"(?![{marks}])"]
+    if needle in (".", ","):
+        return re.compile(rf"{passage}{''.join(after)}(?:(?<!\d{back})|(?!\d))")
+    if unicodedata.category(needle[0])[0] == "M":
+        before.append(rf"(?<![\s\S]{back})")
+    elif _is_word_character(needle[0]):
+        before.append(rf"(?<!{word}{back})")
+    if needle[0].isdecimal():
+        before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})", rf"(?<!(?<![\w)\]%])[-−–]{back})"]
+        if _THREE_DIGITS.match(needle):
+            before.append(rf"(?<!\d['’]{back})")
+    if needle[0] in ".," and needle[1].isdecimal():
+        before.append(rf"(?<!\d{back})")
+    if _is_word_character(needle[-1]):
+        after.append(f"(?!{word})")
+    if needle[-1].isdecimal():
+        after += [r"(?!\d)", r"(?![.,]\d)", f"(?!{_BELONGS_TO_NUMBER.pattern})"]
+    if needle[-1] in ".," and needle[-2].isdecimal():
+        after.append(r"(?!\d)")
+    if needle[-1].isalpha():
+        after.append(f"(?!{_NOT.pattern})")
+    return re.compile("".join([passage, *after, *before]))
+
+
+@lru_cache(maxsize=1)
+def _marks() -> str:
+    """All combining marks, as the inside of a character class."""
+    places = [
+        place
+        for place in (*range(0x300, 0x20000), *range(0xE0100, 0xE01F0))
+        if unicodedata.category(chr(place))[0] == "M"
+    ]
+    starts = [place for index, place in enumerate(places) if not index or places[index - 1] != place - 1]
+    ends = [place for index, place in enumerate(places) if index + 1 == len(places) or places[index + 1] != place + 1]
+    return "".join(f"{chr(start)}-{chr(end)}" for start, end in zip(starts, ends, strict=True))
+
+
+def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_Hit | None, _Broken | None]:
+    """Look for a quote as ``quote_match`` does, form by form, but only where it stands whole.
+
+    ``part`` limits the search to a part of one text; what stands beside the part still shows what a quote cuts.
+    """
+    needles = _core_quotes._quote_forms(quote)
+    broken: _Broken | None = None
+    for step, needle in enumerate(needles):
+        if not needle:
+            continue
+        places = []
+        for index, text in enumerate(source.texts):
+            if part is not None and index != part.index:
+                continue
+            form, start, end = (text.form(step), 0, len(text.form(step))) if part is None else part.region(step)
+            if part is None and step and needle == needles[step - 1] and form == text.form(step - 1):
+                continue  # the text and the quote are the same as in the step before
+            whole, cut = _occurrences(form, needle, start, end)
+            if whole:
+                places.append((index, form, whole))
+            if cut is not None and broken is None:
+                broken = _Broken(step, needle, form, *cut)
+        if places:
+            return _Hit(step, needle, places), broken
+    return None, broken
+
+
+def _around(text: str, start: int, end: int) -> tuple[int, int]:
+    """Where the sentence, or the sentences, that a passage is in start and end."""
+    reach = max(0, start - _SENTENCE_REACH), min(len(text), end + _SENTENCE_REACH)
+    touched = [span for span in sentences(text, *reach) if span[0] < end and span[1] > start]
+    return (min(touched[0][0], start), max(touched[-1][1], end)) if touched else (start, end)
+
+
+def _is_short(quote: str, sentence: str, text: _Text) -> bool:
+    """Whether a quote is too short to prove anything and is no whole sentence or line either."""
+    packed = len(_SPACELESS.findall(quote))
+    if len(_SPACELESS.sub(" ", quote).split()) + packed // 2 >= 3 and len(quote) + packed >= 12:
+        return False
+    bare = _core_quotes.normalize_quote_text(quote).strip(" .!?")
+    return _core_quotes.normalize_quote_text(sentence).strip(" .!?") != bare and not text.has_line(bare)
+
+
+def _follows_negation(sentence_before: str) -> bool:
+    clause = _CLAUSE_END.split(sentence_before)[-1]
+    return any(len(clause[match.end() :].split()) <= 8 for match in _NEGATION.finditer(clause))
+
+
+class _Evidence:
+    """The check of one quote: its part of the result, its findings, and whether it stands whole in its source."""
+
+    def __init__(self, given: dict[str, Any], path: str, sources: dict[str, _Source]) -> None:
+        self.given, self.path, self.stands = given, path, False
+        self.findings: list[dict[str, Any]] = []
+        self.quote: str = given["quote"]
+        self._same_words: _SameWords | None = None
+        self.result: dict[str, Any] = {
+            "source": given["source"],
+            "quote_sha256": _core_requests.text_sha256(self.quote),
+            "match": None,
+            "position": None,
+            "sentence": None,
+            "also_in_texts": [],
+            "comparisons": [],
+        }
+        source = sources.get(given["source"])
+        if source is None:
+            self._note("source_unknown", "source")
+        blank = not _core_quotes.normalize_quote_text(self.quote)
+        if blank:
+            self._note("quote_blank", "quote")
+        elif source is not None:
+            self._check(source)
+        for index, other in enumerate(given["absent_from"]):
+            self._compare(sources.get(other), f"absent_from/{index}", other, blank)
+
+    def _note(self, code: str, field: str, seen: dict[str, Any] | None = None) -> None:
+        self.findings.append(_finding(code, f"{self.path}/{field}", seen=seen))
+
+    def _check(self, source: _Source) -> None:
+        location = self.given["location"]
+        part = None if location is None else source.selected(location)
+        misplaced = location is not None and part is None
+        if misplaced:
+            self._note("anchor_not_found", "location")
+        hit, broken = _look_up(source, self.quote, part)
+        if part is not None and hit is None and broken is None and any(_look_up(source, self.quote)):
+            self._note("quote_not_at_anchor", "location")
+            return
+        if hit is not None:
+            self.stands = True
+            self._describe(source, hit, misplaced)
+        elif not misplaced:
+            self._missing(source, broken)
+
+    def _describe(self, source: _Source, hit: _Hit, misplaced: bool) -> None:
+        index, form, places = hit.places[0]
+        text = source.texts[index]
+        start, end = places[0], places[0] + len(hit.needle)
+        first, last = _around(form, start, end)
+        self.result["match"] = _core_quotes._MATCH_TYPES[hit.step]
+        self.result["also_in_texts"] = [other for other, _, _ in hit.places[1:]]
+        once = len(places) == 1
+        if once:
+            self.result["sentence"] = form[first:last]
+            if hit.step == 0:
+                self.result["position"] = text.position(index, start, end)
+        elif not misplaced:
+            self._note("quote_ambiguous", "quote")
+        if _is_short(self.quote, form[first:last], text):
+            self._note("quote_short", "quote")
+        if _may_cut_number(form, start, end) or (hit.step and _hides_power(text.raw, form, end)):
+            self._note("quote_may_cut_number", "quote")
+        if once and _follows_negation(form[first:start]):
+            self._note("quote_follows_negation", "quote")
+
+    def _missing(self, source: _Source, broken: _Broken | None) -> None:
+        if broken is not None:
+            first, last = _around(broken.form, broken.start, broken.start + len(broken.needle))
+            self.result["match"] = _core_quotes._MATCH_TYPES[broken.step]
+            self.result["sentence"] = broken.form[first:last]
+        if not source.complete:
+            self._note("quote_not_in_given_part", "quote")
+        elif broken is None:
+            self._note("quote_not_found", "quote")
+        else:
+            self._note(f"quote_cuts_{broken.wound}", "quote")
+
+    def _compare(self, other: _Source | None, field: str, name: str, blank: bool) -> None:
+        """Whether a source said to lack the quote lacks it."""
+        row: dict[str, Any] = {"source": name, "status": "not_checked", "position": None}
+        self.result["comparisons"].append(row)
+        if other is None:
+            self._note("source_unknown", field)
+            return
+        if blank:
+            return
+        hit, _ = _look_up(other, self.quote)
+        if hit is not None:
+            index, _, places = hit.places[0]
+            row["status"] = "present"
+            if hit.step == 0:
+                row["position"] = other.texts[index].position(index, places[0], places[0] + len(hit.needle))
+            self._note("comparison_text_present", field)
+            return
+        if self._same_words is None:
+            self._same_words = _SameWords(self.quote)
+        found: dict[str | None, dict[str, Any] | None] = {}
+        for index, text in enumerate(other.texts):
+            kind, span = self._same_words.look(text)
+            found.setdefault(kind, span and other.seen(index, *span))
+        if "notation" in found:
+            row["status"] = "unclear"
+            self._note("comparison_unclear", field, found["notation"])
+        elif not other.complete:
+            row["status"] = "unknown"
+            self._note("comparison_unknown", field)
+        else:
+            row["status"] = "absent"
+            if "numbers" in found:
+                self._note("comparison_numbers_only", field, found["numbers"])
+
+
+class _BetweenNumbers:
+    """A text as its numbers and the words between them, to find the words of a quote with any numbers.
+
+    Each different piece of words has a character of its own, so the places of a quote are found as a string in a
+    string. The same is done for the numbers and for their digits.
+    """
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        parts = _DIGITS.split(text)
+        words, numbers = parts[::2], parts[1::2]
+        folded = {piece: _fold(piece) for piece in dict.fromkeys(words)}
+        # Beside the ends of the text stands nothing that a word could go on with.
+        folded_words = [folded[piece] for piece in words]
+        folded_words[0], folded_words[-1] = f" {folded_words[0]}", f"{folded_words[-1]} "
+        self._words, self._pieces = _as_characters(folded_words)
+        self._numbers, self._different = _as_characters(numbers)
+        digits = [digits_of(number) for number in self._different]
+        self._digits, self._runs = _as_characters([digits[ord(number)] for number in self._numbers])
+        self._last: tuple[tuple[str, ...], list[int]] | None = None
+
+    def places(self, words: tuple[str, ...]) -> list[int]:
+        """The numbers at which a quote with these words between its numbers starts."""
+        if self._last is None or self._last[0] != words:
+            self._last = words, self._places(words)
+        return self._last[1]
+
+    def _places(self, words: tuple[str, ...]) -> list[int]:
+        codes = {piece: chr(code) for code, piece in enumerate(self._pieces)}
+        inner = "".join(codes.get(piece, "") for piece in words[1:-1])
+        if len(inner) < len(words) - 2:
+            return []
+        starts = {code for piece, code in codes.items() if _ends_with_words(piece, words[0])}
+        ends = {code for piece, code in codes.items() if _starts_with_words(piece, words[-1])}
+        found: list[int] = []
+        if len(starts) > 1000 and len(ends) > 1000:
+            looked_for = [(inner, 0)]
+        elif len(starts) <= len(ends):
+            looked_for = [(code + inner, 1) for code in starts]
+        else:
+            looked_for = [(inner + code, 0) for code in ends]
+        for wanted, before in looked_for:
+            at = self._words.find(wanted, 1 - before)
+            while at >= 0:
+                first = at + before - 1  # the piece in front of the first number
+                last = first + len(words) - 1
+                if last < len(self._words) and self._words[first] in starts and self._words[last] in ends:
+                    found.append(first)
+                at = self._words.find(wanted, at + 1)
+        return sorted(found)
+
+    def numbers(self, place: int, count: int) -> str:
+        """Some numbers from a place on, as characters."""
+        return self._numbers[place : place + count]
+
+    def written(self, numbers: str) -> list[str]:
+        return [self._different[ord(number)] for number in numbers]
+
+    def with_digits(self, places: list[int], numbers: tuple[str, ...]) -> list[int]:
+        """Those of some places whose numbers have the digits of these."""
+        codes = {digits: chr(code) for code, digits in enumerate(self._runs)}
+        wanted, count = "".join(codes.get(digits_of(number), "") for number in numbers), len(numbers)
+        return [at for at in places if self._digits[at : at + count] == wanted] if len(wanted) == count else []
+
+    def span(self, place: int, words: tuple[str, ...]) -> tuple[int, int]:
+        """Where a quote found at a place starts and ends in the text."""
+        spans = [match.span() for match in islice(_DIGITS.finditer(self._text), max(0, place - 1), place + len(words))]
+        before = spans.pop(0)[1] if place else 0
+        start, end = spans[0][0], spans[len(words) - 2][1]
+        after = spans[len(words) - 1][0] if len(spans) >= len(words) else len(self._text)
+        return (
+            start - _length_of(words[0], self._text[max(before, start - 8192) : start], at_end=True),
+            end + _length_of(words[-1], self._text[end : min(after, end + 8192)], at_end=False),
+        )
+
+
+def _length_of(words: str, piece: str, *, at_end: bool) -> int:
+    """How much of the text at one end of a piece the words of a quote are, or nothing if that is hard to tell."""
+    if not words.strip():
+        return 0
+    loosely = r"\s*+".join(map(re.escape, words.split()))
+    if at_end:
+        match = re.compile(rf"{loosely}\s*\Z", re.IGNORECASE).search(piece)
+    else:
+        match = re.compile(rf"\s*{loosely}", re.IGNORECASE).match(piece)
+    if match is not None:
+        return match.end() - match.start()
+    # Normalizing can change the number of characters a little, as for an accent that is one of its own.
+    for length in range(max(1, len(words) - 16), min(len(piece), len(words) + 16) + 1):
+        if _fold(piece[-length:] if at_end else piece[:length]).strip() == words.strip():
+            return length
+    return 0
+
+
+def _as_characters(things: list[str]) -> tuple[str, list[str]]:
+    """A string with one character for each thing, and the different things by the number of their character.
+
+    A text within the limit cannot have more different things than there are characters: beyond the first few thousand
+    each takes four bytes or more.
+    """
+    codes: dict[str, str] = {}
+    for thing in things:
+        if thing not in codes:
+            codes[thing] = chr(len(codes))
+    return "".join([codes[thing] for thing in things]), list(codes)
+
+
+def _fold(words: str) -> str:
+    """Words between two numbers as the normalized form of a text has them, with a blank for the blanks at their ends."""
+    return _core_quotes.normalize_quote_text(f"|{words}|")[1:-1]
+
+
+def _ends_with_words(piece: str, words: str) -> bool:
+    """Whether a piece ends with whole words. A piece that is nothing else has a number in front of it."""
+    if not piece.endswith(words):
+        return False
+    if not words or not _is_word_character(words[0]):
+        return True
+    return len(piece) > len(words) and not _joined(piece[-len(words) - 1], words[0])
+
+
+def _starts_with_words(piece: str, words: str) -> bool:
+    if not piece.startswith(words):
+        return False
+    if not words or not _is_word_character(words[-1]):
+        return True
+    return len(piece) > len(words) and not _joined(words[-1], piece[len(words)])
+
+
+class _SameWords:
+    """The words of a quote with any numbers in the place of its own."""
+
+    def __init__(self, quote: str) -> None:
+        pieces = _DIGITS.split(quote)
+        words = [_fold(piece) for piece in pieces[::2]]
+        words[0], words[-1] = words[0].lstrip(), words[-1].rstrip()
+        self._words, self._numbers = tuple(words), tuple(pieces[1::2])
+        self._usable = bool(self._numbers) and any(re.search(r"[^\W\d_]", piece) for piece in words)
+
+    def look(self, text: _Text) -> tuple[str | None, tuple[int, int] | None]:
+        """What a text has at a place with these words, and the first such place.
+
+        ``notation`` are the same numbers written differently, and ``numbers`` are only others.
+        """
+        if not self._usable or not all(words.strip() in text.form(1) for words in self._words):
+            return None, None
+        between, count = text.between_numbers, len(self._numbers)
+        places = between.places(self._words)
+        looked: set[str] = set()
+        left = _MOST_COMPARED_NUMBERS
+        for place in between.with_digits(places, self._numbers):
+            numbers = between.numbers(place, count)
+            if numbers in looked:
+                continue
+            looked.add(numbers)
+            left -= count
+            if left < 0:
+                return "notation", None  # too many ways to write them to compare all, so nothing is certain
+            if all(map(_same_number_otherwise, self._numbers, between.written(numbers), strict=True)):
+                return "notation", between.span(place, self._words)
+        return ("numbers", between.span(places[0], self._words)) if places else (None, None)
+
+
+@lru_cache(maxsize=4096)
+def _same_number_otherwise(mine: str, other: str) -> bool:
+    """Whether two runs of digits can be one number."""
+    if mine == other:
+        return True
+    one, another = _one_number(mine), _one_number(other)
+    return one is not None and another is not None and compare_numbers(one, another) in (SAME, UNCLEAR)
+
+
+# --------------------------------------------------------------------------- calculations
+
+
+_TOKEN = re.compile(r"\s*(?:([-+*/])|(\()|(\))|([A-Za-z][A-Za-z0-9_]*|\d+(?![A-Za-z_\d])))")
+
+
+def _is_arithmetic(expression: str, names: Iterable[str]) -> bool:
+    """Whether an expression is made of names, whole numbers, ``+ - * /`` and parentheses, in an order that can be one.
+
+    Anything else is not handed to the parser of the language, which has more to say about it than an error.
+    """
+    at, known, operand_next = 0, set(names) - {"is", "in", "not", "and", "or", "if", "else"}, True
+    expression = expression.strip()
+    while at < len(expression):
+        token = _TOKEN.match(expression, at)
+        if token is None:
+            return False
+        sign, opening, closing, operand = token.groups()
+        if operand is not None and (not operand_next or not (operand.isdecimal() or operand in known)):
+            return False
+        if (opening and not operand_next) or (closing and operand_next) or (sign and operand_next and sign != "-"):
+            return False
+        operand_next = bool(sign or opening)
+        at = token.end()
+    return not operand_next
+
+
+def _operations(node: ast.AST, inputs: set[str]) -> int | None:
+    """How many operations an expression has, or nothing if one of them is not allowed.
+
+    Allowed are ``+ - * /`` and a minus sign on the inputs, 100 and 1000. Every operation has an input on one side
+    at least, and nothing is subtracted from or divided by itself. That keeps out the plain ways to write down any
+    figure, not every way.
+    """
+    if isinstance(node, ast.Name):
+        inputs.add(node.id)
+        return 0
+    if isinstance(node, ast.Constant):
+        return 0 if type(node.value) is int and node.value in _FACTORS else None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        parts = [node.operand]
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+        parts = [node.left, node.right]
+        if isinstance(node.op, (ast.Sub, ast.Div)) and _shape(node.left) == _shape(node.right):
+            return None
+    else:
+        return None
+    used: set[str] = set()
+    counts = [_operations(part, used) for part in parts]
+    inputs |= used
+    return None if None in counts or not used else 1 + sum(count for count in counts if count is not None)
+
+
+def _shape(node: ast.AST) -> tuple[Any, ...]:
+    """An expression without its places in the text, to compare two of them."""
+    named = node.id if isinstance(node, ast.Name) else node.value if isinstance(node, ast.Constant) else None
+    return type(node), named, *(_shape(child) for child in ast.iter_child_nodes(node))
+
+
+def _calculation(given: dict[str, Any], evidence: dict[int, NumberIndex], key: str) -> tuple[str | None, Number | None]:
+    """The code for what is wrong with a calculation, or the number it gives.
+
+    ``evidence`` holds the numbers of each text an input may name by ``key``.
+    """
+    stated, inputs = _one_number(given["result"]), {}
+    names = [name for name in given["inputs"] if _computation_expression.NAME.fullmatch(name)]
+    if stated is None or len(names) < len(given["inputs"]) or not _is_arithmetic(given["expression"], names):
+        return "calculation_not_allowed", None
+    try:
+        tree = _computation_expression.parse(given["expression"])
+    except ValueError, RecursionError:
+        return "calculation_not_allowed", None
+    used: set[str] = set()
+    operations = _operations(tree.body, used)
+    if (
+        operations is None
+        or operations > LIMITS["operations_per_calculation"]
+        or not used
+        or used != set(given["inputs"])
+    ):
+        return "calculation_not_allowed", None
+    for name, source in given["inputs"].items():
+        number = _one_number(source["number"])
+        if number is None:
+            return "calculation_not_allowed", None
+        if source[key] not in evidence or not evidence[source[key]].has(number):
+            return "calculation_input_not_found", None
+        inputs[name] = _computation_expression.Value(number.value)
+    try:
+        value = _computation_expression.Evaluator(_POLICY).evaluate(given["expression"], inputs).value
+    except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
+        return "calculation_not_allowed", None
+    if value != stated.value and not rounds_to(value, stated.value, max(0, stated.places), whole_zeros=False):
+        return "calculation_wrong", None
+    return None, stated
+
+
+def _one_number(text: str) -> Number | None:
+    numbers = read_numbers(text)
+    return numbers[0] if len(numbers) == 1 and numbers[0].kind in ("number", "percent", "points") else None
+
+
+# --------------------------------------------------------------------------- numbers
+
+
+class _Numbers:
+    """Where the numbers of a text are looked for: in quotes first, then in the whole of some sources."""
+
+    def __init__(self, near: list[NumberIndex], results: list[Number], sources: list[_Source]) -> None:
+        self._near, self._results = near, results
+        self._complete = all(source.complete for source in sources)
+        self._texts = [(source, index, text) for source in sources for index, text in enumerate(source.texts)]
+        self._results_of_two: dict[Decimal, None] | None = None
+
+    def judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
+        """Where a number was found, the code of the finding this leads to, and the place in a source that shows it."""
+        close = {found[0] for index in self._near if (found := index.relation(number)) is not None}
+        if SAME in close:
+            return "evidence", None, None
+        if any(compare_numbers(number, result) == SAME for result in self._results):
+            return "calculation", "number_from_calculation", None
+        for relation in (ROUNDED, UNCLEAR):
+            if relation in close:
+                return relation, f"number_{relation}", None
+        return self._judge_in_sources(number)
+
+    def _judge_in_sources(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
+        places: dict[str, tuple[_Source, int, tuple[int, int]]] = {}
+        for source, index, text in self._texts:
+            nearest = text.numbers.relation(number)
+            if nearest is not None:
+                places.setdefault(nearest[0], (source, index, nearest[1]))
+            if SAME in places:
+                break
+        for relation, found, code in (
+            (SAME, "source", "number_only_in_source"),
+            (ROUNDED, ROUNDED, "number_rounded"),
+            (UNCLEAR, UNCLEAR, "number_unclear"),
+            (NAMED, UNCLEAR, "number_unclear"),
+        ):
+            if relation in places:
+                source, index, span = places[relation]
+                return found, code, source.seen(index, *span)
+        if number.kind not in ("date", "time") and self._could_follow(number):
+            return "computed", "number_looks_computed", None
+        if not self._complete:
+            return "unknown", "number_not_in_given_part", None
+        if number.kind == "number" and number.value == number.value.to_integral_value() and 0 <= number.value <= 12:
+            return "nowhere", "number_may_be_a_word", None
+        return "nowhere", "number_not_found", None
+
+    def _first_numbers(self, count: int) -> list[Decimal]:
+        """The first different numbers of the quotes, without their signs. Later quotes are not read if they are enough."""
+        first: dict[Decimal, None] = {}
+        for index in self._near:
+            first |= dict.fromkeys(
+                number.value.copy_abs() for number in read_numbers(index.text) if number.kind not in ("date", "time")
+            )
+            if len(first) >= count:
+                break
+        return list(first)[:count]
+
+    def _could_follow(self, number: Number) -> bool:
+        """Whether two numbers of the quotes add up to, differ by or divide to a number, or change by it in percent."""
+        if self._results_of_two is None:
+            pool, do = self._first_numbers(16), _ARITHMETIC
+            found: dict[Decimal, None] = {}
+            for left in pool:
+                for right in pool:
+                    if left == right:
+                        continue
+                    found |= dict.fromkeys((do.add(left, right), do.subtract(left, right).copy_abs()))
+                    if right:
+                        ratio, change = do.divide(left, right), do.divide(do.subtract(left, right), right).copy_abs()
+                        found |= dict.fromkeys((ratio, do.multiply(ratio, 100), do.multiply(change, 100)))
+            self._results_of_two = found
+        wanted, places = number.value.copy_abs(), max(0, number.places)
+        if not wanted:
+            return False
+        return wanted in self._results_of_two or any(
+            rounds_to(value, wanted, places, whole_zeros=False) for value in self._results_of_two
+        )
+
+    def check(
+        self, text: str, path: str, quiet: tuple[str, ...] = ()
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Every number of a text with where it was found, and the findings."""
+        rows, findings = [], []
+        for number in read_numbers(text):
+            found, code, seen = self.judge(number)
+            rows.append(
+                {"text": number.text, "start": number.start, "end": number.end, "kind": number.kind, "found": found}
+            )
+            if code is not None and code not in quiet:
+                findings.append(_finding(code, path, (number.start, number.end, number.text), seen))
+        return rows, findings
+
+
+def _unchecked(text: str, numbers: bool, *more: str) -> list[str]:
+    """What the check of a text says nothing about."""
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    return [
+        "meaning",
+        "quality_of_sources",
+        *more,
+        *(["units"] if numbers else []),
+        *(["numbers_in_words"] if words & (NUMBER_WORDS.keys() | _MORE_NUMBER_WORDS) else []),
+        *(["numbers_in_names"] if has_names_with_digits(text) else []),
+    ]
+
+
+# --------------------------------------------------------------------------- claims
+
+
+def _check_claim(claim: dict[str, Any], path: str, sources: dict[str, _Source]) -> dict[str, Any]:
+    text, findings = claim["text"], []
+    if not text.strip():
+        findings.append(_finding("claim_blank", f"{path}/text"))
+    if not claim["evidence"]:
+        findings.append(_finding("evidence_missing", f"{path}/evidence"))
+    evidence = [_Evidence(given, f"{path}/evidence/{index}", sources) for index, given in enumerate(claim["evidence"])]
+    findings += [finding for item in evidence for finding in item.findings]
+    # Only a quote that stands whole in its source shows a number.
+    near = {index: NumberIndex(item.quote) for index, item in enumerate(evidence) if item.stands}
+    stated, results = read_numbers(text), []
+    for index, given in enumerate(claim["calculations"]):
+        code, number = _calculation(given, near, "evidence_index")
+        if number is not None and all(compare_numbers(mine, number) != SAME for mine in stated):
+            code = "calculation_unused"
+        if code is not None:
+            findings.append(_finding(code, f"{path}/calculations/{index}"))
+        elif number is not None:
+            results.append(number)
+    compared = any(given["absent_from"] for given in claim["evidence"])
+    rows: list[dict[str, Any]] = []
+    if evidence:
+        names = [given["source"] for given in claim["evidence"]] + [
+            name for given in claim["evidence"] for name in given["absent_from"]
+        ]
+        named = [sources[name] for name in dict.fromkeys(names) if name in sources]
+        rows, found = _Numbers(list(near.values()), results, named).check(text, f"{path}/text")
+        findings += found
+    checks = {"quotes": evidence, "comparisons": compared, "numbers": rows, "calculations": claim["calculations"]}
+    gaps = {
+        "hedges": evidence,
+        "negation_in_other_languages": evidence,
+        "cause_of_difference": compared,
+        "numbers": stated and not evidence,
+        "choice_of_calculation": claim["calculations"],
+        "words_in_scripts_without_spaces": any(_SPACELESS.search(item.quote) for item in evidence),
+    }
+    return {
+        "id": claim["id"],
+        "claim_sha256": _core_requests.record_sha256(claim),
+        "outcome": _outcome(findings),
+        "findings": findings,
+        "evidence": [item.result for item in evidence],
+        "numbers": rows,
+        "checked": [name for name, applies in checks.items() if applies],
+        "not_checked": _unchecked(text, bool(rows), *(name for name, applies in gaps.items() if applies)),
+    }
+
+
+def check_claims(request: Any) -> dict[str, Any]:
+    """Check claims against the quotes they come with and the sources those are from.
+
+    ``request`` and the result are JSON values with the shapes ``schemas()["check_claims"]`` gives. For each claim
+    the result holds findings, each with a code of ``FINDINGS``, its place and one next step; where every quote
+    stands, with the sentence around it; where every number was found; and what was and was not checked. The best
+    outcome is ``no_findings``. A request of the wrong form or over a limit is refused with a code and a place in
+    ``refusal``; no request raises.
+    """
+    refused, sources = _prepared("check_claims", request)
+    if refused is not None:
+        return _core_requests.result("check_claims", request, refused, outcome="refused", sources=[], claims=[])
+    claims = [_check_claim(claim, f"/claims/{index}", sources) for index, claim in enumerate(request["claims"])]
+    outcome = _outcome(finding for claim in claims for finding in claim["findings"])
+    return _core_requests.result(
+        "check_claims", request, None, outcome=outcome, sources=_described(sources), claims=claims
+    )
+
+
+def check_numbers(request: Any) -> dict[str, Any]:
+    """Check whether the numbers of texts without quotes are in the sources named for each text.
+
+    The request and the result have the shapes ``schemas()["check_numbers"]`` gives. A number found anywhere in a
+    source is no finding, and a long source holds many numbers. Whether it means the same there is not checked.
+    """
+    refused, sources = _prepared("check_numbers", request)
+    if refused is not None:
+        return _core_requests.result("check_numbers", request, refused, outcome="refused", sources=[], statements=[])
+    statements = []
+    for index, given in enumerate(request["statements"]):
+        named = [sources[name] for name in dict.fromkeys(given["sources"])]
+        rows, findings = _Numbers([], [], named).check(
+            given["text"], f"/statements/{index}/text", quiet=("number_only_in_source",)
+        )
+        statements.append(
+            {
+                "id": given["id"],
+                "text_sha256": _core_requests.text_sha256(given["text"]),
+                "outcome": _outcome(findings),
+                "findings": findings,
+                "numbers": rows,
+                "checked": ["numbers"] if rows else [],
+                "not_checked": _unchecked(given["text"], bool(rows)),
+            }
+        )
+    outcome = _outcome(finding for statement in statements for finding in statement["findings"])
+    return _core_requests.result(
+        "check_numbers", request, None, outcome=outcome, sources=_described(sources), statements=statements
+    )
+
+
+def compare_rounds(request: Any) -> dict[str, Any]:
+    """Check an earlier and a later version of some claims, and say what became of every earlier finding.
+
+    The request and the result have the shapes ``schemas()["compare_rounds"]`` gives. Both versions are checked
+    here, so nobody has to trust an earlier result. A finding is ``corrected`` if nothing is left to report at its
+    place, ``weaker`` or ``open`` if something of a lower or of at least the same level is, and ``removed`` if the
+    place itself is gone. With a removed finding the outcome is at least ``unclear``: a number that was deleted is
+    no repair. Whether a new number or quote says the same as the one it replaced is not checked.
+    """
+    refused, sources = _prepared("compare_rounds", request)
+    if refused is not None:
+        return _core_requests.result(
+            "compare_rounds", request, refused, outcome="refused", sources=[], removed_findings=0, claims=[]
+        )
+    later = {claim["id"]: (index, claim) for index, claim in enumerate(request["after"])}
+    rows = []
+    for index, claim in enumerate(request["before"]):
+        path = f"/before/{index}"
+        place = later.pop(claim["id"], None)
+        rows.append(
+            _Round(claim, path, *((None, "") if place is None else (place[1], f"/after/{place[0]}")), sources).row()
+        )
+    rows += [_Round(None, "", claim, f"/after/{index}", sources).row() for index, claim in later.values()]
+    removed = sum(fate["became"] == "removed" for row in rows for fate in row["earlier"])
+    outcome = max(
+        _outcome(finding for row in rows for finding in row["findings"]),
+        "unclear" if removed else "no_findings",
+        key=_rank,
+    )
+    return _core_requests.result(
+        "compare_rounds",
+        request,
+        None,
+        outcome=outcome,
+        sources=_described(sources),
+        removed_findings=removed,
+        claims=rows,
+    )
+
+
+class _Round:
+    """One claim in two versions, of which one can be missing."""
+
+    def __init__(
+        self,
+        before: dict[str, Any] | None,
+        before_path: str,
+        after: dict[str, Any] | None,
+        after_path: str,
+        sources: dict[str, _Source],
+    ) -> None:
+        self._before, self._after = before, after
+        self._before_path, self._after_path = before_path, after_path
+        self._earlier = None if before is None else _check_claim(before, before_path, sources)
+        self._later = None if after is None else _check_claim(after, after_path, sources)
+
+    def row(self) -> dict[str, Any]:
+        before, after, earlier, later = self._before, self._after, self._earlier, self._later
+        state = "added" if before is None else "removed" if after is None else "same" if before == after else "changed"
+
+        def both(count: Callable[[dict[str, Any]], int]) -> dict[str, int]:
+            return {"before": 0 if before is None else count(before), "after": 0 if after is None else count(after)}
+
+        return {
+            "id": (before or after or {})["id"],
+            "state": state,
+            "claim_sha256": {
+                "before": None if earlier is None else earlier["claim_sha256"],
+                "after": None if later is None else later["claim_sha256"],
+            },
+            "earlier": [
+                {"finding": finding, "became": self._became(finding)}
+                for finding in (earlier or {"findings": []})["findings"]
+            ],
+            "outcome": None if later is None else later["outcome"],
+            "findings": [] if later is None else later["findings"],
+            "number_count": both(lambda claim: len(read_numbers(claim["text"]))),
+            "quote_count": both(lambda claim: len(claim["evidence"])),
+            "quote_length": both(lambda claim: sum(len(given["quote"]) for given in claim["evidence"])),
+        }
+
+    def _became(self, finding: dict[str, Any]) -> str:
+        if self._before is None or self._after is None or self._later is None:
+            return "removed"
+        left = self._left_at_its_place(finding, self._before, self._after, self._later)
+        if left is None:
+            return "removed"
+        if not left:
+            return "corrected"
+        return "open" if _rank(_outcome(left)) >= _rank(finding["level"]) else "weaker"
+
+    def _left_at_its_place(
+        self, finding: dict[str, Any], before: dict[str, Any], after: dict[str, Any], later: dict[str, Any]
+    ) -> list[dict[str, Any]] | None:
+        """The later findings at the place an earlier one was about, or ``None`` if the place is gone.
+
+        Where the later claim is not checked for what the finding was about, the finding itself is what is left.
+        """
+        place, path = finding["place"], finding["place"]["path"].removeprefix(self._before_path).split("/")[1:]
+
+        def at(*paths: str) -> list[dict[str, Any]]:
+            return [
+                left
+                for left in later["findings"]
+                if left["place"]["path"] in {self._after_path + name for name in paths}
+            ]
+
+        if path[0] == "text" and place["start"] is not None:
+            old, new = read_numbers(before["text"]), read_numbers(after["text"])
+            mine = next(index for index, number in enumerate(old) if number.start == place["start"])
+            keys = [[(number.kind, number.value) for number in numbers] for numbers in (old, new)]
+            index = _successors(keys[0], keys[1], [lambda key: key], lambda key: key[0])[mine]
+            if index is None:
+                return None
+            return (
+                [left for left in at("/text") if left["place"]["start"] == new[index].start]
+                if after["evidence"]
+                else [finding]
+            )
+        if path[0] == "evidence" and len(path) > 1:
+            mine = before["evidence"][int(path[1])]
+            same = [
+                lambda given: given,
+                *(lambda given, fields=fields: [given[field] for field in fields] for fields in _QUOTED),
+            ]
+            index = _successors(before["evidence"], after["evidence"], same)[int(path[1])]
+            if path[2] != "absent_from":
+                here = f"/evidence/{index}"
+                return None if index is None else at(f"{here}/source", f"{here}/quote", f"{here}/location")
+            # The comparison may now stand beside another copy of the quote.
+            name = mine["absent_from"][int(path[3])]
+            copies = [
+                number
+                for number, given in enumerate(after["evidence"])
+                if name in given["absent_from"]
+                and (number == index or all(given[field] == mine[field] for field in ("source", "quote")))
+            ]
+            if not copies:
+                return None
+            left = []
+            for number in [index] if index in copies else copies:
+                other = after["evidence"][number]["absent_from"].index(name)
+                if later["evidence"][number]["comparisons"][other]["status"] == "not_checked":
+                    left.append(finding)
+                left += at(f"/evidence/{number}/absent_from/{other}")
+            return left
+        if path[0] == "calculations":
+            index = _successors(before["calculations"], after["calculations"], [lambda given: given])[int(path[1])]
+            return None if index is None else at(f"/calculations/{index}")
+        if path[0] == "evidence":
+            return [
+                left for left in later["findings"] if left["place"]["path"].startswith(f"{self._after_path}/evidence")
+            ]
+        return at("/text")
+
+
+# What makes two quotes the same one, from closer to looser.
+_QUOTED = (("source", "quote", "location"), ("source", "quote"))
+
+
+def _successors(
+    old: list[Any], new: list[Any], same: list[Callable[[Any], Any]], kind: Callable[[Any], Any] = lambda _: None
+) -> list[int | None]:
+    """For each old thing the new thing that stands in its place, if one does.
+
+    First come the things that are the same, by the first of the ``same`` keys and then by the next. The rest are put
+    in order against the new ones of their kind, but only if at least as many came as went; with fewer, nobody can tell
+    which one was meant. A thing that is there once less than before is still there.
+    """
+    found: list[int | None] = [None] * len(old)
+    free = list(range(len(new)))
+    for key in same:
+        for index, thing in enumerate(old):
+            if found[index] is None:
+                found[index] = next((other for other in free if key(new[other]) == key(thing)), None)
+                free = [other for other in free if other != found[index]]
+    for wanted in dict.fromkeys(kind(thing) for thing in old):
+        gone = [index for index, thing in enumerate(old) if found[index] is None and kind(thing) == wanted]
+        came = [other for other in free if kind(new[other]) == wanted]
+        if len(came) >= len(gone):
+            for index, other in zip(gone, came, strict=False):
+                found[index] = other
+    for index, thing in enumerate(old):
+        for key in same if found[index] is None else ():
+            if found[index] is None:
+                found[index] = next((other for other in range(len(new)) if key(new[other]) == key(thing)), None)
+    return found
+
+
+# --------------------------------------------------------------------------- requests
+
+
+def schemas() -> dict[str, dict[str, Any]]:
+    """The JSON Schemas of the request and the result of ``check_claims``, ``check_numbers`` and ``compare_rounds``."""
+    return {operation: {"request": request, "result": _RESULTS[operation]} for operation, request in _REQUESTS.items()}
+
+
+def _request_schemas() -> dict[str, dict[str, Any]]:
+    record, listing, text, integer = (
+        _core_requests.record,
+        _core_requests.listing,
+        _core_requests.text,
+        _core_requests.integer,
+    )
+    given = text(LIMITS["id_characters"], 1)
+    # The model writes these, so an empty one is a finding and no refusal.
+    named = text(LIMITS["id_characters"])
+    place = integer(0, LIMITS["text_bytes"])
+    texts = listing(text(LIMITS["text_bytes"]), LIMITS["texts_per_source"], 1)
+    location = _core_requests.either(
+        _core_requests.NULL,
+        record(hint=text(512)),
+        record(text_index=integer(0, LIMITS["texts_per_source"] - 1), start=place, end=place),
+    )
+    evidence = record(
+        source=named,
+        quote=text(LIMITS["quote_characters"]),
+        location=location,
+        absent_from=listing(named, LIMITS["absent_from_per_quote"]),
+    )
+    calculation = record(
+        result=text(128),
+        expression=text(1024),
+        inputs=_core_requests.mapping(
+            record(evidence_index=integer(0, LIMITS["evidence_per_claim"] - 1), number=text(128)),
+            name=64,
+            most=LIMITS["inputs_per_calculation"],
+        ),
+    )
+    claims = listing(
+        record(
+            id=given,
+            text=text(LIMITS["claim_characters"]),
+            evidence=listing(evidence, LIMITS["evidence_per_claim"]),
+            calculations=listing(calculation, LIMITS["calculations_per_claim"]),
+        ),
+        LIMITS["claims"],
+    )
+    statements = listing(
+        record(id=given, text=text(LIMITS["statement_characters"]), sources=listing(given, LIMITS["sources"])),
+        LIMITS["statements"],
+    )
+    fields = {
+        "check_claims": {"claims": claims},
+        "check_numbers": {"statements": statements},
+        "compare_rounds": {"before": claims, "after": claims},
+    }
+    sources = listing(record(id=given, complete=_core_requests.BOOLEAN, texts=texts), LIMITS["sources"])
+    return {
+        operation: record(
+            schema_version=_core_requests.choice(_core_requests.version(operation, "request")), sources=sources, **own
+        )
+        for operation, own in fields.items()
+    }
+
+
+def _result_schemas() -> dict[str, dict[str, Any]]:
+    """The shapes of the results. They name no limit, so a raised limit of a request changes no result's version."""
+    record, listing, choice, either = (
+        _core_requests.record,
+        _core_requests.listing,
+        _core_requests.choice,
+        _core_requests.either,
+    )
+    text, natural, null = _core_requests.text(), _core_requests.integer(), _core_requests.NULL
+    digest = {**text, "pattern": "^sha256:[0-9a-f]{64}$"}
+    level, outcome = choice(*LEVELS), choice("no_findings", *LEVELS, "refused")
+    position = {"text_index": natural, "start": natural, "end": natural, "line": _core_requests.integer(1)}
+    finding = record(
+        code=choice(*FINDINGS),
+        level=level,
+        rule=choice("exact", "guess"),
+        next_step=choice("fix_claim", "fix_quote", "fix_location", "find_evidence", "record_calculation", "ask_person"),
+        place=record(path=text, start=either(natural, null), end=either(natural, null), text=either(text, null)),
+        seen=either(record(source=text, **position, text=text), null),
+    )
+    limit = either(_core_requests.integer(-_core_requests.MAX_INTEGER), null)
+    evidence = record(
+        source=text,
+        quote_sha256=digest,
+        match=either(choice(*_core_quotes._MATCH_TYPES), null),
+        position=either(record(**position), null),
+        sentence=either(text, null),
+        also_in_texts=listing(natural),
+        comparisons=listing(
+            record(
+                source=text,
+                status=choice("absent", "present", "unclear", "unknown", "not_checked"),
+                position=either(record(**position), null),
+            )
+        ),
+    )
+    number = record(
+        text=text,
+        start=natural,
+        end=natural,
+        kind=choice("number", "percent", "points", "date", "time"),
+        found=choice("evidence", "calculation", "rounded", "unclear", "source", "computed", "unknown", "nowhere"),
+    )
+    judged = {
+        "outcome": outcome,
+        "findings": listing(finding),
+        "numbers": listing(number),
+        "checked": listing(choice("quotes", "comparisons", "numbers", "calculations")),
+        "not_checked": listing(choice(*_GAPS)),
+    }
+    round_of = record(
+        id=text,
+        state=choice("same", "changed", "removed", "added"),
+        claim_sha256=record(before=either(digest, null), after=either(digest, null)),
+        earlier=listing(record(finding=finding, became=choice("corrected", "weaker", "open", "removed"))),
+        outcome=either(outcome, null),
+        findings=listing(finding),
+        **{name: record(before=natural, after=natural) for name in ("number_count", "quote_count", "quote_length")},
+    )
+    sources = listing(
+        record(id=text, complete=_core_requests.BOOLEAN, texts=listing(record(sha256=digest, characters=natural)))
+    )
+    own = {
+        "check_claims": {"claims": listing(record(id=text, claim_sha256=digest, evidence=listing(evidence), **judged))},
+        "check_numbers": {"statements": listing(record(id=text, text_sha256=digest, **judged))},
+        "compare_rounds": {"removed_findings": natural, "claims": listing(round_of)},
+    }
+    return {
+        operation: record(
+            schema_version=choice(_core_requests.version(operation, "result")),
+            refusal=either(record(code=choice(*REFUSALS), path=text, limit=limit), null),
+            request_sha256=either(digest, null),
+            outcome=outcome,
+            sources=sources,
+            **fields,
+        )
+        for operation, fields in own.items()
+    }
+
+
+# Every reason to refuse a request.
+REFUSALS = (
+    "field_missing", "field_unknown", "field_type", "value_not_allowed", "name_not_allowed", "too_short", "too_long", "too_few", "too_many",
+    "out_of_range", "id_repeated", "id_unknown", "text_not_unicode", "too_much_text", "too_much_search", "too_many_quotes",
+    "too_many_numbers",
+)  # fmt: skip
+_GAPS = (
+    "meaning", "quality_of_sources", "hedges", "negation_in_other_languages", "cause_of_difference", "numbers", "choice_of_calculation",
+    "words_in_scripts_without_spaces", "units", "numbers_in_words", "numbers_in_names",
+)  # fmt: skip
+_REQUESTS = _request_schemas()
+_RESULTS = _result_schemas()
+
+
+def _prepared(operation: str, request: Any) -> tuple[dict[str, Any] | None, dict[str, _Source]]:
+    """Why a request is refused, or its sources by their ids."""
+    refused = _core_requests.shape_refusal(request, _REQUESTS[operation])
+    for field in ("sources", "claims", "before", "after", "statements"):
+        if refused is None and field in request:
+            refused = _core_requests.repeated_id(request[field], f"/{field}")
+    refused = refused or _over_a_limit(request)
+    return refused, {} if refused else {given["id"]: _Source(given) for given in request["sources"]}
+
+
+def _over_a_limit(request: dict[str, Any]) -> dict[str, Any] | None:
+    size = {given["id"]: sum(len(text.encode("utf-8")) for text in given["texts"]) for given in request["sources"]}
+    claims = [claim for field in ("claims", "before", "after") for claim in request.get(field, ())]
+    evidence = [given for claim in claims for given in claim["evidence"]]
+    statements = request.get("statements", ())
+    for index, statement in enumerate(statements):
+        for number, name in enumerate(statement["sources"]):
+            if name not in size:
+                return _core_requests.refusal("id_unknown", f"/statements/{index}/sources/{number}")
+    count = {given["id"]: len(given["texts"]) for given in request["sources"]}
+    numbers = 0
+    searched = sum(
+        size[name] + 4096 * count[name]
+        for given in evidence
+        for name in (given["source"], *given["absent_from"])
+        if name in size
+    )
+    for given in (*claims, *statements):
+        found = len(read_numbers(given["text"]))
+        names = given.get("sources") or {
+            name for item in given.get("evidence", ()) for name in (item["source"], *item["absent_from"])
+        }
+        numbers += found
+        searched += 4096 * found * sum(count.get(name, 0) for name in names)
+        if numbers > LIMITS["numbers"]:
+            return _core_requests.refusal("too_many_numbers", "", LIMITS["numbers"])
+    for code, path, amount, limit in (
+        ("too_much_text", "/sources", sum(size.values()), "text_bytes"),
+        ("too_many_quotes", "", len(evidence), "quotes"),
+        ("too_much_search", "", searched, "search_bytes"),
+    ):
+        if amount > LIMITS[limit]:
+            return _core_requests.refusal(code, path, LIMITS[limit])
+    return None
+
+
+def _described(sources: dict[str, _Source]) -> list[dict[str, Any]]:
+    """Which contents the ids of a request stood for."""
+    return [
+        {
+            "id": source.id,
+            "complete": source.complete,
+            "texts": [
+                {"sha256": _core_requests.text_sha256(text.raw), "characters": len(text.raw)} for text in source.texts
+            ],
+        }
+        for source in sources.values()
+    ]

@@ -38,6 +38,16 @@ _PAGE_ANCHOR_RE = re.compile(
 )
 # The title is taken run by run, never rescanning blanks; a heading of only blanks keeps the last as its title.
 _HEADING_RE = re.compile(r"(?m)^(#{1,6})[ \t]+(?=[^ \t\n]|[ \t]$)(.(?:[ \t]*+[^ \t\n]++)*+)[ \t]*$")
+# How a quote can match a text, in the order tried; ``_quote_forms`` gives the form of a text for each.
+_MATCH_TYPES = ("exact", "normalized", "normalized_dehyphenated")
+
+
+def _plain(value: str) -> str:
+    return unicodedata.normalize("NFKC", value).translate(_QUOTE_NORMALIZATION_TRANSLATION)
+
+
+def _folded(value: str) -> str:
+    return " ".join(value.split()).casefold()
 
 
 def normalize_quote_text(value: str, *, dehyphenate_line_breaks: bool = False) -> str:
@@ -48,49 +58,79 @@ def normalize_quote_text(value: str, *, dehyphenate_line_breaks: bool = False) -
     Callers evaluate both retained-hyphen and dehyphenated line-break variants so
     legitimate compound words and extraction-wrapped words remain distinguishable.
     """
-    text = unicodedata.normalize("NFKC", value)
-    text = text.translate(_QUOTE_NORMALIZATION_TRANSLATION)
-    text = _LINE_BREAK_HYPHEN_RE.sub("" if dehyphenate_line_breaks else "-", text)
-    return " ".join(text.split()).casefold()
+    return _folded(_LINE_BREAK_HYPHEN_RE.sub("" if dehyphenate_line_breaks else "-", _plain(value)))
+
+
+def _quote_forms(value: str) -> tuple[str, str, str]:
+    """The forms a text or quote is compared in, one for each of ``_MATCH_TYPES``.
+
+    The last two are what ``normalize_quote_text`` returns without and with
+    ``dehyphenate_line_breaks``. They are the same object when no hyphen ends a line, so a
+    caller can tell that the third comparison would repeat the second.
+    """
+    plain = _plain(value)
+    kept = _folded(_LINE_BREAK_HYPHEN_RE.sub("-", plain))
+    if _LINE_BREAK_HYPHEN_RE.search(plain) is None:
+        return value, kept, kept
+    return value, kept, _folded(_LINE_BREAK_HYPHEN_RE.sub("", plain))
 
 
 def quote_match(text: str, quote: str) -> dict[str, Any]:
     exact_count = text.count(quote)
     if exact_count:
         return {"match_type": "exact", "occurrence_count": exact_count}
-    for match_type, dehyphenate in (
-        ("normalized", False),
-        ("normalized_dehyphenated", True),
-    ):
-        normalized_text = normalize_quote_text(text, dehyphenate_line_breaks=dehyphenate)
-        normalized_quote = normalize_quote_text(quote, dehyphenate_line_breaks=dehyphenate)
-        count = normalized_text.count(normalized_quote) if normalized_quote else 0
+    forms = zip(_MATCH_TYPES, _quote_forms(text), _quote_forms(quote), strict=True)
+    for match_type, text_form, quote_form in list(forms)[1:]:
+        count = text_form.count(quote_form) if quote_form else 0
         if count:
             return {"match_type": match_type, "occurrence_count": count}
     return {"match_type": None, "occurrence_count": 0}
 
 
-def page_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]] | None:
+def _page_markers(body: str) -> list[re.Match[str]]:
+    return list(_PAGE_ANCHOR_RE.finditer(body))
+
+
+def _headings(body: str) -> list[tuple[re.Match[str], str]]:
+    """The headings of a body, each with its normalized title."""
+    return [(heading, normalize_quote_text(heading.group(2))) for heading in _HEADING_RE.finditer(body)]
+
+
+# A span is where a part of a body starts and ends. A caller that asks for many parts of one body passes its markers or
+# headings, which are then looked for once.
+def _page_span(
+    body: str, location_hint: str, markers: list[re.Match[str]] | None = None
+) -> tuple[tuple[int, int] | None, dict[str, Any]] | None:
     requested = re.fullmatch(r"(?:page|p\.)[ \t]*(?:[:#-][ \t]*)?(\d+)", location_hint.strip(), re.IGNORECASE)
     if requested is None:
         return None
     page_number = requested.group(1)
-    markers = list(_PAGE_ANCHOR_RE.finditer(body))
+    markers = _page_markers(body) if markers is None else markers
     matching = [(index, marker) for index, marker in enumerate(markers) if marker.group(1) == page_number]
     if len(matching) != 1:
         status = "not_found" if not matching else "ambiguous"
         return None, {"type": "page", "label": f"page {page_number}", "status": status}
     index, marker = matching[0]
     end = markers[index + 1].start() if index + 1 < len(markers) else len(body)
-    return body[marker.end() : end], {"type": "page", "label": f"page {page_number}", "status": "matched"}
+    return (marker.end(), end), {"type": "page", "label": f"page {page_number}", "status": "matched"}
 
 
-def section_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]]:
+def page_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]] | None:
+    found = _page_span(body, location_hint)
+    return None if found is None else (_part(body, found[0]), found[1])
+
+
+def _part(body: str, span: tuple[int, int] | None) -> str | None:
+    return None if span is None else body[span[0] : span[1]]
+
+
+def _section_span(
+    body: str, location_hint: str, headings: list[tuple[re.Match[str], str]] | None = None
+) -> tuple[tuple[int, int] | None, dict[str, Any]]:
     hint = normalize_quote_text(location_hint)
-    headings = list(_HEADING_RE.finditer(body))
+    headings = _headings(body) if headings is None else headings
     matching = []
-    for index, heading in enumerate(headings):
-        title = normalize_quote_text(heading.group(2))
+    for index, (heading, title) in enumerate(headings):
         # Empty text is part of every text, so a blank heading or hint would match anything.
         if hint and title and (hint in title or title in hint):
             matching.append((index, heading))
@@ -100,15 +140,20 @@ def section_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str,
     index, heading = matching[0]
     level = len(heading.group(1))
     end = len(body)
-    for next_heading in headings[index + 1 :]:
+    for next_heading, _ in headings[index + 1 :]:
         if len(next_heading.group(1)) <= level:
             end = next_heading.start()
             break
-    return body[heading.start() : end], {
+    return (heading.start(), end), {
         "type": "section",
         "label": heading.group(2).strip(),
         "status": "matched",
     }
+
+
+def section_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]]:
+    span, anchor = _section_span(body, location_hint)
+    return _part(body, span), anchor
 
 
 def resolve_anchor(
