@@ -38,12 +38,40 @@ _PAGE_ANCHOR_RE = re.compile(
 )
 # The title is taken run by run, never rescanning blanks; a heading of only blanks keeps the last as its title.
 _HEADING_RE = re.compile(r"(?m)^(#{1,6})[ \t]+(?=[^ \t\n]|[ \t]$)(.(?:[ \t]*+[^ \t\n]++)*+)[ \t]*$")
+# More marks in a row than Unicode's stream-safe form allows, with what NFKC turns into marks. Other signs that are
+# neither ASCII nor a part of a word are found, too, which does no harm.
+_MANY_MARKS = re.compile(r"(?:[^\w\s\x00-\x7f]|[\uff9e\uff9f]){31,}+")
 # How a quote can match a text, in the order tried; ``_quote_forms`` gives the form of a text for each.
 _MATCH_TYPES = ("exact", "normalized", "normalized_dehyphenated")
 
 
+def _nfkc(value: str) -> str:
+    """The NFKC form of a text, in a time that grows with its length and not with the square of it.
+
+    ``unicodedata.normalize`` puts the marks behind a letter in order step by step, which takes minutes for some
+    hundred thousand of them. Long runs are put in order here first; that leaves the result as it is.
+    """
+    if isinstance(value, str):
+        value = _MANY_MARKS.sub(_in_order, value)
+    return unicodedata.normalize("NFKC", value)
+
+
+def _in_order(match: re.Match[str]) -> str:
+    """A run of marks, each taken apart, and all that belong to one letter sorted as NFKC sorts them."""
+    apart = {sign: unicodedata.normalize("NFKD", sign) for sign in set(match.group())}
+    found: list[str] = []
+    marks: list[str] = []
+    for sign in "".join([apart[sign] for sign in match.group()]):
+        if unicodedata.combining(sign):
+            marks.append(sign)
+            continue
+        found += [*sorted(marks, key=unicodedata.combining), sign]
+        marks = []
+    return "".join([*found, *sorted(marks, key=unicodedata.combining)])
+
+
 def _plain(value: str) -> str:
-    return unicodedata.normalize("NFKC", value).translate(_QUOTE_NORMALIZATION_TRANSLATION)
+    return _nfkc(value).translate(_QUOTE_NORMALIZATION_TRANSLATION)
 
 
 def _folded(value: str) -> str:

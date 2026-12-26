@@ -10,6 +10,7 @@ Nothing here reads a file, a clock or a network, and no result says that a claim
 the same as its quote, and whether a source is any good, are listed as not checked. ``schemas`` gives the shape
 of every request and result, ``FINDINGS`` what each code means and what to do next, and ``LIMITS`` the bounds.
 ``FINDINGS``, ``LIMITS`` and ``REFUSALS`` also hold what the checks on answers in ``_core_answers`` report and accept.
+``LIMITS`` and ``REFUSALS`` hold the bounds and refusals of the search for passages in ``_core_passages``, too.
 
 The texts in a result come from the claims and the sources. Whoever shows them to a model treats them as data.
 """
@@ -79,6 +80,10 @@ LIMITS = {
     "answer_units": 2048,
     "citations": 16_384,  # the numbers that the citations of an answer name
     "calculations_per_answer": 64,
+    "passage_text_bytes": 2 << 20,  # all texts that passages are looked for in, in UTF-8
+    "query_characters": 4096,
+    "passage_width": 4096,
+    "passages": 16,
 }
 
 LEVELS = ("note", "unclear", "problem")
@@ -1607,6 +1612,7 @@ REFUSALS = (
 _GAPS = (
     "meaning", "quality_of_sources", "hedges", "negation_in_other_languages", "cause_of_difference", "numbers", "choice_of_calculation",
     "words_in_scripts_without_spaces", "units", "numbers_in_words", "numbers_in_names", "omissions", "headings",
+    "relevance", "whole_words",
 )  # fmt: skip
 _DIGEST = {**_core_requests.text(), "pattern": "^sha256:[0-9a-f]{64}$"}
 _OUTCOME = _core_requests.choice("no_findings", *LEVELS, "refused")
