@@ -3,13 +3,18 @@
   "scripts": [
     "_computation_contract",
     "_computation_expression",
+    "_core_answers",
     "_core_artifacts",
     "_core_bounds",
     "_core_canonical",
+    "_core_claims",
     "_core_market",
+    "_core_numbers",
     "_core_packets",
+    "_core_passages",
     "_core_quotes",
     "_core_records",
+    "_core_requests",
     "_core_shapes",
     "_core_signatures",
     "_core_structured",
@@ -24,6 +29,15 @@
     "_yaml_safe"
   ],
   "modules": {
+    "answers": {
+      "summary": "Numbered facts for a prompt, and checks on an answer that cites them.",
+      "extra": null,
+      "names": {
+        "check_answer": ["_core_answers", "check_answer"],
+        "number_facts": ["_core_answers", "number_facts"],
+        "schemas": ["_core_answers", "schemas"]
+      }
+    },
     "artifacts": {
       "summary": "Bounded artifact closures and their file bindings.",
       "extra": "records",
@@ -41,6 +55,18 @@
       "names": {
         "canonical_bytes": ["_core_canonical", "canonical_bytes"],
         "content_id": ["_core_canonical", "content_id"]
+      }
+    },
+    "claims": {
+      "summary": "Checks on the quotes, numbers and comparisons of claims.",
+      "extra": null,
+      "names": {
+        "FINDINGS": ["_core_claims", "FINDINGS"],
+        "LIMITS": ["_core_claims", "LIMITS"],
+        "check_claims": ["_core_claims", "check_claims"],
+        "check_numbers": ["_core_claims", "check_numbers"],
+        "compare_rounds": ["_core_claims", "compare_rounds"],
+        "schemas": ["_core_claims", "schemas"]
       }
     },
     "computation": {
@@ -109,6 +135,14 @@
         "SUPERSEDED_VALIDATORS": ["_core_packets", "SUPERSEDED_VALIDATORS"],
         "VALIDATOR": ["_core_packets", "VALIDATOR"],
         "validate_delivery": ["_core_packets", "validate_delivery"]
+      }
+    },
+    "passages": {
+      "summary": "The passages of some texts that fit a question.",
+      "extra": null,
+      "names": {
+        "find_passages": ["_core_passages", "find_passages"],
+        "schemas": ["_core_passages", "schemas"]
       }
     },
     "quotes": {

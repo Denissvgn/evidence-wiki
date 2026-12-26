@@ -37,14 +37,11 @@ MISSING_YAML = "No module named 'yaml', which evidence_wiki_core.{0} needs; inst
 
 # Core scripts that only the workspace's own commands use; no verification code reaches them.
 WORKSPACE_ONLY = {"_academic_identity", "_request_kinds", "_request_scope"}
-# The checks on claims and answers, which no public module of the package offers yet.
-NOT_OFFERED = {"_core_answers", "_core_claims", "_core_numbers", "_core_requests"}
-NOT_SHIPPED = WORKSPACE_ONLY | NOT_OFFERED
 
 
 def test_the_map_ships_the_core_scripts_and_the_snapshot_qualifier():
-    assert set(WHOLE_CORE_STEMS) >= NOT_SHIPPED
-    expected = set(WHOLE_CORE_STEMS) - NOT_SHIPPED | {"_snapshot_qualifications", "_packet_engine"}
+    assert set(WHOLE_CORE_STEMS) >= WORKSPACE_ONLY
+    expected = set(WHOLE_CORE_STEMS) - WORKSPACE_ONLY | {"_snapshot_qualifications", "_packet_engine"}
     assert sorted(MAP["scripts"]) == sorted(expected)
 
 
@@ -104,6 +101,14 @@ def package_file(name, text):
     return change
 
 
+def init_line(text):
+    """Append ``text`` to the package's ``__init__.py``, so that the names the command imports stay."""
+    def change(root):
+        path = root / TOOL.PACKAGE_FILES / "__init__.py"
+        path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
+    return change
+
+
 def orphan(root):
     (root / TOOL.SCRIPTS / "_orphan.py").write_text("VALUE = 1\n", encoding="utf-8")
     edit_map(lambda m: m["scripts"].append("_orphan"))(root)
@@ -145,11 +150,16 @@ REFUSALS = {
     "package-file-imports-a-distribution": (package_file("extra.py", "import json, requests.sessions\n"), "imports requests.sessions, which"),
     "package-file-imports-from-a-distribution": (package_file("extra.py", "from yaml import safe_load\n"), "imports yaml, which"),
     "package-file-imports-an-unknown-sibling": (package_file("extra.py", "from ._build import VERSION\nfrom . import _nope\n"), "imports _nope, which"),
+    "package-file-imports-an-unknown-name-of-init": (package_file("extra.py", "from . import identity, nothing\n"),
+                                                     "imports nothing, which"),
+    "package-file-imports-a-module-of-an-init-name": (package_file("extra.py", "from .identity import x\n"),
+                                                     "imports identity, which"),
     "package-file-imports-from-above": (package_file("extra.py", "from .. import json\n"), "imports json, which"),
     "package-without-init": (lambda root: (root / TOOL.PACKAGE_FILES / "__init__.py").unlink(), "package/__init__.py: missing"),
-    "package-defines-a-script-name": (package_file("__init__.py", "_core_bounds = 1\n"), "defines _core_bounds, which collides"),
-    "package-defines-the-version": (package_file("__init__.py", '__version__ = "9"\n'), "defines __version__, which collides"),
-    "package-defines-a-module-name": (package_file("__init__.py", "def quotes():\n    pass\n"), "defines quotes, which collides"),
+    "package-without-command": (lambda root: (root / TOOL.PACKAGE_FILES / "__main__.py").unlink(), "package/__main__.py: missing"),
+    "package-defines-a-script-name": (init_line("_core_bounds = 1\n"), "defines _core_bounds, which collides"),
+    "package-defines-the-version": (init_line('__version__ = "9"\n'), "defines __version__, which collides"),
+    "package-defines-a-module-name": (init_line("def quotes():\n    pass\n"), "defines quotes, which collides"),
     "no-snapshot-contract": (lambda root: (root / TOOL.SCRIPTS / "_snapshot_verifier.py").write_bytes(
         (SCRIPTS / "_snapshot_verifier.py").read_bytes().replace(b'CONTRACT = "', b'AGREEMENT = "')),
         "declares no snapshot contract"),
@@ -307,8 +317,8 @@ def test_each_shipped_script_differs_from_its_source_only_in_sibling_imports():
 
 
 def expected_modules() -> set[str]:
-    return ({f"{TOOL.PACKAGE}/{stem}.py" for stem in ["__init__", "_build", *MAP["scripts"], *MAP["modules"]]}
-            | {f"{TOOL.PACKAGE}/py.typed"})
+    return ({f"{TOOL.PACKAGE}/{stem}.py" for stem in ["__init__", "__main__", "_build", *MAP["scripts"], *MAP["modules"]]}
+            | {f"{TOOL.PACKAGE}/py.typed", f"{TOOL.PACKAGE}/operations.json"})
 
 
 def build_constants(root: Path) -> dict:
@@ -475,7 +485,55 @@ from evidence_wiki_core import quotes
 verdict = quotes.verify_quote({{}}, "The value was 23.99.", "value was 23.99", None)
 assert verdict["result"] == "verified", verdict
 assert quotes.verify_quote({{}}, "text", "absent", None)["result"] == "quote_not_found"
+from evidence_wiki_core import passages
+result = passages.find_passages({{"schema_version": "evidence-find-passages-request/v1", "texts": ["One two."],
+                                 "query": "two", "width": 128, "count": 1}})
+assert result["refusal"] is None and result["passages"][0]["matched_words"] == ["two"], result
 """)
+
+
+def test_operations_json_is_what_the_installed_command_describes(installed, tmp_path):
+    name = f"{TOOL.PACKAGE}/operations.json"
+    shipped = (installed / name).read_bytes()
+    program = (f"import runpy, sys\nsys.path.insert(0, {str(installed)!r})\n"
+               f"runpy.run_module({TOOL.PACKAGE!r}, run_name='__main__', alter_sys=True)")
+    completed = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", program], cwd=tmp_path, check=True,
+                               input=b'{"operation":"describe","request":{}}', capture_output=True)
+    described = json.loads(completed.stdout)["result"]
+    encoded = json.dumps(described, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
+    assert shipped == encoded.encode("utf-8")
+    TOOL._described_operations.cache_clear()
+    assert TOOL.plan(ROOT)[name] == shipped
+
+
+DESCRIBED = '{"result":{"refusal":None,"operations":{"a":1}}}'
+SILENT_COMMANDS = {
+    "exit-code": ("raise SystemExit(3)", "exit code 3: no output"),
+    "standard-error": (f"import sys\nprint('careful', file=sys.stderr)\nprint({DESCRIBED!r}.replace('None', 'null'))",
+                       "wrote to standard error: careful"),
+    "no-json": ("print('hello')", "is not the answer of describe"),
+    "no-result": ("print('{}')", "is not the answer of describe"),
+    "refused": ("""print('{"result":{"refusal":{"code":"x"}}}')""", 'it refused: {"code": "x"}'),
+    "no-operation": ("""print('{"result":{"refusal":null,"operations":{}}}')""", "names no operation"),
+    "too-slow": ("import time\ntime.sleep(30)", "did not end within 1 seconds"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(SILENT_COMMANDS))
+def test_a_command_that_does_not_answer_describe_is_refused(damaged, monkeypatch, case):
+    command, expected = SILENT_COMMANDS[case]
+    package_file("__main__.py", command + "\n")(damaged)
+    if case == "too-slow":
+        monkeypatch.setattr(TOOL, "DESCRIBE_SECONDS", 1)
+    with pytest.raises(TOOL.Refusal) as refused:
+        TOOL.plan(damaged)
+    assert len(refused.value.problems) == 1 and expected in refused.value.problems[0], refused.value.problems
+
+
+def test_a_command_that_cannot_describe_itself_is_refused(damaged):
+    append("_core_passages", "raise RuntimeError('passages are broken')")(damaged)
+    with pytest.raises(TOOL.Refusal, match="cannot describe itself.*passages are broken"):
+        TOOL.plan(damaged)
 
 
 def test_identity_works_without_any_installed_package(installed):

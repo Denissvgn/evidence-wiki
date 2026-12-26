@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import keyword
 import os
 import random
 import subprocess
@@ -677,6 +678,39 @@ def test_a_calculation_has_a_limit_of_operations(operations, expected):
     assert one(SCORES, f"It is {value}.", SCORES, calculations=[given])[0] == expected
 
 
+@pytest.mark.parametrize(
+    "stated, expected",
+    [
+        ("31.26 million", "number_from_calculation"),
+        ("31.3 million", "number_from_calculation"),
+        ("31 million", "number_from_calculation"),
+        ("31.2 million", "calculation_wrong"),
+        ("32 million", "calculation_wrong"),
+        ("31260000", "number_from_calculation"),
+        ("31300000", "calculation_wrong"),  # without a scale word a whole number is exact
+    ],
+)
+def test_a_result_with_a_scale_word_may_be_rounded_to_the_decimals_it_shows(stated, expected):
+    text = "Sales rose from 100.4 million to 131.66 million euros in the year."
+    given = calculation(stated, "to - from", **{"to": "131.66 million", "from": "100.4 million"})
+    assert one(text, f"Sales rose by {stated}.", text, calculations=[given])[0] == expected
+
+
+def test_a_calculation_on_a_quote_that_may_be_in_a_missing_part_is_no_problem():
+    quoted = "It went from 120 to 150 then."
+    right, wrong = calculation("30", "a - b", a="150", b="120"), calculation("31", "a - b", a="150", b="120")
+    missing = calculation("30", "a - b", a="150", b="121")
+    for location in (None, {"hint": "page 7"}):
+        for given, more in ((right, []), (wrong, ["calculation_wrong"]), (missing, ["calculation_input_not_found"])):
+            claims = [claim(f"It is {given['result']} more.", quote("s", quoted, location), calculations=[given])]
+            checked = check([source("s", "Another part.", complete=False)], *claims)[0]
+            unclear = "quote_not_in_given_part" if location is None else "anchor_not_in_given_part"
+            assert codes(checked) == [unclear, *more, "number_not_in_given_part"], (location, given)
+            assert checked["outcome"] == ("problem" if more else "unclear")
+    whole = check([source("s", "Another part.")], claim("It is 30 more.", quote("s", quoted), calculations=[right]))[0]
+    assert codes(whole) == ["quote_not_found", "calculation_input_not_found", "number_not_found"]
+
+
 @pytest.mark.parametrize("result", ["about", "", "2.4 and 5", "14:30"])
 def test_the_result_of_a_calculation_is_one_number(result):
     given = calculation(result, "a", a="79")
@@ -1086,6 +1120,93 @@ def test_only_a_repair_counts_as_one(before, after, expected):
     assert became(before, after, [source("s", HERE), source("t", RATE + " here.")])[0] == expected
 
 
+@pytest.mark.parametrize(
+    "location, expected",
+    [
+        ({"hint": "Three"}, "anchor_not_in_given_part"),
+        ({"hint": "page 3"}, "anchor_not_in_given_part"),
+        # What is there twice, can never be found or is no place in the texts, no other part would help with.
+        ({"hint": "o"}, "anchor_not_found"),
+        ({"hint": ""}, "anchor_not_found"),
+        ({"hint": "title"}, "anchor_not_found"),
+        ({"text_index": 1, "start": 0, "end": 5}, "anchor_not_found"),
+        ({"text_index": 0, "start": 0, "end": 5000}, "anchor_not_found"),
+    ],
+    ids=["heading", "page", "twice", "blank", "title", "no-text", "beyond"],
+)
+def test_a_location_that_an_incomplete_source_does_not_have(location, expected):
+    given = claim("x", quote("s", RATE, location))
+    checked = check([source("s", HERE, complete=False)], given)[0]
+    assert codes(checked) == [expected]
+    assert codes(check([source("s", HERE)], given)[0]) == ["anchor_not_found"]
+
+
+@pytest.mark.parametrize(
+    "location, complete, expected",
+    [
+        ({"hint": "Three"}, False, "open"),
+        ({"hint": "One"}, False, "corrected"),
+        (None, False, "open"),
+    ],
+    ids=["same", "found", "dropped"],
+)
+def test_a_location_of_an_incomplete_source_is_followed(location, complete, expected):
+    sources = [source("s", HERE, complete=complete)]
+    before = claim("x", quote("s", RATE, {"hint": "Three"}))
+    after = claim("x", quote("s", RATE if location else "not there", location))
+    assert became(before, after, sources)[0] == [("anchor_not_in_given_part", expected)]
+
+
+def test_a_location_that_the_whole_source_lacks_is_weaker_in_a_part_of_it():
+    sources = [source("s", HERE), source("t", HERE, complete=False)]
+    before = claim("x", quote("s", RATE, {"hint": "Three"}))
+    after = claim("x", quote("t", RATE, {"hint": "Three"}))
+    assert became(before, after, sources)[0] == [("anchor_not_found", "weaker")]
+
+
+@pytest.mark.parametrize("name", sorted({*keyword.kwlist, *keyword.softkwlist} - {"_"}))
+def test_an_input_may_be_named_like_a_word_of_the_language(name):
+    given = calculation("2.4", f"{name} - b", **{name: "81.4", "b": "79"})
+    assert one(SCORES, "North is 2.4 ahead.", SCORES, calculations=[given]) == ["number_from_calculation"]
+    given = calculation("3", f"({name} - b) * 100 / 100", **{name: "81.4", "b": "79"})
+    assert "calculation_wrong" in one(SCORES, "North is 3 ahead.", SCORES, calculations=[given])
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [" a - b", "a -\nb", "a - b  # c", "a.real - b", "a ** b"],
+    ids=["lead", "break", "comment", "attribute", "power"],
+)
+def test_an_expression_that_was_not_allowed_still_is_not(expression):
+    given = calculation("2.4", expression, a="81.4", b="79")
+    assert "calculation_not_allowed" in one(SCORES, "North is 2.4 ahead.", SCORES, calculations=[given])
+
+
+def test_an_input_is_taken_with_its_scale_word_and_percent_sign():
+    text = "Sales were 150 million and then 200 million, a margin of 25%."
+    given = calculation("50 million", "b - a", a="150 million", b="200 million")
+    assert one(text, "Up 50 million.", text, calculations=[given]) == ["number_from_calculation"]
+    given = calculation("50 million", "b - a", a="150", b="200")
+    assert "calculation_input_not_found" in one(text, "Up 50 million.", text, calculations=[given])
+    given = calculation("2500", "a * 100", a="25%")
+    assert one(text, "A sum of 2500.", text, calculations=[given]) == ["number_from_calculation"]
+
+
+@pytest.mark.parametrize("marker", ["Page 3", "p. 3", "<!-- page: 3 -->"], ids=["word", "short", "comment"])
+def test_a_hint_finds_a_page_by_every_marker_that_its_description_names(marker):
+    schema = C.schemas()["check_claims"]["request"]["properties"]["claims"]["items"]["properties"]
+    hint = schema["evidence"]["items"]["properties"]["location"]["anyOf"][1]["properties"]["hint"]
+    assert f'"{marker}"' in hint["description"]
+    text = f"Page 2\nThe rate is 9.\n{marker}\nThe rate is 12 here.\n"
+    for written in ("page 3", "p. 3"):
+        assert codes(check([source("s", text)], claim("x", quote("s", RATE, {"hint": written})))[0]) == []
+    assert codes(
+        check([source("s", "A page 3 of it.\nThe rate is 12 here.")], claim("x", quote("s", RATE, {"hint": "page 3"})))[
+            0
+        ]
+    ) == ["anchor_not_found"]
+
+
 def test_every_claim_of_both_rounds_has_a_row():
     sources = [source("s", TASK)]
     before = [
@@ -1127,6 +1248,7 @@ CASES = {
     "quote_ambiguous": ([source("t", TASK + TASK)], claim("x", quote("t", SEARCH))),
     "quote_not_at_anchor": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Two"}))),
     "anchor_not_found": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Three"}))),
+    "anchor_not_in_given_part": ([source("t", HERE, complete=False)], claim("x", quote("t", RATE, {"hint": "Three"}))),
     "quote_short": ([T], claim("x", quote("t", "tests"))),
     "comparison_text_present": ([T, source("u", TASK)], claim("x", quote("t", SEARCH, None, ["u"]))),
     "comparison_numbers_only": ([T, U], claim("x", quote("t", SEARCH, None, ["u"]))),

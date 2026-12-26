@@ -15,6 +15,9 @@ from _core_canonical import canonical_bytes
 
 NULL = {"type": "null"}
 BOOLEAN = {"type": "boolean"}
+_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+# A longer name of an unknown field is not repeated in the path of its refusal.
+_LONGEST_NAME = 256
 # The integers that every JSON reader keeps exactly.
 MAX_INTEGER = (1 << 53) - 1
 _KINDS = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool, "null": type(None)}
@@ -58,9 +61,31 @@ def either(*shapes: dict[str, Any]) -> dict[str, Any]:
     return {"anyOf": list(shapes)}
 
 
+def described(shape: dict[str, Any], description: str) -> dict[str, Any]:
+    """The schema with a ``description`` for whoever writes a request. It changes no check."""
+    return {**shape, "description": description}
+
+
+def explained(lead: str, meanings: dict[str, str]) -> dict[str, Any]:
+    """The schema of one of several texts, with a ``description`` that says what each of them means."""
+    said = "; ".join(f"{value}: {meaning}" for value, meaning in meanings.items())
+    return described(choice(*meanings), f"{lead} {said}.")
+
+
+def document(shape: dict[str, Any]) -> dict[str, Any]:
+    """The schema of a whole request or result, which names the dialect of JSON Schema it is written in."""
+    return {"$schema": _DIALECT, **shape}
+
+
 def version(operation: str, part: str) -> str:
     """The value of ``schema_version`` in a request or a result: ``part`` is ``request`` or ``result``."""
     return f"evidence-{operation.replace('_', '-')}-{part}/v1"
+
+
+def request_version(operation: str) -> dict[str, Any]:
+    """The schema of ``schema_version`` in a request."""
+    name = version(operation, "request")
+    return described(choice(name), f"Always {name}: names the operation and the shape of this request.")
 
 
 def refusal(code: str, path: str, limit: int | None = None) -> dict[str, Any]:
@@ -71,7 +96,8 @@ def refusal(code: str, path: str, limit: int | None = None) -> dict[str, Any]:
 def shape_refusal(value: Any, schema: dict[str, Any], path: str = "") -> dict[str, Any] | None:
     """The first way in which ``value`` does not fit ``schema``, or ``None``.
 
-    Fields are gone through in the order of the schema and chosen names in sorted order, so that the answer does not
+    A ``schema_version`` is judged before the rest of its object, so that a request of another operation or version
+    is named as such. Fields are gone through in the order of the schema and chosen names in sorted order, so that the answer does not
     depend on the order in which an object has them.
     """
     if "anyOf" in schema:
@@ -125,6 +151,10 @@ def _text_refusal(value: str, schema: dict[str, Any], path: str) -> dict[str, An
 
 def _object_refusal(value: dict[Any, Any], schema: dict[str, Any], path: str) -> dict[str, Any] | None:
     fields, other = schema.get("properties", {}), schema["additionalProperties"]
+    if "schema_version" in fields and "schema_version" in value:
+        shape = fields["schema_version"]
+        if found := shape_refusal(value["schema_version"], shape, f"{path}/schema_version"):
+            return found
     for name in schema.get("required", ()):
         if name not in value:
             return refusal("field_missing", f"{path}/{name}")
@@ -132,7 +162,7 @@ def _object_refusal(value: dict[Any, Any], schema: dict[str, Any], path: str) ->
         return found
     if other is False:
         if not value.keys() <= fields.keys():
-            return refusal("field_unknown", path)
+            return refusal("field_unknown", _unknown_path(value, fields, path))
         for name, shape in fields.items():
             if found := shape_refusal(value[name], shape, f"{path}/{name}"):
                 return found
@@ -142,9 +172,22 @@ def _object_refusal(value: dict[Any, Any], schema: dict[str, Any], path: str) ->
     for name in sorted(value):
         if found := shape_refusal(name, schema["propertyNames"]):
             return refusal("name_not_allowed", path, found["limit"])
-        if found := shape_refusal(value[name], other, f"{path}/{name.replace('~', '~0').replace('/', '~1')}"):
+        if found := shape_refusal(value[name], other, _below(path, name)):
             return found
     return None
+
+
+def _below(path: str, name: str) -> str:
+    """The JSON pointer to a field of the object at ``path``."""
+    return f"{path}/{name.replace('~', '~0').replace('/', '~1')}"
+
+
+def _unknown_path(value: dict[Any, Any], fields: dict[str, Any], path: str) -> str:
+    """The path of the first unknown field in sorted order, or of its object where the name cannot be repeated."""
+    name = min((name for name in value if type(name) is str and name not in fields), default=None)
+    if name is None or len(name) > _LONGEST_NAME or shape_refusal(name, text()):
+        return path
+    return _below(path, name)
 
 
 def repeated_id(items: list[dict[str, Any]], path: str) -> dict[str, Any] | None:

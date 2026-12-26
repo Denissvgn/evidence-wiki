@@ -47,6 +47,15 @@ def packet_source(inputs: dict) -> tuple[dict, dict[str, bytes]]:
     return source, {"evidence/execution-record.json": record, "evidence/packet.json": packet}
 
 
+def use_answers(module, inputs: dict) -> None:
+    facts = [{"id": "a", "text": "Sales rose by 12%."}]
+    numbered = module.number_facts({"schema_version": "evidence-number-facts-request/v1", "facts": facts})
+    check(numbered["prompt_text"] == "[1] Sales rose by 12%.", f"a fact was numbered wrongly: {numbered}")
+    answer = module.check_answer({"schema_version": "evidence-check-answer-request/v1", "facts": facts,
+                                  "answer": "Sales rose by 21% [1].", "calculations": []})
+    check(answer["outcome"] == "problem", f"a wrong number passed: {answer}")
+
+
 def use_artifacts(module, inputs: dict) -> None:
     errors = importlib.import_module(PACKAGE + ".errors")
     check(module.json_document(b'{"a":1}') == {"a": 1}, "artifacts did not read a JSON object")
@@ -57,6 +66,14 @@ def use_canonical(module, inputs: dict) -> None:
     check(module.canonical_bytes({"b": 1, "a": 2}) == b'{"a":2,"b":1}\n', "canonical bytes differ")
     expected = "sha256:" + hashlib.sha256(b"probe/v1\x00{}\n").hexdigest()
     check(module.content_id("probe/v1", {}) == expected, "content identifier differs")
+
+
+def use_claims(module, inputs: dict) -> None:
+    result = module.check_numbers({
+        "schema_version": "evidence-check-numbers-request/v1",
+        "sources": [{"id": "s", "complete": True, "texts": ["Sales rose by 12%."]}],
+        "statements": [{"id": "a", "text": "A rise of 12%.", "sources": ["s"]}]})
+    check(result["outcome"] == "no_findings", f"a number of the source was not found: {result}")
 
 
 def use_computation(module, inputs: dict) -> None:
@@ -95,6 +112,12 @@ def use_packets(module, inputs: dict) -> None:
     delivered = module.validate_delivery(files, "codebase:probe")
     check(delivered == (manifest, "packet.json"), "a packet delivery was changed")
     refused(lambda: module.validate_delivery({"packet.json": packet}, "codebase:probe"), module.IntakeInvalid)
+
+
+def use_passages(module, inputs: dict) -> None:
+    result = module.find_passages({"schema_version": "evidence-find-passages-request/v1",
+                                   "texts": ["Sales rose."], "query": "sales", "width": 128, "count": 1})
+    check([passage["text"] for passage in result["passages"]] == ["Sales rose."], f"passages: {result}")
 
 
 def use_quotes(module, inputs: dict) -> None:

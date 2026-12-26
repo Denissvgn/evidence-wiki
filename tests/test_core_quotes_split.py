@@ -12,6 +12,9 @@ from __future__ import annotations
 import ast
 import itertools
 import json
+import random
+import time
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -514,3 +517,27 @@ def test_the_engine_resolution_and_the_core_verdict_agree_on_every_outcome(tree,
 def test_the_two_trees_ship_the_same_core_scripts(tree):
     for stem in ("_core_quotes", "_core_structured"):
         assert (REPO_ROOT / tree / f"{stem}.py").read_bytes() == (REPO_ROOT / TREES[0] / f"{stem}.py").read_bytes()
+
+
+def test_many_marks_behind_a_letter_leave_the_normal_form_as_it_is():
+    """The marks are put in order before the normalizer of the language sees them; its result stays the same."""
+    core = fresh(TREES[0], "_core_quotes")
+    choose = random.Random(17)  # noqa: S311
+    letters = "aeoÅE é각가\u1100\u1161\u11a8ｶ\u0915\u0f40\u00a8—…ﬁ-"
+    marks = "\u0301\u0323\u0316\u0344\u0340\u0345\u034f\u0903\u093c\u0f71\u0f73\u0f74\u0f75\u0f80\u0f81\u3099\u309a\uff9e\uff9f\u20d2"
+    for _ in range(3000):
+        text = "".join(
+            choose.choice(letters) + "".join(choose.choice(marks) for _ in range(choose.choice([0, 3, 30, 31, 32, 80])))
+            for _ in range(choose.randrange(1, 5))
+        )
+        assert core._nfkc(text) == unicodedata.normalize("NFKC", text), ascii(text)
+
+
+@pytest.mark.parametrize("marks", ["\u0301\u0323", "\u0f81", "\uff9e\u0301"])
+def test_very_many_marks_behind_a_letter_take_linear_time(marks):
+    core = fresh(TREES[0], "_core_quotes")
+    text = "a" + marks * 300_000
+    started = time.process_time()
+    assert core.quote_match(text, "b")["match_type"] is None
+    # In quadratic time this takes minutes.
+    assert time.process_time() - started < 20

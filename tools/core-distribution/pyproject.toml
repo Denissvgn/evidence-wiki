@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "evidence-wiki-core"
 version = "0.1.0"
-description = "Building blocks of EvidenceWiki verification: quotes, anchors, records, packets and snapshots."
+description = "Building blocks of EvidenceWiki verification: quotes, anchors, records, packets and snapshots, and checks on claims and answers."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.14"

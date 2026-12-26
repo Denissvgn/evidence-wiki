@@ -711,7 +711,7 @@ def test_every_finding_of_an_answer_is_reached():
     ]
     reached = {code for result in answers for code in codes(result)}
     never = {code for code in CORE.FINDINGS if code.startswith(("quote_", "comparison_"))}
-    never |= {"claim_blank", "evidence_missing", "source_unknown", "anchor_not_found"}
+    never |= {"claim_blank", "evidence_missing", "source_unknown", "anchor_not_found", "anchor_not_in_given_part"}
     never |= {"number_only_in_source", "number_not_in_given_part"}  # a fact is whole and is its own source
     assert reached == set(CORE.FINDINGS) - never
     for name in ("answer_blank", "sentence_uncited", "citation_unknown", "number_in_other_fact"):
@@ -756,13 +756,14 @@ def full_lines(last):
 REFUSED = [
     (("number_facts", None), ("field_type", "", None)),
     (("number_facts", {}), ("field_missing", "/schema_version", None)),
-    (("number_facts", {**numbering(facts("x"))[1], "more": 1}), ("field_unknown", "", None)),
+    (("number_facts", {**numbering(facts("x"))[1], "more": 1}), ("field_unknown", "/more", None)),
     (("number_facts", {**numbering(facts("x"))[1], "schema_version": "v0"}), ("value_not_allowed", "/schema_version", None)),
-    (("check_answer", numbering(facts("x"))[1]), ("field_missing", "/answer", None)),
+    (("check_answer", numbering(facts("x"))[1]), ("value_not_allowed", "/schema_version", None)),
+    (("check_answer", {key: value for key, value in said("x")[1].items() if key != "answer"}), ("field_missing", "/answer", None)),
     (numbering(facts("x") * 2), ("id_repeated", "/facts/1/id", None)),
     (numbering([fact(str(number), "x") for number in range(513)]), ("too_many", "/facts", 512)),
     (numbering([{"id": "a"}]), ("field_missing", "/facts/0/text", None)),
-    (numbering([{"id": "a", "text": "x", "values": {"a": 1}}]), ("field_unknown", "/facts/0", None)),
+    (numbering([{"id": "a", "text": "x", "values": {"a": 1}}]), ("field_unknown", "/facts/0/values", None)),
     (numbering([{"id": "", "text": "x"}]), ("too_short", "/facts/0/id", 1)),
     (numbering([{"id": "a" * 257, "text": "x"}]), ("too_long", "/facts/0/id", 256)),
     (valued({"a": 1.5}), ("field_type", "/facts/0/values/a", None)),

@@ -9,6 +9,11 @@ packet, `snapshots.qualify_source` reads the files of the installed `llm-wiki-en
 also when `snapshots.verify_snapshot` calls it. Requires Python 3.14 or newer on Linux
 or macOS.
 
+The package also checks what a model wrote. `claims` and `answers` check quotes, numbers
+and citations against the sources given to them, and `passages` picks the parts of long
+texts that fit a question. These are also offered as a [command](#command) that reads
+and writes JSON.
+
 This is an early version: while the version number starts with 0, a new minor version
 may change the public names and what they do.
 
@@ -23,7 +28,7 @@ dependencies. Some modules need an extra:
 
 | Extra | Adds | Needed by |
 | --- | --- | --- |
-| (none) | nothing | `canonical`, `errors`, `expressions`, `quotes`, `signatures`, `structured` |
+| (none) | nothing | `answers`, `canonical`, `claims`, `errors`, `expressions`, `passages`, `quotes`, `signatures`, `structured` |
 | `records` | PyYAML | `artifacts`, `computation`, `packets`, `records`, `temporal` |
 | `snapshots` | PyYAML, tzdata, `llm-wiki-engine` | `market`, `snapshots` |
 
@@ -74,6 +79,69 @@ result = expressions.Evaluator(policy).evaluate("price - 79", {"price": price})
 result.value  # Decimal("2.4")
 ```
 
+## Command
+
+`python -m evidence_wiki_core` runs one check on a request it reads from standard
+input, and needs no extra. A program in another language, or one that runs on an
+older Python, can use it as a subprocess of a Python 3.14 that has the package. With
+`-I`, nothing in the current directory or in `PYTHONPATH` is imported instead of it.
+
+The input is one JSON object in UTF-8, `{"operation": ..., "request": ...}`, of at
+most 64 MiB. The operations are `check_claims`, `check_numbers`, `compare_rounds`,
+`number_facts`, `check_answer`, `find_passages` and `describe`. For example:
+
+```sh
+python -I -m evidence_wiki_core <<'EOF'
+{"operation": "check_claims", "request": {
+ "schema_version": "evidence-check-claims-request/v1",
+ "sources": [{"id": "report", "complete": true, "texts": ["Sales in the North rose by 12% in 2025."]}],
+ "claims": [{"id": "growth", "text": "Sales in the North rose by 21% in 2025.",
+   "evidence": [{"source": "report", "quote": "Sales in the North rose by 12% in 2025.",
+                 "location": null, "absent_from": []}],
+   "calculations": []}]}}
+EOF
+```
+
+It writes one line of canonical JSON, `{"identity": ..., "result": ...}`, and exits
+with 0. `identity` is what `identity()` returns, and `result` is exactly what the
+function returns for the request. Here `result.outcome` is `"problem"`, and the one
+finding in `result.claims[0].findings` has the code `number_not_found` for `21%`.
+Places in a text are counted in Unicode code points.
+
+The exit code is 0 for every result, whatever its outcome, and 2 for every refusal:
+`result.refusal` then has a code, a JSON pointer and the limit that was broken, if
+one. `result.schema_version` says who refused. With the version of an operation's
+result, or of `describe`, it is that operation, and the pointer points into the
+request. With `evidence-command-refusal/v1` it is the command, which refuses an input
+that is no such object; the pointer then points into the whole input, and the codes
+are `input_too_large`, `not_json`, `name_repeated`, `operation_unknown`,
+`field_missing`, `field_unknown` and `field_type`. The command takes no arguments and
+opens no file, no environment variable decides what it refuses, and it writes nothing
+about the outcome to standard error.
+
+For a program that calls the command:
+
+- Read the output to its end and parse it as one value. Its texts can hold Unicode
+  line breaks such as U+2028, so do not split it into lines at every one of those.
+- Write integers as integers: `128.0` is refused where `128` is asked for.
+- Run it with `-I`, as above.
+- A later version may report a finding code that you do not know. Treat it by its
+  `level`, and do not check results against the schema of another version.
+
+**The texts in a result come from the model and the sources.** Quotes, sentences,
+passages and names can hold anything, instructions included. Whoever shows them to
+a model treats them as data.
+
+The operation `describe`, with the request `{}`, returns the JSON schema of the input,
+for each other operation its description and the JSON schemas of its request and
+result, and beside them every finding code, refusal code and word of `not_checked`
+with its meaning, the limits, and `word_lists`. Those are words that the checks look
+for and that belong to a language. They are for information, to show which languages
+are covered: they are not complete, they may change in any version, and `negations`
+are Python regular expressions. The descriptions can serve as the descriptions of an
+agent's tools. The package ships the same value as `evidence_wiki_core/operations.json`,
+for a host that reads the schemas without running Python.
+
 ## Functions
 
 What each function decides, what it leaves undecided, and what it raises. A value
@@ -100,6 +168,17 @@ Three results are easy to over-read:
 
 - `identity()`: reports the version, source digest, verified snapshot contracts, Python version and Unicode version as a new dict; does not check the installed files; raises nothing.
 
+### `answers`
+
+The functions of `answers`, `claims` and `passages` each take one request, a JSON
+value, and raise nothing for any of them: a request of the wrong form or over a limit
+is answered with `refusal`. A Python value that JSON has no type for, such as a tuple
+or a subclass of `str` or `dict`, is refused in the same way.
+
+- `answers.number_facts`: numbers facts and writes each as one line for a prompt; does not check the facts; raises nothing.
+- `answers.check_answer`: decides what each sentence and table row of an answer cites, and whether its numbers are in those facts or follow from a recorded calculation; does not check that a sentence follows from its fact, or that no important fact was left out; raises nothing.
+- `answers.schemas`: returns the JSON schemas of the requests and results of the two functions; validates nothing; raises nothing.
+
 ### `artifacts`
 
 - `artifacts.closure_identity`: computes one identifier over paths and file bytes; does not check paths or bounds; raises `TypeError` for values that are not bytes and `ValueError` for a path with unpaired surrogates.
@@ -112,6 +191,20 @@ Three results are easy to over-read:
 
 - `canonical.canonical_bytes`: encodes a value as canonical JSON bytes; does not check any schema, and encodes a number used as a key like its text; raises `ValueError` for NaN, infinity, unpaired surrogates, cycles or integers of more than 4,300 digits, `RecursionError` for very deep nesting, and `TypeError` for values JSON cannot hold.
 - `canonical.content_id`: computes the identifier of a value under a domain name; does not check the value or the domain; raises as `canonical_bytes` does.
+
+### `claims`
+
+- `claims.check_claims`: decides for each claim whether its quotes stand whole in the sources they name, whether its numbers are in the evidence or follow from a recorded calculation, and whether the sources said to lack a quote lack it; does not check that a claim means the same as its quote, or that a source is any good; raises nothing.
+- `claims.check_numbers`: decides whether the numbers of texts without quotes are in the sources named for each text; does not check that a number found there means the same; raises nothing.
+- `claims.compare_rounds`: checks an earlier and a later version of claims and says what became of every earlier finding; does not check that a new number or quote says the same as the one it replaced; raises nothing.
+- `claims.schemas`: returns the JSON schemas of the requests and results of the three functions; validates nothing; raises nothing.
+
+`claims.FINDINGS` says for every code of a finding how serious it is, whether it
+follows from an exact rule or a guess, what it means and what to do next.
+`claims.LIMITS` holds the bounds of the requests of `claims`, `answers` and
+`passages`. The `schemas` functions say what a request must look like, with a
+description of each operation and field; the checks read these same objects, so do
+not change them.
 
 ### `computation`
 
@@ -141,6 +234,11 @@ Three results are easy to over-read:
 ### `packets`
 
 - `packets.validate_delivery`: checks a packet delivery's manifest, declared provenance and file digests and returns the manifest and packet path; does not validate the packet or test the provenance claims; raises `IntakeInvalid`.
+
+### `passages`
+
+- `passages.find_passages`: picks passages of some texts that share words with a question, each an exact slice with its place; does not decide that a passage answers the question; raises nothing.
+- `passages.schemas`: returns the JSON schemas of the request and the result of `find_passages`; validates nothing; raises nothing.
 
 ### `quotes`
 
@@ -192,13 +290,19 @@ while the extras allow other versions; with PyYAML 6.0.2 built without LibYAML,
 for example, some YAML refusals read differently.
 
 `evidence_wiki_core.identity()`, written by hand in the package's `__init__.py`,
-reports facts of the installation and has no recorded outcomes.
+reports facts of the installation and has no recorded outcomes. Nor has the command,
+written by hand in `__main__.py`.
 
 These private parts have no recorded outcomes of their own. What they decide is
 checked only as far as the recorded outcomes of other parts happen to reach it.
 
 | Private module | What rests on it |
 | --- | --- |
+| `_core_answers` | `answers` |
+| `_core_claims` | `claims`, and the checks of `answers` |
+| `_core_numbers` | `claims`, `answers` and `passages` |
+| `_core_passages` | `passages` |
+| `_core_requests` | the refusals and hashes of `claims`, `answers` and `passages` |
 | `_html_usability_profile` | the check of the usability revision of a captured HTML page in `records.validate_normalized_record` |
 | `_market_simulation` | `snapshots.verify_snapshot`, for a bundle that declares a simulated market result |
 | `_review_dependency_contract` | nothing public: `computation` loads it and calls none of it |
@@ -231,5 +335,6 @@ The digest identifies the source a build was made from. It is recorded at build
 time in `evidence_wiki_core`, so it does not prove that the installed files are
 unmodified.
 
-Only the public names above and those of the public modules are interfaces.
+Only the public names above, those of the public modules, the command and
+`operations.json` are interfaces.
 Modules whose names begin with an underscore are private and change without notice.

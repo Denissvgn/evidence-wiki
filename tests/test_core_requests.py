@@ -36,7 +36,7 @@ def changed(**fields):
         ([], "field_type", "", None),
         ({}, "field_missing", "/name", None),
         ({key: value for key, value in GOOD.items() if key != "rows"}, "field_missing", "/rows", None),
-        (changed(extra=1), "field_unknown", "", None),
+        (changed(extra=1), "field_unknown", "/extra", None),
         (changed(name=1), "field_type", "/name", None),
         (changed(name=""), "too_short", "/name", 1),
         (changed(name="abcdef"), "too_long", "/name", 5),
@@ -68,10 +68,49 @@ def test_the_first_fault_is_named_by_code_place_and_limit(request_, code, path, 
 
 
 @pytest.mark.parametrize(
+    "extra, path",
+    [
+        ({"b": 1, "a": 2}, "/a"),
+        ({"a/~": 1}, "/a~1~0"),
+        ({"x" * 256: 1}, "/" + "x" * 256),
+        ({"x" * 257: 1}, ""),
+        ({"\ud800": 1}, ""),
+        ({1: 1}, ""),
+        ({1: 1, "z": 1}, "/z"),
+    ],
+    ids=["first-in-order", "escaped", "longest", "too-long", "surrogate", "no-text", "beside-no-text"],
+)
+def test_an_unknown_field_is_named_where_its_name_can_be(extra, path):
+    for request_ in ({**GOOD, **extra}, {**dict(reversed(extra.items())), **GOOD}):
+        assert R.shape_refusal(request_, SCHEMA) == {"code": "field_unknown", "path": path, "limit": None}
+
+
+@pytest.mark.parametrize(
+    "request_, code",
+    [
+        ({"schema_version": "other"}, "value_not_allowed"),
+        ({"schema_version": "other", "more": 1}, "value_not_allowed"),
+        ({"schema_version": 1, "name": 1}, "field_type"),
+    ],
+    ids=["missing-fields", "unknown-field", "no-text"],
+)
+def test_another_version_is_named_before_anything_else(request_, code):
+    schema = R.record(name=R.text(), schema_version=R.choice("this"))
+    assert R.shape_refusal(request_, schema) == {"code": code, "path": "/schema_version", "limit": None}
+
+
+def test_a_description_changes_no_check():
+    described = R.described(SCHEMA, "What it is.")
+    assert described == {**SCHEMA, "description": "What it is."} and "description" not in SCHEMA
+    for value in (GOOD, changed(count=0), None):
+        assert R.shape_refusal(value, described) == R.shape_refusal(value, SCHEMA)
+
+
+@pytest.mark.parametrize(
     "fields, code, path",
     [
         ({"name": 1, "count": 0}, "field_type", "/name"),
-        ({"count": 0, "extra": 1}, "field_unknown", ""),
+        ({"count": 0, "extra": 1}, "field_unknown", "/extra"),
         ({"values": {"b": 9, "a": "x"}}, "field_type", "/values/a"),
         ({"values": {"abcde": 1, "a": 9}}, "out_of_range", "/values/a"),
         ({"values": {1: 1, "a": 9}}, "name_not_allowed", "/values"),
