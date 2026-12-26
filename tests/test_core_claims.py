@@ -683,6 +683,13 @@ def test_the_result_of_a_calculation_is_one_number(result):
     assert one(SCORES, "x", SCORES, calculations=[given]) == ["calculation_not_allowed"]
 
 
+def test_the_order_of_the_inputs_does_not_decide_which_fault_is_reported():
+    faults = {"a": {"evidence_index": 1, "number": "1"}, "b": {"evidence_index": 0, "number": "about"}}
+    for inputs in (faults, dict(reversed(faults.items()))):
+        given = {"result": "1", "expression": "a + b", "inputs": inputs}
+        assert one(SCORES, "x", SCORES, calculations=[given]) == ["calculation_input_not_found"]
+
+
 def test_a_division_by_zero_is_a_finding():
     assert (
         one(
@@ -1142,10 +1149,14 @@ CASES = {
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("code", list(C.FINDINGS))
+# The codes that only the checks on answers report; tests/test_core_answers.py reaches them.
+ANSWER_CODES = {"answer_blank", "sentence_uncited", "citation_unknown", "number_in_other_fact"}
+
+
+@pytest.mark.parametrize("code", list(CASES))
 def test_every_finding_is_reached_and_described(code):
     """Each code has a case here, and its description comes from the one table."""
-    assert set(CASES) == set(C.FINDINGS)
+    assert set(CASES) == set(C.FINDINGS) - ANSWER_CODES
     sources, given = CASES[code]
     assert code in codes(check(sources, given)[0])
     assert C.FINDINGS[code]["level"] in C.LEVELS
@@ -1432,7 +1443,84 @@ def test_an_awkward_request_takes_linear_time(name):
         ('He said "no." Then left.', ['He said "no."', "Then left."]),
         ("The answer is no. See no. 5 of it.", ["The answer is no.", "See no. 5 of it."]),
         ("  ", []),
+        # The point of an ordinal, by the word in front of it or the month behind it.
+        ("Am 14. März, im 3. Quartal. Ende.", ["Am 14. März, im 3. Quartal.", "Ende."]),
+        ("Berlin, 3. Oktober 2025. Ende", ["Berlin, 3. Oktober 2025.", "Ende"]),
+        ("Berlin, 3. August 2025. Ende", ["Berlin, 3. August 2025.", "Ende"]),
+        ("It fell to 14. August was better.", ["It fell to 14.", "August was better."]),
+        ("It rose to 79. Then it fell.", ["It rose to 79.", "Then it fell."]),
+        ("I am 30. He is 40.", ["I am 30.", "He is 40."]),
+        ("Im 1. und 2. Quartal. Ende.", ["Im 1. und 2. Quartal.", "Ende."]),
+        ("Jeder 3. Nutzer, bis zur 3. Runde. Ende.", ["Jeder 3. Nutzer, bis zur 3. Runde.", "Ende."]),
+        ("Es stieg bis 79. North ist besser. Nach 5. Das", ["Es stieg bis 79.", "North ist besser.", "Nach 5.", "Das"]),
+        # Abbreviations, some only in front of a small letter or a digit.
+        ("On Jan. 5 it ran. In Jan. North", ["On Jan. 5 it ran.", "In Jan.", "North"]),
+        (
+            "It ran at 5 p.m. on Monday. It ended at 6 p.m. North won.",
+            ["It ran at 5 p.m. on Monday.", "It ended at 6 p.m.", "North won."],
+        ),
+        (
+            "Das ist z.B. North, d.h. 5 Mio. Euro, vgl. Nr. 5. Ende",
+            ["Das ist z.B. North, d.h. 5 Mio. Euro, vgl. Nr. 5.", "Ende"],
+        ),
+        ("Voir p. ex. North, env. 5 km. Fin", ["Voir p. ex. North, env. 5 km.", "Fin"]),
+        ("Это напр. 5 долл. США, т.н. север. Всё", ["Это напр. 5 долл. США, т.н. север.", "Всё"]),
+        # What is left out, and what a quotation ends.
+        (
+            "“North [...] is … the ... fastest.” South... Then",
+            ["“North [...] is … the ... fastest.”", "South...", "Then"],
+        ),
+        ("“Is it?” he asked. “It is!” She left.", ["“Is it?” he asked.", "“It is!”", "She left."]),
+        (
+            "„Es ist so.“ Dann. ‚Gut.‘ »Ja.« Nein. « Oui.\u00a0» Non.",
+            ["„Es ist so.“", "Dann.", "‚Gut.‘", "»Ja.«", "Nein.", "« Oui.\u00a0»", "Non."],
+        ),
+        ("「北は首位。」と言った。「南。」南は。", ["「北は首位。」と言った。", "「南。」", "南は。"]),
+        (
+            "「北。」が答え。「北。」しかし南。（北。）また南。「北。」でも南。「北。」やはり南。「北。」とはいえ南。",
+            [
+                "「北。」が答え。",
+                "「北。」",
+                "しかし南。",
+                "（北。）",
+                "また南。",
+                "「北。」",
+                "でも南。",
+                "「北。」",
+                "やはり南。",
+                "「北。」",
+                "とはいえ南。",
+            ],
+        ),
+        (
+            "Take “etc.” Then go. Es war 2025. Mai",
+            ["Take “etc.”", "Then go.", "Es war 2025.", "Mai"],
+        ),
+        ("1.2. Two. 99. It is", ["1.2. Two.", "99. It is"]),
+        ("Es sind im 300. Teil", ["Es sind im 300.", "Teil"]),
+        ("Kim 30. Teil", ["Kim 30.", "Teil"]),
     ],
 )
 def test_sentences_end_where_a_reader_sees_it(text, expected):
     assert [text[start:end] for start, end in C.sentences(text)] == expected
+
+
+def test_dates_of_many_years_are_not_compared_with_each_other():
+    text = "; ".join(f"29 May {year}" for _ in range(20) for year in range(1000, 9700))
+    claims = [
+        claim(" ".join(f"29 May {year};" for year in range(at, at + 25)), quote("s", "x"), name=str(at))
+        for at in range(9700, 9950, 25)
+    ]
+    started = time.process_time()
+    assert {number["found"] for checked in check([source("s", text)], *claims) for number in checked["numbers"]} == {
+        "nowhere"
+    }
+    assert time.process_time() - started < 5
+
+
+def test_blanks_in_front_of_a_sentence_are_gone_through_once():
+    text = "x! " + " " * 400_000 + "a. " * 40_000
+    started = time.process_time()
+    assert len(C.sentences(text)) == 2
+    # Going through them again for every point takes much longer.
+    assert time.process_time() - started < 5

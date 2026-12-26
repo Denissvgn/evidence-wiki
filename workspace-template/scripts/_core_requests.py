@@ -69,7 +69,11 @@ def refusal(code: str, path: str, limit: int | None = None) -> dict[str, Any]:
 
 
 def shape_refusal(value: Any, schema: dict[str, Any], path: str = "") -> dict[str, Any] | None:
-    """The first way, in document order, in which ``value`` does not fit ``schema``, or ``None``."""
+    """The first way in which ``value`` does not fit ``schema``, or ``None``.
+
+    Fields are gone through in the order of the schema and chosen names in sorted order, so that the answer does not
+    depend on the order in which an object has them.
+    """
     if "anyOf" in schema:
         shapes = [shape for shape in schema["anyOf"] if type(value) is _KINDS[shape["type"]]]
         if not shapes:
@@ -126,16 +130,19 @@ def _object_refusal(value: dict[Any, Any], schema: dict[str, Any], path: str) ->
             return refusal("field_missing", f"{path}/{name}")
     if found := _size_refusal(len(value), schema, "Properties", ("too_few", "too_many"), path):
         return found
-    for name, item in value.items():
-        if other is False:
-            if name not in fields:
-                return refusal("field_unknown", path)
-            found = shape_refusal(item, fields[name], f"{path}/{name}")
-        else:
-            if found := shape_refusal(name, schema["propertyNames"]):
-                return refusal("name_not_allowed", path, found["limit"])
-            found = shape_refusal(item, other, f"{path}/{name.replace('~', '~0').replace('/', '~1')}")
-        if found:
+    if other is False:
+        if not value.keys() <= fields.keys():
+            return refusal("field_unknown", path)
+        for name, shape in fields.items():
+            if found := shape_refusal(value[name], shape, f"{path}/{name}"):
+                return found
+        return None
+    if not all(type(name) is str for name in value):
+        return refusal("name_not_allowed", path)
+    for name in sorted(value):
+        if found := shape_refusal(name, schema["propertyNames"]):
+            return refusal("name_not_allowed", path, found["limit"])
+        if found := shape_refusal(value[name], other, f"{path}/{name.replace('~', '~0').replace('/', '~1')}"):
             return found
     return None
 

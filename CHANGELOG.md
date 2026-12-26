@@ -223,18 +223,20 @@
   earlier snapshots still verify, and a snapshot registered but not yet exported
   before an upgrade must be prepared and registered again. Run
   `evidence-wiki upgrade` to refresh a workspace.
-- Three new starter scripts hold checks on claims that a model wrote:
-  `scripts/_core_claims.py`, `scripts/_core_numbers.py` and
-  `scripts/_core_requests.py`. They decide whether a quote stands whole in the source
-  it names, whether the numbers of a claim are in its evidence or follow from a
-  recorded calculation, and whether other sources lack a quote. No command uses them
-  yet, and no existing verdict changes. `scripts/_core_quotes.py` now makes the
-  compared forms of a text once for both of its comparisons; its results are the same.
-  Both implementation identities bind the new and the changed scripts, so identities
-  differ again from earlier ones, with the same consequences as above: earlier
-  snapshots still verify, and a snapshot registered but not yet exported before an
-  upgrade must be prepared and registered again. Run `evidence-wiki upgrade` to refresh
-  a workspace.
+- Four new starter scripts hold checks on claims and answers that a model wrote:
+  `scripts/_core_claims.py`, `scripts/_core_numbers.py`,
+  `scripts/_core_requests.py` and `scripts/_core_answers.py`. They decide whether a
+  quote stands whole in the source it names, whether the numbers of a claim are in its
+  evidence or follow from a recorded calculation, and whether other sources lack a
+  quote. They also number facts for a prompt, and decide whether each sentence and
+  table row of an answer cites one of them and whether its numbers are in the facts it
+  cites. No command uses them yet, and no existing verdict changes.
+  `scripts/_core_quotes.py` now makes the compared forms of a text once for both of its
+  comparisons; its results are the same. Both implementation identities bind the new
+  and the changed scripts, so identities differ again from earlier ones, with the same
+  consequences as above: earlier snapshots still verify, and a snapshot registered but
+  not yet exported before an upgrade must be prepared and registered again. Run
+  `evidence-wiki upgrade` to refresh a workspace.
 - A normalized record whose frontmatter holds a value the YAML loader cannot build
   (an impossible date or timestamp such as `retrieved: 2024-13-45`, a decimal
   integer longer than the interpreter's limit for integer text, nesting deeper

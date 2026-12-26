@@ -222,8 +222,8 @@ FROZEN_ENTRY_DIGESTS = frozenset({
     "f1124c88f2107385", "f27c75e0378a71de", "f6e62b61023051e0", "f8f33c9de5633b57", "fa8f6cb1d6bc52f7", "fc108549f9d4d1c6",
 })
 #: How many stems and names the core membership lists, and a digest of the list.
-CORE_MEMBER_COUNT = 25
-MEMBERSHIP_DIGEST = "6e87a098fc093be1"
+CORE_MEMBER_COUNT = 26
+MEMBERSHIP_DIGEST = "078258b138b08441"
 
 # ---------------------------------------------------------------------------------------
 # Membership of the verification core
@@ -245,6 +245,7 @@ WHOLE_CORE_STEMS = (
     "_academic_identity",
     "_computation_contract",
     "_computation_expression",
+    "_core_answers",
     "_core_artifacts",
     "_core_bounds",
     "_core_canonical",
