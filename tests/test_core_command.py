@@ -194,7 +194,15 @@ REFUSED = {
     "two-values": (b"{}{}", "not_json", ""),
     "nan": (b'{"operation":"describe","request":NaN}', "not_json", ""),
     "infinity": (b'{"operation":"describe","request":-Infinity}', "not_json", ""),
-    "too-deep": (b"[" * 100_000 + b"]" * 100_000, "not_json", ""),
+    "too-deep": (b"[" * 1001 + b"]" * 1001, "not_json", ""),
+    "too-deep-for-a-small-stack": (b"[" * 100_000 + b"]" * 100_000, "not_json", ""),
+    "too-deep-objects": (b'{"a":' * 1001 + b"1" + b"}" * 1001, "not_json", ""),
+    "too-deep-beside-a-repeated-name": (b'{"a":1,"a":' + b"[" * 1000 + b"]" * 1000 + b"}", "not_json", ""),
+    "too-deep-under-a-repeated-name": (b'{"a":' + b"[" * 1000 + b"]" * 1000 + b',"a":1}', "not_json", ""),
+    "deep-enough": (b"[" * 1000 + b"]" * 1000, "field_type", ""),
+    "deep-enough-with-a-repeated-name": (b'{"a":1,"a":' + b"[" * 999 + b"]" * 999 + b"}", "name_repeated", ""),
+    "broken-behind-a-repeated-name": (b'{"a":1,"a":1', "not_json", ""),
+    "brackets-in-a-text": (b'{"operation":"' + b"[" * 5000 + b'\\"[","request":{}}', "operation_unknown", "/operation"),
     "too-long-integer": (b'{"operation":"describe","request":' + b"9" * 5000 + b"}", "not_json", ""),
     "name-repeated": (b'{"operation":"describe","operation":"describe","request":{}}', "name_repeated", ""),
     "name-repeated-within": (b'{"operation":"describe","request":{"a":[{"b":1,"b":1}]}}', "name_repeated", ""),
@@ -294,7 +302,7 @@ found["codes"] = sorted(codes)
 
 @pytest.mark.parametrize("data", [
     b'{"operation":"check_claims","request":{"schema_version":"\\ud800"}}',
-    b'{"operation":"find_passages","request":' + b"[" * 2000 + b"]" * 2000 + b"}",
+    b'{"operation":"find_passages","request":' + b"[" * 999 + b"]" * 999 + b"}",
     b'{"operation":"number_facts","request":{"schema_version":1e999}}',
     b'{"operation":"check_answer","request":{"\\ud800":"\\udfff"}}',
 ], ids=["surrogate", "deep", "infinite", "surrogate-names"])

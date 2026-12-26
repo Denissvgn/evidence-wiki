@@ -12,8 +12,11 @@ decides what is refused, and nothing about the outcome goes to standard error.
 from __future__ import annotations
 
 import json
+import re
 import sys
+from array import array
 from collections.abc import Callable
+from itertools import accumulate
 from typing import Any
 
 from . import answers, claims, identity, passages
@@ -32,12 +35,14 @@ from ._core_requests import NULL, described, document, explained, record, refusa
 MAX_INPUT_BYTES = 64 << 20
 # The most digits of an integer of the input, whatever the environment of the interpreter says.
 MAX_INTEGER_DIGITS = 4300
+# The most objects and lists inside one another. The parser alone would stop where the stack of the machine ends.
+MAX_NESTING = 1000
 USAGE = "usage: python -m evidence_wiki_core, without arguments, with one JSON request on standard input"
 # Why the command itself refuses, beside the reasons of the operations.
 COMMAND_REFUSALS = {
     "input_too_large": "The input is longer than the limit input_bytes.",
-    "not_json": "The input is not one JSON value in UTF-8 that can be read: NaN, Infinity, too deep a nesting and "
-    "integers of more than 4300 digits are refused.",
+    "not_json": "The input is not one JSON value in UTF-8 that can be read: NaN, Infinity, more than 1000 "
+    "levels of nesting and integers of more than 4300 digits are refused.",
     "name_repeated": "An object of the input names a field twice.",
     "operation_unknown": "The command has no such operation.",
 }
@@ -57,6 +62,16 @@ _INPUT_SCHEMA = document(
 )
 # ``request`` may be any JSON value, so only its presence is asked for here.
 _INPUT = record(operation=_OPERATION, request=NULL)
+
+
+_TEXT = re.compile(rb'"(?:[^"\\]++|\\.)*+"?', re.DOTALL)
+_STEPS = bytes.maketrans(b"[{]}", b"\x01\x01\xff\xff")
+_NO_BRACKETS = bytes(set(range(256)) - set(b"[{]}"))
+
+
+def _nesting(data: bytes) -> int:
+    """How many objects and lists stand inside one another at most: the brackets outside of texts, counted."""
+    return max(accumulate(array("b", _TEXT.sub(b"", data).translate(_STEPS, _NO_BRACKETS))), default=0)
 
 
 class _NameRepeated(Exception):
@@ -119,6 +134,8 @@ def _result(data: bytes) -> dict[str, Any]:
     """The answer to an input: what the operation returns, or why the input is refused."""
     if len(data) > MAX_INPUT_BYTES:
         return _refused("input_too_large", limit=MAX_INPUT_BYTES)
+    if _nesting(data) > MAX_NESTING:
+        return _refused("not_json")
     try:
         value = json.loads(data.decode("utf-8"), object_pairs_hook=_object, parse_constant=_no_constant)
     except _NameRepeated:
