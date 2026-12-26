@@ -1,4 +1,4 @@
-"""Building blocks of EvidenceWiki verification: quotes, anchors, records, packets and snapshots.
+"""Building blocks of EvidenceWiki verification: quotes, anchors, records, packets, snapshots, claims and answers.
 
 Importing this package imports none of its modules.
 """

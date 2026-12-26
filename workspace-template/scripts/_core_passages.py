@@ -369,34 +369,55 @@ def _picked(found: list[_Places], weights: dict[int, int], width: int, count: in
 
 
 def _request_shape() -> dict[str, Any]:
-    text, integer = _core_requests.text, _core_requests.integer
-    return _core_requests.record(
-        schema_version=_core_requests.choice(_core_requests.version("find_passages", "request")),
-        texts=_core_requests.listing(text(LIMITS["passage_text_bytes"]), LIMITS["texts_per_source"], 1),
-        query=text(LIMITS["query_characters"], 1),
-        width=integer(128, LIMITS["passage_width"]),
-        count=integer(1, LIMITS["passages"]),
+    text, integer, described = _core_requests.text, _core_requests.integer, _core_requests.described
+    texts = _core_requests.listing(text(LIMITS["passage_text_bytes"]), LIMITS["texts_per_source"], 1)
+    shape = described(
+        _core_requests.record(
+            schema_version=_core_requests.request_version("find_passages"),
+            texts=described(texts, "The texts to search, such as pages. The result names each by its place from 0."),
+            query=described(
+                text(LIMITS["query_characters"], 1), "The question, or the words to look for: at least one."
+            ),
+            width=described(
+                integer(128, LIMITS["passage_width"]),
+                "The most characters of one passage. Texts of at most width times count characters in total come "
+                "back whole, one passage each, however long one of them is.",
+            ),
+            count=described(
+                integer(1, LIMITS["passages"]),
+                "The most passages. Texts that come back whole are all returned, however many they are.",
+            ),
+        ),
+        "Picks the passages of some texts that share the most telling words with a question, each an exact slice "
+        "with its place. Use it to cut long texts down to what a model should read. Passages are chosen by shared "
+        "words; no result says that one of them answers the question.",
     )
+    return _core_requests.document(shape)
 
 
 def _result_shape() -> dict[str, Any]:
     record, listing, choice = _core_requests.record, _core_requests.listing, _core_requests.choice
+    described = _core_requests.described
     text, natural, digest = _core_requests.text(), _core_requests.integer(), _core_claims._DIGEST
     passage = record(
-        text_index=natural,
-        start=natural,
-        end=natural,
-        line=_core_requests.integer(1),
+        text_index=described(natural, "Which of the request's texts, counted from 0."),
+        start=described(natural, "Where the passage starts in that text, in Unicode code points from 0."),
+        end=described(natural, "Where it ends, not included, in Unicode code points."),
+        line=described(_core_requests.integer(1), "The line it starts in, counted from 1."),
         text=text,
         sha256=digest,
-        matched_words=listing(text),
+        matched_words=described(
+            listing(text),
+            "The words of the question that stand whole in the passage, in the form in which they are compared. "
+            "Empty where only parts of words were found.",
+        ),
     )
     return _core_claims._result_shape(
         "find_passages",
-        whole=_core_requests.BOOLEAN,
+        whole=described(_core_requests.BOOLEAN, "true if every text came back whole."),
         texts=listing(record(sha256=digest, characters=natural)),
         passages=listing(passage),
-        not_checked=listing(choice(*_core_claims._GAPS)),
+        not_checked=described(listing(choice(*_core_claims._GAPS)), "What the search says nothing about."),
     )
 
 

@@ -708,12 +708,13 @@ def schemas() -> dict[str, dict[str, Any]]:
 
 
 def _request_schemas() -> dict[str, dict[str, Any]]:
-    record, listing, text, integer, either = (
+    record, listing, text, integer, either, described = (
         _core_requests.record,
         _core_requests.listing,
         _core_requests.text,
         _core_requests.integer,
         _core_requests.either,
+        _core_requests.described,
     )
     given = text(LIMITS["id_characters"], 1)
     written = text(LIMITS["fact_characters"])
@@ -722,18 +723,61 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
         **_core_requests.mapping(value, name=LIMITS["id_characters"], most=LIMITS["values_per_fact"], least=1),
         "propertyNames": text(LIMITS["id_characters"], 1),
     }
-    facts = listing(either(record(id=given, text=written), record(id=given, values=values)), LIMITS["facts"])
-    calculation = _core_claims._calculation_shape(fact_number=integer(1, LIMITS["facts"]))
+    name = described(given, "Your name for the fact, different for every one.")
+    facts = described(
+        listing(
+            either(
+                described(
+                    record(id=name, text=described(written, "The fact in words, not blank.")), "A fact as a text."
+                ),
+                described(
+                    record(
+                        id=name,
+                        values=described(
+                            values,
+                            "The fact as named values: text, whole numbers, true, false or null. Write a decimal as "
+                            "text. A name such as share_pct or change_pp says that its number is a percentage or "
+                            "percentage points.",
+                        ),
+                    ),
+                    "A fact as named values.",
+                ),
+            ),
+            LIMITS["facts"],
+        ),
+        "The facts, which are numbered from 1 in this order.",
+    )
+    calculation = _core_claims._calculation_shape(
+        fact_number=described(integer(1, LIMITS["facts"]), "The number of the fact that has this number.")
+    )
     fields = {
         "number_facts": {},
         "check_answer": {
-            "answer": text(LIMITS["answer_characters"]),
-            "calculations": listing(calculation, LIMITS["calculations_per_answer"]),
+            "answer": described(
+                text(LIMITS["answer_characters"]),
+                "The answer in plain text or Markdown. It cites facts by their numbers, as [1], [1, 2] or [1-3].",
+            ),
+            "calculations": described(
+                listing(calculation, LIMITS["calculations_per_answer"]),
+                "For numbers of the answer that are not in a fact but follow from numbers of facts.",
+            ),
         },
     }
+    purposes = {
+        "number_facts": "Gives each fact a number and writes it as one line. Use it before a model is asked to "
+        "answer from facts: put prompt_text into the prompt and have the answer cite the numbers. It does not check "
+        "the facts.",
+        "check_answer": "Decides for each sentence and table row of an answer whether it cites a fact, and whether "
+        "its numbers are in the facts it cites or follow from a calculation. Use it on an answer to the facts that "
+        "number_facts numbered, with the same facts. It does not check that a sentence follows from the fact it "
+        "cites, or that no important fact was left out.",
+    }
     return {
-        operation: record(
-            schema_version=_core_requests.choice(_core_requests.version(operation, "request")), facts=facts, **own
+        operation: _core_requests.document(
+            described(
+                record(schema_version=_core_requests.request_version(operation), facts=facts, **own),
+                purposes[operation],
+            )
         )
         for operation, own in fields.items()
     }
@@ -741,14 +785,51 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
 
 def _result_schemas() -> dict[str, dict[str, Any]]:
     """The shapes of the results. Like those of the claims, they name no limit of a request."""
-    record, listing, choice = _core_requests.record, _core_requests.listing, _core_requests.choice
+    record, listing, choice, described, explained = (
+        _core_requests.record,
+        _core_requests.listing,
+        _core_requests.choice,
+        _core_requests.described,
+        _core_requests.explained,
+    )
     text, natural, positive = _core_requests.text(), _core_requests.integer(), _core_requests.integer(1)
     digest = _core_claims._DIGEST
     unit = record(
-        kind=choice("heading", "lead_in", "row", "sentence"), start=natural, end=natural, cites=listing(natural)
+        kind=explained(
+            "What part of the answer it is.",
+            {
+                "heading": "a heading or the head of a table",
+                "lead_in": "a sentence that ends with a colon",
+                "row": "a table row",
+                "sentence": "any other sentence",
+            },
+        ),
+        start=described(natural, "Where the part starts in the answer, in Unicode code points from 0."),
+        end=described(natural, "Where it ends, not included, in Unicode code points."),
+        cites=described(
+            listing(natural),
+            "The numbers that the part cites; a table row without a citation has those of the head of its table.",
+        ),
     )
     number = _core_claims._number_shape(
-        "evidence", "calculation", "rounded", "unclear", "other_fact", "computed", "nowhere"
+        {
+            "evidence": "in a cited fact, or in any fact where none is cited",
+            "calculation": "it is the result of a recorded calculation",
+            "rounded": "a cited fact has a more exact number that rounds to it",
+            "unclear": "a fact has a number that may be it",
+            "other_fact": "in a fact that is not cited, or the result of a calculation that uses one",
+            "computed": "not found, but it could follow from numbers of the cited facts",
+            "nowhere": "not found",
+        }
+    )
+    seen = record(fact_number=described(positive, "The fact that shows what was found."))
+    checked = explained(
+        "What was checked.",
+        {
+            "citations": "what the parts of the answer cite",
+            "numbers": "the numbers of the answer",
+            "calculations": "the recorded calculations",
+        },
     )
     return {
         "number_facts": _core_claims._result_shape(
@@ -758,13 +839,13 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         ),
         "check_answer": _core_claims._result_shape(
             "check_answer",
-            outcome=_core_claims._OUTCOME,
+            outcome=_core_claims._outcome_shape("The highest level among the findings."),
             facts=listing(record(fact_number=positive, id=text, sha256=digest)),
-            findings=listing(_core_claims._finding_shape(record(fact_number=positive))),
+            findings=listing(_core_claims._finding_shape(seen)),
             units=listing(unit),
             numbers=listing(number),
-            checked=listing(choice("citations", "numbers", "calculations")),
-            not_checked=listing(choice(*_core_claims._GAPS)),
+            checked=described(listing(checked), "What was checked."),
+            not_checked=described(listing(choice(*_core_claims._GAPS)), "What the check says nothing about."),
         ),
     }
 

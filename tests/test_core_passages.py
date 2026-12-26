@@ -642,7 +642,7 @@ REFUSED = [
     (None, ("field_type", "", None)),
     ([], ("field_type", "", None)),
     ({}, ("field_missing", "/schema_version", None)),
-    (changed(more=1), ("field_unknown", "", None)),
+    (changed(more=1), ("field_unknown", "/more", None)),
     (changed(schema_version="evidence-find-passages-request/v2"), ("value_not_allowed", "/schema_version", None)),
     (changed(texts=[]), ("too_few", "/texts", 1)),
     (changed(texts=["a"] * 65), ("too_many", "/texts", 64)),
