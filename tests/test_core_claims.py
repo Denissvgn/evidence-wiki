@@ -2403,6 +2403,7 @@ def test_the_same_quote_given_twice_is_one_place():
         ("848 million people.", "850 million people.", ["number_rounded"]), ("806 million people.", "850 million people.", ["number_not_found"]), ("848 million people.", "853 million people.", ["number_not_found"]),
         ("Es waren 848 TEUR.", "Rund 850 TEUR.", ["number_rounded"]), ("2.48 million people.", "2.50 million people.", ["number_not_found"]),
         ("It sold $2.475 billion of notes at 4.5%.", "It sold $2.500 billion of notes at 4.5%.", ["number_not_found"]), ("It sold $2.4996 billion of notes at 4.5%.", "It sold $2.500 billion of notes at 4.5%.", ["number_rounded"]),
+        ("It sold $2.475 billion at 4.5%.", "It sold $2.500 billion.", ["number_not_found"]), ("Es kostet 2.475 Mio. Euro.", "Es kostet 2.500 Mio. Euro.", ["number_unclear"]),
         ("Es waren 850.000 Euro.", "Es waren 850 T€.", ["number_unclear"]), ("Es waren 850 T EUR.", "Es waren 850.000 Euro.", ["number_unclear"]), ("Es waren 850 TEUR.", "Es waren 850.000 Euro.", ["number_unclear"]), ("Es waren 850 T€.", "Es waren 851.000 Euro.", ["number_not_found"]), ("It is $1.2 trillion.", "It is $1.2T.", []),
         ("The boom came in the mid-90s.", "The mid-1990s boom.", ["number_unclear"]), ("The boom came in the late '90s.", "The late 1990s boom.", ["number_unclear"]), ("The boom came in the mid-90s.", "The mid-1980s boom.", ["number_not_found"]), ("Es kam in den 90er Jahren.", "Es kam in den 1990er Jahren.", ["number_unclear"]),
         ("Es öffnete am 3.5.98 dort.", "Es öffnete 1998.", ["number_unclear"]),

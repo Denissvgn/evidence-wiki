@@ -1839,7 +1839,7 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
             letter = _LETTERS_OF_UNITS.get(wanted.unit) if wanted.unit == seen.unit else None
             named = {wanted.mark, seen.mark} == {"", letter}
             return SAME if named and shown else alike  # "6.87 metres" for "6.87 m"
-        if rounds_to(seen.value, wanted.value, wanted.places, whole_zeros=not _has_decimals(wanted)):
+        if rounds_to(seen.value, wanted.value, wanted.places, whole_zeros=not _has_decimals(wanted, seen.decimal)):
             years = not wanted.mark and _is_year(wanted.text) and _is_year(seen.text)
             exact = years or _says_all_or_nothing(wanted.kind, wanted.value)
             return ROUNDED if alike == SAME and not exact else UNCLEAR
@@ -1850,7 +1850,10 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
         and not (wanted.listed or seen.listed)
         and any(
             rounds_to(
-                exact.value.copy_abs(), short.value.copy_abs(), short.places, whole_zeros=not _has_decimals(short)
+                exact.value.copy_abs(),
+                short.value.copy_abs(),
+                short.places,
+                whole_zeros=not _has_decimals(short, seen.decimal),
             )
             for short in (wanted, _as_whole(wanted))
             for exact in (seen, _as_whole(seen))
@@ -1882,9 +1885,14 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
     return None
 
 
-def _has_decimals(number: Number) -> bool:
-    """Whether a number with a scale is written with decimals: 2.500 million, whose zeros say that it is exact."""
-    return number.swapped is None and _unscaled(number) is not None
+def _has_decimals(number: Number, decimal: str | None) -> bool:
+    """Whether a number with a scale has decimals, as 2.500 million does, whose zeros say that it is exact.
+
+    Where that is open, the decimal sign tells that the evidence shows.
+    """
+    if number.swapped is not None:
+        return _is_open_point(number) and decimal == "."
+    return _unscaled(number) is not None
 
 
 def _unscaled(number: Number) -> Number | None:
@@ -2845,7 +2853,7 @@ class NumberIndex:
         nearly: dict[int, int] = {}
         if kind not in self._sizes:
             return alike, nearly
-        low, high, with_low, with_high = _rounding(value, wanted.places, not _has_decimals(wanted))
+        low, high, with_low, with_high = _rounding(value, wanted.places, not _has_decimals(wanted, self._decimal))
         for group, marks in self._sizes[kind].items():
             for mark, found in ((wanted.mark, alike), (None, nearly), *([] if scaled else [(_OPEN_POINT, alike)])):
                 if mark not in marks:
