@@ -4,6 +4,7 @@ import hashlib
 import threading
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from evidence_wiki import execution_session as native
@@ -51,7 +52,7 @@ class _OwnedResolution:
         self.require(self._session)
         if self._usage_view is not None:
             self._usage_view.revalidate(self._session.root, self._config)
-        return detached(self._source_packets)
+        return deepcopy(self._source_packets)
 
     def native_current(self):
         """Fixed internal consumer input, accessible only inside actual custody."""
@@ -239,7 +240,7 @@ def _held_owner(session, admission=None):
                 "basis_id": view["basis_id"], "journal": journal_proof, "qualification": view["qualification"],
                 "observation": observation, "decision": decision, "proofs": proofs, "constraints": constraints,
                 "config": config}), threading.get_ident(), _usage_view=live, _config=config,
-                _source_packets=detached(packets), **({"_input_admission": admission} if admission is not None else {}))
+                _source_packets=deepcopy(packets), **({"_input_admission": admission} if admission is not None else {}))
             object.__setattr__(observed, "_native_view", detached(view))
             object.__setattr__(observed, "_native_observation", current_facts.observed)
             token = _HELD.set(observed)

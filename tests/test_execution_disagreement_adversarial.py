@@ -175,6 +175,7 @@ def test_current_claim_bridge_rechecks_each_first_pass_even_when_latest_native_r
             raise ExecutionError("native_current_key_revoked")
     monkeypatch.setattr(driver, "_verify_review_controller", current_verify)
     view = {"qualification": {"state": "qualified", "auxiliary_profiles": []},
+        "accounting": {"original_outcomes": [{"original_id": "original", "original_text": "What was observed?"}]},
         "execution": {"accounting": {"usage_unknown": False, "overrun": []}, "steps_used": 0, "steps_limit": 8},
         "authority": {"terminal_grants_available": True}, "usage": {"repair_cycles": 0, "adjudication_cycles": 0, "acquisition_attempts": 0}}
     result = bridge.claim_action(session, view, claim_id, "original", sources)

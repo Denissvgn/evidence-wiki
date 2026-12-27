@@ -10,6 +10,7 @@ import threading
 import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -30,7 +31,7 @@ from .research_execution import SCOPE, bounded_host_call, now_utc
 from .research_observation import ResearchObservation
 from .research_observation import reason as owner_reason
 from .research_session_contracts import CURRENT_V2, NEXT_V2, NEXT_V3, NEXT_V4, STEP_V2, checked, refuse
-from .review_context import ReviewContext, create_review_context
+from .review_context import REVIEW_CONTEXT_V5, ReviewContext, create_review_context
 from .run_policy import DECISION, OBSERVATION, OBSERVATION_V2, POLICY_V2, POLICY_V3, POLICY_V4, validate_document
 from .workflow_contracts import (
     EXECUTION_OBSERVATION,
@@ -558,7 +559,7 @@ def policy_observation(session, view):
                     if view is not facts.view:
                         refuse("CURRENT_OWNER_EPOCH_CHANGED")
                     facts.require(session)
-                    packets = detached(facts.packets)
+                    packets = deepcopy(facts.packets)
                 try:
                     action = claim_action(session, view, claim["id"], original["original_id"], packets)
                     independent = independent and action["operation"] == "return_gate"
@@ -569,7 +570,7 @@ def policy_observation(session, view):
                 if _CURRENT_FACTS.get() is None:
                     packets, _ = _sources(session)
                 else:
-                    packets = detached(_CURRENT_FACTS.get().packets)
+                    packets = deepcopy(_CURRENT_FACTS.get().packets)
                 independent = independent and ready_for_release(session, view, claim_id=claim["id"],
                     original_id=original["original_id"], packets=packets)
             for profile in required:
@@ -912,6 +913,9 @@ def _owner_action(session, view, records, *, resuming=False):
                         return semantic
                 continue
             prepared = owner("strict_evidence").prepare_review(session.root, row["claim"]["id"])
+            from .execution_continuations import claim_sources, review_fits
+            if not review_fits(session, prepared, claim_sources(prepared, packets), original["original_text"]):
+                return _terminal_action(session, view, "abstained", "unsupported_claim")
             basis = _review_basis(prepared)
             current_reviews = [item["data"] for item in records if item["kind"] == "execution_applied"
                 and item["data"].get("operation") == "evaluate" and item["data"].get("claim_id") == row["claim"]["id"]
@@ -1184,6 +1188,8 @@ def reserve(session, request_id, action, view):
         if not review_context.document()["manifest"]["context_complete"]:
             refuse("REVIEW_CONTEXT_INCOMPLETE")
         input_document = {"packet": review_context.document(), **_review_output_semantics()}
+        if input_document["packet"]["schema_version"] == REVIEW_CONTEXT_V5:
+            input_document["instructions"] += " The content_parts of a source, joined in order with nothing between them, are its exact body."
         if session.execution.profile.semantic_judging is not None and purpose in {"evaluate", "semantic_adjudicate"}:
             from .semantic_judging import adjudication_input, prepare_input
             input_document, semantic_binding = prepare_input(session, prepared=prepared, context=review_context,
@@ -1325,12 +1331,24 @@ def reserve(session, request_id, action, view):
                 "request_basis":"exact instruction request basis","action":"retry|alternate|narrow|abstain",
                 "alternative_id":"exact retained ID or null for abstain","reason":"Concise scoped rationale"}}
     elif purpose == "plan":
-        from .execution_evidence import proposal_sources
         from .execution_planning import packet as planner_packet
-        input_document = planner_packet(session, action, view, proposal_sources(packets, original["original_text"]))
+        input_document = planner_packet(session, action, view, packets, original)
     elif operation == "generate":
-        from .execution_evidence import proposal_sources
-        input_document["sources"] = proposal_sources(input_document["sources"], original["original_text"])
+        from .execution_evidence import CITED_TOGETHER, PASSAGES, handoff_space, proposal_sources, worker_space
+        targeted = "repair_scope" in input_document
+        points = {}
+        if purpose == "repair":
+            from .execution_continuations import repair_points
+            points = repair_points(action, [row["claim"] for row in observed.strict.get("result", {}).get("claims", [])],
+                retained(session))
+        # The question stands in the job twice, and a targeted repair keeps the inventory and the sources it starts from.
+        space = worker_space({**input_document, "sources": []}, [original["original_text"]] * 2,
+            [before_inventory, repair_parent_sources] if targeted else None)
+        if targeted and session.execution.profile.input_handoff is not None:
+            space = min(space, handoff_space(input_document["sources"], session.execution.profile.input_handoff.delivery_seconds))
+        input_document["sources"] = proposal_sources(input_document["sources"], original["original_text"], space=space, **points)
+        if any(source["further_passages"] or not source["context_complete"] for source in input_document["sources"]):
+            input_document["instructions"] += PASSAGES + CITED_TOGETHER
     observed.finish()
     plan = session.execution.ledger(session)
     projection = accounting.projection(plan, limits=_limits(session))

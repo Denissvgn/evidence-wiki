@@ -525,7 +525,7 @@ class ExecutionProfile:
                 or str(packet.get("schema_version", "")).startswith("research-review-context/")))
         if review_packet:
             version = packet.get("schema_version")
-            if version not in {"research-review-context/v1", "research-review-context/v2", "research-review-context/v3", "research-review-context/v4"}:
+            if version not in {"research-review-context/v1", "research-review-context/v2", "research-review-context/v3", "research-review-context/v4", "research-review-context/v5"}:
                 raise ExecutionError("execution_context_schema_invalid")
             complete = self.review_delivery is not None and self.review_delivery.context_version == "complete"
             dependencies = self.review_delivery is not None and self.review_delivery.context_version == "dependencies"

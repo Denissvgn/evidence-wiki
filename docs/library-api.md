@@ -1245,10 +1245,62 @@ Planner empirical semantic qualification remains unknown; it cannot review,
 accept, sign or release claims.
 
 Current source packets pass the retrieval owner's usability, path and native
-permission checks before worker content is exposed. Generation receives exact
-bounded normalized-body excerpts and explicit missing context. Independent
-review retains its complete-context requirement. Material closure identity
-remains separate from current native usage authority.
+permission checks before worker content is exposed. A drafting or repair worker
+sees every source whole when all of them fit into 196,608 bytes of its input.
+Otherwise short sources stay whole, and the others share the remaining space
+equally: each shows the passages that share the most telling words with the
+original question. A drafting, repair or planning worker gets less than 196,608
+bytes when the rest of the attempt needs the room in its 262,144-byte journal
+record. A scoped repair with a `NativeInputHandoff` of 30 seconds gets 32,768
+bytes, proportionally less with fewer `delivery_seconds`, and always enough for a
+part of each source: the handoff rechecks permissions for every 4,096 bytes that
+it writes.
+
+Each entry of `sources` has `schema_version` `research-worker-source/v2`:
+
+| Field | Meaning |
+|---|---|
+| `content` | The passage picked first, or the whole body |
+| `excerpt` | Where `content` stands: `start_char`, `end_char`, `start_line`, `end_line`, `prefix_omitted`, `suffix_omitted`, `excerpt_sha256` |
+| `further_passages` | The other passages in body order, each with `text` and the same four place fields |
+| `body_characters` | The length of the whole body |
+| `context_complete` | `false` when a part of the body is not shown |
+| `excerpt_ref` | The digest that binds the record and what is shown of it |
+
+Every text is an exact slice of the normalized body. No text is longer than
+65,536 characters, so a longer whole body comes in adjacent passages. The first
+version had no `schema_version`, `further_passages` or `body_characters`, and
+repeated `content` as `excerpt.text`. The passages only decide what a worker
+reads: quotes in its draft are checked against the whole record.
+
+A repair also shows where its defect points: the place of each quote of the claim
+and the part its location hint names, and passages that share words with the
+failed review, with the claim and with the facets that coverage misses. These get
+about half of a source's space: first the beginning of every quote, then whole
+quotes, then the passages. In a small space, some quotes can be left out. The text
+of a review selects passages only; the worker does not receive it.
+
+One source may have at most 229,376 bytes, counted as JSON with its metadata, and
+a run at most 32 sources. An independent reviewer gets every source of a claim
+whole in one attempt: those that the claim and its premises cite, and those of a
+configured computation. An attempt is one journal record of 262,144 bytes, which
+also holds the claim with its quotes, the rubric and the bindings. Before a
+reviewer is called, the packet is measured. If it does not fit, the session ends
+as `abstained` with the reason `unsupported_claim`, also when it has other claims.
+An adjudicator gets the packet twice, with the findings of the first reviewers, so
+it is available only where both copies fit.
+
+A source body over 65,536 characters reaches the reviewer in
+`research-review-context/v5`, where the `content_parts` of each source, joined in
+order, are its exact body. Profiles with a `ReviewDelivery`, semantic judging, a
+readability reviewer, or a `coverage.propose` or `objection.propose` scope keep the
+limit of 65,536 bytes for one source and 196,608 bytes for all, because their
+published formats carry whole sources with that bound. A larger source refuses the
+session with `RESEARCH_SOURCE_LIMIT`. The journal of a run holds 16 MiB, which is
+about 70 attempts of full size.
+
+Independent review retains its complete-context requirement. Material closure
+identity remains separate from current native usage authority.
 
 `research-work-cycle-result/v1` is available through
 `evidence_wiki.cycle_result_contracts.schema_document()`. Results distinguish

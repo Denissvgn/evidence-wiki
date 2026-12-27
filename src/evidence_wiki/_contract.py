@@ -33,7 +33,7 @@ from .resources import STARTER_DIR, required_asset_manifest
 
 CONTRACT_SCHEMA_VERSION = "1.0"
 
-LIBRARY_API_VERSION = "71"
+LIBRARY_API_VERSION = "72"
 
 DOMAIN_PACK_STATE_SCHEMA_VERSION = "1.0"
 DOMAIN_PACK_REFRESH_SCHEMA_VERSION = "1.0"
@@ -756,7 +756,7 @@ def contract() -> dict:
             "scheduling": "optional frozen role/controller aggregate caps, configured worker failover and bounded authenticated retry/backoff",
             "offline_executor": "DeterministicOfflineExecutor; measured local work, zero provider use, fixtures cannot qualify semantic review",
             "role_isolation": "optional frozen role scopes and exact configured controllers; fresh blinded parent-bound review contexts; independent control/context/model dimensions remain separate",
-            "review_context": "research-review-context/v1, v2 and explicitly selected v3 or v4; v2 retains calculation inputs; v3 binds complete closure separately from the legacy strict snapshot; v4 carries dependency material with original private custody; missing or truncated decisive evidence is incomplete",
+            "review_context": "research-review-context/v1, v2, v5 and explicitly selected v3 or v4; v2 retains calculation inputs; v5 is v1 or v2 with every source body in content_parts, for sources over 65,536 characters; v3 binds complete closure separately from the legacy strict snapshot; v4 carries dependency material with original private custody; missing or truncated decisive evidence is incomplete",
             "execution_observation": "research-execution-observation/v1",
             "execution_report": "research-execution-report/v2",
             "execution_report_schema_accessor": "evidence_wiki.execution_reporting.schema_document",

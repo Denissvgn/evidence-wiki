@@ -68,6 +68,9 @@ ISOLATED_TESTS = frozenset({
     "tests/test_review_services.py::test_predispatch_missing_runtime_service_uses_approved_actual_alternate",
     "tests/test_semantic_judging.py::test_public_finite_wrong_value_cannot_release_synthetic_model_passes",
     "tests/test_unattended_example.py::test_wheel_only_headless_repair_export_refresh_and_separate_fixture_authority",
+    "tests/test_worker_passages.py::"
+    "test_a_session_answers_from_late_in_a_long_source_and_repairs_what_its_review_objects_to",
+    "tests/test_worker_passages.py::test_a_targeted_repair_shows_the_place_of_the_objection",
 })
 # Each of these needs much of a wall-clock bound, its own or the process limit, and cannot be
 # divided. A busy neighbour could then fail it without a defect, so its group runs alone.

@@ -7,15 +7,17 @@ actual effects, accounting, signing and eligibility belong to existing owners.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from copy import deepcopy
 from datetime import datetime, timezone
 
 from ._ordered_clock import ordered
 from ._review_dependency_json import canonical, detached, digest
 from .agent_execution import ExecutionError, validate_observation
 from .disagreement import CRITERIA, _hash, _ref, disagreement_action
-from .review_context import ReviewContext, create_review_context
+from .review_context import MAX_CONTEXT_BYTES, MAX_TEXT, ReviewContext, create_review_context
 
 PROJECTION = "research-disagreement-projection/v1"
 ATTEMPT = "research-disagreement-attempt/v1"
@@ -33,23 +35,25 @@ def _fail(reason):
     raise ExecutionError("disagreement_" + reason)
 
 
-def _content(value):
-    if type(value) is not str or len(value.encode("utf-8")) > 65536:
+def _content(value, most):
+    if type(value) is not str or len(value.encode("utf-8")) > MAX_CONTEXT_BYTES:
         _fail("source_invalid")
     try:
         parsed = json.loads(value)
     except ValueError:
-        return value.replace("\r\n", "\n").strip()
+        parsed = None
     if (type(parsed) is dict and set(parsed) == {"schema_version", "facts"}
             and parsed["schema_version"] == "finite-structured-observation/v1"
             and type(parsed["facts"]) is dict and type(parsed["facts"].get("values")) is list):
         parsed = detached(parsed)
         try:
             parsed["facts"]["values"] = [str(int(item)) for item in parsed["facts"]["values"]]
+            return parsed
         except (ValueError, TypeError):
-            return value.replace("\r\n", "\n").strip()
-        return parsed
-    return value.replace("\r\n", "\n").strip()
+            pass
+    value = value.replace("\r\n", "\n").strip()
+    # A canonical document has a limit for one text and for all. This detects changes, for which a hash serves as well.
+    return value if len(value) <= most else {"text_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest()}
 
 
 def material_basis(owner_snapshot, rubric, sources, *, complete_material=None, dependency_material=None):
@@ -65,7 +69,7 @@ def material_basis(owner_snapshot, rubric, sources, *, complete_material=None, d
         owner("_review_dependency_contract").validate_material(dependency_material)
         return owner("_evidence_revision").content_id("research-dependency-review-material/v1",
             {key: value for key, value in dependency_material.items() if key != "dependency_basis_id"})
-    snapshot, rubric, sources = detached(owner_snapshot), detached(rubric), detached(sources)
+    snapshot, rubric, sources = detached(owner_snapshot), detached(rubric), deepcopy(sources)
     complete_questions = None
     if complete_material is not None:
         from .review_context import _complete_material
@@ -75,13 +79,16 @@ def material_basis(owner_snapshot, rubric, sources, *, complete_material=None, d
             or set(rubric["criteria"]) != CRITERIA or type(sources) is not list or len(sources) > 64):
         _fail("material_unsupported")
     source_material = {}
+    # Counted as the canonical document counts them, with room for what stands beside the texts.
+    long = sum(len(json.dumps(source["content"], ensure_ascii=False).encode()) for source in sources
+        if type(source) is dict and type(source.get("content")) is str) > MAX_CONTEXT_BYTES * 3 // 4
     for source in sources:
         if type(source) is not dict or type(source.get("metadata")) is not dict:
             _fail("source_invalid")
         identifier = _ref(source["source_id"])
         if identifier in source_material:
             _fail("source_duplicate")
-        source_material[identifier] = {"content": _content(source["content"]),
+        source_material[identifier] = {"content": _content(source["content"], 0 if long else MAX_TEXT),
             "metadata": {key: source["metadata"][key] for key in sorted(_SCIENCE.intersection(source["metadata"]))}}
     computation = snapshot.get("computation")
     calculated = None
