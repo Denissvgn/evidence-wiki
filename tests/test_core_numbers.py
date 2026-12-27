@@ -1180,6 +1180,50 @@ def test_a_list_in_the_evidence_is_no_certain_decimal():
     assert N.NumberIndex("[12,15], rate 12,15 of it").relation(one("rate 12,15")) == ("same", (14, 19))
 
 
+def test_what_stands_in_brackets_lets_no_wrong_number_pass():
+    for claim, evidence in (
+        ("-12.2", "95% CI [-12,15]"), ("-12.15", "95% CI [-12,15]"), ("-3.4", "CI [−3,4]"), ("0.1", "the range [0,1]"), ("12.2", "trials [ 12,15 ]"), ("12.2", "trials (12,15)"), ("12,2", "Quote (12,15); 3,5"), ("12.2%", "95% CI [12,15 %]"), ("12.2%", "95% CI (12,15%)"), ("12.2", "95% CI 12,15"), ("12.2", "CI: 12,15"),
+        ("1990.2", "[1990,2000]"), ("5.1", "(5,10)"), ("10.5", "[10,5]"), ("10.5", "(10,5)"), ("12.2", "{12,15}"), ("12.2", "[12,15)"), ("3.5", "]3,5["), ("3.1", "F(3,12) = 4.2"), ("3120", "F(3,120) = 4.2"), ("12.2", "[12,15 mm]"), ("1.3", "[1.2,3.4]"), ("1.5", "[1,2; 3,4]"), ("2.3", "[1,2–3,4]"), ("5.12", "[05,12]"),
+    ):  # fmt: skip
+        found = N.NumberIndex(evidence).relation(one(claim))
+        assert found is None or found[0] in ("unclear", "named"), (claim, evidence)
+        assert not {"same", "rounded"} & {N.compare_numbers(one(claim), seen) for seen in N.read_numbers(evidence)}, (claim, evidence)
+
+
+def test_what_stands_in_brackets_is_found_in_other_ways_to_write_it():
+    for claim, evidence, expected in (
+        ("from -12 to 15", "95% CI [-12,15]", "unclear"), ("-12 to -5", "[-12,-5]", "same"), ("0 to 1", "range [0,1]", "unclear"), ("[-12,15]", "CI from -12 to 15", "unclear"), ("[-12,15]", "[-12,15]", "same"), ("[-12,15]", "[-12, 15]", "unclear"), ("[-12, 15]", "[-12,15]", "unclear"), ("[-12;15]", "[-12,15]", "unclear"),
+        ("(12,15)", "Quote 12,15", "unclear"), ("12,15", "Quote (12,15)", "unclear"), ("12,2", "Quote (12,15)", "unclear"), ("(12,2)", "Quote 12,15", "unclear"), ("12 % to 15 %", "CI [12,15 %]", "unclear"), ("[12,15 %]", "12 % to 15 %", "unclear"), ("12 %", "[12,15]%", "unclear"), ("[12,15 %]", "12 % to 14 %", None),
+        ("p (0,05)", "p = 0,05", "same"), ("(45,0)", "45,0 of them", "same"), ("(74,3)", "74,3; 1,5", "unclear"), ("74,3", "(74,3); 1,5", "same"), ("74,3", "(74,3)", "unclear"), ("1.2 to 3.4", "[1.2; 3.4]", "same"), ("1.2", "[1.2,3.4]", "same"), ("3,4", "KI [1,2; 3,4]", "same"), ("1,2", "KI [1,2; 3,4]", "same"), ("1,2", "KI 1,2–3,4", "same"), ("[1.2, 3.4]", "KI [1,2; 3,4]", "same"),
+        ("12-15", "[12-15]", "same"), ("[3,5]", "refs 3 and 5", "unclear"), ("120", "F(3,120) = 4.2", "unclear"), ("3,120", "the town (3,120)", "same"), ("3120", "the town (3,120)", "same"), ("45.12", "(45.12,-3.50)", "same"), ("2000", "[1990,2000]", "unclear"), ("CI 12,15", "12 to 15", "unclear"), ("12,15 Euro", "(12,15 Euro)", "same"), ("12,2 Euro", "(12,15 Euro)", "rounded"),
+        ("100 to 250", "95% CI (100,250)", "unclear"), ("120.25", "95% CI (120,250)", "unclear"), ("1,234", "n (1,234)", "same"), ("1234", "CI 1,234–1,567", "same"), ("0,75", "r (0,75); 2,5", "same"), ("0,75", "r (0,75)", "unclear"),
+        ("12,15", "(12,15 [3])", "same"), ("12,15", "x [3] 12,15 [4]", "same"), ("12,05", "[12,05]", "same"), ("0,14 [0,1]", "0,14", "same"), ("0,1", "Anteil [0,12]", "unclear"),
+    ):  # fmt: skip
+        found = N.NumberIndex(evidence).relation(N.read_numbers(claim)[0])
+        assert (found and found[0]) == expected, (claim, evidence)
+
+
+def test_two_decimals_with_an_and_are_no_list_where_a_text_or_a_word_shows_it():
+    for claim, evidence, expected in (
+        ("1,3", "zwischen 1,25 und 30 Euro", "rounded"), ("1.3", "zwischen 1,25 und 30 Euro", "rounded"), ("1,3", "entre 1,25 et 30 euros", "rounded"), ("1,3", "entre 1,25 y 30 euros", "rounded"), ("1,3", "между 1,25 и 30", "rounded"), ("1.3", "between about €1,25 and 30", "rounded"), ("1,5", "zwischen 1,5 und 10 Metern", "same"),
+        ("1,2", "Werte 1,2 und 5; im Mittel 3,1", "same"), ("1,2", "Werte 1,2 und 5", "unclear"), ("1,3", "Werte 1,25 und 30", "unclear"), ("1,3", "Werte 1,25 und 30; 3,1", "rounded"), ("1.3", "[1,25]", None),
+        ("Gruppen 1,2 und 3 um 2,5 %", "Gruppen 1, 2 und 3 um 2,5 %", "unclear"), ("Gruppen 1,2 und 3 um 2,5 %", "Gruppen 1 und 3 um 3,5 %", None), ("1,3 Millionen", "zwischen 1,25 und 30 Millionen", "unclear"), ("1,4 Millionen", "zwischen 1,25 und 30 Millionen", None), ("1,3 Millionen", "1,25 Tausend", None), ("zwischen 1,2 und 3", "1, 2 und 3; 0,5", None),
+    ):  # fmt: skip
+        found = N.NumberIndex(evidence).relation(N.read_numbers(claim)[0])
+        assert (found and found[0]) == expected, (claim, evidence)
+
+
+def test_the_parts_of_a_list_keep_the_sign_of_the_first():
+    for text, parts in (("-5,10 and 12", [-5, 10]), ("[−3,4]", [-3, 4]), ("[12,15 %]", [12, 15]), ("(5,3)", [5, 3]), ("F(3,120)", [3, 120]), ("12,15", []), ("1 234,5", [])):
+        assert [part.value for part in N.parts_of_list(N.read_numbers(text)[0])] == parts, text
+
+
+def test_hours_behind_a_comma_are_hours():
+    for text, seconds in (("2 h, 3 h and 4 h", None), ("2 h and 3 h", None), ("2 h 3 h", None), ("2 h, 30 patients", None), ("2 h, 5 min", 7500), ("2 hours and 5 minutes", 7500), ("5 min, 3 s", 303), ("5 min and 3 people", None), ("2 h 30", 9000)):
+        assert N.read_numbers(text)[0].seconds == seconds, text
+    assert relation("2:03", "walks of 2 h, 3 h and 4 h") == {} and list(relation("3:00", "walks of 2 h, 3 h and 4 h")) == ["unclear"]
+
+
 def test_what_several_numbers_say_together_is_shown_with_all_of_them():
     for claim, evidence, shown in (
         ("90分", "作業は1時間30分かかった。", "1時間30分"), ("24:22", "Endstand 24-22.", "24-22"), ("90 minutes", "It took 1 h 30 min.", "1 h 30 min"), ("3:45", "in 3 min 45 s flat", "3 min 45 s"), ("4h21", "in 4 hours 21 minutes", "4 hours 21 minutes"), ("sections 13,14", "See 13 and 14.", "13 and 14"), ("sections 13,14", "See 13 of them, and then all 14.", "13"),

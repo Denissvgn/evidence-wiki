@@ -20,6 +20,7 @@ import functools
 import itertools
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal
@@ -184,7 +185,23 @@ _FIELD = re.compile(r",\S")
 _ROW = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)")
 # What goes on with a list such as "1,2 and 3".
 _LIST_GOES_ON = re.compile(rf",?\s(?:and|or|und|oder|et|ou|y|o|и|или|&)\s(\d+)(?!\d|[.,]\d|\s?[{PERCENT_SIGNS}])")
-_PERHAPS_LIST = re.compile(rf"\d(?<!\d\d)\d{{0,2}},\d{{1,3}}(?=\]|{_LIST_GOES_ON.pattern})")
+# What stands around a list such as "[12,15]", "(12,15)" or "[12,15 %]", and in front of an interval: "95% CI 12,15".
+_INTERVAL = r"\b(?:CI|KI|IC|ДИ)\b\s?[:=]?\s?"
+_LIST_OPENS = re.compile(rf"(?P<interval>{_INTERVAL})?(?P<bracket>(?P<letter>[^\W\d_])?[\[({{\]])?\s{{0,2}}\Z")
+_LIST_CLOSES = re.compile(rf"\s{{0,2}}(?P<unit>(?:[{PERCENT_SIGNS}‰$€£]|[^\W\d_]{{1,6}})\s?)?(?P<bracket>[\])}}\[])")
+# In front of two decimals: "zwischen 1,25 und 30 Euro".
+_BETWEEN = re.compile(
+    r"\b(?:zwischen|between|entre|между|von|vom|from|de|desde|от|с)\s"
+    r"(?:(?:rund|etwa|circa|ca\.|about|around|roughly|some|environ|un[oa]s|около|примерно)\s)?"
+    rf"(?:{BEFORE_AMOUNT})?\Z",
+    re.IGNORECASE,
+)
+# Behind the first of two decimals: "KI 1,2–3,4", "KI [1,2; 3,4]".
+_SECOND_BOUND = re.compile(rf"\s?(?:[-–—;/]|,\s|(?:to|and|bis|und|à|et|al?|y|до|и)\s)\s?[{_SIGNS}]?\d")
+_PERHAPS_LISTS = (
+    re.compile(rf"(?P<body>\d(?<!\d\d)\d{{0,3}},\d{{1,4}})(?!\d)(?={_LIST_CLOSES.pattern}|{_LIST_GOES_ON.pattern})"),
+    re.compile(rf"{_INTERVAL}[\[({{]?\s?[{_SIGNS}]?(?P<body>\d{{1,4}},\d{{1,4}})(?!\d)"),
+)
 _WHOLE_FIELDS = re.compile(r"[1-9]\d{0,2}(?:,[1-9]\d{0,2})+")
 # Indian numbers group two digits, as "12,50,000" does. That can also be a row of three.
 _BY_TWO = re.compile(r"\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?")
@@ -504,11 +521,15 @@ _HOURS = (
 )
 _MINUTES = rf"(?:(?:m|mins?|Min|mn|minutes?|Minuten?|minutos?|минут\w?|мин)\b\.?{_ENDS}|分[钟鐘間]?)"
 _SECONDS = rf"(?:(?:s|secs?|seconds?|Sekunden?|Sek|secondes?|segundos?|секунд\w?|сек|с)\b\.?{_ENDS}|秒)"
-_AND = r"\s?(?:,\s?)?(?:(?:and|und|et|y|и)\s)?"
+# Behind a comma or an "and" a unit has to follow: "2 h, 3 h and 4 h" are three.
+_AND = (
+    rf"\s?(?:(?:,\s?(?:(?:and|und|et|y|и)\s)?|(?:and|und|et|y|и)\s)"
+    rf"(?=\d{{1,2}}(?:[.,]\d{{1,2}})?[\s-]?(?:{_MINUTES}|{_SECONDS})))?"
+)
 _START = rf"\d(?<![^\W{SPACELESS}]\d)(?<!\d[.,:/]\d)(?<!\.\d)"
 # A length of time, or a time: "2h 03m 23s", "14 h 05", "19 часов 30 минут", "9 min 58.3 s", "14 h".
 _LENGTH_OF_TIME = re.compile(
-    rf"(?P<first>{_START}\d{{0,2}})[\s-]?(?:(?P<hours>{_HOURS})(?:{_AND}(?P<minute>\d{{1,2}})(?!\d|[.,:]\d)"
+    rf"(?P<first>{_START}\d{{0,2}})[\s-]?(?:(?P<hours>{_HOURS})(?:{_AND}(?P<minute>\d{{1,2}})(?!\d|[.,:]\d|[\s-]?{_HOURS})"
     rf"(?P<minutes>[\s-]?{_MINUTES}(?:{_AND}(?P<second>\d{{1,2}}(?:[.,]\d{{1,2}})?)(?!\d|[.,:]\d)[\s-]?{_SECONDS})?)?)?"
     rf"|{_MINUTES}{_AND}(?P<only_second>\d{{1,2}}(?:[.,]\d{{1,2}})?)(?!\d|[.,:]\d)\s?{_SECONDS})"
 )
@@ -707,7 +728,8 @@ class Number:
     Of ``others``, ``fields`` are those of a list, as 8 and 6 for ``8,6``, which the number of a claim does not mean,
     and ``bare`` those without the scale word. ``decimal`` is the decimal sign that its text shows.
     ``unit`` is what a unit behind the number measures and its size, ``times`` are those that a number may be, and
-    ``seconds`` is how long a time or length of time is that it is a part of.
+    ``listed`` says that it is a list such as "[12,15]" or can be one, and
+    ``None`` that it is a decimal but in a claim perhaps a list, as in "Gruppen 1,2 und 3 stiegen um 2,5 %". ``seconds`` is how long a time or length of time is that it is a part of.
     """
 
     text: str
@@ -726,6 +748,7 @@ class Number:
     times: tuple[_Time, ...] = ()
     seconds: Decimal | int | None = None
     decimal: str | None = None
+    listed: bool | None = False
 
 
 # --------------------------------------------------------------------------- reading
@@ -736,7 +759,7 @@ def read_numbers(text: str) -> list[Number]:
     plain = _plain(text)
     clean, moments, composed = _without_moments(plain)
     matches = [match for pattern in _NUMBERS for match in pattern.finditer(clean)]
-    decimal = _decimal_sign({match["body"] for match in matches if "," not in match["body"] or not _is_list(match)})
+    decimal = _decimal_sign({match["body"] for match in matches if "," not in match["body"] or not _list_kind(match)})
     times: dict[int, tuple[tuple[_Time, ...], Any]] = {}
     for start, moments_of_it, seconds in _perhaps_times(clean):
         before, known = times.get(start, ((), None))
@@ -748,8 +771,11 @@ def read_numbers(text: str) -> list[Number]:
         if len(numbers) == 1 and ((unit := _unit_behind(match)) is not None or start in times):
             moment, seconds = times.get(start, ((), None))
             numbers = [replace(numbers[0], unit=unit, times=moment, seconds=seconds)]
-        if numbers and numbers[0].fields and _is_list(match):
-            numbers = [replace(numbers[0], firm=False)]
+        if len(numbers) == 1 and "," in match["body"] and (kind := _list_kind(match)):
+            if _list_kind_in(match, decimal):
+                numbers = [_as_list(numbers[0], kind, decimal)]
+            elif kind == _ENUMERATED:
+                numbers = [replace(numbers[0], listed=None)]
         found += numbers
     numbers = sorted([*moments, *composed, *found], key=lambda number: number.start)
     if plain != text:
@@ -757,29 +783,69 @@ def read_numbers(text: str) -> list[Number]:
     return numbers
 
 
-def _is_list(match: re.Match[str]) -> bool:
-    """Whether digits such as ``1,2`` are a list and hardly a decimal: in square brackets, or in "1,2 and 3"."""
-    text, start, end, body = match.string, match.start("body"), match.end("body"), match["body"]
-    if body.count(",") != 1 or _ROW.fullmatch(body) is not None or not _is_ascending(body):
-        return False  # 1,2,3 and 1,200 are no decimals
-    if text[start - 1 : start] == "[" and text[end : end + 1] == "]":
-        return True
+# Digits with a comma that are a list and hardly a decimal, and those that can well be either. Those of "1,2 and 3", and
+# those in round brackets that do not rise or start at 0, as in "(74,3)" and "(0,75)", are decimals in a text that shows a
+# decimal comma elsewhere.
+_LIST, _LIST_OR_DECIMAL, _ENUMERATED, _FALLING = 1, 2, 3, 4
+
+
+def _list_kind(match: re.Match[str]) -> int:
+    """Whether digits such as ``1,2`` are a list: in brackets, in "1,2 and 3" or behind "95% CI". 0 for a plain decimal.
+
+    Round brackets hold a decimal as often, "(12,15 Euro)" is one, and so may "[0,12]" be.
+    """
+    text, end, body = match.string, match.end("body"), match["body"]
+    first, _, second = body.partition(",")
+    if not (first.isdecimal() and second.isdecimal()) or max(len(first), len(second)) > 4:
+        return 0
+    if second[0] == "0" and len(second) > 1:
+        return 0  # 12,05
+    start = match.start("body") - len(match["sign"] or "")
+    opens, closes = _LIST_OPENS.search(text, max(0, start - 14), start), _LIST_CLOSES.match(text, end)
+    bracket = opens["bracket"] and opens["bracket"][-1]
+    if closes is not None and (bracket == "]" or (closes["bracket"] == "[" and bracket != "[")):
+        closes = closes if text[start - 1] == "]" and closes.group() == "[" else None  # "]12,15[", not "(12,15 [3])"
+    interval = opens["interval"] and _SECOND_BOUND.match(text, end) is None
+    if _ROW.fullmatch(body) is not None:  # 3,120 is a thousand, but "F(3,120)" and "CI (120,250)" have two numbers
+        called = bracket == "(" and opens["letter"] and closes and closes["bracket"] == ")"
+        return _LIST_OR_DECIMAL if called or interval else 0
+    if bracket and closes is not None and not (bracket == "(" and closes["unit"]):
+        both_round = bracket == "(" and closes["bracket"] == ")"
+        if both_round and (first == "0" or int(first) >= int(second)) and match["sign"] is None:
+            return _FALLING if second != "0" else 0  # "(45,0)"
+        return _LIST_OR_DECIMAL if both_round or closes["unit"] or first == "0" else _LIST
+    if interval:
+        return _LIST_OR_DECIMAL
     following = _LIST_GOES_ON.match(text, end)
-    return following is not None and int(body.rpartition(",")[2]) < int(following[1])
+    if following is None or not _is_ascending(body) or int(second) >= int(following[1]):
+        return 0
+    return 0 if _BETWEEN.search(text, max(0, start - 24), start) else _ENUMERATED
+
+
+def _list_kind_in(match: re.Match[str], decimal: str | None) -> int:
+    """The same in a text that shows some decimal sign."""
+    kind = _list_kind(match)
+    return 0 if kind in (_ENUMERATED, _FALLING) and decimal == "," else kind
+
+
+def _as_list(number: Number, kind: int, decimal: str | None) -> Number:
+    """A number with a comma that is a list, or can be one: then none of its readings is certain."""
+    fields = number.fields or tuple(part.value for part in _parts_in(number))
+    others = number.others if number.fields else (*number.others, *fields)
+    sign = decimal if kind == _LIST else ","
+    return replace(number, fields=fields, others=others, firm=False, decimal=sign, listed=True)
 
 
 def parts_of_list(number: Number) -> list[Number]:
-    """The parts of a number that is a list and hardly a decimal, as 1 and 2 for the ``1,2`` of "1,2 and 3"."""
-    return _parts_in(number.text) if _is_listed(number) and number.kind == "number" else []
+    """The parts of a number that is a list, or can be one, as 1 and 2 for the ``1,2`` of "1,2 and 3"."""
+    return _parts_in(number) if number.listed is not False and number.kind in ("number", "percent") else []
 
 
-def _is_listed(number: Number) -> bool:
-    return not number.firm and bool(number.fields)
-
-
-def _parts_in(body: str) -> list[Number]:
-    parts = body.lstrip(_SIGNS).split(",")
-    return [Number(part, 0, 0, "number", Decimal(part)) for part in parts if part.isdecimal()]
+def _parts_in(number: Number) -> list[Number]:
+    behind = " %" if number.kind == "percent" else ""
+    digits = re.match(rf"[{_SIGNS}]?[\d,]+", number.text.translate(_HALF_WIDTH)).group()
+    values = [(part, Decimal(part.translate(_SUPERSCRIPTS))) for part in digits.split(",") if part.strip(_SIGNS)]
+    return [Number(part + behind, 0, 0, number.kind, value) for part, value in values]
 
 
 def _is_ascending(body: str) -> bool:
@@ -1568,7 +1634,7 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
     if seen.kind == "time":
         return None
     if (wanted.kind, wanted.mark, _spelled(wanted)) == (seen.kind, seen.mark, _spelled(seen)) and (
-        _is_listed(wanted) == _is_listed(seen)
+        bool(wanted.listed) == bool(seen.listed)
     ):
         return SAME  # even if the rest of one text shows another decimal sign than that of the other
     mine = {value.copy_abs() for value in _readings(wanted) if not (seen.bare and value in wanted.bare)}
@@ -1596,9 +1662,15 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
             if short is not None and exact is not None
         ):
             return UNCLEAR  # 1.500 for 1.498, both thousands
-    if wanted.firm and wanted.kind == "number" and _is_perhaps_decimal(seen):
-        if rounds_to(seen.value, wanted.value, wanted.places):
+    if (unscaled := _unscaled(wanted)) is not None and seen.kind == "number" and seen.firm:
+        # "1,3 Millionen" for "zwischen 1,25 und 30 Millionen"
+        if seen.text[-1].isdecimal() and not seen.mark and rounds_to(seen.value, unscaled.value, unscaled.places):
             return UNCLEAR
+    if wanted.kind == seen.kind and (wanted.listed or seen.listed):
+        # What can be a list can be the more exact number, or the rounded one, as well.
+        if all(number.firm or _is_perhaps_decimal(number) for number in (wanted, seen)):
+            if rounds_to(seen.value, wanted.value, wanted.places):
+                return UNCLEAR
     if mine & theirs:
         return UNCLEAR
     if {wanted.kind, seen.kind} == {"percent", "number"}:
@@ -1608,15 +1680,18 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
     return None
 
 
+def _unscaled(number: Number) -> Number | None:
+    """A decimal with a scale word as it is written, without that word."""
+    if not number.bare or not number.firm or not number.value:
+        return None
+    value = number.bare[-1]
+    places = number.places + number.value.adjusted() - value.adjusted()
+    return replace(number, value=value, places=places) if places > 0 else None
+
+
 def _is_perhaps_decimal(number: Number) -> bool:
-    """Whether a number is a list such as "[12,15]" in a text that shows a decimal comma elsewhere."""
-    return (
-        not number.firm
-        and number.kind == "number"
-        and number.decimal == ","
-        and "," in number.text
-        and " " not in number.text
-    )
+    """Whether a number is a list that can well be a decimal, also because its text shows a decimal comma elsewhere."""
+    return bool(number.listed) and number.decimal == ","
 
 
 def _is_open_point(number: Number) -> bool:
@@ -1872,11 +1947,13 @@ class NumberIndex:
         self._moments = _Moments(moments)
         # Ways to write a number: (match, digits, row or date it is part of, its place in that). Each group is in the
         # order of the text.
-        found = [
-            [(sign + match, body) for match, body, sign in dict.fromkeys(scan.findall(self._clean))] for scan in _SCANS
-        ]
-        listed, only_listed = self._find_lists()
+        counts = [Counter(scan.findall(self._clean)) for scan in _SCANS]
+        found = [[(sign + match, body) for match, body, sign in ways] for ways in counts]
+        listed, only_listed = self._find_lists(counts[0])
         self._decimal = _decimal_sign(body for group in found for written, body in group if written not in only_listed)
+        if self._decimal == ",":
+            listed = {way: body for way, body in listed.items() if way[1] not in (_ENUMERATED, _FALLING)}
+            only_listed &= {written for written, _ in listed}
         lists = {body for group in found for _, body in group if "," in body and _reading(body, None) is None}
         longer = dict.fromkeys(
             written[: written.index(body) + len(body)] for group in found for written, body in group if body in lists
@@ -1896,7 +1973,7 @@ class NumberIndex:
                 ]
                 for group in found
             ),
-            [(written, body, None, 0) for written, body in listed.items()],
+            [(written, body, None, 0) for (written, _), body in listed.items()],
             *(
                 [(field, field.lstrip(_SIGNS), row, at) for row in of for field, at in _fields(row).items()]
                 for of in (longer, rows)
@@ -1913,8 +1990,8 @@ class NumberIndex:
         self._years = len(groups) - 1  # the group of the years of dates
         # The lists that are written like a decimal, and how such lists are written.
         before = sum(map(len, groups[: len(found)]))
-        self._lists = range(before, before + len(listed))
-        self._ways_of_lists = frozenset(listed)
+        self._lists = {before + place: kind for place, (_, kind) in enumerate(listed)}
+        self._ways_of_lists = frozenset(written for written, _ in listed)
         self._composed = dict(
             zip(range(len(self._written) - len(groups[-1]) - len(composed), len(self._written)), composed, strict=False)
         )
@@ -1965,21 +2042,22 @@ class NumberIndex:
                     outside.add(sign + match.group())
         return list(rows), inside - outside
 
-    def _find_lists(self) -> tuple[dict[str, str], set[str]]:
-        """How the lists of the text are written that could be decimals, with their digits, and which of these ways are
-        lists wherever they stand."""
-        inside: dict[str, str] = {}
-        outside = set()
-        bodies = {match.group() for match in _PERHAPS_LIST.finditer(self._clean)}
-        if any(map(_is_ascending, bodies)):
-            for match in _NUMBERS[0].finditer(self._clean):
-                if match["body"] in bodies:
-                    written = (match["sign"] or "") + match.group()
-                    if _is_list(match):
-                        inside.setdefault(written, match["body"])
-                    else:
-                        outside.add(written)
-        return inside, inside.keys() - outside
+    def _find_lists(self, counts: Counter[tuple[str, str, str]]) -> tuple[dict[tuple[str, int], str], set[str]]:
+        """How the lists of the text are written that could be decimals, and of which kind they are, with their digits,
+        and which of these ways are lists wherever they stand. ``counts`` says how often each way stands in the text."""
+        inside: dict[tuple[str, int], str] = {}
+        places: dict[tuple[str, str, str], set[int]] = {}
+        for pattern in _PERHAPS_LISTS:
+            for hit in pattern.finditer(self._clean):
+                match = _NUMBERS[0].match(self._clean, hit.start("body"))
+                if match is not None and match["body"] == hit["body"] and (kind := _list_kind(match)):
+                    if not _is_row(self._clean, match.start("body"), match["body"]):
+                        way = match.group(), match["body"], match["sign"] or ""
+                        inside.setdefault((way[2] + way[0], kind), way[1])
+                        places.setdefault(way, set()).add(match.start())
+        return inside, {
+            sign + written for (written, body, sign), at in places.items() if len(at) == counts[written, body, sign]
+        }
 
     def _word(self, value: Decimal) -> tuple[str, tuple[int, int]] | None:
         """The English word for a whole number: ``same`` with its first place, or ``unclear`` if it may be a part of
@@ -2039,7 +2117,7 @@ class NumberIndex:
         key = given.kind, given.mark, given.text
         if key not in self._meant:
             digits = _digits_in(given)
-            ways = self._table(digits)[0].get((given.kind, given.mark, _is_listed(given), _spelled(given)))
+            ways = self._table(digits)[0].get((given.kind, given.mark, bool(given.listed), _spelled(given)))
             if ways is not None:
                 found = self._number(min(ways.values()))
             elif digits in self._by_digits:
@@ -2068,7 +2146,7 @@ class NumberIndex:
         """
         key = (
             *(wanted.text, wanted.kind, wanted.value, wanted.others, wanted.places, wanted.firm, wanted.mark),
-            *(wanted.swapped, wanted.fields, wanted.unit, wanted.times, wanted.seconds),
+            *(wanted.swapped, wanted.fields, wanted.unit, wanted.times, wanted.seconds, wanted.listed, wanted.decimal),
         )
         if key not in self._known:
             found = self._moment(wanted) if wanted.kind in ("date", "time") else self._closest(wanted)
@@ -2143,7 +2221,7 @@ class NumberIndex:
                 return None
             if not _is_ascending(wanted.text):
                 return None
-            parts, enough = _parts_in(wanted.text), (SAME,)
+            parts, enough = _parts_in(wanted), (SAME,)
         found = [self.relation(part) for part in parts]
         if any(one is None or one[0] not in enough for one in found):
             return None
@@ -2277,7 +2355,7 @@ class NumberIndex:
         found = [same.get((wanted.kind, wanted.mark, wanted.value), {})] if wanted.firm and shown else []
         if wanted.firm and wanted.swapped is not None:
             found.append(same.get((wanted.kind, wanted.mark, wanted.value, wanted.swapped), {}))
-        found.append(same.get((wanted.kind, wanted.mark, _is_listed(wanted), _spelled(wanted)), {}))
+        found.append(same.get((wanted.kind, wanted.mark, bool(wanted.listed), _spelled(wanted)), {}))
         if (place := self._first(found)) is not None:
             return SAME, place
         rounded, nearly = self._rounded_from(wanted) if wanted.firm else ({}, {})
@@ -2288,11 +2366,16 @@ class NumberIndex:
             found += self._rounded_from(scaled)[1:]
         if wanted.firm and wanted.kind == "number":
             whole = _as_whole(wanted)
-            kinds = [*(["whole"] if self._decimal is None else []), *(["list"] if self._lists else [])]
+            kinds = ["whole"] if self._decimal is None else []
             found += [self._rounded_from(replace(wanted, kind=kind))[1] for kind in kinds]
             found += [
                 self._rounded_from(replace(whole, kind=kind))[1] for kind in ("number", "whole") if whole is not None
             ]
+        if (unscaled := _unscaled(wanted)) is not None:
+            found.append(self._rounded_from(unscaled, scaled=False)[1])
+        if wanted.firm or _is_perhaps_decimal(wanted):
+            kinds = [*([f"list {wanted.kind}"] if self._lists else []), *([] if wanted.firm else [wanted.kind])]
+            found += [self._rounded_from(replace(wanted, kind=kind))[1] for kind in kinds]
         for reading in readings:
             _, unclear = self._table(digits_of(format(reading, "f")))
             # Two scale words are compared with each other: 1.2 million is not 1.2 billion.
@@ -2349,7 +2432,8 @@ class NumberIndex:
         if not numbers:
             return None
         if row is None:
-            return replace(numbers[0], firm=False) if index in self._lists else numbers[0]
+            kind = self._lists.get(index)
+            return _as_list(numbers[0], kind, self._decimal) if kind else numbers[0]
         whole = _by_two(row.lstrip(_SIGNS)) if "," in row else ()
         return replace(numbers[0], others=(*numbers[0].others, *whole), decimal=self._decimal)
 
@@ -2365,7 +2449,7 @@ class NumberIndex:
                 number, group = self._number(index), self._group[index]
                 if number is None:
                     continue
-                keys: list[tuple[Any, ...]] = [(number.kind, number.mark, _is_listed(number), _spelled(number))]
+                keys: list[tuple[Any, ...]] = [(number.kind, number.mark, bool(number.listed), _spelled(number))]
                 if number.firm:
                     if not _is_open_point(number):
                         keys.append((number.kind, number.mark, number.value))
@@ -2399,7 +2483,7 @@ class NumberIndex:
                 if found is alike and not wanted.mark and _is_year(wanted.text):
                     ways = [index for index in ways if not _is_year(self._written[index][0])]
                 if not scaled:
-                    ways = [index for index in ways if not self._written[index][0][-1].isalpha()]
+                    ways = [index for index in ways if self._written[index][0][-1].isdecimal()]
                 if ways:
                     found[group] = min(*ways, found.get(group, ways[0]))
         return ({}, nearly) if _says_all_or_nothing(wanted) else (alike, nearly)
@@ -2408,17 +2492,18 @@ class NumberIndex:
         """The certain numbers in the order of their size, by kind, group and mark, and with any mark under ``None``.
 
         The kind ``open`` has the numbers that are not certain and the other readings where the decimal sign is open,
-        ``whole`` those of the latter that are thousands, as 1500 for ``1.500``, and ``list`` the lists that can be decimals.
+        ``whole`` those of the latter that are thousands, as 1500 for ``1.500``, and ``list number`` and ``list percent`` the
+        lists that can be decimals.
         """
         found: dict[tuple[str, int], dict[str, list[tuple[Decimal, int]]]] = {}
         for index, (written, body, row, _) in enumerate(self._written):
             if row is not None and "," not in row:  # the year of a date
                 continue
             kind, mark, others, whole = "number", "", None, None
-            if written == body:
+            if written == body and index not in self._lists:
                 reading = _reading(body, self._decimal if row is None else ".")
                 value = None if reading is None else reading[0]
-                if " " in body or index in self._lists:
+                if " " in body:
                     value, others = None, None if value is None else [value]
                 elif self._decimal is None and row is None and (swapped := _swapped(body, None)) is not None:
                     others = [swapped[0]]
@@ -2435,9 +2520,10 @@ class NumberIndex:
                 found.setdefault(("open", self._group[index]), {}).setdefault("", []).extend(
                     (other, index) for other in others
                 )
-            if index in self._lists and kind == "number" and self._decimal == ",":
-                listed = _reading(body, ",")
-                found.setdefault(("list", self._group[index]), {}).setdefault("", []).append((listed[0], index))
+            if index in self._lists and number is not None and _is_perhaps_decimal(number):
+                found.setdefault((f"list {kind}", self._group[index]), {}).setdefault("", []).append(
+                    (number.value, index)
+                )
             if whole is not None and kind == "number":
                 found.setdefault(("whole", self._group[index]), {}).setdefault(mark, []).append((whole, index))
             if value is not None:
@@ -2477,7 +2563,10 @@ class NumberIndex:
                         whole
                         and (match["sign"] is not None) == bool(signed)
                         and not _is_row(self._clean, match.start(), body)
-                        and (written not in self._ways_of_lists or _is_list(match) == (index in self._lists))
+                        and (
+                            written not in self._ways_of_lists
+                            or _list_kind_in(match, self._decimal) == self._lists.get(index, 0)
+                        )
                     )
             return False
 
