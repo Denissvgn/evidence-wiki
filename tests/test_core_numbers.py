@@ -1088,14 +1088,25 @@ TIMES = [
     ("7:45", "um 7 Uhr 45.", "7:54"), ("8 Uhr", "von 8 bis 18 Uhr", "7 Uhr"), ("13:00", "von 13 bis 18 Uhr", "14:00"), ("13.15 Uhr", "um 13:15 am Montag", "13.51 Uhr"),
     ("14:05", "à 14h05", "14:50"), ("19:30", "a las 19.30 horas", "18:30"), ("19:00", "at 7 p.m.", "20:00"), ("7:30 p.m.", "at 7.30pm", "8:30 p.m."),
     ("7.30 am", "at 7:30 a. m.", "7.50 am"), ("9:15", "at 0915 hours", "9:51"), ("14:30", "午後2時30分に", "15:30"), ("14:00", "14時に", "16:00"), ("14:30", "下午2点半", "15:30"),
-    ("5 p.m.", "from 9 a.m. to 5 p.m.", "6 p.m."), ("7 p.m.", "from 7 to 9 p.m.", "8 p.m."), ("8 o'clock", "at 8:00", "9 o'clock"), ("0:00", "12 a.m.", "1:00"),
+    ("5 p.m.", "from 9 a.m. to 5 p.m.", "6 p.m."), ("7 p.m.", "from 7 to 9 p.m.", "8 p.m."), ("8 o'clock", "at 8:00", "9 o'clock"), ("0:00", "12 a.m.", "1:00"), ("8 Uhr 5", "8:05 Uhr", "8 Uhr 6"),
+    # Words for the half of the day.
+    ("19 Uhr", "um 7 Uhr abends", "7 Uhr morgens"), ("17:00", "a las 5 de la tarde", "a las 5 de la mañana"), ("19:00", "в 7 часов вечера", "в 7 утра"), ("7 p.m.", "at 7 in the evening", "at 7 in the morning"),
+    ("14:30", "at 2:30 in the afternoon", "02:30"), ("à 8 heures du soir", "20h00", "8 heures du matin"), ("22:00", "10 Uhr nachts", "10 Uhr vormittags"), ("15:00", "à 3 heures de l'après-midi", "03:00"), ("8:15", "um 8:15 Uhr am Morgen", "20:15"),
+    ("夜12時", "0:00", "1:00"), ("昼の12時", "12:00", "11:00"), ("夜2時", "午前2時", "午後3時"), ("晚上12点", "00:00", "晚上11点"), ("中午11点半", "11:30", "10:30"), ("深夜1時", "01:00", "午後11時"), ("夕方5時", "17:00", "5 a.m."), ("朝7時", "07:00", "19:00"), ("凌晨12点", "0:00", "12 p.m."), ("下午3点", "15:00", "3 a.m."), ("中午1点", "13:00", "1 a.m."), ("早上8点", "8 a.m.", "晚上8点"),
+    ("午後10時", "午前10時から午後10時まで", "午後11時"), ("1:40.91", "in 1:40.91", "1:40.81"),
 ]  # fmt: skip
 PERHAPS = [
-    ("19 Uhr", "um 7 Uhr abends", "20 Uhr"), ("14:30", "at 2:30", "15:30"), ("2:30 pm", "at 2:30", "3:30 pm"), ("14:05", "The train at 14.05", "14:50"), ("8.30", "at 8:30", "9.31"),
-    ("19:00", "à 19 h", "18:00"), ("20h30", "à 20 h 30", "21h30"), ("17:00", "a las 5 de la tarde", "18:00"), ("19:30", "в 19 часов 30 минут", "18:30"), ("19:00", "в 7 часов вечера", "20:00"),
+    ("14:30", "at 2:30", "15:30"), ("2:30 pm", "at 2:30", "3:30 pm"), ("14:05", "The train at 14.05", "14:50"), ("8.30", "at 8:30", "9.31"),
+    ("19:00", "à 19 h", "18:00"), ("20h30", "à 20 h 30", "21h30"), ("19:30", "в 19 часов 30 минут", "18:30"),
     ("8:30", "um 8 Uhr 30 begann es", "9:30"), ("2:03:23", "in 2h 03m 23s", "2:03:32"), ("2:03:23", "in 2 hours, 3 minutes and 23 seconds", "2:03:32"), ("3:43", "in 3 min 43 s", "3:34"),
-    ("14:30", "at 1430 hours", "14:33"), ("14 h", "at 14:00", "15 h"), ("7 p.m.", "at 7 in the evening", "8 p.m."), ("19", "at 7 p.m.", "18"), ("7 a.m.", "waren 7 am Ende", "8 a.m."), ("0:00", "um 24 Uhr", "1:00"),
-    ("8 p.m.", "at eight", "9 p.m."),
+    ("14:30", "at 1430 hours", "14:33"), ("14 h", "at 14:00", "15 h"), ("19", "at 7 p.m.", "18"), ("7 a.m.", "waren 7 am Ende", "8 a.m."), ("0:00", "um 24 Uhr", "1:00"),
+    ("8 p.m.", "at eight", "9 p.m."), ("20:00", "at 8", "21:00"), ("12:00", "12 Uhr abends", "13:00"), ("8 Uhr abends", "um 8 Uhr", "9 Uhr abends"), ("13:00", "夜1時", "14:00"),
+    # Lengths of time and results, which have a colon too.
+    ("90分", "1時間30分", "80分"), ("3分26秒", "3:26", "4分27秒"), ("90 Minuten", "1 Std. 30 Min.", "80 Minuten"), ("90 минут", "1 ч. 30 мин.", "80 минут"), ("225 seconds", "in 3:45", "235 seconds"), ("3:45", "in 225 seconds", "3:46"), ("1:40.91", "1 min 40.91 s", "1:40.81"),
+    ("24:22", "24-22", "24:23"), ("1:20", "1 to 20", "1:21"), ("20-18", "20:18", "21-19"),
+    # A whole number and a fraction.
+    ("90 minutes", "in 1½ hours", "80 minutes"), ("35 mm", "3½ cm", "45 mm"), ("30 months", "2½ years", "40 months"), ("90 minutes", "in 1 ½ hours", "80 minutes"), ("1½", "1 1/2 cups", "1¾"), ("90 minutes", "1 1/2 hours", "80 minutes"), ("120 months", "10¹ years", "130 months"),
+    ("250 mg/l", "0.25 g/l", "350 mg/l"), ("2.3万亿", "は2兆3000億", "2.4万亿"),
     # The same amount in another unit.
     ("0.9 seconds", "in 900 ms", "0.8 seconds"), ("250 ms", "in 0.25 s", "520 ms"), ("1.5 kg", "of 1500 g", "15 kg"), ("2,500 g and 0.5", "of 2.5 kg", "25,000 g and 0.5"), ("2.5 m", "of 250 cm", "25 m"),
     ("1.5 hours", "in 90 minutes", "2.6 hours"), ("45 minutes", "in 0.75 hours", "75 minutes"), ("3 days", "in 72 hours", "13 days"), ("24 months", "for 2 years", "42 months"), ("105 minutes", "in 1 hour 45 minutes", "145 minutes"),
@@ -1128,10 +1139,56 @@ def test_the_number_of_a_claim_is_no_list():
     for evidence in ("6 of 8", "4,8 % und 6,2 %", "5,8 und 6"):
         assert relation("8,6 %", evidence) == {}, evidence
         assert N.compare_numbers(one("8,6"), N.read_numbers(evidence)[0]) is None, evidence
-    assert relation("38", "417,38") == {"unclear": "417,38"} and relation("100,200,300", "100, 200 and 300") == {}
+    assert relation("38", "417,38") == {"unclear": "417,38"} and relation("100,200,300", "100, 200 and 300") == {"unclear": "100"}
     assert relation("4,5 млн", "96,3 млн, 215,4 тыс") == {}
     number = one("8,6")
     assert (number.others, number.fields) == ((8, 6), (8, 6)) and N.turned(number).fields == (-8, -6)
+
+
+def test_a_list_without_blanks_is_one_in_a_claim_too():
+    for claim, evidence, expected in (
+        ("trials [12,15]", "trials 12 and 15", True), ("Groups 1,2 and 3", "Groups 1, 2 and 3", True), ("sections 13,14", "sections 13 and 14", True), ("Gruppen 1,2 und 3", "2 von 1", True), ("les 5,6 et 7", "5 ou 6", True),
+        ("grupos 1,2 y 3", "1 a 2", True), ("группы 1,2 и 3", "1 из 2", True), ("rows 13,14", "13 and 15", False), ("rows 13,14", "13 and 14, but 2,5 %", False), ("13,14 %", "13 and 14", False), ("13,14 kg", "13 and 14", False),
+        ("about 8,6", "6 of 8", False), ("um 3,6 und 9 %", "3 und 6", True), ("um 3,6 und 9 %", "3 und 6; 0,5", False), ("um 3,6 und 9", "3 von 5; 0,5", True), ("um 8,6 und 9", "8 von 5; 0,5", False), ("1,02", "1 of 2", False),
+    ):  # fmt: skip
+        found = N.NumberIndex(evidence).relation(N.read_numbers(claim)[0])
+        assert (found and found[0]) == ("unclear" if expected else None), (claim, evidence)
+
+
+def test_a_point_in_front_of_three_digits_is_open_unless_a_text_shows_its_sign():
+    for claim, evidence, expected in (
+        ("1.500 Mio.", "1,5 Mio.", "unclear"), ("1.500 kg", "1,5 kg", "unclear"), ("1.500 kg", "1.5 kg", "same"), ("3.200", "3,2; 2,75", "unclear"), ("1.500", "1,5000", "unclear"), ("1.500", "1½", "unclear"), ("1.500", "1500", "unclear"), ("1.500", "1500 und 0.5", "unclear"),
+        ("1.500", "1.500", "same"), ("1.500 %", "1.500%", "same"), ("1.500 und 0,5", "1,5", None), ("1.500 und 0,5", "1.500", "same"), ("1.500 and 0.5", "1.5", "same"), ("1.500", "2,5", None), ("1,500", "1500", "same"), ("1,500", "1.5", "unclear"),
+        ("1.234", "1,2344", "unclear"), ("1.234", "1.2344", "rounded"), ("1.500", "1.498 Gäste", "unclear"), ("1500", "1.498 Gäste", "unclear"), ("1.500", "1498", "unclear"), ("1.500", "1398", None), ("12", "12.345", "rounded"), ("12", "12,345", None),
+    ):  # fmt: skip
+        wanted, seen = N.read_numbers(claim)[0], N.read_numbers(evidence)[0]
+        found = N.NumberIndex(evidence).relation(wanted)
+        assert (found and found[0]) == expected == N.compare_numbers(wanted, seen), (claim, evidence)
+
+
+def test_two_times_with_the_same_digits_are_told_apart():
+    ways = {"午前{}時": 0, "上午{}点": 0, "{} a.m.": 0, "{}am": 0, "{} Uhr morgens": 0, "{} heures du matin": 0, "a las {} de la mañana": 0, "в {} утра": 0, "at {} in the morning": 0, "早上{}点": 0,
+            "午後{}時": 12, "下午{}点": 12, "{} p.m.": 12, "{}pm": 12, "{} Uhr abends": 12, "{} heures du soir": 12, "a las {} de la tarde": 12, "в {} вечера": 12, "at {} in the evening": 12, "晚上{}点": 12}  # fmt: skip
+    for one_way, start in ways.items():
+        for other_way, end in ways.items():
+            text = f"{one_way.format(10)}, {other_way.format(10)}"
+            index = N.NumberIndex(text)
+            for claim, hour in (("10:00 a.m.", 0), ("22:00", 12), ("午前10時", 0), ("10 Uhr abends", 12)):
+                found = index.relation(one(claim))
+                assert (found and found[0]) == ("same" if hour in (start, end) else None), (claim, text)
+
+
+def test_a_unit_or_currency_behind_digits_rules_out_a_time():
+    for text in ("7.30 euros", "7.30 Franken", "8.25 m", "7.30 points", "8.30 kg", "8.30 元", "$8.30", "8.30 %", "8.30 minutes", "at 8 kg", "um 8 %", "at 8.5"):
+        assert not N.read_numbers(text)[0].times, text
+        assert relation("7:30", text) == relation("8.30 Uhr", text) == {}, text
+    for text in ("8.30", "8.30 h", "8.30 с", "at 8", "waren 8 am Ende"):
+        assert N.read_numbers(text)[0].times, text
+
+
+def test_a_count_beside_the_part_of_a_day_stays_one():
+    for text in ("We had 7 in the morning", "за 3 дня", "в 3 дня", "2 ночи"):
+        assert [number.kind for number in N.read_numbers(text)] == ["number"], text
 
 
 def test_a_scale_word_is_compared_with_a_scale_word():
@@ -1148,7 +1205,7 @@ def test_a_scale_word_is_compared_with_a_scale_word():
     "text, times",
     [
         ("8.30 Uhr", [(8, 30)]), ("um 8 Uhr 30 Gäste", []), ("um 8 Uhr 30, dann", [(8, 30)]), ("8 Uhr 14.05", [(8, 0)]), ("25 Uhr", []), ("8.75 Uhr", []), ("2,5 Uhr", []), ("7am", [(7, 0)]), ("7 am.", [(7, 0)]),
-        ("waren 7 am Ende", []), ("um 7 am Montag", []), ("at 7 am Monday", [(7, 0)]), ("13 pm", []), ("5 pm2", []), ("24h7", []), ("24 h", []), ("14 h 05", []), ("19.30 horas", []), ("las 19.30 h", [(19, 30)]),
+        ("waren 7 am Ende", []), ("um 8 Uhr 5 Gäste", []), ("8 Uhr 5, dann", [(8, 5)]), ("um 7 abends", [(19, 0)]), ("de 5 a 8 de la mañana", [(5, 0), (8, 0)]), ("from 10 to 6 in the evening", [(10, 0), (18, 0)]), ("8 h 30 du soir", [(20, 30)]), ("3 часа дня", [(15, 0)]), ("1:40.91", [(0, 1)]), ("08:15,12", [(8, 15)]), ("1:40,91 min", [(0, 1)]), ("61:00.5", []), ("um 7 am Montag", []), ("at 7 am Monday", [(7, 0)]), ("13 pm", []), ("5 pm2", []), ("24h7", []), ("24 h", []), ("14 h 05", []), ("19.30 horas", []), ("las 19.30 h", [(19, 30)]),
         ("1430 hours", []), ("0930 hours", [(9, 30)]), ("98点", []), ("午後8点", [(20, 0)]), ("2点30分", [(2, 30)]), ("14時間", []), ("14時30分間", [(14, 0)]), ("10 to 6 pm", [(10, 0), (18, 0)]), ("7 to 9 p.m.", [(19, 0), (21, 0)]),
         ("7 to 9 a.m.", [(7, 0), (9, 0)]), ("A8 Uhr", []), ("1.8 Uhr", []), ("8h30m", [(8, 30)]), ("12H30", [(12, 30)]), ("C12H22", []), ("午前0:30", [(0, 30)]), ("午後2:30", [(14, 30)]), ("8 Uhr 30", [(8, 30)]), ("13:15 am Montag", [(13, 15)]),
     ],
@@ -1173,9 +1230,9 @@ def test_only_digits_of_one_number_make_up_a_composed_one():
 
 
 def test_units_that_belong_to_something_else_name_no_amount():
-    for text in ("5 km/h", "5 kmh", "5 m^2", "5 minus 3", "5 Metropolen"):
+    for text in ("5 km·h", "5 kmh", "5 m^2", "5 minus 3", "5 Metropolen"):
         assert N.read_numbers(text)[0].unit is None, text
-    for claim, evidence in (("5000 m", "at 5 km/h"), ("1.5 kg", "of 1500 ml"), ("1.5 kg", "of 1500 in all"), ("1.5", "of 1500 g"), ("60 minutes", "in 1 hour 45 minutes")):
+    for claim, evidence in (("5000 m", "at 5 kmh"), ("1.5 kg", "of 1500 ml"), ("1.5 kg", "of 1500 in all"), ("1.5", "of 1500 g"), ("60 minutes", "in 1 hour 45 minutes")):
         assert relation(claim, evidence) == {}, (claim, evidence)
     for kind, size, *_ in N._UNIT_TABLE:
         assert Decimal(size) in N._SIZES[kind]
@@ -1186,9 +1243,9 @@ def test_units_that_belong_to_something_else_name_no_amount():
 
 def test_times_in_words_are_seen():
     wanted = one("12:00")
-    for text in ("at noon", "at half past eight", "at eight", "um acht Uhr", "halb neun", "Viertel nach neun", "à minuit", "huit heures", "las ocho y media", "в восемь часов", "полдень", "正午", "午後三時"):
+    for text in ("at noon", "at half past eight", "at eight", "um acht Uhr", "um acht", "from eight to six", "в восемь", "к восьми", "halb neun", "Viertel nach neun", "à minuit", "huit heures", "las ocho y media", "в восемь часов", "полдень", "正午", "午後三時"):
         assert N.not_read(f"es {text} x").has_words_for(wanted), text
-    for text in ("eight of them", "Vormittag", "Mittagessen", "acht Stunden", "半分", "at 8:00"):
+    for text in ("eight of them", "Vormittag", "Mittagessen", "acht Stunden", "半分", "at 8:00", "в два раза", "after two years"):
         assert not N.not_read(f"es {text} x").has_words_for(wanted), text
 
 
@@ -1212,12 +1269,15 @@ def test_an_index_finds_other_notations_like_comparing_does():
         numbers, index = N.read_numbers(evidence), N.NumberIndex(evidence)
         assert all(one.end <= other.start for one, other in zip(numbers, numbers[1:], strict=False)), evidence
         words = "eight" in evidence
+        numbers_alone = [number.value for number in numbers if number.kind == "number"]
         for wanted in [*N.read_numbers(claim), *numbers]:
             if "date" in [number.kind for number in (wanted, *numbers)] or words:
                 continue
             relations = {N.compare_numbers(wanted, number) for number in numbers}
             closest = next((name for name in ("same", "rounded", "unclear") if name in relations), None)
             found = index.relation(wanted)
+            if closest is None and wanted.fields and set(wanted.fields) <= set(numbers_alone):
+                continue  # both parts of a list
             assert (found and found[0] != "named" and found[0] or None) == closest, (evidence, wanted)
             seen.add(closest)
     assert seen == {"same", "rounded", "unclear", None}
