@@ -1967,6 +1967,7 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
         _RUN.stubs = stubs = []
         args, kwargs = _arguments(vector, module)
         receiver = None
+        recorded = False  # whether what the call changes in the receiver is part of the outcome
         made: dict = {}
         call: Callable[[], Any]
         if vector["kind"] == "call":
@@ -1976,7 +1977,8 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
             class_name, member = vector["target"].split(".")
             cls = getattr(module, class_name)
             if vector["receiver"] is not None:
-                if not dataclasses.is_dataclass(cls) and (Path(module.__file__).stem, class_name) not in UNRECORDED_RECEIVERS:
+                recorded = dataclasses.is_dataclass(cls)
+                if not recorded and (Path(module.__file__).stem, class_name) not in UNRECORDED_RECEIVERS:
                     raise VectorFormatError(f"{vector['id']}: receiver class {class_name} is not a dataclass, so its "
                                             "state cannot be recorded; call on the class or exclude the method")
                 receiver_args, receiver_kwargs = _arguments(vector["receiver"], module)
@@ -2000,10 +2002,7 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
             else:
                 bound = getattr(owner, member)
                 call = lambda: bound(*args, **kwargs)  # noqa: E731
-        if receiver is None or not dataclasses.is_dataclass(receiver):
-            before = None
-        else:
-            before = encode(receiver, module)["$object"][1]
+        before = encode(receiver, module)["$object"][1] if recorded else None
         outcome: dict = {}
         try:
             result = call()
