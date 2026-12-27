@@ -1,0 +1,138 @@
+{
+ "search": {
+  "a text with evidence": {
+   "all": {
+    "questions": 36,
+    "first": 14,
+    "among the first three": 20,
+    "found": 32,
+    "not found": 4
+   },
+   "another language than the source": {
+    "questions": 6,
+    "first": 1,
+    "among the first three": 2,
+    "found": 6,
+    "not found": 0
+   },
+   "language de": {
+    "questions": 3,
+    "first": 2,
+    "among the first three": 2,
+    "found": 3,
+    "not found": 0
+   },
+   "language en": {
+    "questions": 20,
+    "first": 6,
+    "among the first three": 10,
+    "found": 20,
+    "not found": 0
+   },
+   "language es": {
+    "questions": 5,
+    "first": 3,
+    "among the first three": 5,
+    "found": 5,
+    "not found": 0
+   },
+   "language fr": {
+    "questions": 2,
+    "first": 2,
+    "among the first three": 2,
+    "found": 2,
+    "not found": 0
+   },
+   "language ja": {
+    "questions": 3,
+    "first": 1,
+    "among the first three": 1,
+    "found": 2,
+    "not found": 1
+   },
+   "language ru": {
+    "questions": 3,
+    "first": 0,
+    "among the first three": 0,
+    "found": 0,
+    "not found": 3
+   }
+  },
+  "several texts needed": {
+   "all": {
+    "questions": 10,
+    "all among the first three": 5
+   },
+   "language en": {
+    "questions": 9,
+    "all among the first three": 4
+   },
+   "language es": {
+    "questions": 1,
+    "all among the first three": 1
+   }
+  }
+ },
+ "shown": {
+  "all": {
+   "texts": 46,
+   "excerpt 1200": 17,
+   "passages 1 x 1200": 17,
+   "passages 3 x 600": 25,
+   "passages 8 x 600": 33
+  },
+  "another language than the source": {
+   "texts": 6,
+   "excerpt 1200": 2,
+   "passages 1 x 1200": 2,
+   "passages 3 x 600": 3,
+   "passages 8 x 600": 4
+  },
+  "language de": {
+   "texts": 3,
+   "excerpt 1200": 0,
+   "passages 1 x 1200": 0,
+   "passages 3 x 600": 2,
+   "passages 8 x 600": 3
+  },
+  "language en": {
+   "texts": 29,
+   "excerpt 1200": 12,
+   "passages 1 x 1200": 11,
+   "passages 3 x 600": 13,
+   "passages 8 x 600": 18
+  },
+  "language es": {
+   "texts": 6,
+   "excerpt 1200": 1,
+   "passages 1 x 1200": 1,
+   "passages 3 x 600": 3,
+   "passages 8 x 600": 5
+  },
+  "language fr": {
+   "texts": 2,
+   "excerpt 1200": 2,
+   "passages 1 x 1200": 2,
+   "passages 3 x 600": 2,
+   "passages 8 x 600": 2
+  },
+  "language ja": {
+   "texts": 3,
+   "excerpt 1200": 1,
+   "passages 1 x 1200": 2,
+   "passages 3 x 600": 3,
+   "passages 8 x 600": 3
+  },
+  "language ru": {
+   "texts": 3,
+   "excerpt 1200": 1,
+   "passages 1 x 1200": 1,
+   "passages 3 x 600": 2,
+   "passages 8 x 600": 2
+  }
+ },
+ "unanswerable": {
+  "questions": 8,
+  "with a result": 7
+ }
+}

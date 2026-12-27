@@ -328,6 +328,13 @@ fixtures:
       - tests/fixtures/labelled-pairs/pairs.jsonl
       - tests/fixtures/labelled-pairs/shares.json
       - tests/fixtures/labelled-pairs/SOURCES.md
+  - <<: *synthetic_defaults
+    stable_id: search-questions
+    source_work: Project-authored questions about openly licensed works, with places in the passages that answer them, and what the search did with them
+    created_at: 2026-12-27
+    shipped_paths:
+      - tests/fixtures/search-questions/questions.jsonl
+      - tests/fixtures/search-questions/scores.json
   - stable_id: labelled-pairs-insects-2017
     classification: redistributable_third_party
     source_work: "More than 75 percent decline over 27 years in total flying insect biomass in protected areas. PLOS ONE 12(10), 2017"
