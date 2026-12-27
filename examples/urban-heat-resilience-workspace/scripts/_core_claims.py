@@ -1059,23 +1059,15 @@ def _calculation(
     if not all(_mark_fits(mark, marks) for mark in left_out):
         return "calculation_input_not_found", None, False
     named = number_meant(stated, numbers)
-    written = stated if named is None else named
     standing: str | None = SAME
     if named is not None and compare_numbers(stated, named) != SAME:
         standing = _may_stand_for(named, [number for number, _ in inputs.values()], expression)
-    sums = not {"*", "/"} & set(expression)
-    if named is not None and standing is not None and sums and not _mark_fits(named.mark, marks):
-        standing = UNCLEAR  # 150M and 50M are not 200
     try:
-        relation = None
-        if standing is not None and not (
-            sums and len({written.mark, *marks} & _SCALES) > 1
-        ):  # 1.2B and 300M are not 301.2B
-            relation = _gives(expression, inputs, written)
-        if relation is None and _gives_by_scale(expression, inputs, written):
-            standing = relation = UNCLEAR
-        if standing is None:
-            named, relation = None, _gives(expression, inputs, stated)
+        if named is not None and standing is None and _gives_by_scale(expression, inputs, named):
+            standing = UNCLEAR
+        elif standing is None:
+            named = None
+        relation = _gives_with_letters(expression, inputs, stated if named is None else named)
     except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
         return "calculation_not_allowed", None, False
     if relation is None:
@@ -1139,6 +1131,23 @@ def _gives(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Numbe
                     return SAME
                 found = UNCLEAR
     return found
+
+
+def _gives_with_letters(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> str | None:
+    """Whether an expression gives a number as all are written and with letters such as B and M read as scales.
+
+    What fits only one way is not certain. $150M and $200M differ by $50 only as they are written, and $1.2B and $300M
+    are $1.5B only as scales. As they are written, numbers with two such letters are not computed. The letters m and t
+    can also be units, which are left out, and one of which can be divided by the other.
+    """
+    letters = {number.mark for number in (stated, *(number for number, _ in inputs.values()))} & _SCALES
+    units, sums = letters <= {"m", "t"}, not {"*", "/"} & set(expression)
+    found = _gives(expression, inputs, stated) if len(letters) < 2 or (units and not sums) else None
+    if not letters or (found is not None and units and len(letters) == 1):
+        return found
+    if _gives_by_scale(expression, inputs, stated):
+        return found or UNCLEAR
+    return found and UNCLEAR
 
 
 def _gives_by_scale(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> bool:

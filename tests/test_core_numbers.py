@@ -105,16 +105,18 @@ def test_a_date_is_read_in_every_form(text, value):
         ("Stand: 8. April 2024", (2024, 4, 8), (), True), ("stieg auf 8. September 2024", (2024, 9, 8), (), True), ("am 08. Mai", (None, 5, 8), (), True),
         # An English sentence can end in front of a name that German has too.
         ("fell to 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True), ("Scores were 12, 10, 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True),
-        ("Score 8. April 2024 had the best", (2024, 4, 8), ((2024, 4, None),), True), ("Score 8. April 2024 " + "x " * 30 + "the best", (2024, 4, 8), (), True), ("fell to 8. Mai 2024", (2024, 5, 8), (), True), ("the case. " + "x " * 60 + "8. April 2024", (2024, 4, 8), (), True),
+        ("Score 8. April 2024 had the best", (2024, 4, 8), ((2024, 4, None),), True), ("Score 8. April 2024 " + "x " * 30 + "the best", (2024, 4, 8), (), True), ("Sizes: 7, 8. November 2024", (2024, 11, 8), ((2024, 11, None),), True), ("Am 7., 8. November 2024", (2024, 11, 8), (), True), ("7, 8. Mai 2024", (2024, 5, 8), (), True),
+        ("fell to 8. Mai 2024", (2024, 5, 8), (), True), ("the case. " + "x " * 60 + "8. April 2024", (2024, 4, 8), (), True),
         ("am 8. Jan. 2024", (2024, 1, 8), (), True), ("am 8. Sept 2024", (2024, 9, 8), (), True), ("8. Dez. 2024", (2024, 12, 8), (), True), ("am 8. Okt.", (None, 10, 8), (), True),
         ("am 8. Mai. Es", (None, 5, 8), (), True), ("am 8. Mai.", (None, 5, 8), (), True),
         ("8. Feb. 2024", (2024, 2, 8), (), True), ("fell to 8. Nov. 2024", (2024, 11, 8), ((2024, 11, None),), True),
         # At the start of a line it is an item of a list if the line before has the number before it.
         ("8. Mai 2024", (2024, 5, 8), (), True), ("8. Mai", (None, 5, 8), (), True), ("ab\n## 8. Mai 2024", (2024, 5, 8), (), True),
-        ("7. x\n8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("9) x\n\n ## 8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True),
+        ("7. x\n8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("7) x\n\n ## 8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True),
         ("7. x\n8. Mai", (None, 5, 8), (), False), ("7. x\n8. April 2024", (2024, 4, 8), ((2024, 4, None),), True), ("6. x\n8. Mai 2024", (2024, 5, 8), (), True),
-        ("1. x\n1. Mai 2024", (2024, 5, 1), ((2024, 5, None),), True), ("7. am 8. Mai 2024", (2024, 5, 8), (), True), ("7. x\r\n\r\n8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("9. x\ny\n8. Mai 2024", (2024, 5, 8), (), True), ("10. x\n8. Mai 2024", (2024, 5, 8), (), True),
-        ("7. x\ny\n8. Mai 2024", (2024, 5, 8), (), True), ("7. x\nam 8. Mai 2024", (2024, 5, 8), (), True), ("7. " + "x" * 900 + "\n8. Mai", (None, 5, 8), (), False),
+        ("1. x\n1. Mai 2024", (2024, 5, 1), ((2024, 5, None),), True), ("7. am 8. Mai 2024", (2024, 5, 8), (), True), ("7. x\r\n\r\n8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("9. x\n8. Mai 2024", (2024, 5, 8), (), True), ("10. x\n8. Mai 2024", (2024, 5, 8), (), True), ("6. x\n8. Mai 2024", (2024, 5, 8), (), True),
+        ("7. x\ny\n- z\n8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("7. x\n5. y\n8. Mai 2024", (2024, 5, 8), (), True),
+        ("7. am 8. Mai 2024\n9. x", (2024, 5, 8), (), True), ("Am 7. Tag\n8. Mai 2024", (2024, 5, 8), (), True), ("7. x\nam 8. Mai 2024", (2024, 5, 8), (), True), 
         ("32. Mai 2024", (2024, 5, None), (), True), ("am 32. Mai 2024", (2024, 5, None), (), True),
     ],
 )  # fmt: skip
@@ -123,7 +125,16 @@ def test_a_german_day_is_certain_where_its_point_is_nothing_else(text, value, ot
     assert (date.kind, date.value, date.others, date.firm) == ("date", value, others, firm)
 
 
-def test_a_german_day_can_be_the_first_item_of_a_list():
+def test_the_items_of_a_list_stand_within_two_thousand_characters():
+    for length, days in ((1990, 1), (2010, 0)):
+        text = "7. " + "x" * length + "\n8. Mai 2024"
+        assert sum(bool(date.others) for date in N.read_numbers(text)) == days, length
+
+
+def test_a_german_day_can_be_an_item_of_a_list():
+    # The first one, one behind further points, and one before another item.
+    for text, days in (("1. Januar 2024: A\n- a\n2. Februar 2024: B\n  goes on\n3. x\n\n9. Mai 2024", 2), ("4. Mai 2024: A\n3. Mai 2024: B", 0), ("8. Mai 2024: A\n9. x\n8. Juni 2024", 1)):
+        assert sum(bool(date.others) for date in N.read_numbers(text)) == days, text
     text = "1. Januar 2024: A\n\n2. Februar 2024: B\n7. Mai: C"
     assert [(date.others, date.firm) for date in N.read_numbers(text)] == [(((2024, 1, None),), True), (((2024, 2, None),), True), ((), True)]
 
@@ -223,13 +234,15 @@ def test_a_day_with_a_point_is_no_marker_of_a_list():
         ("In January and February 2020", {"January 2020": "January", "February 2020": "same", "January 2019": None, "March 2020": None}),
         ("In January, February and March 2020", {"January 2020": "January", "February 2020": "February"}),
         ("Von Januar bis März 2020", {"January 2020": "Januar", "February 2020": None}), ("Entre enero y marzo de 2020", {"January 2020": "enero"}),
-        ("5 January to 3 March 2020", {"January 2020": "January"}), ("January rose. March 2020 fell", {"January 2020": None}),
-        ("January was cold, and then came March 2020", {"January 2020": None}), ("January 2019 to March 2020", {"January 2020": None}),
+        ("5 January to 3 March 2020", {"January 2020": "January"}), ("January rose. March 2020 fell", {"January 2020": "January"}),
+        ("Im Mai waren es 30 (Stand: 30.06.2023)", {"May 2023": "Mai", "June 2023": "same", "May 2022": None, "April 2023": None}), ("5月有30例（截至2023年6月30日）", {"May 2023": "5月"}),
+        ("Im März 2023 waren es 20 (März 2022: 10), im Mai 30", {"May 2023": "Mai", "May 2022": "Mai", "May 2021": None}), ("January 2020 rose, March 2021 fell", {"March 2020": None, "January 2021": None}),
+        ("January was cold, and then came March 2020", {"January 2020": "January"}), ("January 2019 to March 2020", {"January 2020": None}),
         ("March 2020 and January", {"January 2020": "January"}), ("XJanuary and March 2020", {"January 2020": None}),
-        ("It began in April 2020. In May they came, in 2021 not. June", {"May 2020": "May", "May 2021": "2021", "June 2021": "June", "June 2020": None}),
+        ("It began in April 2020. In May they came, in 2021 not. June", {"May 2020": "May", "May 2021": "May", "June 2021": "June", "June 2020": "June"}),
         ("Vom 5. Mai bis 8. Juni 2020", {"May 2020": "Mai"}), ("В 2020 году в январе", {"January 2020": "январе"}),
         ("2024年1月至6月", {"June 2024": "6月", "January 2024": "same", "May 2024": None}), ("2024年1月、2月、3月", {"February 2024": "2月", "March 2024": "3月"}),
-        ("2024年4月から9月まで、10月", {"September 2024": "9月", "October 2024": "10月"}), ("1月和2024年6月", {"January 2024": None}),
+        ("2024年4月から9月まで、10月", {"September 2024": "9月", "October 2024": "10月"}), ("1月和2024年6月", {"January 2024": "1月"}), ("6月, June came. 2024", {"June 2024": "6月"}), ("2024年5月6月", {"June 2024": "6月", "May 2024": "same"}),
         ("2024年1月。6月", {"June 2024": "6月"}), ("２０２４年１月至６月", {"June 2024": "６月"}), ("2024年1-6月", {"January 2024": "1", "June 2024": "6月", "March 2024": "2024"}),
         ("2024年1、2月", {"January 2024": "1", "February 2024": "2月"}), ("2024年11-12月", {"January 2024": "2024", "November 2024": "11"}),
         # A year in no date that can be read leaves the month open.
@@ -266,6 +279,14 @@ def test_full_width_signs_belong_to_a_number_only_between_its_digits(text, numbe
     assert all(text[number.start : number.end] == number.text for number in N.read_numbers(text))
 
 
+def test_the_sign_for_an_open_point_is_an_ordinary_character_of_a_text():
+    for text in ("1\ufdd02\ufdd03", "1\ufdd02", "\ufdd0", "１．２\ufdd03", "\n１．２３ 1\ufdd02"):
+        numbers = N.read_numbers(text)
+        assert all(text[number.start : number.end] == number.text and "\ufdd0" not in number.text for number in numbers), text
+        assert N.NumberIndex(text).relation(one("7")) is None
+    assert [number.text for number in N.read_numbers("1\ufdd02")] == ["1", "2"]
+
+
 def test_a_full_width_point_behind_the_first_number_of_a_line_leaves_a_marker_open():
     for text, others in (
         ("１．１０人", [1, 10]), ("は\n\u3000１２．５％", [12, 5]), ("1．10人", [1, 10]), ("０．６２", []), ("１２３．５", []), ("は１．１０人", []),
@@ -292,11 +313,11 @@ def test_a_full_width_point_behind_the_first_number_of_a_line_leaves_a_marker_op
         ("8 May 2020: 30% and 12 % rain, 7", {"30 May 2020": None, "12 May 2020": None, "7 May 2020": "7"}),
         # It can also be a version.
         ("2020.03.18は", {"18 March 2020": "2020.03.18", "March 2020": "2020.03.18", "18 April 2020": None, "17 March 2020": None}), ("2020. 3. 18. napján", {"18 March 2020": "2020. 3. 18"}),
-        ("Vom 5. bis 8. Mai. Das war 2020", {"5 May 2020": "5"}), ("5. bis 8. Mai 2020", {"5 May 2020": "5"}), ("8 May 2020\n5 of them", {"5 May 2020": None}),
+        ("Vom 5. bis 8. Mai. Das war 2020", {"5 May 2020": "5"}), ("5. bis 8. Mai 2020", {"5 May 2020": "5"}), ("8 May 2020\n5 of them", {"5 May 2020": "5"}),
         ("8 May 2020: 5.6 and 7:3", {"5 May 2020": None, "6 May 2020": None, "7 May 2020": None, "3 May 2020": None}),
         ("1.2020.3.18", {"18 March 2020": None}), ("v2020.3.18", {"18 March 2020": None}), ("2020.3.18.1", {"18 March 2020": None}), ("2020.3.181", {"18 March 2020": None}),
-        ("5 of them\n8 May 2020", {"5 May 2020": None}), ("5 of them, which is why they came, " + "x" * 20 + " 8 May 2020", {"5 May 2020": None}),
-        ("8 May 2020 " + "x" * 38 + "12", {"1 May 2020": None}), ("1.5 and 2:7 on 8 May 2020", {"5 May 2020": None, "7 May 2020": None}),
+        ("Am 5. trafen sich die Delegierten zunächst in Bonn und danach am 12. Mai 2020 in Köln", {"5 May 2020": "5"}), ("5 " + "x" * 97 + " 8 May 2020", {"5 May 2020": "5"}), ("5 " + "x" * 98 + " 8 May 2020", {"5 May 2020": None}),
+        ("8 May 2020 " + "x" * 98 + "12", {"1 May 2020": None}), ("8 May 2020 " + "x" * 98 + "12 9 May 2020", {"1 May 2020": None, "12 May 2020": "12"}), ("8 May 2020 " + "x" * 98 + "5", {"5 May 2020": "5"}), ("8 May 2020 " + "x" * 99 + "5", {"5 May 2020": None}), ("1.5 and 2:7 on 8 May 2020", {"5 May 2020": None, "7 May 2020": None}),
     ],
 )  # fmt: skip
 def test_a_day_may_have_its_month_from_a_date_beside_it(text, claims):
@@ -505,6 +526,10 @@ def test_a_range_holds_two_numbers():
         ("in March 2020", "en mars 2020", {"same": "mars 2020"}),
         ("5 March 2020", "le 5 Mars 2020", {"same": "5 Mars 2020"}),
         ("in January 2020", "janv 2020", {"unclear": "2020"}),
+        # The name of a mission needs only its year.
+        ("Mars 2020", "launched on 30 July 2020", {"unclear": "2020"}),
+        ("Mars 2020", "launched on 30 July 2021", {}),
+        ("in March 2020", "launched on 30 July 2020", {}),
         ("5 September 2020", "Sep 5, 2020", {"same": "Sep 5, 2020"}),
         ("in March 2020", "NASA's Mars 2020 rover", {"unclear": "Mars 2020"}),
         ("in March 2020", "in Mar. 2020", {"same": "Mar. 2020"}),

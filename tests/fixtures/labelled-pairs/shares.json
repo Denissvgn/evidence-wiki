@@ -28,8 +28,8 @@
   "another month": {
    "note": 15,
    "nothing": 12,
-   "problem": 56,
-   "unclear": 5
+   "problem": 54,
+   "unclear": 7
   },
   "another year": {
    "note": 74,
@@ -74,8 +74,8 @@
   "swap": {
    "note": 5,
    "nothing": 122,
-   "problem": 6,
-   "unclear": 10
+   "problem": 4,
+   "unclear": 12
   },
   "unit": {
    "nothing": 15,
