@@ -124,7 +124,7 @@ true:
 | `refused` | the request was not answered | `refusal` says why and where |
 
 A doubt is no error. Numbers are read in English, French, German, Japanese, Russian and
-Spanish, and a right claim can still be `unclear`, for example because the source writes
+Spanish, and a right claim can still be `unclear`, for example because the quote writes
 its number in words. The units of numbers are not compared: that 500 mg are not 500 µg
 is not noticed, and the same amount in another unit, as 0.5 g for 500 mg, is `unclear`.
 
