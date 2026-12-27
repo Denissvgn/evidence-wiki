@@ -3,7 +3,13 @@
 from evidence_wiki import execution_session as native
 from evidence_wiki._facades._base import _translated
 from evidence_wiki.errors import EvidenceWikiError
-from evidence_wiki.execution_continuations import authenticated_gates, claim_sources, current_gates
+from evidence_wiki.execution_continuations import (
+    authenticated_gates,
+    claim_sources,
+    current_gates,
+    original_text,
+    review_fits,
+)
 from evidence_wiki.execution_disagreement import _final_matches, project_claim
 from evidence_wiki.mutation_contracts import digest
 from evidence_wiki.pack_discovery import owner
@@ -32,6 +38,11 @@ def review_selection(session, *, claim_id, prepared, packets, view, records):
     """Recompute native age/authentication and actual qualification at read closure."""
     fresh = "unknown"
     sources = claim_sources(prepared, packets)
+    strict_row = next(item for item in prepared["result"]["claims"] if item["claim"]["id"] == claim_id)
+    selection = {"availability": "current", "basis_id": prepared["result"]["basis_id"],
+        "native_accepted": strict_row["accepted"], "selection": strict_row["review"]}
+    if not review_fits(session, prepared, sources, original_text(view, prepared["snapshot"]["question"]["original_id"])):
+        return selection, fresh
     projection = project_claim(session, claim_id=claim_id, prepared=prepared, sources=sources)
     gates = authenticated_gates(session, projection, current_gates(session, view, prepared, sources), prepared=prepared)
     configured = {item["profile_ref"] for item in session.policy.to_dict()["required_evaluators"]
@@ -43,9 +54,6 @@ def review_selection(session, *, claim_id, prepared, packets, view, records):
         fresh = "complete" if slot_projection["complete"] else "incomplete"
     elif session.execution.profile.review_services is None:
         fresh = "unknown" if gates["authentication"] != "pass" or view["qualification"]["state"] != "qualified" else                     "complete" if configured and configured <= witnessed else "incomplete"
-    strict_row = next(item for item in prepared["result"]["claims"] if item["claim"]["id"] == claim_id)
-    selection = {"availability": "current", "basis_id": prepared["result"]["basis_id"],
-        "native_accepted": strict_row["accepted"], "selection": strict_row["review"]}
     return selection, fresh
 
 

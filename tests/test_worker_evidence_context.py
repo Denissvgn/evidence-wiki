@@ -30,23 +30,15 @@ def test_worker_evidence_revocation_removes_packets_and_bindings(setup,tmp_path,
         observed.finish()
 
 
-def test_proposal_excerpt_has_exact_offsets_and_visible_incompleteness():
+def test_a_row_has_exact_offsets_and_visible_incompleteness():
     body="before "*2000+"Decisive measurement."+" after"*2000
     packet={"source_id":"sample","record_sha256":"sha256:"+"a"*64,"metadata":{},"content":body,
         "source_binding":{"source_id":"sample","extent_ref":"sample","closure_id":"sha256:"+"b"*64}}
-    row=proposal_sources([packet],"Decisive measurement",width=128)[0]
+    row=proposal_sources([packet],"Decisive measurement",space=2000)[0]
     span=row["excerpt"]
     assert row["content"]==body[span["start_char"]:span["end_char"]]
+    assert span["prefix_omitted"] and span["suffix_omitted"]
     assert "Decisive measurement." in row["content"]
-    assert len(row["content"])<=128 and not row["context_complete"]
+    assert len(row["content"])<=2000 and not row["context_complete"]
     assert row["semantic_adequacy"]=="not_evaluated" and row["excerpt_ref"].startswith("sha256:")
     assert packet["content"]==body
-
-
-def test_drafting_excerpt_reaches_a_result_after_a_long_introduction():
-    body="This study asks how much sunlight the roof reflects. "*160+"Measured solar reflectance was 0.74."+" Methods follow."*300
-    packet={"source_id":"sample","record_sha256":"sha256:"+"a"*64,"metadata":{},"content":body,
-        "source_binding":{"source_id":"sample","extent_ref":"sample","closure_id":"sha256:"+"b"*64}}
-    row=proposal_sources([packet],"What solar reflectance was measured for the roof?")[0]
-    assert "Measured solar reflectance was 0.74." in row["content"]
-    assert len(row["content"])<=4096 and not row["context_complete"]

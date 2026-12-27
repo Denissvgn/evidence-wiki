@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from evidence_wiki import retrieval_excerpts as module
+from evidence_wiki.execution_evidence import proposal_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,21 +96,46 @@ def test_text_without_spaces_still_matches_inside_a_word():
     assert '熱波' in module.excerpt(body, '熱波', width=128)['text']
 
 
-def test_full_questions_usually_show_the_passage_that_answers_them():
-    """A drafting job sees one excerpt of 4,096 characters per source, so it has to hold the answer.
+def questions():
+    """Questions about the documentation, each with its document and the place of its answer.
 
     A question is skipped once its answer has left the documentation; replace such questions when few remain.
     """
     rows = json.loads((ROOT / 'tests/fixtures/excerpt-placement/questions.json').read_text('utf-8'))['questions']
-    usable = shown = 0
+    usable = []
     for row in rows:
         path = ROOT / row['document']
         body = path.read_text('utf-8') if path.is_file() else ''
         answer = re.search(r'\s+'.join(map(re.escape, row['answer'].split())), body)
-        if answer is None:
-            continue
-        value = module.excerpt(body, row['question'], width=4096)
-        usable += 1
-        shown += value['start_char'] <= answer.start() and answer.end() <= value['end_char']
-    assert usable >= 40, f'only {usable} answers are still in the documentation'
-    assert shown * 2 >= usable, f'{shown} of {usable} answers are in their excerpt'
+        if answer is not None:
+            usable.append((row['question'], row['document'], body, answer.span()))
+    assert len(usable) >= 40, f'only {len(usable)} answers are still in the documentation'
+    return usable
+
+
+def test_full_questions_usually_show_the_passage_that_answers_them():
+    """A search result has one excerpt per source, of 4,096 characters at most."""
+    usable = questions()
+    values = [(module.excerpt(body, question, width=4096), place) for question, _name, body, place in usable]
+    shown = sum(value['start_char'] <= start and end <= value['end_char'] for value, (start, end) in values)
+    assert shown * 2 >= len(usable), f'{shown} of {len(usable)} answers are in their excerpt'
+
+
+@pytest.mark.parametrize(('others', 'step', 'least'), [(0, 1, 0.95), (4, 1, 0.95), (31, 3, 0.75)], ids=['alone', 'of-5', 'of-32'])
+def test_a_worker_usually_sees_the_passage_that_answers_a_question(others, step, least):
+    """With the space that a drafting job has, for a source alone and among other long ones.
+
+    Of 62 answers, 62, 62 and 52 were in view when this was written; one excerpt had 42. Only every third question
+    is asked among 32 sources, because that takes most of a second each.
+    """
+    usable = questions()
+    bodies = {name: body for _question, name, body, _place in usable}
+    names = sorted(bodies)
+    usable, shown = usable[::step], 0
+    for question, name, _body, (start, end) in usable:
+        first = names.index(name)
+        chosen = [names[(first + place) % len(names)] for place in range(min(others + 1, len(names)))]
+        row = proposal_sources([{'source_id': key, 'record_sha256': 'sha256:' + 'a' * 64, 'metadata': {}, 'content': bodies[key],
+            'source_binding': {}} for key in chosen], question)[0]
+        shown += any(part['start_char'] <= start and end <= part['end_char'] for part in [row['excerpt'], *row['further_passages']])
+    assert shown >= least * len(usable), f'{shown} of {len(usable)} answers are in view'

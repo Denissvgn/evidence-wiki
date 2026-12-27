@@ -338,7 +338,7 @@ def fixture(tmp_path, monkeypatch, request=None):
             "import json,sys; d=json.load(sys.stdin)['input']; "
             "r=({'case_id':d['case_id'],'label':'accept' if d['supported'] else 'reject'} if 'case_id' in d else "
             "{'verdicts':dict.fromkeys(['support','source_suitability','scope','time','units','counterevidence'],'pass'),"
-            "'rationale':'A single retained measurement cannot establish a universal value.'}); "
+            "'rationale':" + repr(options.get("objection", "A single retained measurement cannot establish a universal value.")) + "}); "
             "r['verdicts'].update(support='fail',scope='fail') if 'packet' in d and 'always' in d['packet']['claim']['text'] else None; "
             "print(json.dumps(r))"
         )
