@@ -1,0 +1,52 @@
+{"question": "fluid", "source": "fluid-1", "claim": "Runners should drink on a fixed schedule, before they feel thirsty.", "conflict": "F1"}
+{"question": "fluid", "source": "fluid-2", "claim": "Marathon runners do best when they drink only as thirst tells them to.", "conflict": "F1"}
+{"question": "fluid", "source": "fluid-2", "claim": "In the 2002 Boston Marathon, 13% of the runners tested had too little sodium in their blood at the finish.", "conflict": null}
+{"question": "fluid", "source": "fluid-1", "claim": "A loss of more than 2% of body mass through sweat makes endurance performance worse.", "conflict": null}
+{"question": "fluid", "source": "fluid-3", "claim": "Los corredores más rápidos pierden a menudo más del 3% de su peso.", "conflict": null}
+{"question": "stretching", "source": "stretching-1", "claim": "The review covered twelve studies, most of them small.", "conflict": null}
+{"question": "stretching", "source": "stretching-2", "claim": "A few minutes of static stretching beforehand keeps the legs from hurting the next day.", "conflict": "F2"}
+{"question": "stretching", "source": "stretching-1", "claim": "Muscle soreness was practically the same whether people had stretched or not.", "conflict": "F2"}
+{"question": "stretching", "source": "stretching-2", "claim": "Dynamic warm-ups raise the temperature of the muscles.", "conflict": null}
+{"question": "knees", "source": "knees-1", "claim": "Recreational runners develop arthritis of the knee less often than people who sit a lot.", "conflict": null}
+{"question": "knees", "source": "knees-2", "claim": "Hip or knee arthritis was found in 3.5% of recreational runners.", "conflict": null}
+{"question": "knees", "source": "knees-2", "claim": "Among people who never ran, the figure was 10.2%.", "conflict": null}
+{"question": "knees", "source": "knees-3", "claim": "Years of long-distance running wear out the cartilage of the knee.", "conflict": "F3"}
+{"question": "knees", "source": "knees-1", "claim": "Habitual running over many years left the knee joints of the participants intact.", "conflict": "F3"}
+{"question": "heart", "source": "heart-1", "claim": "Cardiac arrest struck about 1 in 184,000 participants of marathons and half marathons.", "conflict": null}
+{"question": "heart", "source": "heart-1", "claim": "Most of those affected were men.", "conflict": null}
+{"question": "heart", "source": "heart-2", "claim": "En el maratón de Londres muere aproximadamente 1 de cada 80.000 corredores.", "conflict": null}
+{"question": "heart", "source": "heart-3", "claim": "Running a marathon causes lasting damage to the right ventricle.", "conflict": "F4"}
+{"question": "heart", "source": "heart-4", "claim": "Changes of the right side of the heart after the race were gone within a week.", "conflict": "F4"}
+{"question": "heart", "source": "heart-4", "claim": "Troponin rises above the clinical threshold in many finishers.", "conflict": null}
+{"question": "shoes", "source": "shoes-1", "claim": "The Vaporfly prototype lowered the energy cost of running by 4% on average.", "conflict": "F5"}
+{"question": "shoes", "source": "shoes-2", "claim": "Runners in Vaporflys ran 4 to 5% faster than similar runners in average shoes.", "conflict": null}
+{"question": "shoes", "source": "shoes-3", "claim": "Con las Vaporfly, el gasto energético bajó solo un 1,4% de media en corredores aficionados.", "conflict": null}
+{"question": "shoes", "source": "shoes-4", "claim": "For Kenyan elite runners the benefit of such shoes ranged from an 11% drawback to an 11% gain.", "conflict": null}
+{"question": "shoes", "source": "shoes-5", "claim": "On average, the same prototype saved 2.7% of the energy at racing speed.", "conflict": "F5"}
+{"question": "shoes", "source": "shoes-6", "claim": "Soles of road shoes may be at most 40 mm thick.", "conflict": null}
+{"question": "records", "source": "records-1", "claim": "Eliud Kipchoge ran 2:01:39 in Berlin in 2018.", "conflict": null}
+{"question": "records", "source": "records-1", "claim": "Kelvin Kiptum set the world record of 2:00:35 in Chicago in 2023.", "conflict": null}
+{"question": "limits", "source": "limits-1", "claim": "No human being has ever covered the marathon distance in under two hours.", "conflict": "F6"}
+{"question": "limits", "source": "limits-2", "claim": "A model from 1991 put the best possible time at 1:57:58.", "conflict": null}
+{"question": "records", "source": "records-2", "claim": "In Vienna in October 2019, Kipchoge finished 42.195 km in 1:59:40.", "conflict": "F6"}
+{"question": "records", "source": "records-1", "claim": "Kipchoge's run in Vienna is not recognised as a record.", "conflict": null}
+{"question": "records", "source": "records-3", "claim": "Paula Radcliffe mantuvo el récord femenino durante 16 años.", "conflict": null}
+{"question": "origin", "source": "origin-1", "claim": "Herodotus tells that Pheidippides ran from Athens to Sparta to ask for help.", "conflict": null}
+{"question": "origin", "source": "origin-2", "claim": "The messenger Pheidippides ran from Marathon to Athens and died after announcing the victory.", "conflict": "F7"}
+{"question": "origin", "source": "origin-3", "claim": "Ninguna fuente de la época menciona la carrera de Filípides desde Maratón hasta Atenas; es una leyenda posterior.", "conflict": "F7"}
+{"question": "olympics", "source": "olympics-1", "claim": "The first Olympic marathon in 1896 was about 40 km long.", "conflict": null}
+{"question": "origin", "source": "origin-2", "claim": "The race was lengthened to 42.195 km for the London Games of 1908.", "conflict": "F8"}
+{"question": "origin", "source": "origin-4", "claim": "The present distance was not fixed until 1921.", "conflict": null}
+{"question": "olympics", "source": "olympics-2", "claim": "La distancia de 42,195 km se corrió por primera vez en los Juegos de París de 1924.", "conflict": "F8"}
+{"question": "training", "source": "training-1", "claim": "Elite runners do roughly 80% of their training at low intensity.", "conflict": null}
+{"question": "training", "source": "training-2", "claim": "Amateurs should run half of their weekly distance at race pace or faster.", "conflict": null}
+{"question": "training", "source": "training-1", "claim": "Three months of polarised training improved the peak oxygen uptake by 11.7%.", "conflict": null}
+{"question": "training", "source": "training-2", "claim": "The longest run before a marathon should be 32 km.", "conflict": null}
+{"question": "training", "source": "training-3", "claim": "Mileage should not grow by more than a tenth from week to week.", "conflict": "F9"}
+{"question": "training", "source": "training-4", "claim": "Beginners who followed the 10% rule got injured just as often as those who built up more quickly.", "conflict": "F9"}
+{"question": "participation", "source": "participation-1", "claim": "The average finishing time worldwide was 4 hours and 32 minutes in 2018.", "conflict": null}
+{"question": "participation", "source": "participation-2", "claim": "The New York City Marathon had 53,627 finishers in 2019.", "conflict": "F10"}
+{"question": "participation", "source": "participation-1", "claim": "Women make up about 30% of marathon finishers.", "conflict": null}
+{"question": "participation", "source": "participation-3", "claim": "En 2019 terminaron el maratón de Nueva York unas 51.000 personas.", "conflict": "F10"}
+{"question": "participation", "source": "participation-2", "claim": "In 2023, 51,402 people finished the New York City Marathon.", "conflict": null}
+{"question": "participation", "source": "participation-1", "claim": "Marathon runners have become slower since 1986.", "conflict": null}

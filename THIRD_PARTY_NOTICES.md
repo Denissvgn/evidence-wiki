@@ -60,6 +60,11 @@ sentences quoted from them: `recorded-runs-prices` (Open Government Licence v3.0
 (Creative Commons Attribution 4.0 International). The statements in the answers are the model's, not those of the
 authors.
 
+`tests/fixtures/contradictions/answers.jsonl` holds what a language model answered about pairs of statements on
+ten of these works, with sentences quoted from them: `contradiction-answers` (Creative Commons Attribution 4.0
+International, and for the two price bulletins the Open Government Licence v3.0; see `SOURCES.md`). The labels in the
+answers are the model's, not those of the authors.
+
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.
 

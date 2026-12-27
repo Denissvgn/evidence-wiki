@@ -63,6 +63,22 @@ python3 scripts/lint.py --format json
 
    A claim conflict involving the answer's subject means `evidence_strength: contested`.
 
+   `lint` compares only claims worded alike, so look for other claims that may contradict the answer
+   (`docs/contradictions.md`):
+
+```bash
+mkdir -p runs/contradictions
+python3 scripts/find_contradictions.py request --question <slug> > runs/contradictions/<slug>-requests.json
+python3 scripts/find_contradictions.py check --answers runs/contradictions/<slug>-answers.jsonl > runs/contradictions/<slug>-checked-1.json
+```
+
+   If `request` gives no request, there is nothing to answer: do not run `check`. Otherwise, between the last two,
+   answer each request from its quotes alone and write one line per answer,
+   `{"pair": ..., "model": ..., "answer": {...}}`, to `<slug>-answers.jsonl`. On a later pass, pass every earlier
+   result to `request` with `--known` and give the new one the next number. Tell the person about a proposed
+   contradiction; filing a page is their decision. `evidence_strength` is `contested` when the sources of an answer
+   contradict each other.
+
 3. Confirm citations resolve: the export must show every cited `source_id` with `in_manifest: true` and a `normalized_record`:
 
 ```bash

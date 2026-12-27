@@ -1,0 +1,263 @@
+{
+ "picking": {
+  "known conflicts": {
+   "picked": 133,
+   "same_question": 0,
+   "rank and reasons": {
+    "q33": [
+     2,
+     [
+      "other_value"
+     ]
+    ],
+    "q34": [
+     81,
+     [
+      "other_value"
+     ]
+    ],
+    "q35": [
+     10,
+     [
+      "other_direction"
+     ]
+    ],
+    "q36": [
+     18,
+     [
+      "other_value"
+     ]
+    ]
+   }
+  },
+  "electric cars": {
+   "claims": 48,
+   "conflicts": 9,
+   "picked": 42,
+   "same_question": 39,
+   "rank of each conflict": {
+    "C1": 2,
+    "C2": 21,
+    "C3": 26,
+    "C4": 31,
+    "C5": 11,
+    "C6": 4,
+    "C7": 1,
+    "C8": 36,
+    "C9": 6
+   },
+   "rank among the pairs of its question": {
+    "C1": 1,
+    "C2": 4,
+    "C3": 5,
+    "C4": 7,
+    "C5": 1,
+    "C6": 1,
+    "C7": 1,
+    "C8": 6,
+    "C9": 1
+   }
+  },
+  "marathon": {
+   "before the rules were changed for it": {
+    "claims": 52,
+    "conflicts": 10,
+    "picked": 30,
+    "rank of each conflict": {
+     "F1": 7,
+     "F2": null,
+     "F3": 10,
+     "F4": 23,
+     "F5": 1,
+     "F6": null,
+     "F7": null,
+     "F8": null,
+     "F9": null,
+     "F10": 12
+    },
+    "rank among the pairs of its question": {
+     "F1": 1,
+     "F2": null,
+     "F3": 2,
+     "F4": 1,
+     "F5": 1,
+     "F6": null,
+     "F7": null,
+     "F8": null,
+     "F9": null,
+     "F10": 2
+    }
+   },
+   "now": {
+    "claims": 52,
+    "conflicts": 10,
+    "picked": 55,
+    "same_question": 53,
+    "rank of each conflict": {
+     "F1": 7,
+     "F10": 12,
+     "F2": 34,
+     "F3": 10,
+     "F4": 23,
+     "F5": 1,
+     "F6": null,
+     "F7": 45,
+     "F8": null,
+     "F9": 55
+    },
+    "rank among the pairs of its question": {
+     "F1": 1,
+     "F10": 2,
+     "F2": 2,
+     "F3": 2,
+     "F4": 1,
+     "F5": 1,
+     "F6": null,
+     "F7": 4,
+     "F8": null,
+     "F9": 8
+    }
+   }
+  },
+  "planted errors picked, of": {
+   "first": {
+    "another month": [
+     3,
+     7
+    ],
+    "another year": [
+     16,
+     97
+    ],
+    "digit changed": [
+     165,
+     173
+    ],
+    "digits in the wrong order": [
+     149,
+     151
+    ],
+    "negation": [
+     12,
+     13
+    ],
+    "no percent sign": [
+     0,
+     26
+    ],
+    "percent sign added": [
+     0,
+     128
+    ],
+    "quote cut in a number": [
+     134,
+     139
+    ],
+    "sign": [
+     17,
+     27
+    ],
+    "swap": [
+     18,
+     71
+    ],
+    "unit": [
+     1,
+     23
+    ]
+   },
+   "second": {
+    "another month": [
+     16,
+     81
+    ],
+    "another year": [
+     32,
+     125
+    ],
+    "digit changed": [
+     156,
+     162
+    ],
+    "digits in the wrong order": [
+     140,
+     145
+    ],
+    "negation": [
+     8,
+     12
+    ],
+    "no percent sign": [
+     0,
+     36
+    ],
+    "percent sign added": [
+     0,
+     82
+    ],
+    "quote cut in a number": [
+     122,
+     127
+    ],
+    "sign": [
+     11,
+     36
+    ],
+    "swap": [
+     17,
+     72
+    ],
+    "unit": [
+     2,
+     25
+    ]
+   }
+  },
+  "correct statements": {
+   "first": {
+    "picked": 34,
+    "same_question": 0,
+    "of pairs": 30381
+   },
+   "second": {
+    "picked": 84,
+    "same_question": 0,
+    "of pairs": 34453
+   },
+   "all": {
+    "picked": 132,
+    "same_question": 0,
+    "of pairs": 129795
+   }
+  },
+  "sample of them": {
+   "pairs": 40,
+   "still picked": 40,
+   "a reader calls a conflict": 1
+  }
+ },
+ "answers": {
+  "claude-haiku-5-5": {
+   "with a conflict": {
+    "right": 3,
+    "wrong": 1,
+    "refused": 1
+   },
+   "without a conflict": {
+    "right": 36,
+    "wrong": 3,
+    "refused": 0
+   },
+   "expected conflicts": {
+    "q33": "updated, refused: values_not_quoted",
+    "q34": "updated, right",
+    "q35": "contradiction, right",
+    "q36": "other_scope, wrong",
+    "s01": "updated, right"
+   },
+   "reasons of refusals": {
+    "values_not_quoted": 1
+   }
+  }
+ }
+}

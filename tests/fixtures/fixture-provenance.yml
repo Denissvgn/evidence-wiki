@@ -335,6 +335,30 @@ fixtures:
     shipped_paths:
       - tests/fixtures/search-questions/questions.jsonl
       - tests/fixtures/search-questions/scores.json
+  - <<: *synthetic_defaults
+    stable_id: contradiction-pairs
+    source_work: Project-authored claims, pairs of labelled statements and places of quotes, with expected labels and scores
+    created_at: 2026-12-27
+    shipped_paths:
+      - tests/fixtures/contradictions/pairs.jsonl
+      - tests/fixtures/contradictions/electric-cars.jsonl
+      - tests/fixtures/contradictions/marathon.jsonl
+      - tests/fixtures/contradictions/scores.json
+  - stable_id: contradiction-answers
+    classification: redistributable_third_party
+    source_work: "What a language model answered about pairs of statements by the project, with quotes from the works on climate, insects, consumer prices, anaemia, iron, Lyme disease and overweight that the source list names"
+    origin_url: https://doi.org/10.5194/essd-17-2641-2025
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "The authors and publishers of the works in tests/fixtures/labelled-pairs/SOURCES.md"
+    license: CC-BY-4.0 AND OGL-UK-3.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Single sentences and short runs of them, quoted by the model beside labels of its own.
+    shipped_paths:
+      - tests/fixtures/contradictions/answers.jsonl
   - stable_id: labelled-pairs-insects-2017
     classification: redistributable_third_party
     source_work: "More than 75 percent decline over 27 years in total flying insect biomass in protected areas. PLOS ONE 12(10), 2017"
