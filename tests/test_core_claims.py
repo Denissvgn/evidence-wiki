@@ -855,11 +855,20 @@ RACE = "Lind won in 1:58.42, ahead of Roth (1:58.97)."
         ("It is open for 14 hours a day.", "It is open from 8:00 to 22:00.", True), ("It is open for 15 hours a day.", "It is open from 8:00 to 22:00.", False), ("It has 14 rooms.", "It is open from 8:00 to 22:00.", False), ("It is open for 840 minutes.", "It is open from 8:00 to 22:00.", True),
         ("It is open for 13 hours a day.", "It is open from 21:00 to 10:00.", True), ("Es dauert 45 Minuten.", "Von 8.15 bis 9.00 Uhr ist Pause.", True), ("Es dauert 55 Minuten.", "Von 8.15 bis 9.00 Uhr ist Pause.", False),
         ("The trip is 23 minutes faster.", "The trip takes 1 h 52 min instead of 2 h 15 min.", True), ("The trip is 23 minutes faster.", "The trip takes 1:52 instead of 2:15.", True), ("The trip is 32 minutes faster.", "The trip takes 1 h 52 min instead of 2 h 15 min.", False), ("The trip is 0:23 faster.", "The trip takes 1:52 instead of 2:15.", True),
+        ("It took 23 hours.", "It took 1 h, then 2 h.", False), ("It took 22 hours.", "It took 1 h 30 min, then 3 h 30 min.", False), ("C'est ouvert 13 heures.", "C'est ouvert de 20 h à 9 h.", True), ("C'est ouvert 13 heures.", "C'est ouvert de 20 h 30 à 9 h 30.", True), ("It took 13 hours.", "It took 20 h, then 9 h.", False),
         ("Er war 23 schneller.", "Er brauchte 1:52 statt 2:15.", True), ("Er war 23 stark.", "Er brauchte 1:52 statt 2:15.", False), ("It took 23 kg.", "The trip takes 1:52 instead of 2:15.", False),
     ],
 )  # fmt: skip
 def test_how_far_two_times_are_apart_is_a_doubt(text, quoted, expected):
     assert one(quoted, text, quoted) == ["number_unclear" if expected else "number_not_found"]
+
+
+def test_a_list_is_a_doubt_only_if_all_its_parts_are_in_the_evidence():
+    text = "Group 4 failed. Group 5 did not. Group 6 was closed on 3 May."
+    for quoted, expected in ((["Group 4 failed.", "Group 5 did not."], ["number_unclear"]), (["Group 4 failed."], ["number_unclear"]), (["Group 6 was closed on 3 May."], ["number_unclear"])):
+        assert codes(check([source("s", text)], claim("Groups 4,5 and 6 were seen.", *(quote("s", part) for part in quoted)))[0])[:1] == expected, quoted
+    assert one("Groups 4 and 6 failed.", "Groups 4,5 and 6 failed.", "Groups 4 and 6 failed.") == ["number_not_found"]
+    assert one("Trials 12 and 15 passed.", "Trials [12,15] passed.", "Trials 12 and 15 passed.") == ["number_unclear"]
 
 
 def test_two_times_are_compared_only_within_one_quote():

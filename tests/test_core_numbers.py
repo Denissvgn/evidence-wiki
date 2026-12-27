@@ -1139,7 +1139,7 @@ def test_the_number_of_a_claim_is_no_list():
     for evidence in ("6 of 8", "4,8 % und 6,2 %", "5,8 und 6"):
         assert relation("8,6 %", evidence) == {}, evidence
         assert N.compare_numbers(one("8,6"), N.read_numbers(evidence)[0]) is None, evidence
-    assert relation("38", "417,38") == {"unclear": "417,38"} and relation("100,200,300", "100, 200 and 300") == {"unclear": "100"}
+    assert relation("38", "417,38") == {"unclear": "417,38"} and relation("100,200,300", "100, 200 and 300") == {"unclear": "100, 200 and 300"}
     assert relation("4,5 млн", "96,3 млн, 215,4 тыс") == {}
     number = one("8,6")
     assert (number.others, number.fields) == ((8, 6), (8, 6)) and N.turned(number).fields == (-8, -6)
@@ -1159,12 +1159,39 @@ def test_a_unit_written_out_is_its_letter_and_a_joined_time_a_length():
 
 def test_a_list_without_blanks_is_one_in_a_claim_too():
     for claim, evidence, expected in (
-        ("trials [12,15]", "trials 12 and 15", True), ("Groups 1,2 and 3", "Groups 1, 2 and 3", True), ("sections 13,14", "sections 13 and 14", True), ("Gruppen 1,2 und 3", "2 von 1", True), ("les 5,6 et 7", "5 ou 6", True),
+        ("trials [12,15]", "trials 12 and 15", True), ("Groups 1,2 and 3", "Groups 1, 2 and 3", True), ("sections 13,14", "sections 13 and 14", True), ("Gruppen 1,2 und 3", "2 von 1", True), ("les 5,6 et 7", "5 ou 6", True), ("Groups 4,5 and 7", "groups 4 and 6", False), ("trials [12,15]", "trial 12", False), ("trials [12,15]", "trials 12 and 15; 2,5 %", True), ("Groups 5,6 and 7", "groups 4,5 and 6", True),
         ("grupos 1,2 y 3", "1 a 2", True), ("группы 1,2 и 3", "1 из 2", True), ("rows 13,14", "13 and 15", False), ("rows 13,14", "13 and 14, but 2,5 %", False), ("13,14 %", "13 and 14", False), ("13,14 kg", "13 and 14", False),
-        ("about 8,6", "6 of 8", False), ("um 3,6 und 9 %", "3 und 6", True), ("um 3,6 und 9 %", "3 und 6; 0,5", False), ("um 3,6 und 9", "3 von 5; 0,5", True), ("um 8,6 und 9", "8 von 5; 0,5", False), ("1,02", "1 of 2", False),
+        ("about 8,6", "6 of 8", False), ("um 3,6 und 9 %", "3 und 6", True), ("um 3,6 und 9 %", "3 und 6; 0,5", False), ("um 3,6 und 9", "3 von 5; 0,5", False), ("um 3,6 und 9", "3 von 6; 0,5", True), ("um 8,6 und 9", "8 von 5; 0,5", False), ("1,02", "1 of 2", False),
     ):  # fmt: skip
         found = N.NumberIndex(evidence).relation(N.read_numbers(claim)[0])
         assert (found and found[0]) == ("unclear" if expected else None), (claim, evidence)
+
+
+def test_a_list_in_the_evidence_is_no_certain_decimal():
+    for claim, evidence, expected, shown in (
+        ("12.2", "trials [12,15]", None, None), ("12", "trials [12,15]", "unclear", "12,15"), ("1", "trials 1,2 and 3", "unclear", "1,2"), ("1.2", "trials 1,2 and 3", "unclear", "1,2"), ("trials [12,15]", "trials [12,15]", "same", "12,15"), ("12,15 %", "trials [12,15]", "unclear", "12,15"),
+        ("12.2", "trials [12,15], 3,5 of it", "unclear", "12,15"), ("12.3", "trials [12,15], 3,5 of it", None, None), ("12,2", "trials [12,15], rate 12,15 of it", "rounded", "12,15"), ("rate 12,15", "[12,15], rate 12,15 of it", "same", "12,15"), ("1500", "[12,15] of 1.500", "unclear", "1.500"), ("2", "trials [1,2,3]", "same", "2"), ("200", "sizes [1,200]", "same", "200"), ("1200", "1,200 and 300", "same", "1,200"), ("12,15 and 0.5", "[12,15]", "unclear", "12,15"),
+    ):  # fmt: skip
+        numbers, index = N.read_numbers(evidence), N.NumberIndex(evidence)
+        found = index.relation(N.read_numbers(claim)[0])
+        assert (found and found[0], found and evidence[slice(*found[1])]) == (expected, shown), (claim, evidence)
+        relations = [N.compare_numbers(N.read_numbers(claim)[0], number) for number in numbers]
+        assert next((name for name in ("same", "rounded", "unclear") if name in relations), None) == expected, (claim, evidence)
+    assert N.NumberIndex("[12,15], rate 12,15 of it").relation(one("rate 12,15")) == ("same", (14, 19))
+
+
+def test_what_several_numbers_say_together_is_shown_with_all_of_them():
+    for claim, evidence, shown in (
+        ("90分", "作業は1時間30分かかった。", "1時間30分"), ("24:22", "Endstand 24-22.", "24-22"), ("90 minutes", "It took 1 h 30 min.", "1 h 30 min"), ("3:45", "in 3 min 45 s flat", "3 min 45 s"), ("4h21", "in 4 hours 21 minutes", "4 hours 21 minutes"), ("sections 13,14", "See 13 and 14.", "13 and 14"), ("sections 13,14", "See 13 of them, and then all 14.", "13"),
+        ("8:30", "um 8 Uhr 30 Gäste", "8 Uhr 30"), ("8:00", "um 8 Uhr 30 Gäste", "8"), ("14:00", "à 14 h le", "14"), ("5 p.m.", "at 5 in the evening, or 5", "5"), ("2:03:23", "1.5; 2h 03m 23s", "2h 03m 23s"),
+    ):  # fmt: skip
+        relation_, place = N.NumberIndex(evidence).relation(N.read_numbers(claim)[0])
+        assert relation_ in ("unclear", "same") and evidence[slice(*place)] == shown, (claim, evidence)
+
+
+def test_a_date_is_read_before_the_time_behind_it():
+    assert read("2026-1-2 o'clock") == [("2026-1-2", "date", (2026, 1, 2))]
+    assert read("on 2026-12-05 at 5 p.m.")[1] == ("5 p.m.", "time", (17, 0, None))
 
 
 def test_a_point_in_front_of_three_digits_is_open_unless_a_text_shows_its_sign():
@@ -1194,7 +1221,7 @@ def test_two_times_with_the_same_digits_are_told_apart():
 
 
 def test_a_unit_or_currency_behind_digits_rules_out_a_time():
-    for text in ("7.30 euros", "7.30 Franken", "8.25 m", "7.30 points", "8.30 kg", "8.30 元", "$8.30", "8.30 %", "8.30 minutes", "at 8 kg", "um 8 %", "at 8.5"):
+    for text in ("7.30 euros", "7.30 Franken", "8.25 m", "7.30 points", "8.30 kg", "8.30 元", "$8.30", "-€5.50", "-$8.30", "-USD 7.45", "− € 8.30", "-US$8.30", "8.30 %", "8.30 minutes", "at 8 kg", "um 8 %", "at 8.5"):
         assert not N.read_numbers(text)[0].times, text
         assert relation("7:30", text) == relation("8.30 Uhr", text) == {}, text
     for text in ("8.30", "8.30 h", "8.30 с", "at 8", "waren 8 am Ende"):
@@ -1284,14 +1311,13 @@ def test_an_index_finds_other_notations_like_comparing_does():
         numbers, index = N.read_numbers(evidence), N.NumberIndex(evidence)
         assert all(one.end <= other.start for one, other in zip(numbers, numbers[1:], strict=False)), evidence
         words = "eight" in evidence
-        numbers_alone = [number.value for number in numbers if number.kind == "number"]
         for wanted in [*N.read_numbers(claim), *numbers]:
             if "date" in [number.kind for number in (wanted, *numbers)] or words:
                 continue
             relations = {N.compare_numbers(wanted, number) for number in numbers}
             closest = next((name for name in ("same", "rounded", "unclear") if name in relations), None)
             found = index.relation(wanted)
-            if closest is None and wanted.fields and set(wanted.fields) <= set(numbers_alone):
+            if closest is None and wanted.fields and found is not None and found[0] == "unclear":
                 continue  # both parts of a list
             assert (found and found[0] != "named" and found[0] or None) == closest, (evidence, wanted)
             seen.add(closest)

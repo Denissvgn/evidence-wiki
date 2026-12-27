@@ -58,6 +58,7 @@ from _core_numbers import (
     has_names_with_digits,
     not_read,
     number_meant,
+    parts_of_list,
     read_numbers,
     rounds_to,
     turned,
@@ -1362,6 +1363,9 @@ class _Numbers:
         found = self._judge(number)
         if found[1] == "number_not_found" and (year := full_year(number, text)) is not None:
             return self._judge(year)
+        if found[1] == "number_not_found" and (parts := parts_of_list(number)):  # perhaps each in another quote
+            if all(self._judge(part)[0] in ("evidence", "source", UNCLEAR) for part in parts):
+                return UNCLEAR, "number_unclear", None
         if found[1] == "number_not_found" and any(near.has_times_apart(number, text) for near in self._not_read):
             return UNCLEAR, "number_unclear", None  # a calculation takes no times
         if found[1] == "number_unclear" and (years := two_years(number, text)) is not None:
