@@ -28,23 +28,26 @@ def _ignore_signal(signum, frame):
     """Not SIG_IGN: a caught signal resets on exec, so cleanup's own children stay stoppable."""
 
 
+def _end_by_default():
+    """For a forked child, which must not unwind pytest's copied stack.
+
+    A handler that ends it instead runs only between two steps of the interpreter: a signal that comes just before the
+    child starts to sleep would wait until it wakes up.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
 def pytest_sessionstart(session):
     """Unwind fixtures on a terminate signal; a terminated process claims no record."""
-    owner = os.getpid()
-
     def terminate(signum, frame):
         global _terminated
-        if os.getpid() != owner:
-            # A fork inherits this handler but must not unwind pytest's copied stack.
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            os.kill(os.getpid(), signal.SIGTERM)
-            return
         signal.signal(signal.SIGTERM, _ignore_signal)
         _terminated = True
         session.shouldstop = "terminated at the process limit"
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, terminate)
+    os.register_at_fork(after_in_child=_end_by_default)
 
 
 def pytest_collection_modifyitems(items):
