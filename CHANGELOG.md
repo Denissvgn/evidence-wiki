@@ -47,6 +47,17 @@
 
 ### Added
 
+- `scripts/find_contradictions.py` finds claims that may contradict each other:
+  grounded claims of answered questions and structured claims of wiki pages that
+  state different values or deny one another in much the same words, or answer one
+  question from different sources. `pairs` lists them (`--question` for one
+  question), `request` prints the question about a pair to a model, and `check`
+  checks the answer's shape, quotes and values. It is read-only, calls no model and
+  confirms nothing: for a proposed contradiction it returns a claim page that a
+  person can file, which `lint.py` then reports as `claim_conflict`. It misses
+  contradictions that share no words. No text of a claim or source with usage
+  restrictions is shown. Command only; see `docs/contradictions.md`.
+
 - `verify_quotes.py` and `publication_readiness.py` report what the checks on
   claims find, in `claim_checks`: for example a number that no quote of the claim
   holds, a quote cut inside a number or a word, or a quote that leaves out the
