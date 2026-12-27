@@ -417,6 +417,11 @@
   before the final checks, or when handing the input to the reviewer takes longer than its
   own limit.
 
+- A strict review is no longer refused with `review_producer_unavailable` because
+  another program created or removed something in a folder above the project at that
+  moment. What the package and the workspace template themselves hold is compared as
+  before.
+
 - Check answers against their evidence in five places where filled-in fields were
   enough. **A workspace that reported `ship` can now report `no_ship`:**
   - Publication readiness counts a quote or anchor that does not verify on every
