@@ -13,13 +13,13 @@
    "number_rounded": 10
   },
   "pairs": {
-   "note": 79,
-   "nothing": 392,
-   "unclear": 39
+   "note": 80,
+   "nothing": 399,
+   "unclear": 31
   },
   "unclear": {
    "number_looks_computed": 1,
-   "number_unclear": 35,
+   "number_unclear": 27,
    "quote_ambiguous": 1,
    "quote_follows_negation": 1,
    "quote_stops_before_negation": 1
@@ -73,9 +73,9 @@
   },
   "swap": {
    "note": 5,
-   "nothing": 121,
+   "nothing": 123,
    "problem": 4,
-   "unclear": 13
+   "unclear": 11
   },
   "unit": {
    "nothing": 13,
@@ -100,7 +100,7 @@
  "citations": {
   "cites another fact, with numbers": {
    "all": 331,
-   "number_in_other_fact": 285
+   "number_in_other_fact": 292
   },
   "cites another fact, without numbers": {
    "all": 111,

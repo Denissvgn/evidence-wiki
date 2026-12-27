@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import bisect
 import functools
+import itertools
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -293,7 +294,7 @@ _TIME_IN_WORDS = re.compile(
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class NotRead:
     """What a text may say without a number that is read: whole numbers, parts and times in words, such as "two
     hundred", "zwei Drittel" and "noon", and years such as 2021 in "2020/21", with the one in front of them, and
@@ -302,7 +303,40 @@ class NotRead:
     whole: bool
     part: bool
     time: bool
+    text: str
     years: frozenset[tuple[int | None, int]]
+
+    @functools.cached_property
+    def _apart(self) -> list[Decimal]:
+        """How many seconds lie between times of the text, in order. Each number asks for a few of them."""
+        return sorted(_times_apart(self.text))
+
+    def has_times_apart(self, number: Number, text: str) -> bool:
+        """Whether a number of ``text`` is how far two times or lengths of time are apart: 14 hours for "8:00 to 22:00".
+
+        It needs a unit of time, or a word such as "faster", behind it.
+        """
+        if number.kind not in ("number", "time"):
+            return False
+        measured = [measure for measure in _measures(number) if measure[0] == "time"]
+        if number.kind == "time" or not measured:
+            if _FASTER.match(text, number.end) is None:
+                return False
+            if number.kind == "number":
+                measured = [("time", Decimal(size), number.value.copy_abs(), number.places) for size in (1, 60, 3600)]
+        for _, size, value, places in measured:
+            half = Decimal((0, (5,), -(places or 0) - 1))
+            low, high = (
+                _amount(size, end) for end in (_ARITHMETIC.subtract(value, half), _ARITHMETIC.add(value, half))
+            )
+            first = bisect.bisect_left(self._apart, low)
+            for seconds in itertools.takewhile(
+                lambda one, most=high: one <= most, itertools.islice(self._apart, first, None)
+            ):
+                apart = _ARITHMETIC.divide(seconds, size or Decimal(1))
+                if apart == value or rounds_to(apart, value, places or 0, whole_zeros=False):
+                    return True
+        return False
 
     def has_year(self, number: Number) -> bool:
         return _is_year(number.text) and any(number.value == year for _, year in self.years)
@@ -324,7 +358,27 @@ def not_read(text: str) -> NotRead:
         part=_PART_IN_WORDS.search(text) is not None,
         time=_TIME_IN_WORDS.search(text) is not None,
         years=frozenset(years),
+        text=text,
     )
+
+
+def _times_apart(text: str) -> set[Decimal]:
+    """How many seconds lie between two of the first times of a text, over midnight too, or between two lengths of time."""
+    clocks: dict[Any, set[Decimal]] = {}
+    lengths: dict[Any, set[Decimal]] = {}
+    for number in read_numbers(text):
+        times = [time for time in _times_of(number) if number.kind != "date"]
+        if times:
+            clocks.setdefault(tuple(times), {Decimal(h * 3600 + m * 60) + Decimal(s or 0) for h, m, s in times})
+        measured = {_amount(size, value) for kind, size, value, _ in _measures(number) if kind == "time"}
+        if measured:
+            lengths.setdefault(tuple(sorted(measured)), measured)
+    found = set()
+    for sets, day in ((clocks, Decimal(86_400)), (lengths, None)):
+        for one, other in itertools.combinations(list(sets.values())[:_MOST_TIMES], 2):
+            apart = {_ARITHMETIC.subtract(first, second).copy_abs() for first in one for second in other} - {Decimal(0)}
+            found |= apart if day is None else apart | {_ARITHMETIC.subtract(day, seconds) for seconds in apart}
+    return found
 
 
 def two_years(number: Number, text: str) -> tuple[int, int] | None:
@@ -447,6 +501,17 @@ _TWO_NUMBERS = re.compile(
     rf"(?P<first>{_START}\d?)(?:\s?[-–—]\s?|\s(?:to|zu|à|a|к)\s)"
     rf"(?P<only_second>\d\d)(?!\w|[.,:]\d|\s?[{PERCENT_SIGNS}‰])"
 )
+# So many times of a text are compared with each other.
+_MOST_TIMES = 16
+_AFTER_CURRENCY = re.compile(rf"(?:[{CURRENCIES}]|\b(?:{CURRENCY_CODES}))[-−–]?\s?[-−–]?\Z")
+# What stands behind the time that one is ahead of another.
+_FASTER = re.compile(
+    r"\s(?:faster|slower|quicker|earlier|later|longer|shorter|sooner|ahead|behind|schneller|langsamer|früher|später|länger|kürzer"
+    r"|(?:de\s)?(?:plus|moins)\s(?:vite|rapide|tôt|tard|long|court|lent)|más\s(?:rápid|tempran|tarde|larg|cort|lent)|antes|después"
+    r"|быстрее|медленнее|раньше|позже|дольше|короче)"
+)
+# "4h21", which is also how long something takes.
+_JOINED_TIME = re.compile(r"\d{1,2}[hH]\d\d")
 _CLOCK_DIGITS = re.compile(r"\d+")
 _GERMAN_BEHIND = re.compile(r"\s(?:[A-ZÄÖÜ]\w|\d)")
 _SIGN_BEFORE = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰])[{_SIGNS}]\Z")
@@ -518,6 +583,7 @@ _MEASURE = re.compile(
     rf"|{'|'.join(_with_capitals(row[3]) for row in _UNIT_TABLE)}){_ENDS}(?!\s?[·⋅*^])|{_any_of(_SPACELESS_SIGNS)})"
 )
 _CURRENCY_WORDS = "euros?|dollars?|francs?|franken|pesos?|pounds?|yen|rub\\w+|руб\\w*"
+_CURRENCY_BEHIND = re.compile(rf"\s?(?:[{CURRENCIES}]|(?:(?i:{_CURRENCY_WORDS})|{CURRENCY_CODES})(?!\w))")
 # Digits that can be a time: "8.30", "0915", "1430 hours", "5 in the afternoon", "7 am", "at 8". An amount of money
 # and one with another unit than hours are none.
 _NO_TIME = (
@@ -532,6 +598,8 @@ _DIGITS_OF_A_TIME = re.compile(
     rf"|(?<=0)\d{{3}}(?!\w|[.,]\d)|\d{{3}}\s?(?:hours|hrs|h|local|GMT|UTC)\b"
     rf"|\d?(?:\sam\b|{_A_PERIOD})|(?:(?<=[Aa]t\s\d)|(?<=[Uu]m\s\d)|(?<=las\s\d))\d?(?!\w|[.,:]\d|{_NO_TIME}))"
 )
+# Units whose sign can also be a scale, as in "6.87 m".
+_LETTERS_OF_UNITS = {("length", Decimal(1)): "m", ("mass", Decimal(1_000_000)): "t"}
 # The sizes of the units for each kind of measure.
 _SIZES: dict[str, list[Decimal]] = {}
 for _kind, _size, _, _ in _UNIT_TABLE:
@@ -851,6 +919,11 @@ def _composed(match: re.Match[str]) -> Number | None:
 def _unit_behind(match: re.Match[str]) -> tuple[str, Decimal] | None:
     """What the unit behind a number measures, and its size. A letter such as the m in "5 m" is one too."""
     scale = match["unit"] is None or match["unit"].strip().casefold() in SCALE_WORDS
+    if not scale and (
+        _AFTER_CURRENCY.search(match.string, max(0, match.start() - 5), match.start()) is not None
+        or _CURRENCY_BEHIND.match(match.string, match.end()) is not None
+    ):
+        return None  # "$5 m", "5 m euros"
     measure = _MEASURE.match(match.string, match.end() if scale else match.start("unit"))
     return None if measure is None else _unit_of(measure[1])
 
@@ -1434,6 +1507,8 @@ def compare_numbers(wanted: Number, seen: Number) -> str | None:
 
     Only the evidence can hold a list: 8,6 in a claim is not 8 and 6.
     """
+    if _is_length_of(wanted, seen) or _is_length_of(seen, wanted):
+        return SAME
     found = _compare_readings(wanted, seen)
     if found is None and "date" not in (wanted.kind, seen.kind):
         if _may_be_one_time(wanted, seen) or _may_be_one_amount(wanted, seen):
@@ -1460,10 +1535,14 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
     theirs = {value.copy_abs() for value in (seen.value, *seen.others) if not (wanted.bare and value in seen.bare)}
     if wanted.firm and seen.firm and wanted.kind == seen.kind:
         # "1.5 M" and "1.5 B" are read as 1.5 and are not the same.
-        shown = not _is_open_point(wanted) or seen.decimal == "." or wanted.swapped == seen.swapped
+        # 1.500 is not certainly 1.5, on either side.
+        shown = not _is_open_point(seen) and (not _is_open_point(wanted) or seen.decimal == ".")
+        shown = shown or (wanted.swapped is not None and wanted.swapped == seen.swapped)
         alike = SAME if wanted.mark == seen.mark and shown else UNCLEAR
         if wanted.value == seen.value:
-            return alike
+            letter = _LETTERS_OF_UNITS.get(wanted.unit) if wanted.unit == seen.unit else None
+            named = {wanted.mark, seen.mark} == {"", letter}
+            return SAME if named and shown else alike  # "6.87 metres" for "6.87 m"
         if rounds_to(seen.value, wanted.value, wanted.places):
             years = not wanted.mark and _is_year(wanted.text) and _is_year(seen.text)
             exact = years or _says_all_or_nothing(wanted)
@@ -1509,6 +1588,14 @@ def _readings(wanted: Number) -> list[Decimal]:
 def _is_time(wanted: _Time, seen: _Time) -> bool:
     """Whether a time is another one. Without seconds it is any second of its minute."""
     return wanted[:2] == seen[:2] and wanted[2] in (None, seen[2])
+
+
+def _is_length_of(time: Number, part: Number) -> bool:
+    """Whether a number is a part of the length of time that is written as in "4h21"."""
+    if time.kind != "time" or part.seconds is None or part.kind != "number":
+        return False
+    hour, minute, _ = time.value
+    return part.seconds == hour * 3600 + minute * 60 and _JOINED_TIME.fullmatch(time.text) is not None
 
 
 def _times_of(number: Number) -> tuple[_Time, ...]:
@@ -1668,6 +1755,7 @@ class _Moments:
         self._by_other_time: dict[tuple[int | None, ...], Number] = {}
         self.by_hour: dict[int, Number] = {}  # those that have no minutes
         self.by_seconds: dict[Decimal, tuple[int, int]] = {}
+        self.joined: dict[Decimal, Number] = {}  # those written like "4h21", by their seconds
         for moment in first.values():
             if moment.kind == "time":
                 self._by_time.setdefault(moment.value, moment)
@@ -1677,6 +1765,8 @@ class _Moments:
                     self._by_other_time.setdefault(other[:2], moment)
                 for _, _, seconds, _ in _measures(moment):
                     self.by_seconds.setdefault(seconds, (moment.start, moment.end))
+                if _JOINED_TIME.fullmatch(moment.text) is not None:
+                    self.joined.setdefault(Decimal(moment.value[0] * 3600 + moment.value[1] * 60), moment)
                 for hour in _hours_alone(moment):
                     self.by_hour.setdefault(hour, moment)
                 continue
@@ -1707,6 +1797,10 @@ class _Moments:
             keys += [("day", month, day)] if year is None else [("month", year, month)] if day is None else []
         found = {date.start: date for key in keys for date in self._by_date.get(key, ())}
         return [found[start] for start in sorted(found)]
+
+
+# Stands for the mark of a number such as ``1.500``, whose value is not certain.
+_OPEN_POINT = "?"
 
 
 class NumberIndex:
@@ -1787,6 +1881,7 @@ class NumberIndex:
         self._unnamed: dict[tuple[int, int], re.Match[str]] | None = None
         self._perhaps: dict[tuple[int | None, ...], tuple[int, int]] | None = None
         self._in_lengths: set[int] = set()
+        self._lengths: dict[Decimal, tuple[int, int]] = {}
         self._amounts: dict[tuple[str, Decimal], tuple[list[Decimal], list[tuple[int, int]]]] = {}
 
     def _find_rows(self) -> tuple[list[str], set[str]]:
@@ -1902,6 +1997,8 @@ class NumberIndex:
                 relation = UNCLEAR if wanted.mark else word[0]
                 if found is None or (relation == SAME and found[0] != SAME):
                     found = relation, word[1]
+            if (found is None or found[0] != SAME) and (place := self._with_unit(wanted)) is not None:
+                found = SAME, place
             if found is None and (place := self._parts_of_list(wanted)) is not None:
                 found = UNCLEAR, place
             if found is None and wanted.kind != "date" and (place := self._otherwise(wanted)) is not None:
@@ -1931,6 +2028,28 @@ class NumberIndex:
         for kind, size, low, high in _amounts_meant(wanted):
             places += self._amounts_between(kind, size, low, high)
         return min(places, default=None)
+
+    def _with_unit(self, wanted: Number) -> tuple[int, int] | None:
+        """The first place of the same number with its unit written out or as a letter, or of the same length of time."""
+        if wanted.seconds is not None:
+            joined = self._moments.joined.get(Decimal(wanted.seconds))
+            return None if joined is None else (joined.start, joined.end)
+        if wanted.kind == "time" and _JOINED_TIME.fullmatch(wanted.text) is not None:
+            if self._perhaps is None:
+                self._perhaps = self._find_times()
+            return self._lengths.get(Decimal(wanted.value[0] * 3600 + wanted.value[1] * 60))
+        letter = None if wanted.unit is None else _LETTERS_OF_UNITS.get(wanted.unit)
+        if letter is None or wanted.mark not in ("", letter) or not wanted.firm:
+            return None
+        same, _ = self._table(digits_of(format(wanted.value.copy_abs(), "f")))
+        key = wanted.kind, "" if wanted.mark else letter, wanted.value
+        shown = not _is_open_point(wanted) or self._decimal == "."
+        place = self._first([same.get(key, {}) if shown else {}, same.get((*key, wanted.swapped), {})])
+        if place is None or self._clean[max(0, place[0] - 1) : place[0]] == ",":  # a field of a row
+            return None
+        pattern = _NUMBERS[2 if self._clean[place[1] - 1] in _DECIMAL_FRACTIONS and place[1] - place[0] == 1 else 0]
+        match = next(pattern.finditer(self._clean, place[0]), None)
+        return place if match is not None and _unit_behind(match) == wanted.unit else None
 
     def _parts_of_list(self, wanted: Number) -> tuple[int, int] | None:
         """The place of the first part of a number such as 13,14 if a text without a decimal comma has both parts."""
@@ -1976,10 +2095,10 @@ class NumberIndex:
                     if seconds is not None:
                         parts.append(start - match.start())
                         self._in_lengths.add(start)
-                        lengths[Decimal(seconds)] = min(place, lengths.get(Decimal(seconds), place))
+                        self._lengths[Decimal(seconds)] = min(place, self._lengths.get(Decimal(seconds), place))
                 if known:
                     seen[written] = parts
-        self._amounts["time", Decimal(0)] = _in_order(lengths)
+        self._amounts["time", Decimal(0)] = _in_order(lengths | self._lengths)
         return found
 
     def _amounts_between(self, kind: str, size: Decimal, low: Decimal, high: Decimal) -> list[tuple[int, int]]:
@@ -2060,7 +2179,7 @@ class NumberIndex:
         same, _ = self._table(digits_of(format(readings[0], "f")))
         shown = not _is_open_point(wanted) or self._decimal == "."
         found = [same.get((wanted.kind, wanted.mark, wanted.value), {})] if wanted.firm and shown else []
-        if not shown:
+        if wanted.firm and wanted.swapped is not None:
             found.append(same.get((wanted.kind, wanted.mark, wanted.value, wanted.swapped), {}))
         found.append(same.get((wanted.kind, wanted.mark, _spelled(wanted)), {}))
         if (place := self._first(found)) is not None:
@@ -2151,7 +2270,8 @@ class NumberIndex:
                     continue
                 keys: list[tuple[Any, ...]] = [(number.kind, number.mark, _spelled(number))]
                 if number.firm:
-                    keys.append((number.kind, number.mark, number.value))
+                    if not _is_open_point(number):
+                        keys.append((number.kind, number.mark, number.value))
                     if number.swapped is not None:
                         keys.append((number.kind, number.mark, number.value, number.swapped))
                 for key in keys:
@@ -2174,7 +2294,7 @@ class NumberIndex:
         alike: dict[int, int] = {}
         nearly: dict[int, int] = {}
         for group in range(self._group[-1] + 1 if self._group else 0):
-            for mark, found in ((wanted.mark, alike), (None, nearly)):
+            for mark, found in ((wanted.mark, alike), (None, nearly), *([] if scaled else [(_OPEN_POINT, alike)])):
                 sizes, indexes = self._sizes.get((wanted.kind, group, mark), ([], []))
                 start = (bisect.bisect_left if ends[0] else bisect.bisect_right)(sizes, low)
                 end = (bisect.bisect_right if ends[1] else bisect.bisect_left)(sizes, high)
@@ -2184,7 +2304,7 @@ class NumberIndex:
                 if not scaled:
                     ways = [index for index in ways if not self._written[index][0][-1].isalpha()]
                 if ways:
-                    found[group] = min(ways)
+                    found[group] = min(*ways, found.get(group, ways[0]))
         return ({}, nearly) if _says_all_or_nothing(wanted) else (alike, nearly)
 
     def _by_size(self) -> dict[tuple[str, int, str | None], tuple[list[Decimal], list[int]]]:
@@ -2221,6 +2341,7 @@ class NumberIndex:
             if whole is not None and kind == "number":
                 found.setdefault(("whole", self._group[index]), {}).setdefault(mark, []).append((whole, index))
             if value is not None:
+                mark = _OPEN_POINT if whole is not None else mark
                 found.setdefault((kind, self._group[index]), {}).setdefault(mark, []).append((value, index))
         sizes: dict[tuple[str, int, str | None], tuple[list[Decimal], list[int]]] = {}
         for (kind, group), marks in found.items():

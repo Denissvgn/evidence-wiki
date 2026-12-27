@@ -808,11 +808,13 @@ def test_a_calculation_is_done_again(text, given, expected):
         ("a + 60", {"a": "79"}),
         ("a - 2", {"a": "79"}),
         ("60 / a", {"a": "79"}),
-        ("a * 3", {"a": "79"}),
-        ("a / 3", {"a": "79"}),
+        ("a * 5", {"a": "79"}),
+        ("a / 5", {"a": "79"}),
+        ("a + 3", {"a": "79"}),
+        ("10 - a", {"a": "79"}),
         ("a / 1", {"a": "79"}),
         ("a * (2 * 60)", {"a": "79"}),
-        ("(a + b) * 2 / 3", {"a": "79", "b": "81.4"}),
+        ("(a + b) * 2 / 5", {"a": "79", "b": "81.4"}),
         ("(a + b) / 2 + 2", {"a": "79", "b": "81.4"}),
         ("a / a * 100", {"a": "79"}),
         ("a + 1000 / 100", {"a": "79"}),
@@ -833,10 +835,33 @@ def test_a_calculation_cannot_be_made_to_fit(expression, inputs):
     assert one(SCORES, "Cut by 90 %.", SCORES, calculations=[given]) == ["calculation_not_allowed", "number_not_found"]
 
 
+RACE = "Lind won in 1:58.42, ahead of Roth (1:58.97)."
+
+
+@pytest.mark.parametrize(
+    "text, quoted, expected",
+    [
+        ("Lind won by 0.55 seconds.", RACE, True), ("Lind won by 0.6 s.", RACE, True), ("Lind won by 0.65 seconds.", RACE, False), ("Lind was 0.55 faster.", RACE, True), ("Lind had 0.55 points.", RACE, False), ("Lind won by 0.55.", RACE, False), ("Lind won by 0.55 minutes.", RACE, False),
+        ("It is open for 14 hours a day.", "It is open from 8:00 to 22:00.", True), ("It is open for 15 hours a day.", "It is open from 8:00 to 22:00.", False), ("It has 14 rooms.", "It is open from 8:00 to 22:00.", False), ("It is open for 840 minutes.", "It is open from 8:00 to 22:00.", True),
+        ("It is open for 13 hours a day.", "It is open from 21:00 to 10:00.", True), ("Es dauert 45 Minuten.", "Von 8.15 bis 9.00 Uhr ist Pause.", True), ("Es dauert 55 Minuten.", "Von 8.15 bis 9.00 Uhr ist Pause.", False),
+        ("The trip is 23 minutes faster.", "The trip takes 1 h 52 min instead of 2 h 15 min.", True), ("The trip is 23 minutes faster.", "The trip takes 1:52 instead of 2:15.", True), ("The trip is 32 minutes faster.", "The trip takes 1 h 52 min instead of 2 h 15 min.", False), ("The trip is 0:23 faster.", "The trip takes 1:52 instead of 2:15.", True),
+        ("Er war 23 schneller.", "Er brauchte 1:52 statt 2:15.", True), ("Er war 23 stark.", "Er brauchte 1:52 statt 2:15.", False), ("It took 23 kg.", "The trip takes 1:52 instead of 2:15.", False),
+    ],
+)  # fmt: skip
+def test_how_far_two_times_are_apart_is_a_doubt(text, quoted, expected):
+    assert one(quoted, text, quoted) == ["number_unclear" if expected else "number_not_found"]
+
+
+def test_two_times_are_compared_only_within_one_quote():
+    both = "It opens at 8:00. It closes at 22:00."
+    quotes = [quote("s", part) for part in ("It opens at 8:00.", "It closes at 22:00.")]
+    assert codes(check([source("s", both)], claim("It is open for 14 hours.", *quotes))[0]) == ["number_not_found"]
+
+
 @pytest.mark.parametrize(
     "result, expression, inputs",
     [
-        ("1.5", "a / 60", ["90"]), ("5400", "60 * a", ["90"]), ("2160", "a * 24", ["90"]), ("12.9", "a / 7", ["90"]), ("7.5", "a / 12", ["90"]), ("32850", "a * 365", ["90"]), ("45", "a / 2", ["90"]),
+        ("1.5", "a / 60", ["90"]), ("5400", "60 * a", ["90"]), ("2160", "a * 24", ["90"]), ("12.9", "a / 7", ["90"]), ("7.5", "a / 12", ["90"]), ("32850", "a * 365", ["90"]), ("45", "a / 2", ["90"]), ("270", "a * 3", ["90"]), ("22.5", "a / 4", ["90"]), ("900", "10 * a", ["90"]), ("4680", "a * 52", ["90"]),
         ("81", "(a + b + c) / 3", ["80", "81.5", "81.5"]), ("80.8", "(a + b) / 2", ["80", "81.5"]),
     ],
 )  # fmt: skip

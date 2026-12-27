@@ -1093,11 +1093,11 @@ TIMES = [
     ("19 Uhr", "um 7 Uhr abends", "7 Uhr morgens"), ("17:00", "a las 5 de la tarde", "a las 5 de la mañana"), ("19:00", "в 7 часов вечера", "в 7 утра"), ("7 p.m.", "at 7 in the evening", "at 7 in the morning"),
     ("14:30", "at 2:30 in the afternoon", "02:30"), ("à 8 heures du soir", "20h00", "8 heures du matin"), ("22:00", "10 Uhr nachts", "10 Uhr vormittags"), ("15:00", "à 3 heures de l'après-midi", "03:00"), ("8:15", "um 8:15 Uhr am Morgen", "20:15"),
     ("夜12時", "0:00", "1:00"), ("昼の12時", "12:00", "11:00"), ("夜2時", "午前2時", "午後3時"), ("晚上12点", "00:00", "晚上11点"), ("中午11点半", "11:30", "10:30"), ("深夜1時", "01:00", "午後11時"), ("夕方5時", "17:00", "5 a.m."), ("朝7時", "07:00", "19:00"), ("凌晨12点", "0:00", "12 p.m."), ("下午3点", "15:00", "3 a.m."), ("中午1点", "13:00", "1 a.m."), ("早上8点", "8 a.m.", "晚上8点"),
-    ("午後10時", "午前10時から午後10時まで", "午後11時"), ("1:40.91", "in 1:40.91", "1:40.81"),
+    ("20h30", "à 20 h 30", "21h30"), ("午後10時", "午前10時から午後10時まで", "午後11時"), ("1:40.91", "in 1:40.91", "1:40.81"),
 ]  # fmt: skip
 PERHAPS = [
     ("14:30", "at 2:30", "15:30"), ("2:30 pm", "at 2:30", "3:30 pm"), ("14:05", "The train at 14.05", "14:50"), ("8.30", "at 8:30", "9.31"),
-    ("19:00", "à 19 h", "18:00"), ("20h30", "à 20 h 30", "21h30"), ("19:30", "в 19 часов 30 минут", "18:30"),
+    ("19:00", "à 19 h", "18:00"), ("19:30", "в 19 часов 30 минут", "18:30"),
     ("8:30", "um 8 Uhr 30 begann es", "9:30"), ("2:03:23", "in 2h 03m 23s", "2:03:32"), ("2:03:23", "in 2 hours, 3 minutes and 23 seconds", "2:03:32"), ("3:43", "in 3 min 43 s", "3:34"),
     ("14:30", "at 1430 hours", "14:33"), ("14 h", "at 14:00", "15 h"), ("19", "at 7 p.m.", "18"), ("7 a.m.", "waren 7 am Ende", "8 a.m."), ("0:00", "um 24 Uhr", "1:00"),
     ("8 p.m.", "at eight", "9 p.m."), ("20:00", "at 8", "21:00"), ("12:00", "12 Uhr abends", "13:00"), ("8 Uhr abends", "um 8 Uhr", "9 Uhr abends"), ("13:00", "夜1時", "14:00"),
@@ -1145,6 +1145,18 @@ def test_the_number_of_a_claim_is_no_list():
     assert (number.others, number.fields) == ((8, 6), (8, 6)) and N.turned(number).fields == (-8, -6)
 
 
+def test_a_unit_written_out_is_its_letter_and_a_joined_time_a_length():
+    for claim, evidence, expected in (
+        ("6,87 Metern", "6,87 m weit", "same"), ("6,87 m", "6,87 Metern", "same"), ("5 tonnes", "5 t of it", "same"), ("-5 m", "-5 metres", "same"), ("5 metres", "-5 m", "unclear"), ("5 metres", "$5 m", "unclear"), ("5 m", "$5 m", "same"), ("5 metres", "5 m euros", "unclear"), ("5 metres", "5 m EUR", "unclear"), ("5 m euros", "5 metres", "unclear"), ("5 metres", "5M", "unclear"), ("5 metres", "5 t", "unclear"), ("3⅓ hours", "3 hours", "unclear"), ("3⅓ metres", "3 metres", "unclear"),
+        ("1.500 Metern", "1,5 m", "unclear"), ("6.9 metres", "6.87 m", "unclear"), ("5 million", "5 m", "unclear"), ("4 hours 21 minutes", "in 4h21", "same"), ("4h21", "in 4 hours 21 minutes", "same"), ("4 hours 21 minutes", "at 4:21", "unclear"), ("4 hours 21 minutes", "in 4h22", None), ("4h21", "um 4 Uhr 21 Gäste", "unclear"),
+    ):  # fmt: skip
+        numbers, index = N.read_numbers(evidence), N.NumberIndex(evidence)
+        for wanted in N.read_numbers(claim)[-1:]:
+            found = index.relation(wanted)
+            assert (found and found[0]) == expected, (claim, evidence)
+            assert expected in [N.compare_numbers(wanted, seen) for seen in numbers], (claim, evidence)
+
+
 def test_a_list_without_blanks_is_one_in_a_claim_too():
     for claim, evidence, expected in (
         ("trials [12,15]", "trials 12 and 15", True), ("Groups 1,2 and 3", "Groups 1, 2 and 3", True), ("sections 13,14", "sections 13 and 14", True), ("Gruppen 1,2 und 3", "2 von 1", True), ("les 5,6 et 7", "5 ou 6", True),
@@ -1159,7 +1171,10 @@ def test_a_point_in_front_of_three_digits_is_open_unless_a_text_shows_its_sign()
     for claim, evidence, expected in (
         ("1.500 Mio.", "1,5 Mio.", "unclear"), ("1.500 kg", "1,5 kg", "unclear"), ("1.500 kg", "1.5 kg", "same"), ("3.200", "3,2; 2,75", "unclear"), ("1.500", "1,5000", "unclear"), ("1.500", "1½", "unclear"), ("1.500", "1500", "unclear"), ("1.500", "1500 und 0.5", "unclear"),
         ("1.500", "1.500", "same"), ("1.500 %", "1.500%", "same"), ("1.500 und 0,5", "1,5", None), ("1.500 und 0,5", "1.500", "same"), ("1.500 and 0.5", "1.5", "same"), ("1.500", "2,5", None), ("1,500", "1500", "same"), ("1,500", "1.5", "unclear"),
-        ("1.234", "1,2344", "unclear"), ("1.234", "1.2344", "rounded"), ("1.500", "1.498 Gäste", "unclear"), ("1500", "1.498 Gäste", "unclear"), ("1.500", "1498", "unclear"), ("1.500", "1398", None), ("12", "12.345", "rounded"), ("12", "12,345", None),
+        ("1.234", "1,2344", "unclear"), ("1.234", "1.2344", "rounded"), ("1.500", "1.498 Gäste", "unclear"), ("1500", "1.498 Gäste", "unclear"), ("1.500", "1498", "unclear"), ("1.500", "1398", None), ("12", "12.345", "unclear"), ("12", "12,345", None),
+        # The same where the evidence has the open point.
+        ("1,5 kg", "1.500 kg", "unclear"), ("1.5 kg", "1.500 kg", "unclear"), ("1,5 Mio.", "1.500 Mio.", "unclear"), ("1,50", "1.500", "unclear"), ("1,2 kg", "1.234 kg", "unclear"), ("1.2", "1.234 and 0.5", "rounded"), ("1.5", "1.500 of 12.75", "same"), ("1,5", "1.500 und 2,25", None),
+        ("1,2 %", "1.234 %", "unclear"), ("1.234 %", "1.234%", "same"), ("1.500 m", "1.500 Metern", "same"), ("1,5 Metern", "1.500 m", "unclear"), ("1,6", "1.500", None), ("1500", "1,500", "same"),
     ):  # fmt: skip
         wanted, seen = N.read_numbers(claim)[0], N.read_numbers(evidence)[0]
         found = N.NumberIndex(evidence).relation(wanted)
@@ -1334,6 +1349,6 @@ def test_number_words_that_are_not_read_are_seen():
 def test_a_number_can_have_its_scale_elsewhere():
     for wanted, text, expected in (
         ("1.2 million", "Revenue | 1,234 |", True), ("1.23 billion", "1,234", True), ("1.2 billion", "1,234,567", True), ("-1.2 million", "-1,234", True), ("1.3 million", "1,234", False),
-        ("2 million", "in 2019", False), ("2 million", "in 2019 and 2,019", True), ("1.0 million", "1,024 pages", False), ("1.2 million", "1,234-page", False), ("1,200,000", "1,234", False), ("1.2M", "1,234", True), ("€1.2bn", "1,234", True), ("1.2m", "in 2019", False), ("1.2 kg", "1,234", False), ("5%", "5", False), ("1.2 million", "", False),
+        ("2 million", "in 2019", False), ("2 million", "in 2019 and 2,019", True), ("1.0 million", "1,024 pages", False), ("1.2 million", "1,234-page", False), ("1,200,000", "1,234", False), ("1.2M", "1,234", True), ("1.2 million", "1.234", True), ("€1.2bn", "1,234", True), ("1.2m", "in 2019", False), ("1.2 kg", "1,234", False), ("5%", "5", False), ("1.2 million", "", False),
     ):  # fmt: skip
         assert N.NumberIndex(text).has_without_scale(one(wanted)) is expected, (wanted, text)

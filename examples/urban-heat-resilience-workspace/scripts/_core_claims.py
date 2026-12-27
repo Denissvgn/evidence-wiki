@@ -153,8 +153,8 @@ FINDINGS = {
          "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
          "The calculation cannot be read, uses more than + - * / and the numbers that are allowed, or does not use every "
-         "input. Allowed are 100 and 1000; 2, 7, 12, 24, 60 and 365 to multiply or divide by; and the number of inputs to "
-         "divide by, for an average."),
+         "input. Allowed are 100 and 1000; 2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 to multiply or divide by; and the "
+         "number of inputs to divide by, for an average."),
         ("calculation_unused", "problem", "exact", "record_calculation",
          "The text does not hold the result of the calculation, and has a number that the evidence does not show."),
         ("calculation_not_needed", "unclear", "exact", "drop_calculation",
@@ -288,8 +288,8 @@ _ARITHMETIC = Context(
 )
 _POLICY = {"mode": "rounded", "precision": 28, "scale": None, "rounding": "ROUND_HALF_EVEN"}
 _FACTORS = (100, 1000)
-# These only multiply and divide: halves, days of a week, months of a year, hours, minutes and days.
-_ONLY_FACTORS = (2, 7, 12, 24, 60, 365)
+# These only multiply and divide: parts, quarters and tens, days of a week, weeks and months of a year, hours, minutes, days.
+_ONLY_FACTORS = (2, 3, 4, 7, 10, 12, 24, 52, 60, 365)
 
 
 # --------------------------------------------------------------------------- texts
@@ -1352,6 +1352,8 @@ class _Numbers:
         found = self._judge(number)
         if found[1] == "number_not_found" and (year := full_year(number, text)) is not None:
             return self._judge(year)
+        if found[1] == "number_not_found" and any(near.has_times_apart(number, text) for near in self._not_read):
+            return UNCLEAR, "number_unclear", None  # a calculation takes no times
         if found[1] == "number_unclear" and (years := two_years(number, text)) is not None:
             if any(years in near.years for near in self._not_read):  # "2019-2020" for "2019/20"
                 return "evidence", None, None
@@ -1822,8 +1824,8 @@ def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
             expression=described(
                 text(1024),
                 "How the result follows from the inputs: their names, + - * /, parentheses and the numbers 100 "
-                'and 1000, such as "(new - old) / old * 100". The numbers 2, 7, 12, 24, 60 and 365 may multiply or '
-                'divide, and the number of inputs may divide, for an average such as "(a + b + c) / 3".',
+                'and 1000, such as "(new - old) / old * 100". The numbers 2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 '
+                'may multiply or divide, and the number of inputs may divide, for an average such as "(a + b + c) / 3".',
             ),
             inputs=described(
                 _core_requests.mapping(one_input, name=64, most=LIMITS["inputs_per_calculation"]),

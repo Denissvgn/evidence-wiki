@@ -1160,6 +1160,16 @@ def test_the_largest_request_takes_a_few_seconds(name):
     assert (result["refusal"], len(result["numbers"])) == (None, MOST)
 
 
+def test_differences_of_times_are_looked_up_and_not_compared_one_by_one():
+    given = [
+        " ".join(f"{place % 11 + 1}:{(place * 7 + fact) % 60:02}:{(place * 13 + fact * 3) % 60:02}" for place in range(24))
+        for fact in range(256)
+    ]
+    answer = " ".join(f"It took {900_000 + place}.5 seconds." for place in range(128))
+    assert len(timed(answering(answer, given))["numbers"]) == 128
+    assert codes(check("Lind won by 0.55 seconds [1].", ["Lind won in 1:58.42, ahead of Roth (1:58.97)."])) == ["number_unclear"]
+
+
 def test_a_number_that_a_fact_has_in_a_way_that_is_not_read_is_a_doubt():
     for answer, fact, expected in (
         ("There were 200 [1].", "There were two hundred left.", ["number_may_be_a_word"]),
