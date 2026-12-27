@@ -74,6 +74,8 @@ def rounds(slug, before, after, sources):
 for name in ("LIMITS", "LEVELS", "FINDINGS", "NEGATIONS", "ABBREVIATIONS", "REFUSALS", "DOUBTED"):
     CASES.constant(name)
 CASES.value("schemas", "all")
+# The command ``describe`` prints these texts, and no function of the stem returns them.
+CASES.constant("_GAPS")
 
 # The schemas are built once, while the module is loaded; ``schemas:all`` holds what these return.
 for helper in ("_calculation_shape", "_request_schemas", "_result_shape", "_outcome_shape", "_finding_shape",
@@ -1078,6 +1080,29 @@ numbers_of("outcome-unclear", SMALL, ("a", "It took 7 minutes.", ["s"]))
 numbers_of("no-findings", [source("s", "7 floors")], ("a", "7 floors", ["s"]))
 numbers_of("nothing-is-computed-without-quotes", [source("s", SCORES)], ("a", "It is 14.5 then.", ["s"]))
 
+
+# One source is asked about numbers that are written alike and differ in one respect: what it answers for the
+# first of them is not the answer for the second.
+numbers_of("a-number-written-with-a-zero-in-front", [source("s", "The car has a GPT-7 assistant.")],
+           ("a", "We tested 7 of them.", ["s"]), ("b", "They met in room 07.", ["s"]))
+numbers_of("the-same-hour-in-the-other-half-of-the-day", [source("s", "The bus left at 20:00.")],
+           ("a", "Er kam um 8 Uhr morgens.", ["s"]), ("b", "Er ging um 8 Uhr abends.", ["s"]))
+numbers_of("an-hour-with-and-without-its-half-of-the-day", [source("s", "Er kam um 19 Uhr.")],
+           ("a", "Sie kam um 7 Uhr morgens.", ["s"]), ("b", "Er kam um 7 Uhr.", ["s"]))
+numbers_of("a-day-that-is-certain-and-one-that-is-not", [source("s", "7. Treffen\n8. Mai")],
+           ("a", "Der Termin ist am 8. Mai.", ["s"]), ("b", "7. Termin\n8. Mai", ["s"]))
+numbers_of("the-same-digits-with-another-scale-letter", [source("s", "利益は5百万円。")],
+           ("a", "利益は5百万。", ["s"]), ("b", "Sales reached 5M.", ["s"]))
+numbers_of("the-same-digits-with-another-unit", [source("s", "It took 1.5 hours.")],
+           ("a", "It took 90 minutes and weighed 90 kg.", ["s"]))
+numbers_of("digits-with-and-without-a-time-of-day", [source("s", "We left at 8:00.")],
+           ("a", "We saw 8 cars.", ["s"]), ("b", "We met at 8.", ["s"]))
+numbers_of("the-same-hours-in-two-lengths-of-time", [source("s", "It took 150 min.")],
+           ("a", "The walk took 2 h 05.", ["s"]), ("b", "The climb took 2 h 5.", ["s"]))
+numbers_of("the-same-digits-as-a-list-and-as-a-decimal", [source("s", "Gruppen 1 und 2; 3,5 %.")],
+           ("a", "Der Anteil war 1,2; sonst 2,5 %.", ["s"]), ("b", "Gruppen 1,2 und 3 stiegen um 2,5 %.", ["s"]))
+numbers_of("the-same-list-with-and-without-a-decimal-comma", [source("s", "The mean was 1.25.")],
+           ("a", "Die Werte [1,2] sind gemessen.", ["s"]), ("b", "Die Werte [1,2] und 0,5 sind gemessen.", ["s"]))
 
 # ----------------------------------------------------------------------------- calculations
 
