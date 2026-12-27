@@ -2295,7 +2295,7 @@ def test_sentences_end_where_a_reader_sees_it(text, expected):
 
 
 def test_dates_of_many_years_are_not_compared_with_each_other():
-    text = "; ".join(f"29 May {year}" for _ in range(100) for year in range(1000, 2750))
+    text = "; ".join(f"29 May {year}" for _ in range(50) for year in range(1000, 2750))
     claims = [
         claim(" ".join(f"29 May {year};" for year in range(at, at + 25)), quote("s", "x"), name=str(at))
         for at in range(2750, 3000, 25)

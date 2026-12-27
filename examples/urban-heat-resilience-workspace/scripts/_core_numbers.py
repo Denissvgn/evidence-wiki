@@ -1533,29 +1533,29 @@ def _cjk_date(match: re.Match[str]) -> Number | None:
 
 def _named_date(text: str, name: re.Match[str], earliest: int, latest: int) -> Number | None:
     """The date around the name of a month, between two places: with a day before or after it, or with only a year."""
-    start, end, day, year = name.start(), name.end(), None, None
-    ended = name.group()[-1] == "." and name.group()[:-1] not in _SHORT_MONTHS
+    start, end, written, day, year = name.start(), name.end(), name.group(), None, None
+    month = written.rstrip(".")
+    ended = written[-1] == "." and written[:-1] not in _SHORT_MONTHS
     if start < earliest or end > latest or text[start - 1 : start].isalnum() or text[start - 1 : start] == "_":
         return None
-    before, after = _DAY_BEFORE.search(text, max(earliest, start - 12), start), _DAY_AFTER.match(text, end, latest)
+    before = _DAY_BEFORE.search(text, max(earliest, start - 12), start)
     if before and 1 <= int(before[1]) <= 31:
         start, day = before.start(), int(before[1])
-    elif after and not ended and 1 <= int(after[1]) <= 31 and name.group().rstrip(".") in _ENGLISH_MONTHS:
-        if _GERMAN_IN.search(text, max(0, start - 4), start) is None:
+    elif not ended and month in _ENGLISH_MONTHS:
+        after = _DAY_AFTER.match(text, end, latest)
+        if after and 1 <= int(after[1]) <= 31 and _GERMAN_IN.search(text, max(0, start - 4), start) is None:
             end, day = after.end(), int(after[1])
     if ended:
         end -= 1
     elif (match := _YEAR_AFTER.match(text, end, latest)) is not None:
         end, year = match.end(), int(match[1])
     if start < name.start() and before and before[2]:  # a day with a point
-        shared = name.group().rstrip(".") in _SHARED_MONTHS
-        if name.group().rstrip(".") not in _GERMAN_MONTHS and (year is None or not shared):
+        if month not in _GERMAN_MONTHS and (year is None or month not in _SHARED_MONTHS):
             start, day = name.start(), None  # the point ends a sentence
     if day is None and year is None:
         return None
-    firm = day is not None or not name.group().startswith("Mars")  # "NASA's Mars 2020"
-    month = _MONTH_NUMBERS[name.group().rstrip(".").lower()]
-    return Number(text[start:end], start, end, "date", (year, month, day), firm=firm)
+    firm = day is not None or not written.startswith("Mars")  # "NASA's Mars 2020"
+    return Number(text[start:end], start, end, "date", (year, _MONTH_NUMBERS[month.lower()], day), firm=firm)
 
 
 def _decimal_sign(bodies: Iterable[str]) -> str | None:
@@ -3055,29 +3055,38 @@ class NumberIndex:
                 self._parts.setdefault(date, match.span())
         dates = [date for date in self._moments.all if date.kind == "date" and date.value[0] is not None]
         starts = [date.start for date in dates]
+
+        def is_apart(match: re.Match[str]) -> bool:
+            at = bisect.bisect_right(starts, match.start()) - 1
+            return at < 0 or match.start() >= dates[at].end
+
         found = [
             (name.start(), name.end(), _MONTH_NUMBERS[name.group().rstrip(".").lower()])
-            for name in _MONTH_NAME.finditer(self.text)
+            for name in filter(is_apart, _MONTH_NAME.finditer(self.text))
             if not self.text[max(0, name.start() - 1) : name.start()].isalnum()
         ]
-        found += [(sign.start(), sign.end(), int(sign[1])) for sign in _CJK_MONTH.finditer(self.text)]
+        found += [(sign.start(), sign.end(), int(sign[1])) for sign in filter(is_apart, _CJK_MONTH.finditer(self.text))]
         for start, end, month in sorted(found):
-            at = bisect.bisect_right(starts, start) - 1
-            if at < 0 or start >= dates[at].end:
-                self._parts.setdefault((None, month, None), (start, end))
+            self._parts.setdefault((None, month, None), (start, end))
 
     def _find_days(self) -> None:
         """The days without a month of their own that stand close to a date, in its month."""
-        seen: dict[tuple[int | None, int], int] = {}  # up to where the text was gone through for a month
+        days = [(day.start(), day.end(), int(day[1])) for day in _DAY_ALONE.finditer(self._undated)]
+        if not days:
+            return
+        starts = [start for start, _, _ in days]
+        seen: dict[tuple[int | None, int], int] = {}  # up to where the days were gone through for a month
         for date in self._moments.all:
             if date.kind != "date":
                 continue
             year, month, _ = date.value
-            start, end = max(0, date.start - _CLOSE, seen.get((year, month), 0)), date.end + _CLOSE
-            for day in _DAY_ALONE.finditer(self._undated, start, end):
-                if not self._undated[day.end() : day.end() + 1].isdecimal():  # the end may be inside a number
-                    self._parts.setdefault((year, month, int(day[1])), day.span())
-            seen[year, month] = end - 2
+            at, last = seen.get((year, month), 0), date.end + _CLOSE
+            at = max(at, bisect.bisect_left(starts, date.start - _CLOSE))
+            while at < len(days) and days[at][1] <= last:
+                start, end, day = days[at]
+                self._parts.setdefault((year, month, day), (start, end))
+                at += 1
+            seen[year, month] = at
 
     def _day(self, year: int | None, day: int) -> tuple[int, int] | None:
         """The first place of a day with its year after it, or of the day alone if no year is asked for."""
