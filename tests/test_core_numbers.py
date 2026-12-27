@@ -102,14 +102,30 @@ def test_a_date_is_read_in_every_form(text, value):
     [
         ("am 25. Dezember 2026", (2026, 12, 25), (), True), ("Montag 25. Dezember 2026", (2026, 12, 25), (), True), ("(25. Dezember)", (None, 12, 25), (), True),
         ("am 8. April 2024", (2024, 4, 8), (), True), ("Montag, 8. April 2024", (2024, 4, 8), (), True), ("vom 3. bis 8. August 2024", (2024, 8, 8), (), True),
-        ("fell to 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True), ("stieg auf 8. September 2024", (2024, 9, 8), ((2024, 9, None),), True),
-        ("8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("ab\n## 8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True),
-        ("8. Mai", (None, 5, 8), (), False), ("32. Mai 2024", (2024, 5, None), (), True), ("ab\n 8. Mai", (None, 5, 8), (), False), ("am 08. Mai", (None, 5, 8), (), True),
+        ("Stand: 8. April 2024", (2024, 4, 8), (), True), ("stieg auf 8. September 2024", (2024, 9, 8), (), True), ("am 08. Mai", (None, 5, 8), (), True),
+        # An English sentence can end in front of a name that German has too.
+        ("fell to 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True), ("Scores were 12, 10, 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True),
+        ("Score 8. April 2024 had the best", (2024, 4, 8), ((2024, 4, None),), True), ("Score 8. April 2024 " + "x " * 30 + "the best", (2024, 4, 8), (), True), ("fell to 8. Mai 2024", (2024, 5, 8), (), True), ("the case. " + "x " * 60 + "8. April 2024", (2024, 4, 8), (), True),
+        ("am 8. Jan. 2024", (2024, 1, 8), (), True), ("am 8. Sept 2024", (2024, 9, 8), (), True), ("8. Dez. 2024", (2024, 12, 8), (), True), ("am 8. Okt.", (None, 10, 8), (), True),
+        ("am 8. Mai. Es", (None, 5, 8), (), True), ("am 8. Mai.", (None, 5, 8), (), True),
+        ("8. Feb. 2024", (2024, 2, 8), (), True), ("fell to 8. Nov. 2024", (2024, 11, 8), ((2024, 11, None),), True),
+        # At the start of a line it is an item of a list if the line before has the number before it.
+        ("8. Mai 2024", (2024, 5, 8), (), True), ("8. Mai", (None, 5, 8), (), True), ("ab\n## 8. Mai 2024", (2024, 5, 8), (), True),
+        ("7. x\n8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("9) x\n\n ## 8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True),
+        ("7. x\n8. Mai", (None, 5, 8), (), False), ("7. x\n8. April 2024", (2024, 4, 8), ((2024, 4, None),), True), ("6. x\n8. Mai 2024", (2024, 5, 8), (), True),
+        ("1. x\n1. Mai 2024", (2024, 5, 1), ((2024, 5, None),), True), ("7. am 8. Mai 2024", (2024, 5, 8), (), True), ("7. x\r\n\r\n8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("9. x\ny\n8. Mai 2024", (2024, 5, 8), (), True), ("10. x\n8. Mai 2024", (2024, 5, 8), (), True),
+        ("7. x\ny\n8. Mai 2024", (2024, 5, 8), (), True), ("7. x\nam 8. Mai 2024", (2024, 5, 8), (), True), ("7. " + "x" * 900 + "\n8. Mai", (None, 5, 8), (), False),
+        ("32. Mai 2024", (2024, 5, None), (), True), ("am 32. Mai 2024", (2024, 5, None), (), True),
     ],
 )  # fmt: skip
 def test_a_german_day_is_certain_where_its_point_is_nothing_else(text, value, others, firm):
     date = N.read_numbers(text)[-1]
     assert (date.kind, date.value, date.others, date.firm) == ("date", value, others, firm)
+
+
+def test_a_german_day_can_be_the_first_item_of_a_list():
+    text = "1. Januar 2024: A\n\n2. Februar 2024: B\n7. Mai: C"
+    assert [(date.others, date.firm) for date in N.read_numbers(text)] == [(((2024, 1, None),), True), (((2024, 2, None),), True), ((), True)]
 
 
 def test_a_date_with_two_readings_keeps_both():
@@ -142,13 +158,23 @@ def test_what_no_calendar_or_clock_has_is_no_date_or_time(text):
         ("20-25 May 2020", [("20", "number"), ("25 May 2020", "date")]),
         ("Due:25 December", [("25 December", "date")]),
         ("24:00 or 23:59:60", [("24:00", "time"), ("23:59:60", "time")]),
-        ("It fell to 8. April was better.", [("8", "number")]),
+        ("It fell to 8. April was better.", [("8", "number")]), ("Am 8. April.", [("8", "number")]), ("Am 8. Okt 2020", [("8", "number"), ("2020", "number")]),
         ("It fell to 8. January 2024 was better.", [("8", "number"), ("January 2024", "date")]),
         ("10. März und 11. März 2020", [("10. März", "date"), ("11. März 2020", "date")]),
         ("8.5.2019年3月", [("8.5", "number"), ("2019年3月", "date")]),
         ("2025年8月5日 10:30", [("2025年8月5日", "date"), ("10:30", "time")]),
         ("5 May 2025年8月", [("5 May", "date"), ("2025年8月", "date")]),
         ("10:12月5日", [("10:12", "time"), ("5", "number")]),
+        # A number behind the name of a month is a day only in English, and only if nothing makes it another number.
+        ("In May 5,000 came", [("5,000", "number")]), ("In May 50,000 came", [("50,000", "number")]), ("In May 2.5 mm fell", [("2.5", "number")]),
+        ("In May 5% left", [("5%", "percent")]), ("In May 5 % left", [("5 %", "percent")]), ("In May 5‰ left", [("5‰", "percent")]), ("In May 5 percent left", [("5 percent", "percent")]),
+        ("In May 5 million came", [("5 million", "number")]), ("In May 5 millionaires came", [("May 5", "date")]), ("In May 5k came", [("5", "number")]), ("In May 5 people", [("May 5", "date")]),
+        ("On May 5,2020", [("May 5,2020", "date")]), ("On May 5,20201", [("5,20201", "number")]), ("On May 5, 2020", [("May 5, 2020", "date")]), ("In May,2020", [("May,2020", "date")]),
+        ("On May 5th", [("May 5th", "date")]), ("May 5th, 2020", [("May 5th, 2020", "date")]), ("May 5thousand", [("5thousand", "number")]), ("On May 5. It", [("May 5", "date")]), ("May 5, 6", [("May 5", "date"), ("6", "number")]),
+        ("Im April 20 Fälle", [("20", "number")]), ("im April 20 Fälle", [("20", "number")]), ("In April 20 cases", [("April 20", "date")]), ("Tim April 20", [("April 20", "date")]),
+        ("Im Mai 20 Fälle", [("20", "number")]), ("En mayo 20 casos", [("20", "number")]), ("5 Mars 2020", [("5 Mars 2020", "date")]),
+        # Chinese and Japanese letters stand beside a date or time without a blank.
+        ("午前10:15に", [("10:15", "time")]), ("截至2026-12-25日", [("2026-12-25", "date")]), ("は25.12.2026に", [("25.12.2026", "date")]), ("は25.12.26に", [("25.12.26", "date")]),
     ],
 )
 def test_dates_and_times_stand_beside_each_other(text, expected):
@@ -199,10 +225,18 @@ def test_a_day_with_a_point_is_no_marker_of_a_list():
         ("Von Januar bis März 2020", {"January 2020": "Januar", "February 2020": None}), ("Entre enero y marzo de 2020", {"January 2020": "enero"}),
         ("5 January to 3 March 2020", {"January 2020": "January"}), ("January rose. March 2020 fell", {"January 2020": None}),
         ("January was cold, and then came March 2020", {"January 2020": None}), ("January 2019 to March 2020", {"January 2020": None}),
-        ("March 2020 and January", {"January 2020": None}), ("XJanuary and March 2020", {"January 2020": None}),
+        ("March 2020 and January", {"January 2020": "January"}), ("XJanuary and March 2020", {"January 2020": None}),
+        ("It began in April 2020. In May they came, in 2021 not. June", {"May 2020": "May", "May 2021": "2021", "June 2021": "June", "June 2020": None}),
+        ("Vom 5. Mai bis 8. Juni 2020", {"May 2020": "Mai"}), ("В 2020 году в январе", {"January 2020": "январе"}),
         ("2024年1月至6月", {"June 2024": "6月", "January 2024": "same", "May 2024": None}), ("2024年1月、2月、3月", {"February 2024": "2月", "March 2024": "3月"}),
         ("2024年4月から9月まで、10月", {"September 2024": "9月", "October 2024": "10月"}), ("1月和2024年6月", {"January 2024": None}),
-        ("2024年1月。6月", {"June 2024": None}), ("２０２４年１月至６月", {"June 2024": "６月"}),
+        ("2024年1月。6月", {"June 2024": "6月"}), ("２０２４年１月至６月", {"June 2024": "６月"}), ("2024年1-6月", {"January 2024": "1", "June 2024": "6月", "March 2024": "2024"}),
+        ("2024年1、2月", {"January 2024": "1", "February 2024": "2月"}), ("2024年11-12月", {"January 2024": "2024", "November 2024": "11"}),
+        # A year in no date that can be read leaves the month open.
+        ("nell'ottobre 2020", {"October 2020": "2020", "October 2021": None}), ("in 2020, and 5 of them", {"5 October 2020": "2020", "6 October 2020": None}),
+        ("in 2.2020 and 2020.5", {"October 2020": None}), ("May 2020, June 2021", {"May 2021": None, "June 2020": None}),
+        ("12020 came. In June", {"June 2020": None, "June 1202": None}), ("2.2020 came. In June", {"June 2020": None}), ("2020,5 came. In June", {"June 2020": None}),
+        ("January 5 to March 3, 2020", {"January 2020": "January"}),
     ],
 )  # fmt: skip
 def test_a_month_may_have_its_year_from_the_one_beside_it(text, claims):
@@ -222,13 +256,68 @@ def test_a_month_may_have_its_year_from_the_one_beside_it(text, claims):
         ("１，２３４．５", {"１，２３４．５": "1234.5"}), ("１０，２０", {"１０": "10", "２０": "20"}), ("3，5", {"3": "3", "5": "5"}),
         ("１，２３４５", {"１": "1", "２３４５": "2345"}), ("共5，另300人", {"5": "5", "300": "300"}), ("5，300", {"5": "5", "300": "300"}),
         ("第１．次", {"１": "1"}), ("１２％", {"１２％": "12"}), ("１．2024年", {"１": "1", "2024": "2024"}), ("は１．2024", {"１": "1", "2024": "2024"}),
-        ("１．１０人", {"１": "1", "１０": "10"}), ("は\n １２．５", {"１２": "12", "５": "5"}), ("は１２．５", {"１２．５": "12.5"}), ("０．６２", {"０．６２": "0.62"}),
-        ("1．10人", {"1": "1", "10": "10"}), ("は1．10", {"1．10": "1.10"}), ("＋5", {"＋5": "5"}), ("－5", {"－5": "-5"}), ("１－５", {"１": "1", "５": "5"}),
+        ("１．１０人", {"１．１０": "1.10"}), ("は\n １２．５", {"１２．５": "12.5"}), ("は１２．５", {"１２．５": "12.5"}), ("０．６２", {"０．６２": "0.62"}),
+        ("1．10人", {"1．10": "1.10"}), ("は1．10", {"1．10": "1.10"}), ("１．２．３", {}), ("１２３．５", {"１２３．５": "123.5"}),
+        ("１．５，０００人", {"１": "1", "５，０００": "5000"}), ("１．５,000人", {"１": "1", "５,000": "5000"}), ("１．５，０人", {"１．５": "1.5", "０": "0"}), ("＋5", {"＋5": "5"}), ("－5", {"－5": "-5"}), ("１－５", {"１": "1", "５": "5"}),
     ],
 )  # fmt: skip
 def test_full_width_signs_belong_to_a_number_only_between_its_digits(text, numbers):
     assert {number.text: str(number.value) for number in N.read_numbers(text)} == numbers
     assert all(text[number.start : number.end] == number.text for number in N.read_numbers(text))
+
+
+def test_a_full_width_point_behind_the_first_number_of_a_line_leaves_a_marker_open():
+    for text, others in (
+        ("１．１０人", [1, 10]), ("は\n\u3000１２．５％", [12, 5]), ("1．10人", [1, 10]), ("０．６２", []), ("１２３．５", []), ("は１．１０人", []),
+    ):  # fmt: skip
+        assert list(one(text).others) == others, text
+    assert (one("１．１０人").places, one("は１．１０人").places) == (2, 2)
+    assert [str(number.value) for number in N.read_numbers("１．" + "２" * 27)] == ["1." + "2" * 27] and not N.read_numbers("１．" + "２" * 28)
+    for claim, text, relation in (
+        ("は１２．５％", "１２．５％が", "same"), ("１２．５％が", "は１２．５％", "same"), ("12.5%", "１２．５％が", "same"), ("5%", "１２．５％が", "unclear"),
+        ("1.234 und 0,5", "１．２３４人", "same"), ("10", "１．１０人", "unclear"), ("2024", "１．２０２４年", "unclear"), ("は１．１０人", "10人", None), ("は１．１１人", "１．１０人", None),
+    ):  # fmt: skip
+        found = N.NumberIndex(text).relation(N.read_numbers(claim)[0])
+        assert (found and found[0]) == relation, (claim, text)
+
+
+@pytest.mark.parametrize(
+    "text, claims",
+    [
+        ("Vom 5. bis 8. Mai 2020", {"5 May 2020": "5", "8 May 2020": "same", "6 May 2020": None, "5 May 2021": None, "5 June 2020": None}),
+        ("Del 5 al 8 de mayo de 2020", {"5 May 2020": "5"}), ("2025年8月5日至8日", {"8 August 2025": "8", "9 August 2025": None}),
+        ("Vom 5. bis 8. Mai, 2020", {"5 May": "5", "5 May 2020": "5"}), ("5, 6 and 7 May 2020 and 9", {"6 May 2020": "6", "9 May 2020": "9"}),
+        # What stands in another date is no day of this one.
+        ("5 May 2020 and 8 June 2020", {"8 May 2020": None, "5 June 2020": None}), ("5 May and 8 June 2020", {"5 May 2020": "5 May", "8 May 2020": None}), ("8. června 2020", {"8 June 2020": "8. června 2020"}),
+        ("8 May 2020: 30% and 12 % rain, 7", {"30 May 2020": None, "12 May 2020": None, "7 May 2020": "7"}),
+        # It can also be a version.
+        ("2020.03.18は", {"18 March 2020": "2020.03.18", "March 2020": "2020.03.18", "18 April 2020": None, "17 March 2020": None}), ("2020. 3. 18. napján", {"18 March 2020": "2020. 3. 18"}),
+        ("Vom 5. bis 8. Mai. Das war 2020", {"5 May 2020": "5"}), ("5. bis 8. Mai 2020", {"5 May 2020": "5"}), ("8 May 2020\n5 of them", {"5 May 2020": None}),
+        ("8 May 2020: 5.6 and 7:3", {"5 May 2020": None, "6 May 2020": None, "7 May 2020": None, "3 May 2020": None}),
+        ("1.2020.3.18", {"18 March 2020": None}), ("v2020.3.18", {"18 March 2020": None}), ("2020.3.18.1", {"18 March 2020": None}), ("2020.3.181", {"18 March 2020": None}),
+        ("5 of them\n8 May 2020", {"5 May 2020": None}), ("5 of them, which is why they came, " + "x" * 20 + " 8 May 2020", {"5 May 2020": None}),
+        ("8 May 2020 " + "x" * 38 + "12", {"1 May 2020": None}), ("1.5 and 2:7 on 8 May 2020", {"5 May 2020": None, "7 May 2020": None}),
+    ],
+)  # fmt: skip
+def test_a_day_may_have_its_month_from_a_date_beside_it(text, claims):
+    index = N.NumberIndex(text)
+    for claim, shown in claims.items():
+        found = index.relation(one(claim))
+        if shown in (None, "same"):
+            assert (found and found[0]) == shown, claim
+        else:
+            assert found[0] == "unclear" and text[slice(*found[1])] == shown, claim
+
+
+def test_the_first_day_that_has_its_month_from_a_date_beside_it_is_shown():
+    assert N.NumberIndex("5 and 8 May 2020. 5 and 9 May 2020").relation(one("5 May 2020")) == ("unclear", (0, 1))
+
+
+def test_a_letter_behind_a_number_can_be_read_as_a_scale():
+    for text, value, places in (("$50M", "50000000", -6), ("-1.5bn", "-1500000000", -8), ("1.2億", "120000000", -7), ("5 t", "5000000000000", -12), ("50", "50", 0), ("10²", "10", 0), ("50 million", "50000000", -6)):
+        number = N.by_scale(one(text))
+        assert (number.value, number.places, number.mark) == (Decimal(value), places, "^2" if text == "10²" else ""), text
+    assert N.by_scale(one("1.234k")).swapped == (Decimal(1234000), -3)
 
 
 def test_digits_that_are_a_thousand_or_a_decimal_keep_both_readings():
@@ -401,11 +490,28 @@ def test_a_range_holds_two_numbers():
         ("8", "It fell to 8. April 2024 was better", {"unclear": "8. April 2024"}),
         ("9 April 2024", "It fell to 8. April 2024 was better", {"unclear": "8. April 2024"}),
         ("9 May 2024", "It fell to 8. April 2024 was better", {}),
-        ("am 2. Februar 2024", "2. Februar 2024: Bericht B", {"unclear": "2. Februar 2024"}),
+        ("am 2. Februar 2024", "2. Februar 2024: Bericht B", {"same": "2. Februar 2024"}),
+        ("am 2. Februar 2024", "1. Januar 2024: A\n2. Februar 2024: B", {"unclear": "2. Februar 2024"}),
+        ("im Februar 2024", "1. Januar 2024: A\n2. Februar 2024: B", {"same": "2. Februar 2024"}),
         ("2. Februar 2024: B", "2. Februar 2024: Bericht B", {"same": "2. Februar 2024"}),
         ("2. Februar 2024: B", "am 2. Februar 2024", {"same": "2. Februar 2024"}),
         ("2. Februar 2024: B", "im Februar 2024", {"unclear": "Februar 2024"}),
-        ("am 8. Mai", "8. Mai war besser", {"unclear": "8. Mai"}),
+        ("am 8. Mai", "8. Mai war besser", {"same": "8. Mai"}),
+        ("am 8. Mai", "7. A\n8. Mai war besser", {"unclear": "8. Mai"}),
+        ("in January 2020", "Janvier 2020 : 30 cas", {"same": "Janvier 2020"}),
+        ("in January 2020", "Январь 2020: 30", {"same": "Январь 2020"}),
+        ("in October 2020", "Okt. 2020: 30", {"same": "Okt. 2020"}),
+        ("in January 2020", "30 cas, janv. 2020", {"same": "janv. 2020"}),
+        ("in March 2020", "en mars 2020", {"same": "mars 2020"}),
+        ("5 March 2020", "le 5 Mars 2020", {"same": "5 Mars 2020"}),
+        ("in January 2020", "janv 2020", {"unclear": "2020"}),
+        ("5 September 2020", "Sep 5, 2020", {"same": "Sep 5, 2020"}),
+        ("in March 2020", "NASA's Mars 2020 rover", {"unclear": "Mars 2020"}),
+        ("in March 2020", "in Mar. 2020", {"same": "Mar. 2020"}),
+        ("in August 2020", "three years ago. 2020 was", {"unclear": "2020"}),
+        ("20", "Im Mai 20 Fälle", {"same": "20"}),
+        ("20", "En mayo 20 casos", {"same": "20"}),
+        ("20 May", "May 20 was", {"same": "May 20"}),
         ("8. Mai war besser", "am 8. Mai", {"same": "8. Mai"}),
         ("9. Mai war besser", "am 8. Mai", {}),
         ("2025", "٢٠٢٥-٠٨-٠٥", {"same": "٢٠٢٥"}),
@@ -661,6 +767,7 @@ def test_the_place_shown_is_where_the_number_stands(text, claim, shown):
         ("25", "25.12.2026", "unclear"),
         ("12", "25.12.2026", None),
         ("2026 %", "25.12.2026", None),
+        ("2026 m", "25.12.2026", "unclear"),
         ("25.12.2026", "2026", None),
         ("10", "10:15", None),
         ("10:15", "10:15:04", "same"),

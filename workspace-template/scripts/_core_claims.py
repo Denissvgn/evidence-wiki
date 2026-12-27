@@ -34,6 +34,7 @@ from _core_numbers import (
     NAMED,
     NUMBER_WORDS,
     OPEN_SCALE,
+    OPEN_SCALES,
     PERCENT_SIGNS,
     PERCENT_WORDS,
     POINT_WORDS,
@@ -45,6 +46,7 @@ from _core_numbers import (
     UNCLEAR,
     Number,
     NumberIndex,
+    by_scale,
     compare_numbers,
     digits_of,
     has_names_with_digits,
@@ -948,7 +950,8 @@ def _same_number_otherwise(mine: str, other: str) -> bool:
 
 _TOKEN = re.compile(r"\s*(?:([-+*/])|(\()|(\))|([A-Za-z][A-Za-z0-9_]*|\d+(?![A-Za-z_\d])))")
 _HUNDRED = re.compile(r"(?<!\w)100(?!\d)")
-_TIMES_A_HUNDRED = re.compile(r"\*[\s(]*100(?!\d)|(?<!\w)100[\s)]*\*")
+_SCALES = {*OPEN_SCALES, *(scale.upper() for scale in OPEN_SCALES)}
+_TIMES_A_HUNDRED = re.compile(r"\*[\s(]*100(?!\d)|(?<!\w)100[\s)]*[*/]")
 
 
 def _neutral(expression: str, names: dict[str, str]) -> str | None:
@@ -1056,12 +1059,23 @@ def _calculation(
     if not all(_mark_fits(mark, marks) for mark in left_out):
         return "calculation_input_not_found", None, False
     named = number_meant(stated, numbers)
-    standing = SAME
+    written = stated if named is None else named
+    standing: str | None = SAME
     if named is not None and compare_numbers(stated, named) != SAME:
         standing = _may_stand_for(named, [number for number, _ in inputs.values()], expression)
-        named = None if standing is None else named
+    sums = not {"*", "/"} & set(expression)
+    if named is not None and standing is not None and sums and not _mark_fits(named.mark, marks):
+        standing = UNCLEAR  # 150M and 50M are not 200
     try:
-        relation = _gives(expression, inputs, stated if named is None else named)
+        relation = None
+        if standing is not None and not (
+            sums and len({written.mark, *marks} & _SCALES) > 1
+        ):  # 1.2B and 300M are not 301.2B
+            relation = _gives(expression, inputs, written)
+        if relation is None and _gives_by_scale(expression, inputs, written):
+            standing = relation = UNCLEAR
+        if standing is None:
+            named, relation = None, _gives(expression, inputs, stated)
     except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
         return "calculation_not_allowed", None, False
     if relation is None:
@@ -1088,11 +1102,11 @@ def _may_stand_for(named: Number, inputs: list[Number], expression: str) -> str 
 
 
 def _mark_fits(mark: str, marks: set[str]) -> bool:
-    """Whether a calculation may leave out what stands behind a number, such as the M of "$50M", given that of all inputs.
+    """Whether what stands behind a number, such as the M of "$50M", fits ``marks``, that of all inputs of a calculation.
 
-    It may if every input has the same. The letters m and t can also be units, of which the other numbers show nothing.
+    It does if every input has the same. The letters m and t can also be units, of which the other numbers show nothing.
     """
-    return not mark or marks == {mark} or (mark in ("m", "t") and marks <= {"", mark})
+    return marks == {mark} or any({mark, *marks} <= {"", unit} for unit in ("m", "t"))
 
 
 def _gives(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> str | None:
@@ -1125,6 +1139,17 @@ def _gives(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Numbe
                     return SAME
                 found = UNCLEAR
     return found
+
+
+def _gives_by_scale(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> bool:
+    """Whether an expression gives a number if letters are read as scales, as in $1.2B and $300M, which are $1.5B."""
+    scaled = {name: (by_scale(number), held) for name, (number, held) in inputs.items()}
+    if by_scale(stated) == stated and scaled == inputs:
+        return False
+    try:
+        return _gives(expression, scaled, by_scale(stated)) is not None
+    except _computation_expression.ComputationInvalid:  # too large only with its scales
+        return False
 
 
 def _read(number: Number, sign: str | None) -> tuple[Decimal, int]:
@@ -1575,7 +1600,8 @@ def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
         number=described(
             text(128),
             "The number as it is written where it is taken from, with its percent sign or scale word: 25% counts as "
-            "25 and 150 million as 150000000. Without them, it stands for the only number there that has these digits.",
+            "25 and 150 million as 150000000. Without them, it stands for the only number there that has these digits; a "
+            "letter such as the M of $50M has to stand behind all inputs then.",
         ),
     )
     return described(

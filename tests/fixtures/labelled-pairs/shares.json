@@ -28,13 +28,13 @@
   "another month": {
    "note": 15,
    "nothing": 12,
-   "problem": 58,
-   "unclear": 3
+   "problem": 56,
+   "unclear": 5
   },
   "another year": {
    "note": 74,
-   "problem": 129,
-   "unclear": 19
+   "problem": 122,
+   "unclear": 26
   },
   "digit changed": {
    "note": 58,
@@ -43,8 +43,8 @@
   },
   "digits in the wrong order": {
    "note": 27,
-   "problem": 207,
-   "unclear": 62
+   "problem": 206,
+   "unclear": 63
   },
   "negation": {
    "nothing": 10,
@@ -74,8 +74,8 @@
   "swap": {
    "note": 5,
    "nothing": 122,
-   "problem": 8,
-   "unclear": 8
+   "problem": 6,
+   "unclear": 10
   },
   "unit": {
    "nothing": 15,
@@ -100,7 +100,7 @@
  "citations": {
   "cites another fact, with numbers": {
    "all": 331,
-   "number_in_other_fact": 284
+   "number_in_other_fact": 283
   },
   "cites another fact, without numbers": {
    "all": 111,
