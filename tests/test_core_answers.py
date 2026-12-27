@@ -676,6 +676,33 @@ def test_a_calculation_is_done_again_with_the_numbers_of_the_facts(text, given, 
     assert {finding["place"]["path"] for finding in result["findings"]} == paths
 
 
+def test_a_calculation_may_leave_out_the_sign_of_a_percentage():
+    known = ["It rose to 3.6%.", {"before_pct": "3.5"}, "3.5 million or 3.5%"]
+    given = calculation("0.1", "a - b", a=(1, "3.6"), b=(2, "3.5"))
+    assert codes(check("Up by 0.1 percentage points [1, 2].", known, [given])) == ["number_from_calculation"]
+    given = calculation("0.1", "a - b", a=(1, "3.6"), b=(3, "3.5"))
+    assert "calculation_input_not_found" in codes(check("Up by 0.1 percentage points [1, 3].", known, [given]))
+    named = [{"now_pct": "3.6", "count": 7}, {"before_pct": "3.5"}, {"count": "3.6"}, {"before": "3.5"}]
+    given = calculation("0.1", "a - b", a=(1, "3.6"), b=(2, "3.5"))
+    assert codes(check("Up by 0.1 percentage points [1, 2].", named, [given])) == ["number_from_calculation"]
+    given = calculation("0.1", "a - b", a=(3, "3.6"), b=(4, "3.5"))
+    assert "calculation_unused" in codes(check("Up by 0.1 percentage points [3, 4].", named, [given]))
+
+
+def test_what_fits_only_by_an_open_reading_of_a_fact_is_unclear():
+    given = calculation("2750", "a + b", a=(1, "1.250"), b=(2, "1.500"))
+    arms = ["Arm A got 1.250 mg.", "Arm B got 1.500 mg."]
+    for more, expected in ([], "number_unclear"), (["Placebo: 0.5 mg."], "number_unclear"), (["Placebo: 0,5 mg."], "number_from_calculation"):
+        found = check("Together 2750 mg [1, 2].", arms + more, [given])
+        assert codes(found) == [expected], more
+    assert codes(check("Together 2750 mg [3].", [*arms, "Placebo: 0.5 mg."], [given])) == ["number_not_found"]
+    assert codes(check("Together 2750 mg [3].", [*arms, "Placebo: 0,5 mg."], [given])) == ["number_in_other_fact"]
+    given = calculation("2.550", "a + b", a=(1, "1250"), b=(1, "1300"))
+    assert codes(check("Zusammen 2.550 [1].", ["Es waren 1250 und 1300, je 0,5.", "It was 0.5."], [given])) == ["number_from_calculation"]
+    given = calculation("2750", "a + b", a=(1, "1.250"), b=(1, "1.500"))
+    assert "calculation_wrong" in codes(check("Together 2750 mg [1].", ["1.250 mg, 1.500 mg and 0.5 mg"], [given]))
+
+
 def test_the_order_of_the_inputs_does_not_decide_which_fault_is_reported():
     faults = {"a": {"fact_number": 9, "number": "1"}, "b": {"fact_number": 1, "number": "about"}}
     for inputs in (faults, dict(reversed(faults.items()))):

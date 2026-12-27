@@ -655,6 +655,179 @@ def test_what_is_no_arithmetic_is_never_parsed(expression):
         ]
 
 
+@pytest.mark.parametrize(
+    "text, claimed, given",
+    [
+        ("It rose to 3.6%, up from 3.5%.", "Up by 0.1 percentage points.", calculation("0.1", "a - b", a="3.6", b="3.5")),
+        ("It rose to 3.6%, up from 3.5%.", "Up by 0.1 percentage points.", calculation("0.1 percentage points", "a - b", a="3.6%", b="3.5")),
+        ("Sales were 150 million, then 200 million.", "Up 50 million.", calculation("50", "b - a", a="150", b="200 million")),
+        ("Lima is at 150 msnm and Puno at 3827 msnm.", "Puno lies 3,677 m higher.", calculation("3,677", "a - b", a="3827", b="150")),
+        ("Von 22.414 Personen sind 11.736 Frauen und 10.618 Männer, also 47,4 %.", "Es fehlen 60 Personen.", calculation("60", "a - (b + c)", a="22.414", b="11.736", c="10.618")),
+        ("Es waren 1.250 von 2.500 Orten.", "That is 50%.", calculation("50%", "a / b * 100", a="1.250", b="2.500")),
+        ("Es waren 1.250 und 1.300 Orte, also 9,5 %.", "Together 2,550 places.", calculation("2,550", "a + b", a="1.250", b="1.300")),
+        ("Es waren 1.250 und 1.300 Orte, also 9,5 %.", "Zusammen 2.550 Orte.", calculation("2.550", "a + b", a="1.250", b="1.300")),
+        ("Es waren 1.250 und 1.300 Orte.", "Zusammen 2.550 Orte.", calculation("2.550", "a + b", a="1.250", b="1.300")),
+        ("Es waren 1.250 und 1.300 Orte, also 9,5 %.", "Together 2.55 thousand places.", calculation("2.55 thousand", "a + b", a="1.250", b="1.300")),
+        ("It was $150M, then $200M.", "Up by $50M.", calculation("50", "b - a", a="150", b="200")),
+        ("It was $12M in 4 quarters.", "That is $3M each.", calculation("3M", "a / b", a="12M", b="4")),
+        ("It was 12M of 15M.", "That is 80%.", calculation("80%", "a / b * 100", a="12", b="15")),
+        ("It rose from 12 m to 15 metres.", "By 3 m.", calculation("3", "b - a", a="12", b="15")),
+        ("Er wog 50 t und 70 Tonnen.", "Together 120 t.", calculation("120", "a + b", a="50", b="70")),
+        ("There were 4.8 of 100.", "It is 5.0% or 5%.", calculation("5", "a / b * 100", a="4.8", b="100")),
+        ("There were 4.8 of 100.", "It is 5% or 5.0%.", calculation("5", "a / b * 100", a="4.8", b="100")),
+        ("There were 12 cases in 48 towns.", "That is 25%.", calculation("25", "100 * (a / b)", a="12", b="48")),
+        ("There were 12 cases in 48 towns.", "That is 25%.", calculation("25", "100 / b * a", a="12", b="48")),
+        ("It was $100M, then $200M.", "It is 2 times as much.", calculation("2", "b / a", a="100", b="200")),
+        ("There were 12 cases in 48 towns, then 6.", "Down by 12.5 percentage points.", calculation("12.5", "a / b * 100 - c / b * 100", a="12", b="48", c="6")),
+        ("There were 12 cases in 48 towns.", "That is 25%.", calculation("25", "a / b * 100", a="12", b="48")),
+        ("It was 20.0% in June and 35.4% in July.", "Together 55.4%.", calculation("55.4", "a + b", a="20.0", b="35.4")),
+        ("It was 60% of them.", "The other 40% were not.", calculation("40", "100 - a", a="60")),
+    ],
+    ids=["points", "one with its sign", "millions", "metres", "thousands", "share of thousands", "another decimal sign", "the same decimal sign",
+         "both as they are written", "scale", "letters", "a letter that is given", "letters of the inputs", "metres of one input", "tonnes", "places", "places the other way", "hundred first", "a hundred divided", "a ratio of letters", "points of shares", "share", "sum", "rest"],
+)  # fmt: skip
+def test_a_calculation_takes_a_number_as_the_text_means_it(text, claimed, given):
+    assert set(one(text, claimed, text, calculations=[given])) <= {"number_from_calculation"}
+
+
+@pytest.mark.parametrize(
+    "text, claimed, given, code",
+    [
+        ("It rose to 3.6%, up from 3.5%.", "Up by 0.2 percentage points.", calculation("0.2", "a - b", a="3.6", b="3.5"), "calculation_wrong"),
+        ("It rose to 3.6%, up from 3.5%.", "Up by 0.1 percentage points.", calculation("0.1", "a - b", a="3.7", b="3.6"), "calculation_input_not_found"),
+        ("There were 61 samples, then 31.", "Together 92% samples.", calculation("92", "a + b", a="61", b="31"), "calculation_unused"),
+        ("There were 61 samples, then 31.", "Together 192% samples.", calculation("192", "a + b + 100", a="61", b="31"), "calculation_unused"),
+        ("There were 61 samples, then 31.", "Together 1092% samples.", calculation("1092", "1000 + a + b", a="61", b="31"), "calculation_unused"),
+        ("There were 61 samples.", "That is 61000% of it.", calculation("61000", "a * 1000", a="61"), "calculation_unused"),
+        ("There were 61 samples, then 31.", "Together 92 percentage points.", calculation("92", "a + b", a="61", b="31"), "calculation_unused"),
+        ("It was $150M and then $200B.", "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "calculation_wrong"),
+        ("It was 12M of 15B.", "That is 80%.", calculation("80%", "a / b * 100", a="12", b="15"), "calculation_wrong"),
+        ("It was 150 k and then 200 k.", "Up by 50 m.", calculation("50", "b - a", a="150", b="200"), "calculation_unused"),
+        ("The dose was 1.250 mg, then 1.500 mg, placebo 0.5 mg.", "Together 2750 mg.", calculation("2750", "a + b", a="1.250", b="1.500"), "calculation_wrong"),
+        ("There were 1.500 kg and 2 bags, 0.5 left.", "That is 750 kg each.", calculation("750", "a / b", a="1.500", b="2"), "calculation_wrong"),
+        ("Es waren 1.250 und 1.300 Orte.", "Together 2,550 places, 0.5 of all.", calculation("2,551", "a + b", a="1.250", b="1.300"), "calculation_wrong"),
+        ("There were 1250 and 1300.", "Together 2.550 of them, 0.5 more.", calculation("2.550", "a + b", a="1250", b="1300"), "calculation_wrong"),
+        ("5% of 5 million.", "It is 10.", calculation("10", "a + a", a="5"), "calculation_input_not_found"),
+        ("It is -3.5% now, not 1%.", "It is 4.5.", calculation("4.5", "a + b", a="3.5", b="1"), "calculation_input_not_found"),
+        ("Von 22.414 Personen sind 11.736 Frauen und 10.618 Männer.", "Es fehlen 61 Personen.", calculation("61", "a - (b + c)", a="22.414", b="11.736", c="10.618"), "calculation_wrong"),
+        ("It rose to 3.6%, up from 3.5%.", "By 0.1% or 0.1 points or 0.1 pp.", calculation("0.1", "a - b", a="3.6", b="3.5"), None),
+        ("It rose to 3.6%, up from 3.5%.", "By 0.1% or 0.1 pp.", calculation("0.1", "a - b", a="3.6", b="3.5"), "calculation_unused"),
+        ("It was $1.2B, then $300M.", "Together $301.2B.", calculation("301.2B", "a + b", a="1.2B", b="300M"), "calculation_wrong"),
+        ("It was $1.2B, then $300M.", "Together $301.2.", calculation("301.2", "a + b", a="1.2B", b="300M"), "calculation_wrong"),
+        ("It was $100M, then $300M.", "Together $400B.", calculation("400B", "a + b", a="100M", b="300M"), "calculation_wrong"),
+        ("It was $1.2B, then $300M.", "That is 0.4% of it.", calculation("0.4", "a / b * 100", a="1.2B", b="300M"), "calculation_wrong"),
+        ("It was $1.2B for 4 of them.", "That is $0.3M each.", calculation("0.3M", "a / b", a="1.2B", b="4"), "calculation_wrong"),
+        ("There were 5 m of 3 t.", "Together 8 of them.", calculation("8", "a + b", a="5 m", b="3 t"), "calculation_wrong"),
+        ("It was $1.2B, then $300M.", "That is 5 times as much.", calculation("5", "a / b", a="1.2B", b="300M"), "calculation_wrong"),
+        ("It was 1e+250T, then 1T.", "Together 3T.", calculation("3T", "a + b", a="1e+250T", b="1T"), "calculation_wrong"),
+    ],
+    ids=["wrong", "not there", "a count with a percent sign", "a hundred more", "a thousand more", "a thousand times", "points of counts", "two letters", "letters of the inputs", "another unit", "a settled decimal sign", "a settled decimal sign in a share", "a wrong sum of thousands", "a settled decimal sign in the claim", "two meanings", "sign left out", "wrong thousands", "the plain one", "two meanings of the result",
+         "two scales added", "two scales added, no letter", "a scale in the claim that is not that of the numbers", "a share of two scales", "a part with another scale", "two units added", "two scales divided", "too large by scale"],
+)  # fmt: skip
+def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given, code):
+    found = one(text, claimed, text, calculations=[given])
+    assert code in found if code else not any(name.startswith("calculation") for name in found)
+
+
+@pytest.mark.parametrize(
+    "text, quoted, claimed, given, expected",
+    [
+        # Nothing shows the decimal sign, and only as thousands do the numbers fit.
+        ("Von 22.414 sind 11.736 und 10.618.", None, "Es fehlen 60.", calculation("60", "a - (b + c)", a="22.414", b="11.736", c="10.618"), "number_unclear"),
+        # The text around the quote shows it: once it is a comma, once a point.
+        ("Von 22.414 sind 11.736 und 10.618. Das sind 0,3 %.", "Von 22.414 sind 11.736 und 10.618.", "Es fehlen 60.", calculation("60", "a - (b + c)", a="22.414", b="11.736", c="10.618"), "number_from_calculation"),
+        ("The dose was 1.250 mg, then 1.500 mg. Placebo: 0.5 mg.", "The dose was 1.250 mg, then 1.500 mg.", "Together 2750 mg.", calculation("2750", "a + b", a="1.250", b="1.500"), "number_unclear"),
+        ("Es waren 1.250 g, dann 1.500 g. Placebo: 0,5 g.", "Es waren 1.250 g, dann 1.500 g.", "Together 2.75 g.", calculation("2.75", "a + b", a="1.250", b="1.500"), "number_unclear"),
+        # A comma in the claim fits a comma in the evidence, and nothing else shows it.
+        ("There were 1250 and 1300, 0.5 each.", None, "Zusammen 2.550.", calculation("2.550", "a + b", a="1250", b="1300"), "number_unclear"),
+        ("Es waren 1250 und 1300, je 0,5.", None, "Zusammen 2.550.", calculation("2.550", "a + b", a="1250", b="1300"), "number_from_calculation"),
+        # 50 is no difference of 150M and 200M, and 50M none of 150 and 200, however the calculation writes them.
+        ("It was $150M and then $200M.", None, "It rose by $50.", calculation("50", "b - a", a="150", b="200"), "number_unclear"),
+        ("It was €150k and then €200k.", None, "It rose by €50.", calculation("50", "b - a", a="150k", b="200k"), "number_unclear"),
+        ("It was $150 and then $200.", None, "It rose by $50M.", calculation("50M", "b - a", a="150", b="200"), "number_unclear"),
+        # A letter may be a scale, or one of several.
+        ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150 million", "a + b", a="100M", b="50M"), "number_unclear"),
+        ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150", "a + b", a="100", b="50"), "number_unclear"),
+        ("It was $100 million, then $50 million.", None, "Together $150M.", calculation("150M", "a + b", a="100 million", b="50 million"), "number_unclear"),
+        ("It was $100 million, then $50 million.", None, "Together $150M.", calculation("150", "a + b", a="100", b="50"), "number_unclear"),
+        ("It was $100m, then $50 million.", None, "Together $150 million.", calculation("150 million", "a + b", a="100m", b="50 million"), "number_unclear"),
+        ("It was $1.2B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b", a="1.2B", b="300M"), "number_unclear"),
+        ("It was $1.24B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b", a="1.24B", b="300M"), "number_unclear"),
+        ("It was $1.2B, then $300M.", None, "It was 4 times as much.", calculation("4", "a / b", a="1.2B", b="300M"), "number_unclear"),
+        ("１.２億円と3000万円だった。", None, "合計は1.5億円だった。", calculation("1.5億", "a + b", a="１.２億", b="3000万"), "number_unclear"),
+        ("Three sold at $1.234M each, 0,5 more.", None, "Together $3.702 million.", calculation("3.702 million", "a * b", a="3", b="1.234M"), "number_unclear"),
+        ("It was $150M for 1000 people.", None, "That is $150,000 each.", calculation("150,000", "a / b", a="150M", b="1000"), "number_unclear"),
+        ("It was $150M for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150M", b="3"), "number_unclear"),
+        ("It was 5 m for 2 t.", None, "That is 2.5 each.", calculation("2.5", "a / b", a="5 m", b="2 t"), "number_unclear"),
+        ("It was 150 m for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150 m", b="3"), "number_from_calculation"),
+        ("It was $150M for 3 of them.", None, "That is $50M each.", calculation("50", "a / b", a="150", b="3"), "number_from_calculation"),
+        ("It was $150 and then $200.", None, "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "number_unclear"),
+        ("It was 12M of 1000.", None, "That is 1.2%.", calculation("1.2%", "a / b * 100", a="12", b="1000"), "number_unclear"),
+        # Metres and tonnes beside a scale.
+        ("Laying costs €2k per metre for 150 m.", None, "That makes €300k.", calculation("300", "a * b", a="2", b="150"), "number_from_calculation"),
+        ("The pipe cost €30k for 150 m.", None, "That is €0.2k per metre.", calculation("0.2k", "a / b", a="30k", b="150 m"), "number_from_calculation"),
+        ("The pipe cost €30k for 150 m.", None, "That is €200 per metre.", calculation("200", "a / b", a="30k", b="150 m"), "number_unclear"),
+        ("5 t 共3万元。", None, "每吨0.6万元。", calculation("0.6万", "a / b", a="3万", b="5 t"), "number_from_calculation"),
+        ("It cost $30B for 150 m people.", None, "That is $200 each.", calculation("200", "a / b", a="30B", b="150 m"), "number_unclear"),
+        # The factor between two scales, written out.
+        ("It cost $30B for 150M people.", None, "That is $200 each.", calculation("200", "a * 1000 / b", a="30B", b="150M"), "number_unclear"),
+        ("It was $1.2B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b / 1000", a="1.2B", b="300M"), "number_unclear"),
+        ("It was $1.2B, then $300M.", None, "Together $1,500M.", calculation("1,500M", "a * 1000 + b", a="1.2B", b="300M"), "number_unclear"),
+        ("It was $150M for 3M people.", None, "That is $50 each.", calculation("50", "a / b", a="150M", b="3M"), "number_from_calculation"),
+        ("It sold 3 at $50M each.", None, "Together $150M.", calculation("150M", "a * b", a="3", b="50M"), "number_from_calculation"),
+        # What is left of two percentages may be one, and their difference is one of points.
+        ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10", "a - b", a="60", b="50"), "number_unclear"),
+        ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10%", "a - b", a="60", b="50"), "number_from_calculation"),
+        ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10", "(a - b) * 1000 / 1000", a="60", b="50"), "number_unclear"),
+        ("It was 60%.", None, "The other 40% stayed.", calculation("40", "100 - a", a="60"), "number_from_calculation"),
+    ],
+    ids=["open", "comma around", "point around", "comma around, read with a point", "comma in the claim only", "comma in both", "no letter in the claim", "no letter in the claim, given", "a letter only in the claim",
+         "a word in the claim", "a word in the claim, left out", "a letter in the claim", "a letter in the claim, left out", "a small letter and a word", "two letters", "two letters, rounded", "two letters in a ratio", "two signs", "a letter and thousands", "a letter for each of many", "a letter of one input left out", "two units in a ratio", "a unit left out", "a letter for each of three", "a letter only in the claim, left out", "a letter of one input",
+         "a price per metre times metres", "a price per metre", "a price per metre without its scale", "a price per tonne", "a small letter as a scale", "a factor between two scales", "a factor in a sum", "a factor before a sum",
+         "a ratio of letters", "a letter in a product",
+         "left or difference", "with its sign", "a thousand is no hundred", "rest of a hundred"],
+)  # fmt: skip
+def test_a_calculation_that_fits_only_by_an_open_reading_is_unclear(text, quoted, claimed, given, expected):
+    assert one(text, claimed, quoted or text, calculations=[given]) == [expected]
+
+
+@pytest.mark.parametrize(
+    "text, claimed, expected",
+    [
+        ("１２．５％が賛成した。", "調査では１２．５％が賛成した。", []), ("平均気温\n２５．３\n２６．１", "平均気温は２５．３度だった。", []), ("１．１０人が参加した。", "10人が参加した。", ["number_unclear"]),
+        ("Vom 5. bis 8. Mai 2020 fielen 30 mm.", "Am 5. Mai 2020 fielen 30 mm.", ["number_unclear"]), ("Im Januar des Jahres 2020: 30.", "Im Januar 2020: 30.", ["number_unclear"]),
+        ("It began in May 2020. In June, 30 joined.", "In June 2020, 30 joined.", ["number_unclear"]), ("It began in May 2020. In June 2021, 30 joined.", "In June 2020, 30 joined.", ["number_not_found"]),
+        ("Stand 8. April 2024: 30.", "Am 8. April 2024 waren es 30.", []), ("It fell to 8. April 2024 was better.", "It was better on 8 April 2024.", ["number_unclear"]),
+    ],
+)  # fmt: skip
+def test_a_date_or_a_decimal_that_the_evidence_leaves_open_is_unclear(text, claimed, expected):
+    assert one(text, claimed, text) == expected
+
+
+def test_the_start_of_a_quote_is_not_that_of_a_list():
+    text = "7. Mai war kalt.\nAm 8. Mai 2024 stieg der Wert auf 30."
+    assert one(text, "Am 8. Mai 2024 waren es 30.", "8. Mai 2024 stieg der Wert auf 30.") == []
+
+
+def test_a_reading_that_cannot_be_computed_is_passed_over():
+    # As decimals the two differ and as thousands too, but 1.000 - 1 is nothing to divide by only as a decimal.
+    given = calculation("5", "a / (b - c)", a="4,995", b="1,000", c="1")
+    assert one("4,995 of 1,000 and 1.", "It is 5.", "4,995 of 1,000 and 1.", calculations=[given]) == ["number_from_calculation"]
+    given["result"] = "7"
+    assert "calculation_wrong" in one("4,995 of 1,000 and 1.", "It is 7.", "4,995 of 1,000 and 1.", calculations=[given])
+    given = calculation("5", "a / (b - c)", a="4.995", b="1.000", c="1")
+    assert "calculation_not_allowed" in one("4.995 of 1.000 and 1.", "It is 5.", "4.995 of 1.000 and 1.", calculations=[given])
+
+
+def test_a_calculation_with_many_ways_to_write_a_number_takes_no_long_time():
+    ways = " ".join(f"{'0' * zeros}5.{'0' * places}%" for zeros in range(11) for places in range(1, 19))
+    given = calculation("80", "+".join("abcdefghijklmnop"), **dict.fromkeys("abcdefghijklmnop", "5"))
+    claims = [claim("It is 80%.", quote("s", ways), calculations=[given] * 16, name=str(number)) for number in range(32)]
+    started = time.process_time()
+    assert all(codes(row) == ["number_from_calculation"] for row in check([source("s", ways)], *claims))
+    assert time.process_time() - started < 5
+
+
 def test_a_result_of_many_digits_is_compared_exactly():
     text = "It fell from 3 to 2 of them."
     for result, expected in (("." + "9" * 28, "calculation_wrong"), ("1", "number_from_calculation")):
@@ -1186,8 +1359,7 @@ def test_an_input_is_taken_with_its_scale_word_and_percent_sign():
     text = "Sales were 150 million and then 200 million, a margin of 25%."
     given = calculation("50 million", "b - a", a="150 million", b="200 million")
     assert one(text, "Up 50 million.", text, calculations=[given]) == ["number_from_calculation"]
-    given = calculation("50 million", "b - a", a="150", b="200")
-    assert "calculation_input_not_found" in one(text, "Up 50 million.", text, calculations=[given])
+    assert one(text, "Up 50.", text, calculations=[given]) == ["calculation_unused", "number_not_found"]
     given = calculation("2500", "a * 100", a="25%")
     assert one(text, "A sum of 2500.", text, calculations=[given]) == ["number_from_calculation"]
 
@@ -1580,6 +1752,14 @@ def test_an_awkward_request_takes_linear_time(name):
         (
             "It ran at 5 p.m. on Monday. It ended at 6 p.m. North won.",
             ["It ran at 5 p.m. on Monday.", "It ended at 6 p.m.", "North won."],
+        ),
+        (
+            "It lost −0.58 m w.e. over a year. Es sind 3827 m s.n.m. y más. It lost 0.6 m w.e. North did not.",
+            ["It lost −0.58 m w.e. over a year.", "Es sind 3827 m s.n.m. y más.", "It lost 0.6 m w.e.", "North did not."],
+        ),
+        (
+            "Это –0,58 м в.э. в год. It is version a.bc. or b.",
+            ["Это –0,58 м в.э. в год.", "It is version a.bc.", "or b."],
         ),
         (
             "Das ist z.B. North, d.h. 5 Mio. Euro, vgl. Nr. 5. Ende",

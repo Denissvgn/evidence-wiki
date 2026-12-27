@@ -12,10 +12,11 @@ otherwise stand beside almost any count.
 from __future__ import annotations
 
 import bisect
+import functools
 import re
 import unicodedata
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal
 from typing import Any
 
@@ -34,11 +35,22 @@ OPEN_SCALES = {
 PERCENT_SIGNS = "%％"
 PERCENT_WORDS = ("percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent")
 POINT_WORDS = ("percentage point", "percentage points", "pp")
+# English, Russian, German, French and Spanish, each name once. One in small letters also counts with a capital ("mai" is
+# French and German), and a short one that is written here with a point only with it ("Okt. 2020"). Those that end a
+# sentence as another word are left out, such as "ago." and "mar.".
 MONTHS = (
-    ("January", "Jan", "января", "январь"), ("February", "Feb", "февраля", "февраль"), ("March", "Mar", "марта", "март"),
-    ("April", "Apr", "апреля", "апрель"), ("May", "мая", "май"), ("June", "Jun", "июня", "июнь"),
-    ("July", "Jul", "июля", "июль"), ("August", "Aug", "августа", "август"), ("September", "Sept", "Sep", "сентября", "сентябрь"),
-    ("October", "Oct", "октября", "октябрь"), ("November", "Nov", "ноября", "ноябрь"), ("December", "Dec", "декабря", "декабрь"),
+    ("January", "Jan", "января", "январь", "январе", "янв.", "Januar", "janvier", "janv.", "enero", "ene."),
+    ("February", "Feb", "февраля", "февраль", "феврале", "фев.", "февр.", "Februar", "février", "févr.", "febrero", "feb."),
+    ("March", "Mar", "марта", "март", "марте", "März", "Mär.", "mars", "marzo"),
+    ("April", "Apr", "апреля", "апрель", "апреле", "апр.", "avril", "avr.", "abril", "abr."),
+    ("May", "мая", "май", "мае", "mai", "mayo"),
+    ("June", "Jun", "июня", "июнь", "июне", "Juni", "juin", "junio", "jun."),
+    ("July", "Jul", "июля", "июль", "июле", "Juli", "juillet", "juil.", "julio", "jul."),
+    ("August", "Aug", "августа", "август", "августе", "авг.", "août", "agosto"),
+    ("September", "Sept", "Sep", "сентября", "сентябрь", "сентябре", "сент.", "сен.", "septembre", "septiembre", "sept.", "sep."),
+    ("October", "Oct", "октября", "октябрь", "октябре", "окт.", "Oktober", "Okt.", "octobre", "octubre", "oct."),
+    ("November", "Nov", "ноября", "ноябрь", "ноябре", "нояб.", "ноя.", "novembre", "noviembre", "nov."),
+    ("December", "Dec", "декабря", "декабрь", "декабре", "дек.", "Dezember", "Dez.", "décembre", "déc.", "diciembre", "dic."),
 )  # fmt: skip
 NUMBER_WORDS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
@@ -58,7 +70,10 @@ _ARITHMETIC = Context(
 _MAX_DIGITS = 28
 # Blanks and marks that group thousands. A plain blank does so only perhaps.
 _FIXED_BLANKS = "\u00a0\u202f\u2009'’\u066c"
-_SEPARATORS = ".,\u066b"
+# A full-width point behind the first number of a line: a decimal, or the marker of a list ("１．１０人"). This character
+# stands for it here, and a text that has it already gets another one in its place.
+_PERHAPS_POINT = "\ufdd0"
+_SEPARATORS = f".,\u066b{_PERHAPS_POINT}"
 _SIGNS = "-−–+"
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺−–", "0123456789-+--")
 _FRACTIONS = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
@@ -107,13 +122,36 @@ _ADDRESS = re.compile(
     rf"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,30}}://[^\s\"'<>|\\^`{{}}{SPACELESS}\u3000-\u303f\uff00-\uffef]+",
     re.IGNORECASE,
 )
+# German writes a day with a point, as in "8. Mai". Of the names it shares with other languages that holds only with a
+# year behind them. Such a day is no marker of a list.
+_GERMAN_MONTHS = ("Januar", "Februar", "März", "Mär", "Mai", "Juni", "Juli", "Oktober", "Okt", "Dezember", "Dez")
+_SHARED_MONTHS = ("April", "August", "September", "November", "Jan", "Feb", "Apr", "Aug", "Sept", "Sep", "Nov")
+_GERMAN_DAY = (
+    rf"(?:0?[1-9]|[12]\d|3[01])\.[ \t]{{1,2}}(?:(?:{_any_of(_GERMAN_MONTHS)})\b"
+    rf"|((?:{_any_of(_SHARED_MONTHS)})\.?[ \t]{{1,2}}\d{{4}}(?!\d)))"
+)
+_A_GERMAN_DAY = re.compile(_GERMAN_DAY)
 _MARKER = re.compile(
-    r"(?m)^[ \t]*(?:#{1,6}[ \t]+)?(?:\d{1,3}(?:\.\d{1,3})*[.)](?=[ \t])|(?<=#[ \t])\d{1,3}(?:\.\d{1,3})*(?=[ \t]))"
+    rf"(?m)^[ \t]*(?:#{{1,6}}[ \t]+)?(?!{_GERMAN_DAY})(?:\d{{1,3}}(?:\.\d{{1,3}})*[.)](?=[ \t])"
+    r"|(?<=#[ \t])\d{1,3}(?:\.\d{1,3})*(?=[ \t]))"
 )
 # The fields of a row such as "INV,5,120,USD" or "[5,120]"; the digits alone would read as 5,120.
 _ROW = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)")
 _LEADING = re.compile(rf"[\d{_SEPARATORS}{_FIXED_BLANKS} ^{{}}+\-−]*\Z")
 _RUN = re.compile(r"\d+(?:[.,]\d+)*")
+# Full-width signs that belong to the number beside them: a point between digits of one width, and a comma, which mostly
+# stands between two numbers, in front of three full-width digits.
+_WIDE_SIGN = re.compile(
+    r"(?<=[0-9])．(?=[0-9])|(?<=[０-９])．(?=[０-９])|[＋－](?=\d)|(?<=[０-９])，(?=[０-９]{3}(?!\d))"
+)
+# The one or two digits in front of such a point where they start a line; "０．６" is no marker. One is "１．５，０００人".
+_FIRST_NUMBER = re.compile(r"(?m)^[ \t\u3000]{0,8}[1-9１-９][0-9０-９]?\Z")
+_BEHIND_MARKER = re.compile(r"．\d{1,3}[,，]\d{3}")
+_WIDE = re.compile("[０-９．，＋－]")
+_WIDE_DIGITS = {ord("０") + digit: str(digit) for digit in range(10)}
+_WIDE_SIGNS = {ord("．"): ".", ord("，"): ",", ord("＋"): "+", ord("－"): "-"}
+_HALF_WIDTH = _WIDE_DIGITS | _WIDE_SIGNS | {ord(_PERHAPS_POINT): "."}
+_BODY = re.compile(rf"[{_SIGNS}]?([\d{_SEPARATORS}{_FIXED_BLANKS} ]+)")
 
 # How each number word is looked for. "one" is left out, because it mostly is no number ("no one", "one of them"), and
 # "hundred" counts only as "a hundred" or "one hundred", not in "several hundred".
@@ -162,15 +200,47 @@ _MAYBE_AFTER = _word_beside(
 )
 _HALF_BEFORE = _word_beside(rf"\b(?:half|quarter){_APART}(?:of{_APART})?\Z")
 
+# A letter or digit beside a date or time that makes it a part of a name.
+_JOINED = re.compile(rf"[^\W{SPACELESS}]")
 _CLOCK = re.compile(
     r"(\d{1,4})(?:([-/.])(\d{1,2})\2(\d{1,4})(?!\d)|:(\d{2})(?::(\d{2})(?:\.\d+)?)?(?![\d:])(?:\s?([ap])\.?m\b\.?)?)",
     re.IGNORECASE,
 )
-_MONTH_NUMBERS = {name.lower(): number for number, names in enumerate(MONTHS, 1) for name in names}
-_MONTH_NAME = re.compile(rf"(?:{_any_of(name for names in MONTHS for name in names)})\b\.?")
-_DAY_BEFORE = re.compile(r"(?<!\w)(?<!\d[.,:])(\d{1,2})(?:st|nd|rd|th|-го)?\s{1,2}(?:of\s)?\Z")
-_DAY_AFTER = re.compile(r"\s{1,2}(\d{1,2})(?!\d)(?:st|nd|rd|th)?")
-_YEAR_AFTER = re.compile(r",?\s{1,2}(\d{4})(?!\d)")
+_MONTH_NUMBERS = {name.rstrip(".").lower(): number for number, names in enumerate(MONTHS, 1) for name in names}
+# One list of names, so that a long text is skipped through quickly.
+_MONTH_NAME = re.compile(
+    "|".join(
+        re.escape(way) if way[-1] == "." else rf"{way}\b\.?"
+        for way in sorted(
+            {way for names in MONTHS for name in names for way in (name, name[0].upper() + name[1:])},
+            key=lambda way: (-len(way), way),
+        )
+    )
+)
+# The day stands behind the month only in English: "Im Mai 20 Fälle" holds no date, nor does "Im April 20 Fälle".
+_ENGLISH_MONTHS = frozenset(name for names in MONTHS for name in names[:3] if name.isascii())
+_DAY_BEFORE = re.compile(r"(?<!\w)(?<!\d[.,:])(\d{1,2})(?:st|nd|rd|th|-го|er|(\.))?\s{1,2}(?:of\s|de\s)?\Z")
+_GERMAN_IN = re.compile(r"\b[Ii]m\s\Z")
+# "In May 5,000 people", "In May 2.5 mm", "In May 5 million" and "In May 5% of them" hold no day; "May 5,2020" does.
+_DAY_AFTER = re.compile(
+    rf"\s{{1,2}}(\d{{1,2}})(?:(?:st|nd|rd|th)\b|(?!\d|{_LETTER}|[.,]\d(?!\d{{3}}(?!\d))|\s?[{PERCENT_SIGNS}‰]|\s(?i:{_UNIT})\b))"
+)
+_YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)(\d{4})(?!\d)")
+# The point of a German day can be that of a list, if the item before or behind has the same number or the next one, and
+# in front of a name that English has too it can end a sentence: "It fell to 8. April 2024 was better."
+_LINE_START = re.compile(r"(?m)^[ \t#]*\Z")
+_ITEM = re.compile(r"(?m)^([ \t#]*)(\d{1,3})[.)][ \t]")
+_INSET = {ord("\t"): "    ", ord("#"): "    "}
+_ENGLISH_WORD = re.compile(r"\b(?:the|of|and|were|is|are|it|to|by|at|for|from|than|with|on)\b|(?<!\d)\d{1,2},\s{1,2}\Z")
+# "2025年8月5日", "2025年8月" and "8月5日"; "8月" alone is no date.
+_CJK_DATE = re.compile(r"(?<!\d)(?:(\d{4})年\s?)?(\d{1,2})月(?:\s?(\d{1,2})日)?")
+# Each month of "1-6月" and "1、2月" too.
+_CJK_MONTH = re.compile(r"(?<!\d)(\d{1,2})(?=(?:\s?[-–—~～〜至到、]\s?\d{1,2}){0,12}月)月?")
+# A number that can be a day of the date beside it: "5. bis 8. Mai", "8月5日至8日".
+_DAY_ALONE = re.compile(rf"(?<!\d)(?<!\d[.,:/])(\d{{1,2}})(?!\d|[.,:/]\d|\s?[{PERCENT_SIGNS}])")
+_CLOSE = 100
+# What can be a date or a version: "2020.03.18", "2020. 3. 18".
+_YEAR_FIRST = re.compile(r"(?<![\w.])([12]\d{3})\.\s?(\d{1,2})\.\s?(\d{1,2})(?!\d|\.\d)")
 # A day and, shortly after it, a year: a date whose month is written in a language not listed.
 _DAY_AND_YEAR = re.compile(r"(?<!\d)(\d{1,2})(?!\d)[^\d\n]{1,24}(\d{4})(?!\d)")
 
@@ -183,6 +253,8 @@ class Number:
     second)`` with ``None`` for what is not written. ``others`` are readings the text leaves open, ``places``
     the decimals it is written with, and ``firm`` is false when not even ``value`` is certain. ``mark`` is what stands
     after it and can make it another number, as in ``2.4 m``, ``10²`` or ``3½``. A power is written in it as in ``^2``.
+    ``swapped`` are the value and the decimals that digits such as ``1.234`` have with ``,`` as the decimal sign, where the
+    text shows no decimal sign; ``value`` is then read with ``.``.
     """
 
     text: str
@@ -194,6 +266,7 @@ class Number:
     places: int = 0
     firm: bool = True
     mark: str = ""
+    swapped: tuple[Decimal, int] | None = None
 
 
 # --------------------------------------------------------------------------- reading
@@ -201,7 +274,8 @@ class Number:
 
 def read_numbers(text: str) -> list[Number]:
     """Every number of a text in order, with its place."""
-    clean, moments = _without_moments(_without_labels(text))
+    plain = _in_half_width(text)
+    clean, moments = _without_moments(plain)
     matches = [match for pattern in _NUMBERS for match in pattern.finditer(clean)]
     decimal = _decimal_sign({match["body"] for match in matches})
     found = [
@@ -209,7 +283,51 @@ def read_numbers(text: str) -> list[Number]:
         for match in matches
         for number in _numbers_of(match, decimal, _is_row(clean, match.start("body"), match["body"]))
     ]
-    return sorted([*moments, *found], key=lambda number: number.start)
+    numbers = sorted([*moments, *found], key=lambda number: number.start)
+    if plain != text:
+        numbers = [replace(number, text=text[number.start : number.end]) for number in numbers]
+    return numbers
+
+
+def number_meant(given: Number, numbers: Iterable[Number]) -> Number | None:
+    """Which number of a text ``given`` stands for, as that text has it. ``numbers`` are those of the text.
+
+    That is the same number or, where there is none, the only one that has its digits and goes on with a percent sign, a
+    scale word or a unit: ``25`` stands for ``25%`` or ``25 million``. Of several ways to write that number, the one with
+    as many decimals as ``given`` counts, then the one with the fewest.
+    """
+    numbers = [number for number in numbers if number.kind not in ("date", "time")]
+    found = [number for number in numbers if compare_numbers(given, number) == SAME] or _going_on(given, numbers)
+    return min(found, key=lambda number: (number.places != given.places, number.places, number.text), default=None)
+
+
+def by_scale(number: Number) -> Number:
+    """A number with a letter such as the M of ``$50M`` read as its scale, which is one of the readings of it."""
+    shift = OPEN_SCALES.get(number.mark.casefold())
+    if shift is None:
+        return number
+    swapped = number.swapped and (number.swapped[0].scaleb(shift, _ARITHMETIC), number.swapped[1] - shift)
+    value = number.value.scaleb(shift, _ARITHMETIC)
+    return replace(number, value=value, places=number.places - shift, mark="", swapped=swapped)
+
+
+def _going_on(given: Number, numbers: Iterable[Number]) -> list[Number]:
+    """The ways to write the only number that has the digits of ``given`` and goes on with a sign or a word."""
+    if given.kind != "number" or given.mark:
+        return []
+    readings, digits = {given.value, *given.others}, _digits_in(given)
+    found: dict[tuple[Any, ...], list[Number]] = {}
+    for number in numbers:
+        goes_on = number.kind in ("percent", "points") or number.mark.isalpha() or number.text[-1:].isalpha()
+        if goes_on and _digits_in(number) == digits and not readings.isdisjoint((number.value, *number.others)):
+            found.setdefault((number.kind, number.mark, number.value), []).append(number)
+    return next(iter(found.values())) if len(found) == 1 else []
+
+
+def _digits_in(number: Number) -> str:
+    """The digits of a number as ``digits_of`` gives them, without its exponent, sign and unit."""
+    body = _BODY.match(number.text.translate(_HALF_WIDTH))
+    return "" if body is None else digits_of(body[1])
 
 
 def has_names_with_digits(text: str) -> bool:
@@ -224,15 +342,33 @@ def _blanked(pattern: re.Pattern[str], text: str) -> str:
     return pattern.sub(lambda match: " " * len(match.group()), text)
 
 
+def _in_half_width(text: str) -> str:
+    """The text with its full-width digits, and the full-width signs that belong to them, as ASCII. No place changes."""
+    if text.isascii():
+        return text
+    text = text.replace(_PERHAPS_POINT, "\ufffd")
+    if _WIDE.search(text) is None:
+        return text
+    return _WIDE_SIGN.sub(_sign_in_half_width, text).translate(_WIDE_DIGITS)
+
+
+def _sign_in_half_width(match: re.Match[str]) -> str:
+    sign, start = match.group(), match.start()
+    if sign == "．" and _FIRST_NUMBER.search(match.string, max(0, start - 10), start) is not None:
+        return sign if _BEHIND_MARKER.match(match.string, start) else _PERHAPS_POINT
+    return _WIDE_SIGNS[ord(sign)]
+
+
 def _without_labels(text: str) -> str:
     """The text with blanks for its web addresses and for the numbers in front of list items and headings."""
     return _blanked(_MARKER, _blanked(_ADDRESS, text) if "://" in text else text)
 
 
 def _without_moments(text: str) -> tuple[str, list[Number]]:
-    """The text with blanks for its dates and times, and those dates and times in order."""
-    found = _moments_of(text)
-    return _with_blanks(text, found), found
+    """The text with blanks for its labels, dates and times, and those dates and times in order."""
+    bare = _without_labels(text)
+    found = _moments_of(bare, text)
+    return _with_blanks(bare, found), found
 
 
 def _with_blanks(text: str, moments: list[Number]) -> str:
@@ -243,9 +379,18 @@ def _with_blanks(text: str, moments: list[Number]) -> str:
     return "".join(parts) + text[at:] if parts else text
 
 
-def _moments_of(text: str) -> list[Number]:
+def _moments_of(text: str, written: str) -> list[Number]:
+    """The dates and times of a text without its labels. ``written`` is the same text with them."""
     found = [moment for match in _CLOCK.finditer(text) if (moment := _clock(match)) is not None]
     clocks, end = [(moment.start, moment.end) for moment in found], 0
+    for match in _CJK_DATE.finditer(text):
+        after = bisect.bisect_left(clocks, (match.start(),))
+        free = (after == 0 or clocks[after - 1][1] <= match.start()) and (
+            after == len(clocks) or match.end() <= clocks[after][0]
+        )
+        if free and (date := _cjk_date(match)) is not None:
+            found.append(date)
+    clocks = sorted((moment.start, moment.end) for moment in found)
     for name in _MONTH_NAME.finditer(text):
         # A named date lies between two of the others.
         after = bisect.bisect_left(clocks, (name.start(),))
@@ -254,7 +399,33 @@ def _moments_of(text: str) -> list[Number]:
         if date is not None:
             found.append(date)
             end = date.end
-    return sorted(found, key=lambda number: number.start)
+    return _with_open_days(sorted(found, key=lambda number: number.start), written)
+
+
+def _with_open_days(moments: list[Number], text: str) -> list[Number]:
+    """The dates and times, those German days that may be none with what is left of the date without them."""
+    items: list[tuple[int, int, int]] | None = None  # where the items of lists start, how far in, and their numbers
+    for place, date in enumerate(moments):
+        if date.kind != "date" or (german := _A_GERMAN_DAY.match(text, date.start)) is None:
+            continue
+        (year, month, day), start, end = date.value, date.start, date.end
+        listed = False
+        if _LINE_START.search(text, max(0, start - 8), start) is not None:
+            if items is None:
+                items = [(item.start(), len(item[1].translate(_INSET)), int(item[2])) for item in _ITEM.finditer(text)]
+            own = bisect.bisect_right(items, (start, len(text))) - 1
+            for step in (-1, 1):  # the item before this line, and the one behind, without those further in
+                other = own + step
+                while 0 <= other < len(items) and abs(items[other][0] - start) <= 2000:
+                    if items[other][1] <= items[own][1] + 1:  # " 9." stands above "10."
+                        listed |= 0 <= step * (items[other][2] - day) <= 1
+                        break
+                    other += step
+        around = (max(0, start - 100), start), (end, end + 60)
+        if listed or (german[1] and any(_ENGLISH_WORD.search(text, *part) is not None for part in around)):
+            others = () if year is None else ((year, month, None),)
+            moments[place] = replace(date, others=others, firm=year is not None)
+    return moments
 
 
 def _clock(match: re.Match[str]) -> Number | None:
@@ -262,7 +433,7 @@ def _clock(match: re.Match[str]) -> Number | None:
     first, sign, second, third, minute, seconds, half = match.groups()
     text, start, end = match.string, match.start(), match.end()
     before = text[max(0, start - 2) : start]
-    joined = before[-1:].isalnum() or before[-1:] == "_"
+    joined = _JOINED.match(before[-1:]) is not None
     if minute is not None:
         hour = int(first)
         if (
@@ -277,22 +448,21 @@ def _clock(match: re.Match[str]) -> Number | None:
             hour = hour % 12 + (12 if half.lower() == "p" else 0)
         return Number(match.group(), start, end, "time", (hour, int(minute), None if seconds is None else int(seconds)))
     after = text[end : end + 2]
+    goes_on = _JOINED.match(after) is not None or after[:1] == "年"  # the year of the next date
     if joined or (before[-1:] and before[-1:] == sign):
         return None
     if len(first) == 4 and sign in "-/" and len(third) <= 2:
-        if (after[:1].isalnum() or after[:1] in ("-", "_")) and not (after[:1] == "T" and after[1:].isdigit()):
+        if (goes_on or after[:1] == "-") and not (after[:1] == "T" and after[1:].isdigit()):
             return None
         year, pairs = int(first), [(int(second), int(third))]
-    elif (
-        len(first) <= 2 and sign in "./" and len(third) == 4 and not after[:1].isalnum() and after[:1] not in ("_", "/")
-    ):
+    elif len(first) <= 2 and sign in "./" and len(third) == 4 and not goes_on and after[:1] != "/":
         year, pairs = int(third), [(int(second), int(first))]
         if sign == "/":  # the month may also come first
             pairs = list(dict.fromkeys([*pairs, (int(first), int(second))]))
     elif (
         sign == "."
         and len(first) == len(second) == len(third) == 2
-        and not after[:1].isalnum()
+        and not goes_on
         and not (after[:1] == "." and after[1:].isalnum())
     ):
         year, pairs = 2000 + int(third), [(int(second), int(first))]
@@ -300,6 +470,13 @@ def _clock(match: re.Match[str]) -> Number | None:
         return None
     dates = [(year, month, day) for month, day in pairs if 1 <= month <= 12 and 1 <= day <= 31]
     return Number(match.group(), start, end, "date", dates[0], tuple(dates[1:])) if dates else None
+
+
+def _cjk_date(match: re.Match[str]) -> Number | None:
+    year, month, day = (None if part is None else int(part) for part in match.groups())
+    if (year is None and day is None) or not 1 <= (month or 0) <= 12 or not 1 <= (day or 1) <= 31:
+        return None
+    return Number(match.group(), match.start(), match.end(), "date", (year, month, day))
 
 
 def _named_date(text: str, name: re.Match[str], earliest: int, latest: int) -> Number | None:
@@ -310,13 +487,20 @@ def _named_date(text: str, name: re.Match[str], earliest: int, latest: int) -> N
     before, after = _DAY_BEFORE.search(text, max(earliest, start - 12), start), _DAY_AFTER.match(text, end, latest)
     if before and 1 <= int(before[1]) <= 31:
         start, day = before.start(), int(before[1])
-    elif after and 1 <= int(after[1]) <= 31:
-        end, day = after.end(), int(after[1])
+    elif after and 1 <= int(after[1]) <= 31 and name.group().rstrip(".") in _ENGLISH_MONTHS:
+        if _GERMAN_IN.search(text, max(0, start - 4), start) is None:
+            end, day = after.end(), int(after[1])
     if (match := _YEAR_AFTER.match(text, end, latest)) is not None:
         end, year = match.end(), int(match[1])
+    if start < name.start() and before and before[2]:  # a day with a point
+        shared = name.group().rstrip(".") in _SHARED_MONTHS
+        if name.group().rstrip(".") not in _GERMAN_MONTHS and (year is None or not shared):
+            start, day = name.start(), None  # the point ends a sentence
     if day is None and year is None:
         return None
-    return Number(text[start:end], start, end, "date", (year, _MONTH_NUMBERS[name.group().rstrip(".").lower()], day))
+    firm = day is not None or not name.group().startswith("Mars")  # "NASA's Mars 2020"
+    month = _MONTH_NUMBERS[name.group().rstrip(".").lower()]
+    return Number(text[start:end], start, end, "date", (year, month, day), firm=firm)
 
 
 def _decimal_sign(bodies: Iterable[str]) -> str | None:
@@ -335,6 +519,8 @@ def _decimal_sign(bodies: Iterable[str]) -> str | None:
 _POINT_DECIMAL = re.compile(r"\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:,\d{3}){2,}|0\.\d+|\d+\.(?:\d{1,2}|\d{4,})")
 _COMMA_DECIMAL = re.compile(r"\d{1,3}(?:\.\d{3})+,\d+|\d{1,3}(?:\.\d{3}){2,}|0,\d+|\d+,(?:\d{1,2}|\d{4,})")
 _GROUPS = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
+# Digits that are a thousand or a decimal, as in "1.234".
+_THOUSAND_OR_DECIMAL = re.compile(r"[^\D0]\d{0,2}([.,])\d{3}")
 
 
 def _reading(body: str, decimal: str | None) -> tuple[Decimal, list[Decimal], int] | None:
@@ -343,6 +529,11 @@ def _reading(body: str, decimal: str | None) -> tuple[Decimal, list[Decimal], in
     ``None`` for digits that are no number, such as ``3.14.7``, or too many for the arithmetic.
     """
     bare = body.translate(_NO_GROUPS).replace("\u066b", ",")
+    if _PERHAPS_POINT in bare:
+        parts = bare.split(_PERHAPS_POINT)
+        if not all(map(str.isdecimal, parts)) or len(bare) - 1 > _MAX_DIGITS:
+            return None
+        return Decimal(".".join(parts)), [Decimal(part) for part in parts], len(parts[1])
     marks = [character for character in bare if character in ".,"]
     if len(bare) - len(marks) > _MAX_DIGITS:
         return None
@@ -369,6 +560,14 @@ def _reading(body: str, decimal: str | None) -> tuple[Decimal, list[Decimal], in
     if decimal is not None:
         return (fraction, [], 3) if marks[0] == decimal else (whole, [], 0)
     return (fraction, [whole], 3) if marks[0] == "." else (whole, [fraction], 0)
+
+
+def _swapped(body: str, decimal: str | None) -> tuple[Decimal, int] | None:
+    """What digits such as ``1.234`` are with ``,`` as the decimal sign, where the text does not show its own."""
+    match = None if decimal is not None else _THOUSAND_OR_DECIMAL.fullmatch(body)
+    if match is None:
+        return None
+    return (Decimal(body.replace(".", "")), 0) if match[1] == "." else (Decimal(body.replace(",", ".")), 3)
 
 
 def _is_row(text: str, start: int, body: str) -> bool:
@@ -404,6 +603,7 @@ def _numbers_of(match: re.Match[str], decimal: str | None, row: bool) -> list[Nu
             start += len(field) + 1
         return found
     value, others, places = reading
+    swapped = _swapped(body, decimal)
     end, mark, kind, shift = match.end("body"), "", "number", int((match["exponent"] or "0").translate(_SUPERSCRIPTS))
     written = (match["unit"] or "").strip()
     unit = written.casefold()
@@ -426,11 +626,15 @@ def _numbers_of(match: re.Match[str], decimal: str | None, row: bool) -> list[Nu
         mark += written if unit in ("m", "b", "t") else unit  # "5 m" is not "5M"
         others = [*others, value.scaleb(OPEN_SCALES[unit], _ARITHMETIC)]
     value, places = value.scaleb(shift, _ARITHMETIC), places - shift
+    if swapped is not None:
+        swapped = swapped[0].scaleb(shift, _ARITHMETIC), swapped[1] - shift
     if sign and sign != "+":
         value, others = value.copy_negate(), [other.copy_negate() for other in others]
+        swapped = swapped and (swapped[0].copy_negate(), swapped[1])
     open_ones = tuple(other for other in others if other.is_finite())
     start = match.start("body") - len(sign)
-    return [Number(match.string[start:end], start, end, kind, value, open_ones, places, " " not in body, mark)]
+    written = match.string[start:end]
+    return [Number(written, start, end, kind, value, open_ones, places, " " not in body, mark, swapped)]
 
 
 # --------------------------------------------------------------------------- comparing
@@ -472,11 +676,11 @@ def compare_numbers(wanted: Number, seen: Number) -> str | None:
         if wanted.kind != "number":
             return None
         if seen.value[0] == wanted.value:
-            return SAME
+            return UNCLEAR if wanted.mark else SAME  # "2020 m" is no year
         return UNCLEAR if any(wanted.value == reading[2] for reading in (seen.value, *seen.others)) else None
     if seen.kind == "time":
         return None
-    if (wanted.kind, wanted.mark, wanted.text.split()) == (seen.kind, seen.mark, seen.text.split()):
+    if (wanted.kind, wanted.mark, _spelled(wanted)) == (seen.kind, seen.mark, _spelled(seen)):
         return SAME  # even if the rest of one text shows another decimal sign than that of the other
     mine = {value.copy_abs() for value in (wanted.value, *wanted.others)}
     theirs = {value.copy_abs() for value in (seen.value, *seen.others)}
@@ -494,6 +698,11 @@ def compare_numbers(wanted: Number, seen: Number) -> str | None:
         if any(number.scaleb(2, _ARITHMETIC) in percents for number in numbers):
             return UNCLEAR
     return None
+
+
+def _spelled(number: Number) -> tuple[str, ...]:
+    """A number as it is written, whatever the width of its digits, signs and blanks."""
+    return tuple((number.text if number.text.isascii() else number.text.translate(_HALF_WIDTH)).split())
 
 
 def _says_all_or_nothing(wanted: Number) -> bool:
@@ -514,11 +723,11 @@ def _rounding_range(short: Decimal, places: int) -> tuple[Decimal, Decimal]:
 
 
 def _compare_dates(wanted: Number, seen: Number) -> str | None:
-    if wanted.text == seen.text:
-        return SAME
-    if not wanted.others and not seen.others and _fits(wanted.value, seen.value):
+    if _spelled(wanted) == _spelled(seen) and (wanted.others, wanted.firm) == (seen.others, seen.firm):
         return SAME
     pairs = [(mine, theirs) for mine in (wanted.value, *wanted.others) for theirs in (seen.value, *seen.others)]
+    if seen.firm and all(_fits(mine, theirs) for mine, theirs in pairs):
+        return SAME  # also if ``wanted`` is perhaps no date, for then it needs no evidence
     return UNCLEAR if any(_fits(mine, theirs) or _fits(theirs, mine) for mine, theirs in pairs) else None
 
 
@@ -548,9 +757,9 @@ class _Moments:
     """The dates and times of a text, each way to write one once, by what another one has in common with them."""
 
     def __init__(self, moments: list[Number]) -> None:
-        first: dict[str, Number] = {}
+        first: dict[tuple[Any, ...], Number] = {}
         for moment in moments:
-            first.setdefault(moment.text, moment)
+            first.setdefault((moment.text, moment.others, moment.firm), moment)  # "8. Mai" is not everywhere certain
         self.all = moments
         self.dates = [moment for moment in first.values() if moment.kind == "date"]
         self._by_day: dict[int | None, Number] = {}
@@ -594,8 +803,8 @@ class NumberIndex:
     """
 
     def __init__(self, text: str) -> None:
-        self.text = text
-        self._clean, moments = _without_moments(_without_labels(text))
+        self.text = text = _in_half_width(text)
+        self._clean, moments = _without_moments(text)
         self._moments = _Moments(moments)
         # Ways to write a number: (match, digits, row or date it is part of, its place in that). Each group is in the
         # order of the text.
@@ -608,7 +817,7 @@ class NumberIndex:
             written[: written.index(body) + len(body)] for group in found for written, body in group if body in lists
         )
         rows, only_rows = self._find_rows()
-        years = {(str(date.value[0]), date.text): date.text for date in self._moments.dates}
+        years = [(str(date.value[0]), date.text) for date in self._moments.dates]
         groups: list[list[tuple[str, str, str | None, int]]] = [
             *(
                 [(written, body, None, 0) for written, body in group if not (body in lists or written in only_rows)]
@@ -618,21 +827,29 @@ class NumberIndex:
                 [(field, field.lstrip(_SIGNS), row, at) for row in of for field, at in _fields(row).items()]
                 for of in (longer, rows)
             ),
-            [(year, year, date, date.index(year)) for year, date in years if year in date],
+            [
+                (date[at : at + 4], date[at : at + 4], date, at)
+                for year, date in dict.fromkeys(years)
+                if (at := _in_ascii(date).find(year)) >= 0
+            ],
         ]
         self._written = [entry for group in groups for entry in group]
         self._group = [number for number, group in enumerate(groups) for _ in group]
+        self._years = len(groups) - 1  # the group of the years of dates
         self._by_digits: dict[str, list[int]] = {}
         raised = _RAISED.search(self._clean) is not None
         for index, (written, body, _, _) in enumerate(self._written):
             digits = [digits_of(body)]
-            if "," in body or " " in body:
-                digits += [digits_of(part) for part in re.split("[, ]", body)]
+            if "," in body or " " in body or _PERHAPS_POINT in body:
+                digits += [digits_of(part) for part in re.split(f"[, {_PERHAPS_POINT}]", body)]
             if raised and _RAISED.search(written) is not None and (number := self._number(index)) is not None:
                 digits += [digits_of(format(other.copy_abs(), "f")) for other in number.others]
             for key in dict.fromkeys(digits):
                 self._by_digits.setdefault(key, []).append(index)
         self._tables: dict[str, tuple[_Table, _Table]] = {}
+        self._different: dict[str, list[Number]] = {}
+        self._meant: dict[tuple[str, str, str], Number | None] = {}
+        self._parts: dict[tuple[int | None, int, int | None], tuple[int, int]] | None = None
         self._sizes: dict[tuple[str, int, str | None], tuple[list[Decimal], list[int]]] | None = None
         self._places: dict[int, tuple[int, int]] = {}
         self._words: dict[Decimal, tuple[str, tuple[int, int]] | None] = {}
@@ -706,6 +923,37 @@ class NumberIndex:
         found = self.relation(wanted)
         return found is not None and found[0] == SAME
 
+    @property
+    def decimal_sign(self) -> str | None:
+        """The decimal sign that the numbers of the text show, if they show one."""
+        return self._decimal
+
+    def meant(self, given: Number) -> Number | None:
+        """The number of the text that ``given``, read alone, stands for: as ``number_meant`` finds it, a word or a year."""
+        key = given.kind, given.mark, given.text
+        if key not in self._meant:
+            digits = _digits_in(given)
+            ways = self._table(digits)[0].get((given.kind, given.mark, _spelled(given)))
+            if ways is not None:
+                found = self._number(min(ways.values()))
+            elif digits in self._by_digits:
+                found = number_meant(given, self._values_with(digits))
+            else:
+                found = None
+            self._meant[key] = given if found is None and self.has(given) else found  # or as a word: "three"
+        return self._meant[key]
+
+    def _values_with(self, digits: str) -> list[Number]:
+        """The numbers with some digits, each value once, however many ways the text has to write it."""
+        if digits not in self._different:
+            found: dict[tuple[Any, ...], Number] = {}
+            for index in self._by_digits[digits]:
+                number = self._number(index)
+                if number is not None:
+                    found.setdefault((number.kind, number.mark, number.value), number)
+            self._different[digits] = list(found.values())
+        return self._different[digits]
+
     def relation(self, wanted: Number) -> tuple[str, tuple[int, int]] | None:
         """The closest relation that some number of the text has to ``wanted``, and the first place of it.
 
@@ -728,22 +976,22 @@ class NumberIndex:
     def _name(self, wanted: Number) -> tuple[int, int] | None:
         """The first place where the digits of a number stand, although not as a number of the text."""
         if self._names is None:
-            text = _with_blanks(self.text, self._moments.all)
+            text = self._undated
             runs = {_in_ascii(run) for run in _RUN.findall(text)}
             # "3" and "3.14" are parts of "3.14.7".
             parts = [run.split(".", 3) for run in runs if run.count(".") > 1]
             self._names = text, runs | {".".join(part[:size]) for part in parts for size in (1, 2, 3)}
-        written = _in_ascii(wanted.text.strip(_SIGNS))
-        if written not in self._names[1]:
+        plain = wanted.text.translate(_HALF_WIDTH).strip(_SIGNS)
+        if _in_ascii(plain) not in self._names[1]:
             return None
-        match = re.compile(rf"(?<!\d)(?<!\d[.,]){re.escape(wanted.text.strip(_SIGNS))}(?!\d)").search(self._names[0])
+        match = re.compile(rf"(?<!\d)(?<!\d[.,]){re.escape(plain)}(?!\d)").search(self._names[0])
         return None if match is None else match.span()
 
     def _closest(self, wanted: Number) -> tuple[str, tuple[int, int]] | None:
         readings = [reading.copy_abs() for reading in (wanted.value, *wanted.others)]
         same, _ = self._table(digits_of(format(readings[0], "f")))
         found = [same.get((wanted.kind, wanted.mark, wanted.value), {})] if wanted.firm else []
-        found.append(same.get((wanted.kind, wanted.mark, tuple(wanted.text.split())), {}))
+        found.append(same.get((wanted.kind, wanted.mark, _spelled(wanted)), {}))
         if (place := self._first(found)) is not None:
             return SAME, place
         rounded, nearly = self._rounded_from(wanted) if wanted.firm else ({}, {})
@@ -791,7 +1039,7 @@ class NumberIndex:
                 number, group = self._number(index), self._group[index]
                 if number is None:
                     continue
-                keys: list[tuple[Any, ...]] = [(number.kind, number.mark, tuple(number.text.split()))]
+                keys: list[tuple[Any, ...]] = [(number.kind, number.mark, _spelled(number))]
                 if number.firm:
                     keys.append((number.kind, number.mark, number.value))
                 for key in keys:
@@ -908,9 +1156,73 @@ class NumberIndex:
                 return SAME, (seen.start, seen.end)
             if relation is not None and unclear is None:
                 unclear = seen.start, seen.end
-        if unclear is None and wanted.kind == "date" and wanted.value[2] is not None:
-            unclear = self._day(wanted.value[0], wanted.value[2])
+        if unclear is None and wanted.kind == "date":
+            unclear = self._apart(*wanted.value)
+            if unclear is None and not wanted.firm and wanted.value[0] is not None:
+                unclear = self._whole(wanted.value[0])  # "Mars 2020" may be a name and a year
         return None if unclear is None else (UNCLEAR, unclear)
+
+    def _apart(self, year: int | None, month: int, day: int | None) -> tuple[int, int] | None:
+        """A place that leaves open whether the text has a date, because its parts stand there, but not as one date.
+
+        A month without a year of its own can be one of any year in the text, and a day without a month one of the month
+        of a date close to it. Where a year stands in no date that can be read, the month may stand beside it in other
+        words or in another language.
+        """
+        if self._parts is None:
+            self._parts = {}
+            self._find_months()
+            self._find_days()
+        place = self._parts.get((year, month, day))
+        if place is None and day is None and year is not None and self._whole(year) is not None:
+            place = self._parts.get((None, month, None))
+        if place is None and day is not None:
+            place = self._parts.get((None, month, day)) or self._day(year, day)
+        if place is None and year is not None and (day is None or self._whole(day, dates=False)):
+            place = self._whole(year, dates=False)
+        return place
+
+    def _whole(self, value: int, *, dates: bool = True) -> tuple[int, int] | None:
+        """The first place of a whole number, or of one that stands in no date."""
+        ways = self._table(digits_of(str(value)))[0].get(("number", "", Decimal(value)), {})
+        return self._first([{group: index for group, index in ways.items() if dates or group != self._years}])
+
+    @functools.cached_property
+    def _undated(self) -> str:
+        """The text with blanks for its dates and times."""
+        return _with_blanks(self.text, self._moments.all)
+
+    def _find_months(self) -> None:
+        """The months that have no year of their own, and dates such as "2020.03.18", which can be versions."""
+        for match in _YEAR_FIRST.finditer(self.text):
+            year, month, day = map(int, match.groups())
+            for date in ((year, month, day), (year, month, None)):
+                self._parts.setdefault(date, match.span())
+        dates = [date for date in self._moments.all if date.kind == "date" and date.value[0] is not None]
+        starts = [date.start for date in dates]
+        found = [
+            (name.start(), name.end(), _MONTH_NUMBERS[name.group().rstrip(".").lower()])
+            for name in _MONTH_NAME.finditer(self.text)
+            if not self.text[max(0, name.start() - 1) : name.start()].isalnum()
+        ]
+        found += [(sign.start(), sign.end(), int(sign[1])) for sign in _CJK_MONTH.finditer(self.text)]
+        for start, end, month in sorted(found):
+            at = bisect.bisect_right(starts, start) - 1
+            if at < 0 or start >= dates[at].end:
+                self._parts.setdefault((None, month, None), (start, end))
+
+    def _find_days(self) -> None:
+        """The days without a month of their own that stand close to a date, in its month."""
+        seen: dict[tuple[int | None, int], int] = {}  # up to where the text was gone through for a month
+        for date in self._moments.all:
+            if date.kind != "date":
+                continue
+            year, month, _ = date.value
+            start, end = max(0, date.start - _CLOSE, seen.get((year, month), 0)), date.end + _CLOSE
+            for day in _DAY_ALONE.finditer(self._undated, start, end):
+                if not self._undated[day.end() : day.end() + 1].isdecimal():  # the end may be inside a number
+                    self._parts.setdefault((year, month, int(day[1])), day.span())
+            seen[year, month] = end - 2
 
     def _day(self, year: int | None, day: int) -> tuple[int, int] | None:
         """The first place of a day with its year after it, or of the day alone if no year is asked for."""
@@ -919,7 +1231,7 @@ class NumberIndex:
             return found[1] if found is not None and found[0] == SAME else None
         if self._unnamed is None:
             self._unnamed = {}
-            for match in _DAY_AND_YEAR.finditer(self.text):
+            for match in _DAY_AND_YEAR.finditer(self._undated):
                 self._unnamed.setdefault((int(match[2]), int(match[1])), match)
         match = self._unnamed.get((year, day))
         return None if match is None else match.span()

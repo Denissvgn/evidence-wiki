@@ -1,0 +1,122 @@
+{
+ "applies_to": {
+  "pairs": 510,
+  "quotes": 593,
+  "quotes with a number at an end": 188,
+  "numbers": 1122,
+  "calculations": 68
+ },
+ "correct": {
+  "note": {
+   "number_from_calculation": 66,
+   "number_only_in_source": 7,
+   "number_rounded": 11
+  },
+  "pairs": {
+   "note": 81,
+   "nothing": 391,
+   "unclear": 38
+  },
+  "unclear": {
+   "number_looks_computed": 1,
+   "number_unclear": 34,
+   "quote_ambiguous": 1,
+   "quote_follows_negation": 2
+  }
+ },
+ "planted": {
+  "another month": {
+   "note": 15,
+   "nothing": 12,
+   "problem": 54,
+   "unclear": 7
+  },
+  "another year": {
+   "note": 74,
+   "problem": 122,
+   "unclear": 26
+  },
+  "digit changed": {
+   "note": 58,
+   "problem": 209,
+   "unclear": 68
+  },
+  "digits in the wrong order": {
+   "note": 27,
+   "problem": 206,
+   "unclear": 63
+  },
+  "negation": {
+   "nothing": 10,
+   "unclear": 15
+  },
+  "no percent sign": {
+   "note": 3,
+   "nothing": 1,
+   "problem": 3,
+   "unclear": 55
+  },
+  "percent sign added": {
+   "problem": 19,
+   "unclear": 191
+  },
+  "quote cut in a number": {
+   "problem": 264,
+   "unclear": 2
+  },
+  "quote cut in a word": {
+   "problem": 147
+  },
+  "sign": {
+   "nothing": 59,
+   "unclear": 4
+  },
+  "swap": {
+   "note": 5,
+   "nothing": 122,
+   "problem": 4,
+   "unclear": 12
+  },
+  "unit": {
+   "nothing": 15,
+   "problem": 2,
+   "unclear": 31
+  }
+ },
+ "comparisons": {
+  "correct": {
+   "absent": 510
+  },
+  "the other source has it too": {
+   "present": 510
+  },
+  "the other source is cut off": {
+   "unknown": 133
+  },
+  "the wrong source is named": {
+   "present": 510
+  }
+ },
+ "citations": {
+  "cites another fact, with numbers": {
+   "all": 331,
+   "number_in_other_fact": 283
+  },
+  "cites another fact, without numbers": {
+   "all": 111,
+   "number_in_other_fact": 6
+  },
+  "cites no fact": {
+   "all": 442,
+   "citation_unknown": 442
+  },
+  "correct": {
+   "all": 442,
+   "number_in_other_fact": 1
+  },
+  "no citation": {
+   "all": 442,
+   "sentence_uncited": 442
+  }
+ }
+}
