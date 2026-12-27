@@ -345,24 +345,29 @@ def _is_inside(text: str, place: int) -> bool:
     return not any(map(str.isspace, beside)) and _core_claims._SPACELESS.search(beside) is None
 
 
+def _cuts(text: str, start: int, end: int) -> bool:
+    """Whether the check of quotes would say that a part of a text cuts a word or a number."""
+    return _core_claims._cut(text, start, end) is not None or _core_claims._may_cut_number(text, start, end)
+
+
 def _whole_words(places: _Places, start: int, end: int) -> tuple[int, int]:
     """A window of a text without the parts of words and numbers at its ends, but with every match that it holds.
 
-    An end that lies inside a run without blanks moves inwards to the next blank, or to the nearest match if that starts
-    or ends a word. It stays where neither is near.
+    An end that lies inside a run without blanks, or cuts a number such as "1 200" or "5 million", moves inwards to the
+    next blank where nothing is cut, else to the next place of that kind. It stays where there is none nearby.
     """
     text, (first, last) = places.text, places.inside(start, end)
     if first == last:
         return start, end
     opens, closes = places.starts[first], places.starts[last - 1] + places.lengths[last - 1]
-    if _is_inside(text, start):
-        reach = range(start, min(opens, start + _MOST_TRIMMED))
-        near = opens - start <= _MOST_TRIMMED and not _core_claims._joined(text[opens - 1], text[opens])
-        start = next((place + 1 for place in reach if text[place].isspace()), opens if near else start)
-    if _is_inside(text, end):
-        reach = range(end - 1, max(closes, end - _MOST_TRIMMED) - 1, -1)
-        near = end - closes <= _MOST_TRIMMED and not _core_claims._joined(text[closes - 1], text[closes])
-        end = next((place for place in reach if text[place].isspace()), closes if near else end)
+    if _is_inside(text, start) or _cuts(text, start, len(text)):
+        reach = range(start, min(opens, start + _MOST_TRIMMED) + 1)
+        whole = [place for place in reach if not _cuts(text, place, len(text))]
+        start = next((place for place in whole if text[place - 1].isspace()), whole[0] if whole else start)
+    if _is_inside(text, end) or _cuts(text, 0, end):
+        reach = range(end, max(closes, end - _MOST_TRIMMED) - 1, -1)
+        whole = [place for place in reach if not _cuts(text, 0, place)]
+        end = next((place for place in whole if text[place : place + 1].isspace()), whole[0] if whole else end)
     return start, end
 
 

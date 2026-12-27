@@ -14,14 +14,14 @@
   },
   "pairs": {
    "note": 79,
-   "nothing": 391,
-   "unclear": 40
+   "nothing": 392,
+   "unclear": 39
   },
   "unclear": {
    "number_looks_computed": 1,
    "number_unclear": 35,
    "quote_ambiguous": 1,
-   "quote_follows_negation": 2,
+   "quote_follows_negation": 1,
    "quote_stops_before_negation": 1
   }
  },

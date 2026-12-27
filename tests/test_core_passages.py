@@ -298,22 +298,23 @@ def test_a_rest_of_a_stretch_shorter_than_32_characters_is_left_alone():
 
 
 def whole_words(text, matches, start, end):
-    """A window that gives up the part of a run without blanks at each of its ends, up to 128 characters."""
+    """A window that gives up the part of a run without blanks at each of its ends, up to 128 characters.
+
+    The next blank ends it, else the next place that is not inside a word. These texts have no numbers to cut.
+    """
     shown = [match for match in matches if start <= match[0] and match[1] <= end]
     if not shown:
         return start, end
-    if start and not text[start - 1].isspace() and re.match(r"\S", text[start:]):
-        front = text[start : shown[0][0]]
-        if blank := re.search(r"\s", front[:128]):
-            start += blank.end()
-        elif len(front) <= 128 and re.search(r"\W\Z|\A\Z", front):
-            start += len(front)
-    if end < len(text) and re.match(r"\S\S", text[end - 1 : end + 1]):
-        back = text[shown[-1][1] : end]
-        if blank := re.search(r"\s\S*\Z", back[-128:]):
-            end -= len(back[-128:]) - blank.start()
-        elif len(back) <= 128 and re.match(r"\W|\Z", text[shown[-1][1] :]):
-            end -= len(back)
+
+    def apart(place):
+        return not re.fullmatch(r"\w\w", text[place - 1 : place + 1])
+
+    if start and re.fullmatch(r"\S\S", text[start - 1 : start + 1]):
+        places = [place for place in range(start, min(shown[0][0], start + 128) + 1) if apart(place)]
+        start = next((place for place in places if text[place - 1].isspace()), places[0] if places else start)
+    if re.fullmatch(r"\S\S", text[end - 1 : end + 1]):
+        places = [place for place in range(end, max(shown[-1][1], end - 128) - 1, -1) if apart(place)]
+        end = next((place for place in places if text[place : place + 1].isspace()), places[0] if places else end)
     return start, end
 
 
@@ -466,6 +467,36 @@ def test_a_passage_starts_and_ends_with_whole_words_and_can_be_quoted():
             }
         )
         assert checked["claims"][0]["findings"] == []
+
+
+ENDS = {
+    "English": ["the kiln", "used 1 200 000 kWh", "for $5.2 million", "-3 °C", "Wind", "in 2025,", "1,234.5 t", "well-known", "3.5%", "it's", "no. 5"],
+    "Japanese": ["窯の", "費用は", "1兆2,300億円", "で、", "Windows搭載", "2025年", "12.5％", "電力量", "ﾃﾞｰﾀ", "3万5000人", "。"],
+    "Russian": ["печь", "за 5 млн руб.", "1 200 кВт·ч", "в 2025 г.", "−3,5 °C", "2,4 %", "это", "не так"],
+}
+
+
+@pytest.mark.parametrize("language", list(ENDS))
+def test_every_passage_can_be_quoted_without_a_cut(language):
+    choose = random.Random(7)  # noqa: S311
+    blank = "" if language == "Japanese" else " "
+    seen = 0
+    for _ in range(150):
+        text = blank.join(choose.choice(ENDS[language]) for _ in range(140))
+        for passage in find([text], "kiln 窯の 電力量 печь", choose.choice([128, 131, 200]), 4)["passages"]:
+            location = {name: passage[name] for name in ("text_index", "start", "end")}
+            given = {"source": "s", "quote": passage["text"], "location": location, "absent_from": []}
+            checked = C.check_claims(
+                {
+                    "schema_version": "evidence-check-claims-request/v1",
+                    "sources": [{"id": "s", "complete": True, "texts": [text]}],
+                    "claims": [{"id": "c", "text": "x", "evidence": [given], "calculations": []}],
+                }
+            )
+            codes = {finding["code"] for finding in checked["claims"][0]["findings"]}
+            assert not codes & {"quote_cuts_word", "quote_cuts_number", "quote_may_cut_number", "quote_not_at_location"}, passage
+            seen += 1
+    assert seen > 300
 
 
 @pytest.mark.parametrize(

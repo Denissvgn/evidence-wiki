@@ -170,11 +170,11 @@ FINDINGS = {
 
 # Regular expressions for words beside a quote that may reverse it, in English, Russian, German, French and Spanish.
 NEGATIONS = (
-    "no", "not", "never", "none", "neither", "nor", "without", "cannot", "fails? to", "failed to", "failure to",
+    r"no(?!\.\s?\d)", "not", "never", "none", "neither", "nor", "without", "cannot", "fails? to", "failed to", "failure to",
     "lack(?:s|ed)? of", "lack(?:s|ed)? evidence", "rather than", "instead of", "unlikely", "untrue", "false",
     "den(?:y|ies|ied)", "refut(?:e|es|ed)", "disprov(?:e|es|ed)", "rul(?:e|es|ed) out", "не", "нет", "ни", "без", "никогда",
-    "nicht", "kein(?:e[mnrs]?)?", "nie(?:mals)?", "ohne", "weder", "statt", "ne", "pas", "aucune?", "jamais", "sans",
-    "nunca", "jamás", "sin", "ning(?:ún|una?)", "tampoco",
+    "nicht", "kein(?:e[mnrs]?)?", "nie(?:mals)?", "ohne", "weder", "statt", "(?-i:ne)", "pas(?!-de-)", "aucune?", "jamais",
+    "sans(?! (?:doute|surprise))", "nunca", "jamás", "(?-i:sin)(?! (?:embargo|duda))", "ning(?:ún|una?)", "tampoco",
 )  # fmt: skip
 # Words that a full stop follows without ending the sentence, then those of which that is so only if a small letter or
 # a digit comes next, and those that need a digit: "e.g. North", "5 p.m. on", "no. 5".
@@ -197,11 +197,12 @@ _AFTER_ORDINAL = re.compile(
     r"|(?:und|oder|bis|sowie)\s(?:(?:zum|zur|am|im|den|dem|der)\s)?\d{1,2}\.)"
 )
 _NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b|\bn['’](?=[^\W\d_])", re.IGNORECASE)
-# What reverses a statement from behind it: the denial of its verb, or a verdict on it. "3 ports without a cable" does not.
+# What reverses a statement from behind it: the denial of its verb, or a verdict on it. "3 ports without a cable" does not,
+# and neither does a contrast as in "150 tonnes in 2025, not 140". A German denial can stand further behind.
 _NEGATION_BEHIND = re.compile(
-    r"\b(?:not|never|cannot|absent|untrue|false|wrong|incorrect|denied|refuted|disproved|disproven|rejected|ruled\sout"
-    r"|(?:in|under|at|by)\sno|не|никогда|отсутству\w+|nicht|nie|niemals|keine[mnrs]?|fehlt|fehlen|pas|jamais|nunca|jamás)\b"
-    r"|n['’]t\b",
+    r"(?<!,)(?<!,\s)\b(?:(?P<far>nicht|nie|niemals|keine[mnrs]?)|not|never|cannot|absent|untrue|false|wrong|incorrect|denied"
+    r"|refuted|disproved|disproven|rejected|ruled\sout|(?:in|under)\sno\s(?:way|case|circumstances?|event)|at\sno\s(?:time|point)"
+    r"|by\sno\smeans|не|никогда|отсутству\w+|fehlt|fehlen|pas|jamais|nunca|jamás)\b|n['’]t\b",
     re.IGNORECASE,
 )
 _JAPANESE_DENIAL = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]{0,4}?(?:ない|なかった|なく|ません|無い)")
@@ -757,7 +758,7 @@ def _stops_before_negation(sentence_behind: str) -> bool:
         return True
     clause = re.split(r"[(（]", _CLAUSE_END.split(sentence_behind)[0])[0]
     found = _NEGATION_BEHIND.search(clause)
-    return found is not None and len(clause[: found.start()].split()) <= 3
+    return found is not None and len(clause[: found.start()].split()) <= (3 if found["far"] is None else 6)
 
 
 class _Evidence:

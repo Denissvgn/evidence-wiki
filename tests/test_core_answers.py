@@ -460,6 +460,10 @@ def test_an_answer_without_text_is_a_finding(text):
         ("[^1]", [1]),
         ("[^1][^2]", [1, 2]),
         ("[^9]", [9]),
+        ("[^1, ^2]", [1, 2]),
+        ("［1］", [1]),
+        ("【1†source】", [1]),
+        ("【2†L4-L9】", [2]),
     ],
 )
 def test_the_forms_of_a_citation(written, cites):
@@ -471,7 +475,7 @@ def test_the_forms_of_a_citation(written, cites):
     assert [finding["place"]["text"] for finding in result["findings"]] == ([written] if unknown else [])
 
 
-@pytest.mark.parametrize("written", ["[1.5]", "[12345]", "[^x]", "[x]", "[1,]", "[]", "[1,\n2]", "(1)", "[1 2]", "【1", "【1]", "[^^1]"])
+@pytest.mark.parametrize("written", ["[1.5]", "[12345]", "[^x]", "[x]", "[1,]", "[]", "[1,\n2]", "(1)", "[1 2]", "【1", "【1]", "[^^1]", "【†1】", "[1†source]"])
 def test_what_is_no_citation(written):
     result = check(f"They ran {written}.")
     assert all(unit["cites"] == [] for unit in result["units"])
@@ -899,8 +903,8 @@ def noise(choose, most):
 
 
 # Written again here, so that the invariants do not rest on the code they check.
-NAMED_NUMBERS = r"[ \t\xa0]*\d{1,4}(?:[ \t\xa0]*[,;\-–][ \t\xa0]*\d{1,4})*[ \t\xa0]*"
-CITATION = re.compile(rf"\[\^?{NAMED_NUMBERS}\]|【{NAMED_NUMBERS}】")
+NAMED_NUMBERS = r"[ \t\xa0]*\^?\d{1,4}(?:[ \t\xa0]*[,;\-–][ \t\xa0]*\^?\d{1,4})*[ \t\xa0]*"
+CITATION = re.compile(rf"\[{NAMED_NUMBERS}\]|【{NAMED_NUMBERS}】")
 IN_FRONT = re.compile(
     r"[\s>]*(?:(?:\(?(?:\d{1,3}(?:\.\d{1,3})*|[A-Za-z])\)|\d{1,3}(?:\.\d{1,3})*\.|[A-Za-z]\.|[-*+–])\s+|•\s*|\d{1,3}[.)](?=数))?"
     r"(?:✅\s*)*"
@@ -951,7 +955,7 @@ def no_text(answer):
 def named(citation, facts_there):
     """The numbers a citation names: the ends of its ranges and the facts between them."""
     numbers = []
-    for item in re.split("[,;]", citation[1:-1].lstrip("^")):
+    for item in re.split("[,;]", citation[1:-1].replace("^", "")):
         ends = [int(end) for end in re.split("[-–]", item)]
         low, high = min(ends), max(ends)
         numbers += [low, *[n for n in range(1, facts_there + 1) if low < n < high], *([high] if high > low else [])]

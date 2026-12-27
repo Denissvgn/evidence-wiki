@@ -83,10 +83,10 @@ _HARD_BREAK = re.compile(rf"(?<=\S)(?:\\| (?=  *+[{_BREAKS}]))(?= *+[{_BREAKS}])
 _CODE = re.compile(rf"`([^`{_BREAKS}]+)`")
 
 # [1], [1, 2], [1;2], [1-3] and [1–3], on one line, with the address of a link: [1](https://...) or [[1]](#facts). Models
-# also write 【1】 and the mark of a footnote, [^1].
+# also write 【1】, 【1†source】, ［1］ and the mark of a footnote, [^1].
 _BLANK = rf"[^\S{_BREAKS}]*+"
-_LIST = rf"{_BLANK}\d{{1,4}}(?:{_BLANK}[,;\-–]{_BLANK}\d{{1,4}})*+{_BLANK}"
-_NUMBERS = rf"(?:\[\^?{_LIST}\]|【{_LIST}】)"
+_LIST = rf"{_BLANK}\^?\d{{1,4}}(?:{_BLANK}[,;\-–]{_BLANK}\^?\d{{1,4}})*+{_BLANK}"
+_NUMBERS = rf"(?:\[{_LIST}\]|［{_LIST}］|【{_LIST}(?:†[^【】{_BREAKS}]{{0,64}}+)?】)"
 _LINK = (
     r"\((?=[a-z][a-z0-9+.-]*+://|mailto:|www\.|[#/<]|\.\.?/)(?:[^()\s]++|\([^()\s]*+\))*+"
     rf"(?:{_BLANK}\"[^\"{_BREAKS}]*+\")?\)"
@@ -317,7 +317,7 @@ def _citations(text: str, facts: int) -> list[_Citation] | None:
             continue
         numbers: dict[int, None] = {}
         unknown = False
-        for item in re.split("[,;]", (match[1] or match[2])[1:-1].removeprefix("^")):
+        for item in re.split("[,;]", (match[1] or match[2])[1:-1].partition("†")[0].replace("^", "")):
             ends = [int(end) for end in re.split("[-–]", item)]
             low, high = min(ends), max(ends)
             between = range(max(low + 1, 1), min(high, facts + 1))
@@ -450,7 +450,7 @@ class _Front:
 def _may_be_underlined(answer: str, bare: str, start: int, end: int) -> bool:
     """Whether a line above ``===`` or ``---`` is a heading: it ends neither like a sentence nor with a citation."""
     words = answer[start:end].rstrip(" \t*_")
-    cited = words.endswith(("]", "】")) and bare[start + len(words) - 1] == " "
+    cited = words.endswith(("]", "】", "］")) and bare[start + len(words) - 1] == " "
     return not cited and not _ends_a_sentence(bare[start:end])
 
 
@@ -804,7 +804,7 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
             "answer": described(
                 text(LIMITS["answer_characters"]),
                 "The answer in plain text or Markdown. It cites facts by their numbers, as [1], [1, 2] or [1-3]; "
-                "【1】 and [^1] count too.",
+                "【1】, 【1†name】, ［1］ and [^1] count too.",
             ),
             "calculations": described(
                 listing(calculation, LIMITS["calculations_per_answer"]),

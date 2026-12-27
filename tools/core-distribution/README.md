@@ -123,6 +123,11 @@ true:
 | `problem` | something is wrong by the rule that found it | follow `next_step` and check again |
 | `refused` | the request was not answered | `refusal` says why and where |
 
+A doubt is no error. Numbers are read in English, French, German, Japanese, Russian and
+Spanish, and a right claim can still be `unclear`, for example because the source writes
+its number in words. The units of numbers are not compared: that 500 mg are not 500 µg
+is not noticed, and the same amount in another unit, as 0.5 g for 500 mg, is `unclear`.
+
 Take a quote from the very text that you give as the source. It may differ in blanks,
 quotation marks, dashes and letter case, not in other signs: `The price is 5 euros` is
 not in `The price is **5 euros**`.
@@ -162,6 +167,9 @@ checked = answers.check_answer({
 })
 [(finding["code"], finding["place"]["text"]) for finding in checked["findings"]]  # [("number_not_found", "84")]
 ```
+
+An answer cites as `[1]`, `[1, 2]` or `[1-3]`; 【1】, 【1†name】, ［1］ and `[^1]` count too. What
+stands in a footnote is checked like any other sentence.
 
 After a model revised its claims, `claims.compare_rounds` says for every earlier finding
 whether it was corrected or only disappeared with its claim.
@@ -290,6 +298,11 @@ or a subclass of `str` or `dict`, is refused in the same way.
 - `claims.check_numbers`: decides whether the numbers of texts without quotes are in the sources named for each text; does not check that a number found there means the same; raises nothing.
 - `claims.compare_rounds`: checks an earlier and a later version of claims and says what became of every earlier finding; does not check that a new number or quote says the same as the one it replaced; raises nothing.
 - `claims.schemas`: returns the JSON schemas of the requests and results of the three functions; validates nothing; raises nothing.
+
+`check_claims` looks for a quote as `quotes.verify_quote` does, but only for whole words
+and numbers, and its findings have names of their own: `location_not_found` and
+`quote_not_at_location` are what `verify_quote` calls `anchor_not_found` and
+`quote_not_at_anchor`.
 
 `claims.FINDINGS` says for every code of a finding how serious it is, whether it
 follows from an exact rule or a guess, what it means and what to do next.
