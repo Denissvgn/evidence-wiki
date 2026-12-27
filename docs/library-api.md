@@ -772,7 +772,13 @@ normalized bytes and actual scope; `usage_revision` is separately the signed
 native permission revision. Mechanical retrieval and matching words never
 supply semantic approval.
 
+`engine="lexical"` is the default ranking of `query_index.py`: BM25 over the
+selected documents in memory, and weighted word counts where FTS5 is missing,
+finds nothing or the question uses a script written without blanks.
 `engine="fts"` without a path uses an eligible-only in-memory native FTS schema.
+Where that finds nothing and counting does, the result reports `used: "lexical"`
+with `fallback: "fts_no_matches"`. A question in a script written without blanks
+is counted at once, with `fallback: "fts_question_without_word_breaks"`.
 With `index_path`, cached bytes are copied to a bounded immutable read-only
 snapshot, checked against exact native SQLite schema, selected material hashes
 and current document content. Unknown schema, stale content, malformed caches

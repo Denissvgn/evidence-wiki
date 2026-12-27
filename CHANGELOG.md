@@ -16,6 +16,25 @@
   interpreter as a required failure. CI and the local gate run Python 3.14.7
   on Linux and macOS.
 
+### Changed
+
+- Workspace search ranks with BM25 without a `build-index`: `query_index.py`,
+  its MCP tool, `ws.sources.search` with `engine="lexical"`, the search for
+  counter-evidence and the search under restricted use. A rare word of the
+  question now outweighs a long document that repeats a common one, the start of
+  a word matches, and whole words, exact source ids and the question as a phrase
+  count more. Of a question with more than 200 different words, the first 200
+  count. The order of results changes, and `score` is a decimal number that is
+  mostly above a million, where it was a small whole number. Commands, options
+  and output shape stay. Where FTS5 is missing or finds nothing, words are counted
+  as before. Temporal evaluation keeps ranking by counts.
+
+### Fixed
+
+- Search finds documents for questions in any alphabet, not only for the letters
+  a to z and digits, and finds "Straße" for "STRASSE". A source written wholly in
+  another alphabet is no longer reported as empty.
+
 ### Added
 
 - Add `verification_core.source_digest` to `evidence_wiki.contract()`: the digest

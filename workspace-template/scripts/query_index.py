@@ -2,11 +2,12 @@
 """Local lexical retrieval baseline for a research workspace.
 
 ``query_index.py`` is the dependency-light default retrieval layer described in
-``docs/retrieval-upgrades.md``. Each run indexes Markdown files from the
+``docs/retrieval-upgrades.md``. Each run reads the Markdown files of the
 configured ``wiki.root`` and ``sources.normalized_dir``, ranks keyword matches
-in memory, and returns workspace-relative paths, headings, source IDs, and
-snippets. It is deterministic and requires no persistent index or external
-service, so agents can call it cheaply during the answering phase.
+with BM25 in an FTS5 index in memory, and returns workspace-relative paths,
+headings, source IDs, and snippets. Where FTS5 cannot answer, matching words are
+counted instead. It requires no persistent index or external service, so agents
+can call it cheaply during the answering phase.
 
 Maintained wiki pages remain preferred evidence over normalized source records,
 which remain preferred over raw files. This tool only surfaces candidates; it
@@ -33,8 +34,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -72,6 +75,8 @@ SCOPES = ("wiki", "normalized", "all")
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
+from _core_numbers import SPACELESS
+from _core_passages import _compared, _words
 from _evidence_usage import configured
 from _script_errors import ScriptRefusal, emit_refusal, handle_system_exit, json_mode_requested
 from _usage_gate import require_unrestricted_legacy
@@ -89,7 +94,14 @@ PHRASE_BOOST = 4
 SOURCE_ID_EXACT_BOOST = 8
 SCOPE_TIE_BREAK = {"wiki": 0, "normalized": 1}
 
-TOKEN_RE = re.compile(r"[a-z0-9]+")
+UNSPACED_RE = re.compile(f"[{SPACELESS}]")
+WORD_PART_RE = re.compile(r"[^_]+")
+ASCII_WORD_RE = re.compile(r"[a-z0-9]+")
+# Of a longer question only its first different words count, because each one costs time in every document.
+MAX_QUESTION_WORDS = 200
+# A longer question is no phrase that a text repeats, and the start of a shorter word says nothing: "no" starts "normal".
+MAX_PHRASE_WORDS = 8
+MIN_PREFIX_LETTERS = 3
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
 H1_RE = re.compile(r"^#\s+(.*\S)\s*$")
 
@@ -156,10 +168,6 @@ class Document:
     headings: list[str]
     source_ids: list[str]
     body: str
-    title_tokens: list[str] = field(default_factory=list)
-    heading_tokens: list[str] = field(default_factory=list)
-    source_id_tokens: list[str] = field(default_factory=list)
-    body_tokens: list[str] = field(default_factory=list)
     body_lower: str = ""
     source_ids_lower: set[str] = field(default_factory=set)
 
@@ -389,8 +397,39 @@ def unnormalized_source_ids(project_root: Path, config: dict[str, Any]) -> list[
     return sorted(missing)
 
 
-def tokenize(text: str) -> list[str]:
-    return TOKEN_RE.findall(text.lower())
+def words_of(text: str) -> Iterator[tuple[int, int, str]]:
+    """(start, end, compared form) of every word of a text. ``_`` stands between words, as it does for FTS5."""
+    for start, end, compared in _words(text):
+        if "_" not in compared:
+            yield start, end, compared
+            continue
+        for part in WORD_PART_RE.finditer(text, start, end):
+            yield part.start(), part.end(), _compared(part.group())
+
+
+def question_words(query: str) -> dict[str, str]:
+    """The different words of a question that count: each in its compared form, with the way it is written first."""
+    words: dict[str, str] = {}
+    for start, end, compared in words_of(query):
+        words.setdefault(compared, query[start:end].lower())
+        if len(words) == MAX_QUESTION_WORDS:
+            break
+    return words
+
+
+def search_terms(query: str) -> set[str]:
+    """The words of a question as they are compared and as they are written, to find them in a text."""
+    words = question_words(query)
+    return {*words, *words.values()}
+
+
+def has_words(text: str) -> bool:
+    return next(words_of(text), None) is not None
+
+
+def has_unspaced_words(query: str) -> bool:
+    """Whether a question has words of a script without blanks, which FTS5 cannot find inside a run."""
+    return UNSPACED_RE.search(" ".join(question_words(query))) is not None
 
 
 def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
@@ -499,10 +538,6 @@ def build_document(project_root: Path, path: Path, scope: str) -> Document | Non
 
 
 def prepare_document(document: Document) -> Document:
-    document.title_tokens = tokenize(document.title)
-    document.heading_tokens = tokenize(" ".join(document.headings))
-    document.source_id_tokens = tokenize(" ".join(document.source_ids))
-    document.body_tokens = tokenize(document.body)
     document.body_lower = document.body.lower()
     document.source_ids_lower = {source_id.lower() for source_id in document.source_ids}
     return document
@@ -737,8 +772,19 @@ def snapshot_corpus(project_root: Path, config: dict[str, Any], scope: str) -> t
     )
 
 
-def count_terms(tokens: list[str], terms: set[str]) -> int:
-    return sum(1 for token in tokens if token in terms)
+def count_terms(text: str, terms: set[str]) -> int:
+    """How often the words of a question stand in a text."""
+    # A term of a script without blanks is no whole word, and counting its places is enough.
+    compared = _compared(text)
+    unspaced = {term for term in terms if UNSPACED_RE.search(term)}
+    count = sum(compared.count(term) for term in unspaced)
+    whole = terms - unspaced
+    if compared.isascii():
+        return count + sum(1 for word in ASCII_WORD_RE.findall(compared) if word in whole)
+    # Splitting other texts is slow, so it is done only for one that holds a term somewhere.
+    if not any(term in compared for term in whole):
+        return count
+    return count + sum(1 for _start, _end, word in words_of(text) if word in whole)
 
 
 def best_snippet(document: Document, terms: set[str], width: int = 240) -> str:
@@ -772,20 +818,15 @@ def best_snippet(document: Document, terms: set[str], width: int = 240) -> str:
 
 
 def matched_headings(document: Document, terms: set[str]) -> list[str]:
-    matches: list[str] = []
-    for heading in document.headings:
-        heading_terms = set(tokenize(heading))
-        if heading_terms & terms:
-            matches.append(heading)
-    return matches
+    return [heading for heading in document.headings if count_terms(heading, terms)]
 
 
 def score_document(document: Document, terms: set[str], phrase: str) -> int:
     score = 0
-    score += WEIGHT_TITLE * count_terms(document.title_tokens, terms)
-    score += WEIGHT_HEADING * count_terms(document.heading_tokens, terms)
-    score += WEIGHT_SOURCE_ID * count_terms(document.source_id_tokens, terms)
-    score += WEIGHT_BODY * count_terms(document.body_tokens, terms)
+    score += WEIGHT_TITLE * count_terms(document.title, terms)
+    score += WEIGHT_HEADING * count_terms(" ".join(document.headings), terms)
+    score += WEIGHT_SOURCE_ID * count_terms(" ".join(document.source_ids), terms)
+    score += WEIGHT_BODY * count_terms(document.body, terms)
     if phrase and len(terms) > 1 and phrase in document.body_lower:
         score += PHRASE_BOOST
     if phrase in document.source_ids_lower:
@@ -802,9 +843,63 @@ def supplemental_boost(document: Document, terms: set[str], phrase: str) -> int:
     return boost
 
 
+def query_result(document: Document, terms: set[str], score: float) -> dict[str, Any]:
+    return {
+        "path": document.path,
+        "scope": document.scope,
+        "kind": document.kind,
+        "title": document.title,
+        "source_ids": document.source_ids,
+        "matched_headings": matched_headings(document, terms),
+        "snippet": best_snippet(document, terms),
+        "score": score,
+    }
+
+
 def rank_documents(documents: list[Document], query: str, limit: int) -> list[dict[str, Any]]:
+    """Rank with BM25 in memory, or by counting words where FTS5 is missing, fails or finds nothing."""
+    if documents and not has_unspaced_words(query):
+        try:
+            results = rank_documents_by_bm25(documents, query, effective_query_limit(limit))
+        except (sqlite3.Error, UnicodeError):
+            results = []
+        if results:
+            return results
+    return rank_documents_by_count(documents, query, limit)
+
+
+def rank_documents_by_bm25(documents: list[Document], query: str, limit: int) -> list[dict[str, Any]]:
+    """Rank with an index in memory that holds every text in its compared form, so that no spelling hides a match."""
+    by_path = {document.path: document for document in documents}
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA temp_store=MEMORY")  # a large sort would go to a file otherwise
+        create_fts_schema(connection)
+        connection.executemany(
+            "INSERT INTO documents_fts (path, scope, title, headings, source_ids, body) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                (
+                    document.path,
+                    document.scope,
+                    _compared(document.title),
+                    _compared(" ".join(document.headings)),
+                    _compared(" ".join(document.source_ids)),
+                    _compared(document.body),
+                )
+                for document in documents
+            ),
+        )
+        match = fts_match_query(query, folded=True)
+        return fts_results(connection, query, match, "all", limit, lambda row: by_path[row["path"]])
+    finally:
+        connection.close()
+
+
+def rank_documents_by_count(documents: list[Document], query: str, limit: int) -> list[dict[str, Any]]:
+    """Rank by weighted counts of the question's words: whole numbers that do not depend on the SQLite build."""
     limit = effective_query_limit(limit)
-    terms = set(tokenize(query))
+    terms = set(question_words(query))
     phrase = " ".join(query.lower().split())
     scored: list[tuple[int, int, str, Document]] = []
     for document in documents:
@@ -814,21 +909,8 @@ def rank_documents(documents: list[Document], query: str, limit: int) -> list[di
         scope_rank = SCOPE_TIE_BREAK.get(document.scope, 2)
         scored.append((score, scope_rank, document.path, document))
     scored.sort(key=lambda item: (-item[0], item[1], item[2]))
-    results: list[dict[str, Any]] = []
-    for score, _scope_rank, _path, document in scored[:limit]:
-        results.append(
-            {
-                "path": document.path,
-                "scope": document.scope,
-                "kind": document.kind,
-                "title": document.title,
-                "source_ids": document.source_ids,
-                "matched_headings": matched_headings(document, terms),
-                "snippet": best_snippet(document, terms),
-                "score": score,
-            }
-        )
-    return results
+    shown = search_terms(query)
+    return [query_result(document, shown, score) for score, _scope_rank, _path, document in scored[:limit]]
 
 
 def command_args(value: Any) -> list[str]:
@@ -1007,7 +1089,7 @@ def hydrate_provider_results(
 
     limit = effective_query_limit(limit)
     documents_by_path = {document.path: document for document in documents}
-    terms = set(tokenize(query))
+    terms = search_terms(query)
     hydrated: list[dict[str, Any]] = []
     for raw_result in raw_results[:limit]:
         if not isinstance(raw_result, dict):
@@ -1372,9 +1454,39 @@ def write_fts_index(project_root: Path, config: dict[str, Any], scope: str, inde
         return len(documents)
 
 
-def fts_match_query(query: str) -> str:
-    terms = tokenize(query)
-    return " OR ".join(f"{term}*" for term in terms)
+def fts_match_query(query: str, *, folded: bool = False) -> str:
+    """What FTS5 is asked for: the start of each word, the whole word, and a short question as a phrase.
+
+    BM25 weighs each of them by how rare it is, so an exact word counts more than a longer one that starts with it, and an
+    exact source id or phrase more than its words apart. ``folded`` says that the index holds the texts in their compared
+    form. One on disk has them as they are written, so other ways to write a word are asked for as well.
+    """
+    asked: list[str] = []
+    for compared, written in question_words(query).items():
+        written = compared if folded else unicodedata.normalize("NFC", written)
+        # Two forms that are one word for FTS5 would count twice. It folds letter by letter: "ß" is not "ss".
+        forms = [compared]
+        if written.casefold() != compared or len(written) != len(compared):
+            forms.append(written)
+        if not folded and _kept_apart_by_fts5(written):
+            forms.append(unicodedata.normalize("NFD", written))
+        # Quoted, no character of a question is syntax. A short word is asked for twice as a whole, for the same weight.
+        ending = '"*' if len(unicodedata.normalize("NFD", compared)) >= MIN_PREFIX_LETTERS else '"'
+        asked += [f'"{form}{ending}' for form in forms]
+        asked.append(f'"{written}"')
+    words = [compared if folded else query[start:end].lower() for start, end, compared in words_of(query)]
+    if 1 < len(words) <= MAX_PHRASE_WORDS:
+        asked.append(f'"{" ".join(words)}"')
+    return " OR ".join(asked)
+
+
+def _kept_apart_by_fts5(word: str) -> bool:
+    """Whether the composed and the decomposed form of a word are two words for FTS5.
+
+    It drops a mark, but leaves a composed letter alone unless that is a letter from a to z with one mark.
+    """
+    letters = (unicodedata.normalize("NFD", letter) for letter in unicodedata.normalize("NFC", word))
+    return any(len(parts) > 1 and not (len(parts) == 2 and parts[0].isascii()) for parts in letters)
 
 
 def parse_json_list(value: Any) -> list[str]:
@@ -1413,6 +1525,35 @@ def count_fts_documents(connection: sqlite3.Connection, scope: str) -> int:
     return int(row["count"])
 
 
+def fts_results(
+    connection: sqlite3.Connection,
+    query: str,
+    match_query: str,
+    scope: str,
+    limit: int,
+    document_of: Callable[[sqlite3.Row], Document],
+) -> list[dict[str, Any]]:
+    """The matches of one FTS5 index, on disk or in memory, ordered by BM25, boosts and tie-breaks."""
+    if not match_query or limit <= 0:
+        return []
+    words = set(question_words(query))
+    phrase = " ".join(query.lower().split())
+    params: list[Any] = [match_query]
+    if scope != "all":
+        params.append(scope)
+    params.append(limit)
+    sql = FTS_SELECT_SQL if scope == "all" else FTS_SELECT_SCOPED_SQL
+    scored: list[tuple[float, int, str, Document]] = []
+    for row in connection.execute(sql, params):
+        document = document_of(row)
+        score = (-float(row["rank"]) * 1_000_000.0) + supplemental_boost(document, words, phrase)
+        scope_rank = SCOPE_TIE_BREAK.get(document.scope, 2)
+        scored.append((score, scope_rank, document.path, document))
+    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+    terms = search_terms(query)
+    return [query_result(document, terms, round(score, 6)) for score, _scope_rank, _path, document in scored[:limit]]
+
+
 def query_fts_index(
     index_path: Path,
     query: str,
@@ -1420,47 +1561,14 @@ def query_fts_index(
     limit: int,
 ) -> tuple[list[dict[str, Any]], int]:
     limit = effective_query_limit(limit)
-    match_query = fts_match_query(query)
     connection = sqlite3.connect(index_path)
     connection.row_factory = sqlite3.Row
-    terms = set(tokenize(query))
-    phrase = " ".join(query.lower().split())
-    scored: list[tuple[float, int, str, Document]] = []
     try:
         indexed = count_fts_documents(connection, scope)
-        if not match_query or limit <= 0:
-            return [], indexed
-        params: list[Any] = [match_query]
-        if scope != "all":
-            params.append(scope)
-        params.append(limit)
-        sql = FTS_SELECT_SQL if scope == "all" else FTS_SELECT_SCOPED_SQL
-        rows = connection.execute(sql, params)
-        for row in rows:
-            document = document_from_fts_row(row)
-            score = (-float(row["rank"]) * 1_000_000.0) + supplemental_boost(document, terms, phrase)
-            scope_rank = SCOPE_TIE_BREAK.get(document.scope, 2)
-            scored.append((score, scope_rank, document.path, document))
+        match = fts_match_query(query)
+        return fts_results(connection, query, match, scope, limit, document_from_fts_row), indexed
     finally:
         connection.close()
-
-    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
-
-    results: list[dict[str, Any]] = []
-    for score, _scope_rank, _path, document in scored[:limit]:
-        results.append(
-            {
-                "path": document.path,
-                "scope": document.scope,
-                "kind": document.kind,
-                "title": document.title,
-                "source_ids": document.source_ids,
-                "matched_headings": matched_headings(document, terms),
-                "snippet": best_snippet(document, terms),
-                "score": round(score, 6),
-            }
-        )
-    return results, indexed
 
 
 def index_metadata(index_path: Path) -> dict[str, str]:
@@ -1530,9 +1638,13 @@ def query_with_optional_fts(
     require_unrestricted_legacy(project_root, config)
     limit = effective_query_limit(limit)
     usable, note = evaluate_index(project_root, config, index_path, scope)
-    if usable:
+    if usable and not has_unspaced_words(query):
         try:
-            return query_fts_index(index_path, query, scope, limit)
+            results, indexed = query_fts_index(index_path, query, scope, limit)
+            if results:
+                return results, indexed
+            documents = build_index(project_root, config, scope)
+            return rank_documents_by_count(documents, query, limit), len(documents)
         except sqlite3.Error:
             note = "query index read failed; using in-memory scan"
     if note:

@@ -9,6 +9,7 @@ import pytest
 from evidence_wiki import retrieval_operations as retrieval
 from evidence_wiki.host_context import HostContext
 from evidence_wiki.pack_discovery import owner
+from tests._alphabet_cases import QUESTIONS
 from tests.test_mutation_operations import GRANTS
 from tests.test_mutation_operations import roots as roots
 from tests.test_native_capture_normalization import normalize
@@ -94,6 +95,25 @@ def test_native_memory_fts_and_lexical_retrieve_current_same_selected_record(roo
     assert indexed["results"][0]["source_revision"] == lexical["results"][0]["source_revision"]
     assert indexed["results"][0]["excerpt"] == lexical["results"][0]["excerpt"]
     assert not indexed["index_writes"]
+
+
+@pytest.mark.parametrize("language", list(QUESTIONS))
+def test_counter_search_finds_questions_in_every_alphabet(roots, language, monkeypatch):
+    from evidence_wiki import counter_search
+
+    query, text = QUESTIONS[language]
+    source_id, _result, _verify = normalize(roots, (text + "\n").encode(), "plain_text")
+    # The search is the subject here. The question's frozen instruction basis has its own owner and tests.
+    monkeypatch.setattr(counter_search, "observe", lambda *args, **kwargs: {"basis_id": "current"})
+    with selected(roots).activate():
+        value = counter_search.observation(roots[0], question_slug="sample", query=query, source_ids=[source_id],
+            exclusions=["Only the selected source"], expected_instruction_basis="current")
+        indexed = retrieval.search(roots[0], query=query, source_ids=[source_id], engine="fts")
+    for report in (value["report"], indexed):
+        assert [row["source_id"] for row in report["results"]] == [source_id], report
+    unspaced = language in ("chinese", "japanese")
+    assert indexed["engine"]["used"] == ("lexical" if unspaced else "fts")
+    assert indexed["engine"]["fallback"] == ("fts_question_without_word_breaks" if unspaced else None)
 
 
 def require_index_serialization():

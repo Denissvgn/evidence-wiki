@@ -3,35 +3,35 @@
   "a text with evidence": {
    "all": {
     "questions": 36,
-    "first": 14,
-    "among the first three": 20,
-    "found": 32,
-    "not found": 4
+    "first": 24,
+    "among the first three": 34,
+    "found": 36,
+    "not found": 0
    },
    "another language than the source": {
     "questions": 6,
-    "first": 1,
-    "among the first three": 2,
+    "first": 0,
+    "among the first three": 4,
     "found": 6,
     "not found": 0
    },
    "language de": {
     "questions": 3,
     "first": 2,
-    "among the first three": 2,
+    "among the first three": 3,
     "found": 3,
     "not found": 0
    },
    "language en": {
     "questions": 20,
-    "first": 6,
-    "among the first three": 10,
+    "first": 12,
+    "among the first three": 18,
     "found": 20,
     "not found": 0
    },
    "language es": {
     "questions": 5,
-    "first": 3,
+    "first": 4,
     "among the first three": 5,
     "found": 5,
     "not found": 0
@@ -46,26 +46,26 @@
    "language ja": {
     "questions": 3,
     "first": 1,
-    "among the first three": 1,
-    "found": 2,
-    "not found": 1
+    "among the first three": 3,
+    "found": 3,
+    "not found": 0
    },
    "language ru": {
     "questions": 3,
-    "first": 0,
-    "among the first three": 0,
-    "found": 0,
-    "not found": 3
+    "first": 3,
+    "among the first three": 3,
+    "found": 3,
+    "not found": 0
    }
   },
   "several texts needed": {
    "all": {
     "questions": 10,
-    "all among the first three": 5
+    "all among the first three": 10
    },
    "language en": {
     "questions": 9,
-    "all among the first three": 4
+    "all among the first three": 9
    },
    "language es": {
     "questions": 1,
@@ -133,6 +133,6 @@
  },
  "unanswerable": {
   "questions": 8,
-  "with a result": 7
+  "with a result": 8
  }
 }

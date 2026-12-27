@@ -172,32 +172,6 @@ def _basis(facts):
     return {path: {key: row[key] for key in ("normalized_sha256", "source_revision")} for path, row in facts.items()}
 
 
-def _fts_rank(documents, query):
-    native = owner("query_index")
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    try:
-        _insert(connection, documents)
-        expression = native.fts_match_query(query)
-        if not expression:
-            return []
-        terms, phrase = set(native.tokenize(query)), " ".join(query.lower().split())
-        scored = []
-        for row in connection.execute(native.FTS_SELECT_SQL, [expression, max(1, len(documents))]):
-            document = native.document_from_fts_row(row)
-            score = -float(row["rank"]) * 1_000_000.0 + native.supplemental_boost(document, terms, phrase)
-            if not math.isfinite(score):
-                refuse("indexed_score")
-            scored.append((score, native.SCOPE_TIE_BREAK.get(document.scope, 2), document.path, document))
-        scored.sort(key=lambda item: (-item[0], item[1], item[2]))
-        return [{"path": document.path, "scope": document.scope, "kind": document.kind,
-            "title": document.title, "source_ids": document.source_ids,
-            "matched_headings": native.matched_headings(document, terms), "score": round(score, 6)}
-            for score, _scope, _path, document in scored]
-    finally:
-        connection.close()
-
-
 def _index_status(view, path, documents, facts):
     if path is None:
         return False, "index_not_selected"
@@ -292,8 +266,15 @@ def _search(view, query, source_ids, engine, limit, excerpt_chars, index_path, *
                 used = "fts"
                 fallback = None
                 index_status = "eligible_memory_snapshot" if index_path is None else "current"
-    ranked = (_fts_rank(documents, query) if used == "fts"
+    unspaced = used == "fts" and native.has_unspaced_words(query)
+    ranked = (native.rank_documents_by_bm25(documents, query, max(1, len(documents))) if used == "fts" and not unspaced
         else native.rank_documents(documents, query, max(1, len(documents))))
+    if unspaced:
+        used, fallback = "lexical", "fts_question_without_word_breaks"
+    elif used == "fts" and not ranked:
+        ranked = native.rank_documents(documents, query, max(1, len(documents)))
+        if ranked:
+            used, fallback = "lexical", "fts_no_matches"
     if usage_view is not None:
         usage_view.revalidate(view.root, view.config)
     results = []
