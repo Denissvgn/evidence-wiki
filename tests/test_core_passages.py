@@ -297,24 +297,31 @@ def test_a_rest_of_a_stretch_shorter_than_32_characters_is_left_alone():
             assert second[1] > opening + 128
 
 
-def whole_words(text, matches, start, end):
-    """A window that gives up the part of a run without blanks at each of its ends, up to 128 characters.
+def whole_words(text, matches, start, low, high, width):
+    """The window at ``start`` when each of its ends that is inside a word gives up the part of it, up to 128 characters.
 
-    The next blank ends it, else the next place that is not inside a word. These texts have no numbers to cut.
+    The next blank inwards ends it, else the next place that is not inside a word, else such a place outwards. These texts
+    have no numbers to cut.
     """
+    end = min(high, start + width)
     shown = [match for match in matches if start <= match[0] and match[1] <= end]
     if not shown:
         return start, end
 
     def apart(place):
-        return not re.fullmatch(r"\w\w", text[place - 1 : place + 1])
+        return not re.fullmatch(r"\w\w", text[place - 1 : place + 1]) or place == 0
 
     if start and re.fullmatch(r"\S\S", text[start - 1 : start + 1]):
         places = [place for place in range(start, min(shown[0][0], start + 128) + 1) if apart(place)]
-        start = next((place for place in places if text[place - 1].isspace()), places[0] if places else start)
+        places = [place for place in places if text[place - 1].isspace()] or places
+        before = range(start - 1, max(low, start - 128, shown[-1][1] - width) - 1, -1)
+        start = (places or [place for place in before if apart(place)] or [start])[0]
+        end = min(end, start + width)
     if re.fullmatch(r"\S\S", text[end - 1 : end + 1]):
         places = [place for place in range(end, max(shown[-1][1], end - 128) - 1, -1) if apart(place)]
-        end = next((place for place in places if text[place : place + 1].isspace()), places[0] if places else end)
+        places = [place for place in places if text[place : place + 1].isspace()] or places
+        behind = range(end + 1, min(high, start + width, end + 128) + 1)
+        end = (places or [place for place in behind if apart(place)] or [end])[0]
     return start, end
 
 
@@ -373,7 +380,7 @@ def reference(texts, query, width, count):
             break
         (_score, start), (index, low, high) = max(offers, key=lambda item: (item[0][0], -item[1][0], -item[0][1]))
         free.remove((index, low, high))
-        start, end = whole_words(texts[index], found[index], start, min(high, start + width))
+        start, end = whole_words(texts[index], found[index], start, low, high, width)
         picked.append((index, start, end))
         free += [(index, left, right) for left, right in ((low, start), (end, high)) if right - left >= 32]
     matched = [
@@ -485,12 +492,32 @@ ENDS = {
         ("filler " * 85 + "cost 5 million " + "x" * 33 + " alpha " + "filler " * 85, "alpha", "x", "million"),
         ("窓" * 300 + "電力" + "の" * 78 + "1兆2,300億円です。" + "窓" * 300, "電力", "の", "1兆"),
         ("窓" * 300 + "1兆2,300億円" + "の" * 35 + "電力" + "窓" * 300, "電力", "の", "300億"),
+        ("窓" * 300 + "1兆2,300億円" + "の" * 38 + "電力" + "窓" * 300, "電力", "の", "億"),
+        ("窓" * 300 + "3万5000人" + "の" * 36 + "電力" + "窓" * 300, "電力", "の", "万5000"),
     ],
-    ids=["a scale word", "a percent sign", "groups of digits", "behind its number", "Japanese end", "Japanese start"],
+    ids=["a scale word", "a percent sign", "groups of digits", "behind its number", "Japanese end", "Japanese start",
+         "at a large sign", "at a smaller sign"],
 )
 def test_a_passage_holds_all_of_a_number_or_nothing_of_it(text, query, shown, left_out):
     (passage,) = find([text], query, 128, 1)["passages"]
     assert query in passage["text"] and shown in passage["text"] and left_out not in passage["text"].split(query)[-1 if left_out in text.split(query)[1] else 0]
+
+
+def test_a_number_that_a_match_belongs_to_is_not_cut():
+    choose = random.Random(4)  # noqa: S311
+    said = [
+        "Sales reached $5.2 million in May.", "The firm employs 40 people.", "Costs fell to $3.75 million.", "It opened a plant.",
+        "Der Umsatz stieg auf 1.234,5 Mio. Euro.", "The board met twice.", "Profit was 12.5 % higher.", "It borrowed €1.25 million.",
+    ]  # fmt: skip
+    seen = 0
+    for _ in range(400):
+        text = " ".join(choose.choice(said) for _ in range(30))
+        query, width = choose.choice(["million", "How many million did it borrow?", "Umsatz Mio"]), choose.choice([128, 140, 200])
+        for passage in find([text], query, width, 3)["passages"]:
+            assert passage["end"] - passage["start"] <= width
+            assert C._cut(text, passage["start"], passage["end"]) is None, passage["text"]
+            seen += 1
+    assert seen > 1000
 
 
 def test_blanks_at_the_ends_of_a_window_take_no_time():
