@@ -1527,5 +1527,5 @@ def test_times_are_worked_out_only_for_a_number_that_can_be_one(monkeypatch):
     unread, worked_out = N.not_read("from 8:00 to 22:00"), []
     monkeypatch.setattr(N, "_times_in", lambda text, read=N._times_in: worked_out.append(text) or read(text))
     assert not unread.has_times_apart(one("14%"), "14%") and not unread.has_times_apart(one("14"), "14 people")
-    assert not worked_out
+    assert not worked_out and N.times_apart([]) == []
     assert unread.has_times_apart(N.read_numbers("14 hours")[0], "14 hours") and len(worked_out) == 1

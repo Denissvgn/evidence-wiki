@@ -218,8 +218,8 @@ _NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b|\bn['’](?=[
 _NEGATION_BEHIND = re.compile(
     r"(?<!,)(?<!,\s)\b(?:(?P<far>nicht|nie|niemals|keine[mnrs]?)|not|pas|не(?=\s(?:\d|[ав]\b|на\b|к\b|из\b)))\b"
     r"|\b(?:never|cannot|никогда|не(?!\s(?:\d|[ав]\b|на\b|к\b|из\b))|jamais|nunca|jamás)\b|n['’]t\b"
-    # The Spanish "no" stands in front of a verb: "no está demostrado".
-    r"|\bno\s(?:est[áa]n?|es|son|fue(?:ron)?|eran?|ha[ny]?|hay|se|puede[n]?|pudo|tiene[n]?|existe[n]?|funciona|queda|qued[óo]|lo|la|los|las|le)\b"
+    # The Spanish "no" stands in front of a verb: "no está demostrado". Behind a comma it is a contrast: ", no los sueldos".
+    r"|(?<!,)(?<!,\s)\bno\s(?:est[áa]n?|es|son|fue(?:ron)?|eran?|ha[ny]?|hay|se|puede[n]?|pudo|tiene[n]?|existe[n]?|funciona|queda|qued[óo]|lo|la|los|las|le)\b"
     r"|\b(?:absent|untrue|wrong|incorrect|denied|refuted|disproved|disproven|unproven|rejected|ruled\sout"
     r"|(?:in|under)\sno\s(?:way|case|circumstances?|event)|at\sno\s(?:time|point)|by\sno\smeans"
     rf"|(?:false|falsch|faux|fausses?|fals[oa]s?){_NO_TEST_RESULT}|unwahr|widerlegt|fehlt|fehlen|desmentid[oa]s?"
@@ -227,8 +227,10 @@ _NEGATION_BEHIND = re.compile(
     re.IGNORECASE,
 )
 # "The vaccine causes" | "no harm", and the Spanish "Los precios" | "no subieron". "No. 5" is a number, and "no more than" none.
+# The Portuguese "no" is "in the": "no ano passado", "no final de maio".
 _NO_BEHIND = re.compile(
-    r"\s+no\s+(?!(?:more|less|fewer|later|earlier|other|matter|doubt|s[óo]lo|solamente|obstante|menos|m[áa]s)\b)(?=[^\W\d_])"
+    r"\s+no\s+(?!(?:more|less|fewer|later|earlier|other|matter|doubt|s[óo]lo|solamente|obstante|menos|m[áa]s)\b)"
+    r"(?!(?:ano|mês|dia|país|mundo|início|período|primeiro|segundo|último|caso|(?:final|total)\s(?:d[eao]s?|dest[ea]))\b)(?=[^\W\d_])"
 )
 _NEXT_STATEMENT = re.compile(r"\s*(?:and|und|et|y|и)\b", re.IGNORECASE)
 _JAPANESE_DENIAL = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]{0,4}?(?:ない|なかった|なく|ません|無い)")
@@ -301,18 +303,19 @@ _UNIT_IN_RANGE = (
 )
 _MONEY = rf"(?:[{CURRENCIES}]\s?|(?:{CURRENCY_CODES})\s?)?"
 _FIRST_OF_RANGE = re.compile(
-    rf"(?:(?P<between>\b(?:between|zwischen|entre|между)\s)?{_MONEY}{_DIGITS})(?P<unit>{_UNIT_IN_RANGE})"
+    rf"(?:(?P<between>\b(?:between|zwischen|entre|между)\s)?(?P<number>{_MONEY}{_DIGITS}))(?P<unit>{_UNIT_IN_RANGE})"
     rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND})){_MONEY}\Z",
     re.IGNORECASE,
 )
 _SECOND_OF_RANGE = re.compile(
-    rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND})){_MONEY}{_DIGITS}(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE
+    rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND}))(?P<number>{_MONEY}{_DIGITS})(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE
 )
-_AMOUNT_AT_START = re.compile(rf"{_MONEY}{_DIGITS}(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE)
+_AMOUNT_AT_START = re.compile(rf"(?P<number>{_MONEY}{_DIGITS})(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE)
 _AMOUNT_AT_END = re.compile(
-    rf"(?P<between>\b(?:between|zwischen|entre|между)\s)?{_MONEY}(?<![\d.,]){_DIGITS}(?P<unit>{_UNIT_IN_RANGE})\Z",
+    rf"(?P<between>\b(?:between|zwischen|entre|между)\s)?(?P<number>{_MONEY}(?<![\d.,]){_DIGITS})(?P<unit>{_UNIT_IN_RANGE})\Z",
     re.IGNORECASE,
 )
+_YEAR = re.compile(r"(?:1[89]|20)\d\d")
 # "can" is a part of "can't".
 _NOT = re.compile(r"['’][tT](?!\w)")
 # 1兆2,300億 and 3万5000 go on behind each of these signs.
@@ -692,6 +695,9 @@ def _is_range(first: re.Match[str], between: re.Match[str], second: re.Match[str
     units = [match["unit"].strip(" \u00a0\u202f\u2009.").casefold() for match in (first, second)]
     if between["and"] and not first["between"]:
         return False
+    if (between["to"] or "").strip().casefold() == "a" and _YEAR.fullmatch(first["number"] + first["unit"]):
+        if _YEAR.fullmatch(second["number"]) is None:
+            return False  # "In 2005 a 42 percent cut was made", but "de 2005 a 2010"
     return not (between["to"] or between["and"]) or units[0] in ("", units[1])
 
 
@@ -911,6 +917,11 @@ class _Evidence:
     @cached_property
     def numbers(self) -> NumberIndex:
         return NumberIndex(self.quote)
+
+    @property
+    def place(self) -> tuple[str, str, tuple[int, int] | None]:
+        """The source, the quote and, if it stands there as written, where."""
+        return self.given["source"], self.quote, None if self._at is None else self._at[1:]
 
     def seen(self, start: int, end: int) -> dict[str, Any] | None:
         """The place in the source of a part of the quote, if the quote stands there as written."""
@@ -1674,7 +1685,8 @@ def _check_claim(claim: dict[str, Any], path: str, sources: dict[str, _Source]) 
             name for given in claim["evidence"] for name in given["absent_from"]
         ]
         named = [sources[name] for name in dict.fromkeys(names) if name in sources]
-        rows, found = _Numbers(list(near.values()), results, named).check(text, f"{path}/text")
+        places = {item.place: item for item in reversed(near.values())}  # the same quote given twice is one place
+        rows, found = _Numbers(list(places.values())[::-1], results, named).check(text, f"{path}/text")
         findings += found
     findings = _with_unneeded(findings, rows)
     checks = {"quotes": evidence, "comparisons": compared, "numbers": rows, "calculations": claim["calculations"]}

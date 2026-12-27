@@ -2338,7 +2338,8 @@ def test_a_line_break_in_an_expression_does_not_matter(expression):
         ("Er sprach von einer Million Euro.", "Der 1-Million-Euro-Plan.", ["number_may_be_a_word"]), ("Es war der fünfprozentige Anteil.", "Es war der 5-Prozent-Anteil.", ["number_may_be_a_word"]), ("Es war der Anteil.", "Es war der 5-Prozent-Anteil.", ["number_not_found"]),
         ("Es kamen 12.345 dorthin.", "Rund 12 000 kamen.", ["number_unclear"]), ("Es kamen 134 957 dorthin.", "Rund 135.000 kamen.", ["number_unclear"]), ("En total 20 827 llegaron.", "Unos 21.000 llegaron.", ["number_unclear"]), ("Es kamen 12.345 dorthin.", "Rund 13 000 kamen.", ["number_not_found"]),
         ("On June 9 voters chose him over two rivals.", "On June 7 voters chose him.", ["number_not_found"]), ("On June 9 voters chose him over seven rivals.", "On June 7 voters chose him.", ["number_unclear"]), ("Twenty-five patients were enrolled in March.", "In March 25 patients were enrolled.", ["number_unclear"]),
-        ("In March twelve of them left.", "In March 12 of them left.", ["number_unclear"]), ("It rose from 5 to 7 million there.", "The 5-to-7-million plan.", []), ("The 5-to-7-billion plan failed.", "The 5-to-7-million plan.", ["number_not_found"]),
+        ("In March twelve of them left.", "In March 12 of them left.", ["number_unclear"]), ("Twelve Americans died in March.", "In March 12 Americans died.", ["number_unclear"]), ("Ten Americans died in March.", "In March 12 Americans died.", ["number_not_found"]), ("It rose from 5 to 7 million there.", "The 5-to-7-million plan.", []), ("The 5-to-7-billion plan failed.", "The 5-to-7-million plan.", ["number_not_found"]), ("It was a 5-million-to-7-million plan.", "A 5-million-to-9-million plan.", ["number_not_found"]), ("It was a 5-million-to-7-million plan.", "A 5-million-to-7-million plan.", []),
+        ("It closed in MID-2020 there.", "It closed MID-2021.", ["number_not_found"]), ("It closed in mid-2021 there.", "It closed MID-2021.", []),
     ],
 )  # fmt: skip
 def test_what_a_letter_a_short_year_a_word_or_a_blank_may_stand_for(text, claimed, expected):
@@ -2351,6 +2352,7 @@ def test_what_a_letter_a_short_year_a_word_or_a_blank_may_stand_for(text, claime
         ("Sales rose by 5% to 10% in May.", "Sales rose by 5%", True), ("It cost $5 million to $10 million.", "It cost $5 million", True), ("It cost $5 million–$10 million.", "It cost $5 million", True), ("It cost $5 million to $10 million in May.", "$10 million in May", True), ("It took them 5〜10 days.", "It took them 5", True),
         ("It took them 5～10 days.", "It took them 5", True), ("その費用は全部で5から10円だった。", "その費用は全部で5", True), ("It fell by about 5−10 points.", "It fell by about 5", True), ("It rose from 5 percent to 10 percent.", "It rose from 5 percent", True), ("El precio subió de 5 a 10 euros.", "El precio subió de 5", True),
         ("Sales rose by 5% to 412 million.", "Sales rose by 5%", False), ("Rose by 5% to 412 million in May.", "412 million in May", False), ("It was cut in 2005. A 42-percent cut came.", "It was cut in 2005.", False), ("In all it fell in 2005 a 42-percent cut.", "In all it fell in 2005", False), ("The north had 5 and 10 left.", "The north had 5", False),
+        ("In 2005 a 42 percent cut was made.", "42 percent cut was made", False), ("In all it fell in 2005 a 42 percent cut.", "In all it fell in 2005", False), ("Los precios de 2005 a 2010 subieron.", "Los precios de 2005", True),
     ],
 )  # fmt: skip
 def test_a_quote_that_ends_inside_a_range_is_seen(text, quoted, cut):
@@ -2362,6 +2364,8 @@ def test_a_quote_that_ends_inside_a_range_is_seen(text, quoted, cut):
     [
         ("Los precios en mayo no subieron.", "Los precios en mayo", True), ("El nuevo tratamiento no tuvo efecto.", "El nuevo tratamiento", True), ("El nuevo fármaco no redujo nada.", "El nuevo fármaco", True), ("The vaccine causes no harm.", "The vaccine causes", True),
         ("Please see the rule No. 5 there.", "Please see the rule", False), ("Please see the rule no. 5 there.", "Please see the rule", False), ("The answer was no.", "The answer was", False), ("In all it costs no more than ten.", "In all it costs", False), ("Los precios en mayo no sólo subieron.", "Los precios en mayo", False),
+        ("La reforma sube las pensiones, no los sueldos.", "La reforma sube las pensiones", False), ("La norma afecta a los coches, no las motos.", "La norma afecta a los coches", False), ("La cifra oficial es de mayo, no es de junio.", "La cifra oficial es de mayo", False), ("La norma afecta a los coches no lo dice.", "La norma afecta a los coches", True),
+        ("A taxa subiu 5% no ano passado.", "A taxa subiu 5%", False), ("A taxa subiu muito no final de maio.", "A taxa subiu muito", False), ("A taxa subiu muito no primeiro mês.", "A taxa subiu muito", False), ("The board has made no final decision.", "The board has made", True), ("The state has set no total ban.", "The state has set", True),
     ],
 )  # fmt: skip
 def test_no_as_the_next_word_denies_a_quote(text, quoted, denied):
@@ -2378,6 +2382,14 @@ def test_no_as_the_next_word_denies_a_quote(text, quoted, denied):
 def test_small_numbers_in_words_are_named_as_not_checked(text, listed):
     checked = check([source("s", "x y")], claim(text, quote("s", "x y")))[0]
     assert ("numbers_in_words" in checked["not_checked"]) is listed
+
+
+def test_the_same_quote_given_twice_is_one_place():
+    here = quote("s", "It was 58 here.")
+    again = [quote("s", "It was 58 here.", {"text_index": index, "start": 0, "end": 15}) for index in (0, 1)]
+    assert codes(check([source("s", "It was 58 here.")], claim("It is 116 then.", here, here))[0]) == ["number_not_found"]
+    for sources, quotes in (([source("s", "It was 58 here.", "It was 58 here.")], again), ([source("s", "It was 58 here."), source("t", "It was 58 here.")], [here, quote("t", "It was 58 here.")])):
+        assert "number_looks_computed" in codes(check(sources, claim("It is 116 then.", *quotes))[0])
 
 
 def test_no_text_raises():

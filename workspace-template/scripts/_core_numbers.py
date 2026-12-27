@@ -148,9 +148,12 @@ _GROUPED = rf"(?:[{_FIXED_BLANKS} ]\d{{3}})+(?!\d)(?:[{_SEPARATORS}]\d+)?"
 _WORD_START = r"(?<![^\W_])"
 _SIGN = rf"(?:(?<![\w)\]{PERCENT_SIGNS}‰])|(?<={_WORD_START}(?:{_JOINED_CODES})))(?P<sign>[{_SIGNS}])"  # "-USD5" is read as "USD-5"
 # What a number can stand right behind, although it ends in a letter: "EUR5", "mid-2021".
-_YEAR_PREFIXES = ("[Mm]i", "[Mm]id", "[Pp]re", "[Ll]ate", "[Pp]ost", "[Ee]arly")
+_YEAR_PREFIXES = tuple(
+    "".join(f"[{letter.upper()}{letter}]" for letter in prefix)
+    for prefix in ("mi", "mid", "pre", "late", "post", "early")
+)
 _BEHIND_LETTERS = (
-    rf"(?<=[0-9]-to-[0-9])|(?<={_WORD_START}(?:{_JOINED_CODES})\d)|(?<={_WORD_START}(?:{_JOINED_CODES})[{_SIGNS}]\d)"
+    rf"(?<=[0-9a-z]-to-[0-9])|(?<={_WORD_START}(?:{_JOINED_CODES})\d)|(?<={_WORD_START}(?:{_JOINED_CODES})[{_SIGNS}]\d)"
     rf"|(?:{'|'.join(f'(?<={_WORD_START}{prefix}[-‐‑][0-9])' for prefix in _YEAR_PREFIXES)})"
     r"(?:(?<=1)(?=[89]\d\d(?!\d|[.,]\d))|(?<=2)(?=0\d\d(?!\d|[.,]\d)))"
 )
@@ -473,7 +476,7 @@ def _times_apart(times: _Times) -> set[Decimal]:
 
 def times_apart(texts: Iterable[NotRead]) -> list[Decimal]:
     """How many seconds lie between the first times of some texts, also between those of two of them, in order."""
-    same = zip(*(text._times for text in texts), strict=True)
+    same = zip(((), (), ()), *(text._times for text in texts), strict=True)
     clocks, lengths, pairs = (list(dict.fromkeys(itertools.chain(*of)))[:_MOST_TIMES] for of in same)
     return sorted(_times_apart((clocks, lengths, pairs)))
 
@@ -761,7 +764,7 @@ _DAY_AFTER = re.compile(
 # A word behind a day that can be what is counted: "In March 12 patients". A date goes on with one of the others.
 _COUNTED = re.compile(
     r"\sof\s(?:the|them|us|these|those|our|its|their)\b|\s(?!(?:and|at|as|after|because|before|but|by|for|from|if|in|into|is|it|of|on|or|over|since|so|than|that|the|then|this|to|until|was"
-    r"|were|when|where|which|while|who|will|with|he|she|they|we|has|had)\b)[a-z]{3,}"
+    r"|were|when|where|which|while|who|will|with|he|she|they|we|has|had)\b)(?:[a-z]{3,}|[A-Z][a-z]{2,}s\b)"
 )
 _YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)([12]\d{3})(?!\d)")
 _YEAR_BEFORE = re.compile(r"(?<![\d.,])([12１２]\d{3})[-–—/－]\Z")
