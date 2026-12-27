@@ -3,57 +3,48 @@
   "pairs": 510,
   "quotes": 593,
   "quotes with a number at an end": 188,
-  "numbers": 1126,
+  "numbers": 1122,
   "calculations": 68
  },
  "correct": {
   "note": {
-   "number_from_calculation": 64,
-   "number_only_in_source": 8,
+   "number_from_calculation": 66,
+   "number_only_in_source": 7,
    "number_rounded": 11
   },
   "pairs": {
-   "note": 79,
-   "nothing": 386,
-   "problem": 4,
-   "unclear": 41
-  },
-  "problem": {
-   "calculation_unused": 1,
-   "calculation_wrong": 1,
-   "number_not_found": 2
+   "note": 81,
+   "nothing": 391,
+   "unclear": 38
   },
   "unclear": {
-   "number_looks_computed": 2,
-   "number_unclear": 38,
+   "number_looks_computed": 1,
+   "number_unclear": 34,
    "quote_ambiguous": 1,
    "quote_follows_negation": 2
   }
  },
  "planted": {
   "another month": {
-   "note": 16,
-   "nothing": 11,
-   "problem": 56,
-   "unclear": 5
+   "note": 15,
+   "nothing": 12,
+   "problem": 58,
+   "unclear": 3
   },
   "another year": {
-   "note": 70,
-   "problem": 131,
-   "unclear": 23
+   "note": 74,
+   "problem": 129,
+   "unclear": 19
   },
   "digit changed": {
-   "note": 57,
-   "problem": 224,
-   "unclear": 71
+   "note": 58,
+   "problem": 209,
+   "unclear": 68
   },
   "digits in the wrong order": {
-   "note": 30,
-   "problem": 218,
-   "unclear": 66
-  },
-  "minus": {
-   "unclear": 10
+   "note": 27,
+   "problem": 207,
+   "unclear": 62
   },
   "negation": {
    "nothing": 10,
@@ -61,15 +52,13 @@
   },
   "no percent sign": {
    "note": 3,
-   "nothing": 2,
-   "problem": 5,
-   "unclear": 106
+   "nothing": 1,
+   "problem": 3,
+   "unclear": 55
   },
   "percent sign added": {
-   "note": 1,
-   "nothing": 1,
-   "problem": 28,
-   "unclear": 193
+   "problem": 19,
+   "unclear": 191
   },
   "quote cut in a number": {
    "problem": 264,
@@ -79,21 +68,19 @@
    "problem": 147
   },
   "sign": {
-   "note": 17,
-   "nothing": 38,
-   "unclear": 8
+   "nothing": 59,
+   "unclear": 4
   },
   "swap": {
-   "note": 14,
-   "nothing": 102,
-   "problem": 6,
-   "unclear": 21
+   "note": 5,
+   "nothing": 122,
+   "problem": 8,
+   "unclear": 8
   },
   "unit": {
-   "note": 2,
-   "nothing": 12,
-   "problem": 17,
-   "unclear": 17
+   "nothing": 15,
+   "problem": 2,
+   "unclear": 31
   }
  },
  "comparisons": {
@@ -112,24 +99,24 @@
  },
  "citations": {
   "cites another fact, with numbers": {
-   "all": 330,
-   "number_in_other_fact": 283
+   "all": 331,
+   "number_in_other_fact": 284
   },
   "cites another fact, without numbers": {
    "all": 111,
    "number_in_other_fact": 6
   },
   "cites no fact": {
-   "all": 441,
-   "citation_unknown": 441
+   "all": 442,
+   "citation_unknown": 442
   },
   "correct": {
-   "all": 441,
+   "all": 442,
    "number_in_other_fact": 1
   },
   "no citation": {
-   "all": 441,
-   "sentence_uncited": 441
+   "all": 442,
+   "sentence_uncited": 442
   }
  }
 }

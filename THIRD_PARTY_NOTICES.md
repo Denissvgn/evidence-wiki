@@ -5,7 +5,7 @@ The EvidenceWiki source distribution contains project-authored synthetic test fi
 All other project-authored source code, documentation, templates, and examples
 are also released under the repository MIT license.
 Provider names, standards designations, publication identifiers, and reserved or
-public URLs in a fixture are factual reference metadata; they do not indicate
+public URLs in a project-authored fixture are factual reference metadata; they do not indicate
 that a provider response, paper, standard, or website has been redistributed.
 
 The PDF extraction fixtures are synthetic parser inputs. Their directory names

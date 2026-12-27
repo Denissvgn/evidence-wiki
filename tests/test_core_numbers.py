@@ -85,11 +85,31 @@ def test_other_numbers_of_a_text_settle_the_decimal_sign():
         ("25 декабря 2026", (2026, 12, 25)), ("2026-12-25", (2026, 12, 25)), ("2026/12/25", (2026, 12, 25)),
         ("25.12.2026", (2026, 12, 25)), ("25.12.26", (2026, 12, 25)), ("May 2020", (2020, 5, None)),
         ("25 December", (None, 12, 25)), ("12/25/2026", (2026, 12, 25)),
+        ("März 2020", (2020, 3, None)), ("1er juin 2019", (2019, 6, 1)), ("5 août 2025", (2025, 8, 5)), ("mars 2020", (2020, 3, None)),
+        ("8 de abril de 2024", (2024, 4, 8)), ("8 de abril", (None, 4, 8)), ("noviembre de 2018", (2018, 11, None)),
+        ("mayo del 2019", (2019, 5, None)), ("ноябре 2018", (2018, 11, None)),
+        ("2025年8月5日", (2025, 8, 5)), ("2025年 8月 5日", (2025, 8, 5)), ("2025年8月", (2025, 8, None)), ("8月5日", (None, 8, 5)),
+        ("２０２５年８月", (2025, 8, None)),
     ],
 )  # fmt: skip
 def test_a_date_is_read_in_every_form(text, value):
     number = one(text)
     assert (number.kind, number.value, number.others, number.text) == ("date", value, (), text)
+
+
+@pytest.mark.parametrize(
+    "text, value, others, firm",
+    [
+        ("am 25. Dezember 2026", (2026, 12, 25), (), True), ("Montag 25. Dezember 2026", (2026, 12, 25), (), True), ("(25. Dezember)", (None, 12, 25), (), True),
+        ("am 8. April 2024", (2024, 4, 8), (), True), ("Montag, 8. April 2024", (2024, 4, 8), (), True), ("vom 3. bis 8. August 2024", (2024, 8, 8), (), True),
+        ("fell to 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True), ("stieg auf 8. September 2024", (2024, 9, 8), ((2024, 9, None),), True),
+        ("8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True), ("ab\n## 8. Mai 2024", (2024, 5, 8), ((2024, 5, None),), True),
+        ("8. Mai", (None, 5, 8), (), False), ("32. Mai 2024", (2024, 5, None), (), True), ("ab\n 8. Mai", (None, 5, 8), (), False), ("am 08. Mai", (None, 5, 8), (), True),
+    ],
+)  # fmt: skip
+def test_a_german_day_is_certain_where_its_point_is_nothing_else(text, value, others, firm):
+    date = N.read_numbers(text)[-1]
+    assert (date.kind, date.value, date.others, date.firm) == ("date", value, others, firm)
 
 
 def test_a_date_with_two_readings_keeps_both():
@@ -103,7 +123,7 @@ def test_a_date_with_two_readings_keeps_both():
         "32.12.2026", "2026-13-25", "2026-12-32", "2026-0-5", "25:12", "99:99", "13:30 pm", "0:30 am", "12:60", "0 of May", "10:15:61",
         "123:45", "x10:15", "_10:15", "1.10:15", "x2026-12-25", "2026-12-25x", "2026-12-25-1", "2026-12-25_", "2026-12-251",
         "25.12.2026x", "x25.12.2026", "25.12.26.1", "125.12.26", "25.12.261", "5/12/2026/1", "1/5/12/2026", "25-12-2026", "2026.12.25",
-        "XMay 5", "Mayor 5",
+        "XMay 5", "Mayor 5", "8月", "2025年", "2025年13月", "32. Mai", "8. April", "8. enero", "8. may", "8. mai", "8月32日", "0月5日", "12025年8月", "令和7年8月", "Dezember", "noviembre de 20189",
     ],
 )  # fmt: skip
 def test_what_no_calendar_or_clock_has_is_no_date_or_time(text):
@@ -122,6 +142,13 @@ def test_what_no_calendar_or_clock_has_is_no_date_or_time(text):
         ("20-25 May 2020", [("20", "number"), ("25 May 2020", "date")]),
         ("Due:25 December", [("25 December", "date")]),
         ("24:00 or 23:59:60", [("24:00", "time"), ("23:59:60", "time")]),
+        ("It fell to 8. April was better.", [("8", "number")]),
+        ("It fell to 8. January 2024 was better.", [("8", "number"), ("January 2024", "date")]),
+        ("10. März und 11. März 2020", [("10. März", "date"), ("11. März 2020", "date")]),
+        ("8.5.2019年3月", [("8.5", "number"), ("2019年3月", "date")]),
+        ("2025年8月5日 10:30", [("2025年8月5日", "date"), ("10:30", "time")]),
+        ("5 May 2025年8月", [("5 May", "date"), ("2025年8月", "date")]),
+        ("10:12月5日", [("10:12", "time"), ("5", "number")]),
     ],
 )
 def test_dates_and_times_stand_beside_each_other(text, expected):
@@ -155,6 +182,135 @@ def test_markers_words_and_numbers_are_no_names(text):
 
 def test_the_markers_of_lists_and_headings_are_no_numbers():
     assert read("1. Add 5\n2) Cut 6\n## 3. Goal 7") == [("5", "number", 5), ("6", "number", 6), ("7", "number", 7)]
+
+
+def test_a_day_with_a_point_is_no_marker_of_a_list():
+    text = "8. Mai war es.\n9. April 2024 auch.\n10. April was not.\n11. Mais 5\n12. January 2024\n32. Mai 2024\n2.3. Mai 2024\n3) Mai 2024\n10. April 20245"
+    assert [(found, value) for found, _, value in read(text)] == [
+        ("8. Mai", (None, 5, 8)), ("9. April 2024", (2024, 4, 9)), ("5", Decimal(5)), ("January 2024", (2024, 1, None)),
+        *[("Mai 2024", (2024, 5, None))] * 3, ("20245", Decimal(20245))]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "text, claims",
+    [
+        ("In January and February 2020", {"January 2020": "January", "February 2020": "same", "January 2019": None, "March 2020": None}),
+        ("In January, February and March 2020", {"January 2020": "January", "February 2020": "February"}),
+        ("Von Januar bis März 2020", {"January 2020": "Januar", "February 2020": None}), ("Entre enero y marzo de 2020", {"January 2020": "enero"}),
+        ("5 January to 3 March 2020", {"January 2020": "January"}), ("January rose. March 2020 fell", {"January 2020": None}),
+        ("January was cold, and then came March 2020", {"January 2020": None}), ("January 2019 to March 2020", {"January 2020": None}),
+        ("March 2020 and January", {"January 2020": None}), ("XJanuary and March 2020", {"January 2020": None}),
+        ("2024年1月至6月", {"June 2024": "6月", "January 2024": "same", "May 2024": None}), ("2024年1月、2月、3月", {"February 2024": "2月", "March 2024": "3月"}),
+        ("2024年4月から9月まで、10月", {"September 2024": "9月", "October 2024": "10月"}), ("1月和2024年6月", {"January 2024": None}),
+        ("2024年1月。6月", {"June 2024": None}), ("２０２４年１月至６月", {"June 2024": "６月"}),
+    ],
+)  # fmt: skip
+def test_a_month_may_have_its_year_from_the_one_beside_it(text, claims):
+    index = N.NumberIndex(text)
+    for claim, shown in claims.items():
+        found = index.relation(one(claim))
+        if shown in (None, "same"):
+            assert (found and found[0]) == shown, claim
+        else:
+            assert found[0] == "unclear" and text[slice(*found[1])] == shown, claim
+
+
+@pytest.mark.parametrize(
+    "text, numbers",
+    [
+        ("＋０．６２℃", {"＋０．６２": "0.62"}), ("－１．５", {"－１．５": "-1.5"}), ("0．62", {"0．62": "0.62"}), ("９，３８５地点", {"９，３８５": "9385"}),
+        ("１，２３４．５", {"１，２３４．５": "1234.5"}), ("１０，２０", {"１０": "10", "２０": "20"}), ("3，5", {"3": "3", "5": "5"}),
+        ("１，２３４５", {"１": "1", "２３４５": "2345"}), ("共5，另300人", {"5": "5", "300": "300"}), ("5，300", {"5": "5", "300": "300"}),
+        ("第１．次", {"１": "1"}), ("１２％", {"１２％": "12"}), ("１．2024年", {"１": "1", "2024": "2024"}), ("は１．2024", {"１": "1", "2024": "2024"}),
+        ("１．１０人", {"１": "1", "１０": "10"}), ("は\n １２．５", {"１２": "12", "５": "5"}), ("は１２．５", {"１２．５": "12.5"}), ("０．６２", {"０．６２": "0.62"}),
+        ("1．10人", {"1": "1", "10": "10"}), ("は1．10", {"1．10": "1.10"}), ("＋5", {"＋5": "5"}), ("－5", {"－5": "-5"}), ("１－５", {"１": "1", "５": "5"}),
+    ],
+)  # fmt: skip
+def test_full_width_signs_belong_to_a_number_only_between_its_digits(text, numbers):
+    assert {number.text: str(number.value) for number in N.read_numbers(text)} == numbers
+    assert all(text[number.start : number.end] == number.text for number in N.read_numbers(text))
+
+
+def test_digits_that_are_a_thousand_or_a_decimal_keep_both_readings():
+    for text, value, swapped in (
+        ("1.234", "1.234", ("1234", 0)),
+        ("1,234", "1234", ("1.234", 3)),
+        ("-1.234%", "-1.234", ("-1234", 0)),
+        ("1.234 million", "1234000", ("1234000000", -6)),
+        ("1,234 million", "1234000000", ("1234000", -3)),
+        ("は１．２３４", "1.234", ("1234", 0)),
+        ("0.234", "0.234", None),
+        ("０．２３４", "0.234", None),
+        ("12.34", "12.34", None),
+        ("1.234.567", "1234567", None),
+        ("1\u202f234", "1234", None),
+    ):
+        number = one(text)
+        assert (number.value, number.swapped) == (Decimal(value), swapped and (Decimal(swapped[0]), swapped[1])), text
+    assert N.read_numbers("0.234 and 0,5 and 0.5")[0].swapped is None
+    # A text that shows its decimal sign leaves nothing open.
+    assert [number.swapped for number in N.read_numbers("1.234 and 0.5")] == [None, None]
+    assert [number.swapped is None for number in N.read_numbers("1.234 and 0.5 and 0,5")] == [False, True, True]
+    assert [N.NumberIndex(text).decimal_sign for text in ("1.234", "1.234 and 0.5", "1.234 and 0,5", "0.5 0,5")] == [None, ".", ",", None]
+
+
+MEANT = [
+    ("3.5", "up 3.5% on it", "3.5%"), ("3.5", "up 3,5 % on it", "3,5 %"), ("0.4", "by 0.4 percentage points", "0.4 percentage points"),
+    ("13", "about 13 million of them", "13 million"), ("3,827", "at 3,827 m above", "3,827"), ("3.5", "3.5 or 3.5%", "3.5"),
+    ("5", "5% of 5 million", None), ("5", "5 million, or 5 m", None), ("5", "5 m or 5 k", None), ("5", "5% and 5 percent", "5 percent"),
+    ("5", "5 percent and 5%", "5 percent"), ("5", "5% and 5 pp", None), ("5", "5.0% or 5%", "5%"), ("5", "5% or 5.0%", "5%"),
+    ("5.0", "5% or 5.0%", "5.0%"), ("5.00", "5.0% or 5%", "5%"), ("10", "10² of it", None), ("1.5", "1.5e3 of it", None),
+    ("3.5", "-3.5%", None), ("3.5", "GPT-3.5", None), ("5", "15% or 5.1%", None), ("5%", "5 of it", None),
+    ("5m", "5% of it", None), ("2", "in May 2020", None), ("1", "1 744 %", None), ("1.234", "1.234 and 0,5", "1.234"), ("1234", "1.234% and 0,5", "1.234%"),
+    ("3.5", "は３．５％", "３．５％"), ("３．５", "は3.5%", "3.5%"), ("7", "2 and 3", None),
+    ("1.234", "1234 and 1.234 and 0,5", "1.234"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("given, text, meant", MEANT)
+def test_digits_stand_for_the_only_number_that_has_them(given, text, meant):
+    [given] = N.read_numbers(f"は{given}")
+    found = N.number_meant(given, N.read_numbers(text))
+    assert (found and found.text) == meant
+
+
+@pytest.mark.parametrize("given, text, meant", MEANT)
+def test_an_index_finds_the_same_number_that_is_meant(given, text, meant):
+    [given] = N.read_numbers(f"は{given}")
+    index = N.NumberIndex(text)
+    found, listed = index.meant(given), N.number_meant(given, N.read_numbers(text))
+    assert found is index.meant(given)
+    assert (found is None) == (listed is None)
+    if found is not None:
+        assert (found.kind, found.mark, found.value, found.swapped) == (listed.kind, listed.mark, listed.value, listed.swapped)
+
+
+@pytest.mark.parametrize("text, first", [("January and May 2020, or January and June 2020", 0), ("2020年2月、1月。2020年3月、1月", 8)])
+def test_the_first_month_that_has_its_year_from_another_is_shown(text, first):
+    kind, (start, _) = N.NumberIndex(text).relation(one("January 2020"))
+    assert (kind, start) == ("unclear", first)
+
+
+def test_an_index_does_not_mix_up_numbers_that_differ_in_what_stands_behind_them():
+    index = N.NumberIndex("12 of 7% and 5 k")
+    for given, meant in (("12", "12"), ("12 k", None), ("7%", "7%"), ("7", "7%"), ("7 k", None), ("5", "5"), ("5 k", "5"), ("5%", None)):
+        found = index.meant(one(given))
+        assert (found and found.text) == meant, given
+
+
+def test_an_index_knows_a_number_that_is_a_word_or_the_year_of_a_date():
+    assert N.number_meant(one("2020"), N.read_numbers("three of them in May 2020")) is None
+    index = N.NumberIndex("three of them in May 2020")
+    assert index.meant(one("3")).value == 3 and index.meant(one("2020")).value == 2020 and index.meant(one("4")) is None
+
+
+def test_many_ways_to_write_a_number_are_gone_through_once(monkeypatch):
+    ways = [f"{'0' * zeros}5.{'0' * places}" for zeros in range(12) for places in range(1, 12)]
+    index, read, count = N.NumberIndex(" ".join(f"{way}%" for way in ways)), N.NumberIndex._number, []
+    monkeypatch.setattr(N.NumberIndex, "_number", lambda self, at: count.append(at) or read(self, at))
+    for way in ways * 3:
+        assert index.meant(one(way)).value == 5
+    assert len(count) < 4 * len(ways)
 
 
 def test_the_fields_of_a_row_are_numbers_of_their_own():
@@ -233,8 +389,37 @@ def test_a_range_holds_two_numbers():
         ("24 December 2026", "on 2026-12-25", {}),
         ("3 April 2026", "on 03/04/2026", {"unclear": "03/04/2026"}),
         ("03/04/2026", "on 03/04/2026", {"same": "03/04/2026"}),
-        ("25 December 2026", "am 25. Dezember 2026", {"unclear": "25. Dezember 2026"}),
-        ("25 December", "am 25. Dezember", {"unclear": "25"}),
+        ("25 December 2026", "am 25. Dezember 2026", {"same": "25. Dezember 2026"}),
+        ("25 December", "am 25. Dezember", {"same": "25. Dezember"}),
+        ("November 2018", "entre noviembre de 2018 y mayo", {"same": "noviembre de 2018"}),
+        ("November 2018", "in November 2019 und Oktober 2018", {}),
+        ("5 August", "8月5日に", {"same": "8月5日"}),
+        ("8 May", "8月5日に", {}),
+        ("8 April 2024", "am 8. April 2024", {"same": "8. April 2024"}),
+        ("8 April 2024", "It fell to 8. April 2024 was better", {"unclear": "8. April 2024"}),
+        ("April 2024", "It fell to 8. April 2024 was better", {"same": "8. April 2024"}),
+        ("8", "It fell to 8. April 2024 was better", {"unclear": "8. April 2024"}),
+        ("9 April 2024", "It fell to 8. April 2024 was better", {"unclear": "8. April 2024"}),
+        ("9 May 2024", "It fell to 8. April 2024 was better", {}),
+        ("am 2. Februar 2024", "2. Februar 2024: Bericht B", {"unclear": "2. Februar 2024"}),
+        ("2. Februar 2024: B", "2. Februar 2024: Bericht B", {"same": "2. Februar 2024"}),
+        ("2. Februar 2024: B", "am 2. Februar 2024", {"same": "2. Februar 2024"}),
+        ("2. Februar 2024: B", "im Februar 2024", {"unclear": "Februar 2024"}),
+        ("am 8. Mai", "8. Mai war besser", {"unclear": "8. Mai"}),
+        ("8. Mai war besser", "am 8. Mai", {"same": "8. Mai"}),
+        ("9. Mai war besser", "am 8. Mai", {}),
+        ("2025", "٢٠٢٥-٠٨-٠٥", {"same": "٢٠٢٥"}),
+        ("は３．５", "GPT-3.5 is", {"named": "3.5"}),
+        ("2 February 2024", "1. January 2024: A\n2. February 2024: B", {"unclear": "February 2024"}),
+        ("January 2024", "1. January 2024: A", {"same": "January 2024"}),
+        ("2025", "２０２５年８月の", {"same": "２０２５"}),
+        ("２０２５", "2025年8月の", {"same": "2025"}),
+        ("は１．２３４", "は１．２３４ 3,5", {"same": "１．２３４"}),
+        ("は1.234", "は１．２３４ 3,5", {"same": "１．２３４"}),
+        ("は１ ２００．５", "は１ ２００．５", {"same": "１ ２００．５"}),
+        ("0.62", "＋０．６２℃", {"same": "＋０．６２"}),
+        ("0.26", "＋０．６２℃", {}),
+        ("9,385", "９，３８５地点", {"same": "９，３８５"}),
         ("in 2026", "on 25 December 2026", {"same": "2026"}),
         ("the 25th", "on 25 December 2026", {"unclear": "25 December 2026"}),
         ("09:15", "at 09:15:42", {"same": "09:15:42"}),
@@ -554,7 +739,8 @@ def test_rounding_to_whole_zeros_can_be_ruled_out():
 PIECES = (
     "2.4 -2.4 −5 +3 --4 1,200 1.234 1.234,56 12% 12 percent 1\u202f200 2,4 млн m ² .05 -.5 ..5 {:.2f} 10,20,30 INV,5,120,USD GPT-4 dom1"
     " v1.2.3 5-10 21st 5kg 4f3a 0 100 1049 x _7 7_ ) ( % / - : , . ' a е 数 2026-12-25 14:30 December May"
-).split(" ")
+    " ＋０．６２ ９，３８５ ．， ＋ － Mai 2025年8月5日 8月 年 月 日"
+).split(" ") + ["8. Mai", "noviembre de 2018", "31. Dezember 2019", " de "]
 
 
 def test_a_long_text_is_read_like_a_short_one():
@@ -632,6 +818,10 @@ def test_looking_a_date_up_agrees_with_comparing_every_date():
                 f"{year}-{month:02}-{day:02}",
                 f"{day:02}/{month:02}/{year}",
                 f"{day:02}.{month:02}.{year}",
+                f"{day} de {({3: 'marzo', 4: 'abril', 5: 'mayo'})[month]} de {year}",
+                f"am {day}. {({3: 'März', 4: 'April', 5: 'Mai'})[month]} {year}",
+                f"{year}年{month}月{day}日",
+                f"{month}月{day}日",
             ]
         )
 
@@ -655,7 +845,7 @@ def test_looking_a_date_up_agrees_with_comparing_every_date():
 
 @pytest.mark.parametrize(
     "piece",
-    ["1", "1,", "1 ", "1.", "1:", "1/1/", "-", " ", "\n", "1 May 2020 ", "10:15:04 ", "http://1 ", "three", "٣"],
+    ["1", "1,", "1 ", "1.", "1:", "1/1/", "-", " ", "\n", "1 May 2020 ", "10:15:04 ", "http://1 ", "three", "٣", "１，", "１．", "＋", "8月", "8月5日", "1. Mai ", "\n1. ", "de "],
 )
 def test_an_awkward_text_takes_linear_time(piece):
     text = piece * (400_000 // len(piece))

@@ -2,7 +2,8 @@
 
 The files in `passages/` hold paragraphs of the works below, taken over from the published text for tests. The works stay under their own
 licences, which allow copies and changed copies with attribution. **Changes:** only the paragraphs that the tests need were copied, as plain text;
-tables, figures and formulas were left out, and line breaks and hyphens at line ends were removed. The authors and publishers have not seen or
+tables, figures and formulas were left out, and line breaks and hyphens at line ends were removed, which also joined a few
+compound words that have a hyphen of their own. The authors and publishers have not seen or
 approved this selection.
 
 `pairs.jsonl` holds statements about these works in the words of this project. Many of them are **wrong on purpose**, and the tests plant more

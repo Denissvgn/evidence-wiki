@@ -142,10 +142,13 @@ def _written(value: str | int | bool | None) -> str:
 class _Fact:
     """One fact and its line, whose numbers are read once, and only if one is looked for."""
 
-    def __init__(self, given: dict[str, Any], line: str) -> None:
+    def __init__(self, given: dict[str, Any], line: str, among: list[_Fact]) -> None:
+        """``among`` are all facts of the request."""
         self.id: str = given["id"]
         self.line = line
         self._given: dict[str, Any] = given.get("values", {})
+        self._among = among
+        among.append(self)
 
     @cached_property
     def _numbers(self) -> NumberIndex:
@@ -177,6 +180,18 @@ class _Fact:
 
     def has(self, number: Number) -> bool:
         return self.relation(number) == SAME
+
+    def meant(self, given: Number) -> Number | None:
+        """The number of the fact that a number of a calculation stands for, as a percentage if its name says so."""
+        share = None if self._percentages is None else self._percentages.meant(given)
+        return self._numbers.meant(given) if share is None else share
+
+    @property
+    def decimal_sign(self) -> str | None:
+        """The decimal sign that the fact shows or, if it shows none, the only one that the facts show."""
+        own = self._numbers.decimal_sign
+        signs = {fact._numbers.decimal_sign for fact in self._among} - {None} if own is None else {own}
+        return signs.pop() if len(signs) == 1 else None
 
 
 # --------------------------------------------------------------------------- the answer
@@ -586,8 +601,8 @@ def _read(answer: str, facts: int) -> tuple[dict[str, Any] | None, _Answer | Non
 # --------------------------------------------------------------------------- judging
 
 
-# The result of a calculation and the numbers of the facts its inputs are from.
-_Results = list[tuple[Number, frozenset[int]]]
+# The result of a calculation, whether it is certain, and the numbers of the facts its inputs are from.
+_Results = list[tuple[Number, bool, frozenset[int]]]
 
 
 class _Scope(_core_claims._Numbers):
@@ -595,9 +610,9 @@ class _Scope(_core_claims._Numbers):
 
     def __init__(self, facts: dict[int, _Fact], scope: tuple[int, ...], results: _Results) -> None:
         inside = frozenset(scope)
-        super().__init__([], [result for result, used in results if used <= inside], [])
+        super().__init__([], [(result, certain) for result, certain, used in results if used <= inside], [])
         self._facts, self._scope, self._inside = facts, scope, inside
-        self._elsewhere = [(result, used) for result, used in results if not used <= inside]
+        self._elsewhere = [(result, used) for result, certain, used in results if certain and not used <= inside]
 
     def _values(self) -> Iterable[list[Decimal]]:
         return (self._facts[fact].values for fact in self._scope)
@@ -611,11 +626,14 @@ class _Scope(_core_claims._Numbers):
                 return "evidence", None, None
             if found is not None:
                 close.setdefault(found, fact)
-        if any(compare_numbers(number, result) == SAME for result in self._results):
+        calculated = self._calculated(number)
+        if calculated == SAME:
             return "calculation", "number_from_calculation", None
         for relation in (ROUNDED, UNCLEAR):
             if relation in close:
                 return relation, f"number_{relation}", {"fact_number": close[relation]}
+        if calculated is not None:
+            return "unclear", "number_unclear", None
         other = self._other_fact(number)
         if other is not None:
             return "other_fact", "number_in_other_fact", {"fact_number": other}
@@ -642,13 +660,11 @@ def _calculations(
     findings = []
     for index, calculation in enumerate(given):
         used = frozenset(source["fact_number"] for source in calculation["inputs"].values())
-        code, number = _core_claims._calculation(calculation, facts, "fact_number")
-        if number is not None and all(compare_numbers(mine, number) != SAME for mine in stated):
-            code = "calculation_unused"
+        code, number, certain = _core_claims._calculation(calculation, stated, facts, "fact_number")
         if code is not None:
             findings.append(_core_claims._finding(code, f"/calculations/{index}"))
         elif number is not None:
-            results.append((number, used))
+            results.append((number, certain, used))
     return results, findings
 
 
@@ -861,13 +877,14 @@ def _prepared(operation: str, request: Any) -> tuple[dict[str, Any] | None, dict
     if refused:
         return refused, {}
     facts: dict[int, _Fact] = {}
+    among: list[_Fact] = []
     for index, given in enumerate(request["facts"]):
         line = _line(given)
         if not any(map(str.isalnum, line)):
             return _core_requests.refusal("too_short", f"/facts/{index}", 1), {}
         if len(line) > LIMITS["fact_characters"]:
             return _core_requests.refusal("too_long", f"/facts/{index}", LIMITS["fact_characters"]), {}
-        facts[index + 1] = _Fact(given, line)
+        facts[index + 1] = _Fact(given, line, among)
     if sum(len(fact.line.encode("utf-8")) for fact in facts.values()) > LIMITS["fact_bytes"]:
         return _core_requests.refusal("too_much_text", "/facts", LIMITS["fact_bytes"]), {}
     return None, facts

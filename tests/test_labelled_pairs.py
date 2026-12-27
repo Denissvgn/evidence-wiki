@@ -1,8 +1,8 @@
 """How often the checks on claims and answers are right on text from real publications.
 
-The pairs are correct, and ``_labelled_pairs`` plants one error into a copy of each. ``shares.json`` records
-what the checks say to both. ``python -m tests.test_labelled_pairs`` writes it again after a change of a rule;
-the difference shows what the change does.
+The pairs are correct, and ``_labelled_pairs`` plants one error at a time into copies of them. ``shares.json``
+records what the checks say to both. ``python -m tests.test_labelled_pairs`` writes it again after a change of a
+rule; the difference shows what the change does.
 """
 
 from __future__ import annotations
@@ -25,7 +25,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "workspace-template" / "scripts"
 CLAIMS, ANSWERS = (load_isolated_module_uncached(f"{name}_on_labelled_pairs", SCRIPTS / f"{name}.py")
                    for name in ("_core_claims", "_core_answers"))
 SHARES = labelled.FIXTURE / "shares.json"
-# With no false alarm in this many cases, the rate on texts like these is below 1 % (95 % confidence).
+# So many cases without a false alarm put its rate below 1 % (95 % confidence), but only for a rule that was never
+# changed for these pairs, and only roughly, because the pairs come from few texts.
 ENOUGH = 300
 # The other text that a quote is said to be missing from: another edition, a similar study, or a translation.
 OTHERS = dict(labelled.TWINS) | {two: one for one, two in labelled.TWINS} | {
@@ -55,16 +56,31 @@ def checked(sources: list[dict[str, Any]], claims: list[dict[str, Any]]) -> Iter
         yield from result["claims"]
 
 
-def strongest(result: dict[str, Any]) -> str:
-    """The strongest level among the findings of a claim or an answer."""
-    levels = {finding["level"] for finding in result["findings"]}
+def strongest(findings: Iterable[dict[str, Any]]) -> str:
+    """The strongest level among some findings."""
+    levels = {finding["level"] for finding in findings}
     return next((level for level in ("problem", "unclear", "note") if level in levels), "nothing")
 
 
+def added(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
+    """The findings about a copy that its correct pair does not have; the others do not come from the error."""
+    def named(finding: dict[str, Any]) -> tuple[str, ...]:
+        place = finding["place"]
+        return finding["code"], "/".join(place["path"].split("/")[3:]), str(place["text"])
+
+    known = Counter(map(named, before["findings"]))
+    found = []
+    for finding in after["findings"]:
+        if known[named(finding)]:
+            known[named(finding)] -= 1
+        else:
+            found.append(finding)
+    return found
+
+
 def by_text() -> Iterator[tuple[str, list[labelled.Pair]]]:
-    chosen = [pair for pair in labelled.pairs() if pair.id not in labelled.TUNED]
-    for text in sorted({pair.text for pair in chosen}):
-        yield text, [pair for pair in chosen if pair.text == text]
+    for text in sorted({pair.text for pair in labelled.pairs()}):
+        yield text, [pair for pair in labelled.pairs() if pair.text == text]
 
 
 def table(counts: Counter) -> dict[str, dict[str, int]]:
@@ -79,7 +95,7 @@ def of_claims() -> dict[str, Any]:
     applies, right, wrong = Counter(), Counter(), Counter()
     for text, mine in by_text():
         sources = [source(text, whole(text))]
-        results = checked(sources, [claim(pair.claim, pair.quotes, text, labelled.with_units(pair)) for pair in mine])
+        results = list(checked(sources, [claim(pair.claim, pair.quotes, text, pair.calculations) for pair in mine]))
         for pair, result in zip(mine, results, strict=True):
             applies["pairs"] += 1
             applies["quotes"] += len(pair.quotes)
@@ -87,12 +103,12 @@ def of_claims() -> dict[str, Any]:
                 bool(re.match(r"\W{0,2}\d", quote) or re.search(r"\d\W{0,2}\Z", quote)) for quote in pair.quotes)
             applies["numbers"] += len(result["numbers"])
             applies["calculations"] += len(pair.calculations)
-            right["pairs", strongest(result)] += 1
+            right["pairs", strongest(result["findings"])] += 1
             right.update({(finding["level"], finding["code"]) for finding in result["findings"]})
-        copies = [(error, claim(words, quotes, text, labelled.with_units(pair)))
-                  for pair in mine for error, words, quotes in labelled.planted(pair)]
-        for (error, _), result in zip(copies, checked(sources, [copy for _, copy in copies]), strict=True):
-            wrong[error, strongest(result)] += 1
+        copies = [(error, before, claim(words, quotes, text, pair.calculations))
+                  for pair, before in zip(mine, results, strict=True) for error, words, quotes in labelled.planted(pair)]
+        for (error, before, _), after in zip(copies, checked(sources, [copy for *_, copy in copies]), strict=True):
+            wrong[error, strongest(added(before, after))] += 1
     return {"applies_to": dict(applies), "correct": table(right), "planted": table(wrong)}
 
 
@@ -122,12 +138,12 @@ def of_comparisons() -> dict[str, dict[str, int]]:
 
 @cache
 def of_citations() -> dict[str, dict[str, int]]:
-    """Claims of one sentence, without a calculation, as answers that cite a numbered fact, which holds the quotes."""
+    """The claims without a calculation as answers of one sentence that cite a numbered fact, which holds the quotes."""
     counts = Counter()
     for _, mine in by_text():
-        single = [pair for pair in mine if len(CLAIMS.sentences(pair.claim)) == 1 and not pair.calculations]
-        for place, pair in enumerate(single):
-            other = single[(place + 1) % len(single)]
+        plain = [pair for pair in mine if not pair.calculations]
+        for place, pair in enumerate(plain):
+            other = plain[(place + 1) % len(plain)]
             facts = [{"id": given.id, "text": "\n".join(given.quotes)} for given in (pair, other)]
             words, stop = re.fullmatch(r"(.*?)([.。]?)", pair.claim, re.DOTALL).groups()
             named = "with numbers" if labelled.numbers(pair.claim) else "without numbers"
@@ -152,8 +168,11 @@ def test_the_pairs_are_well_formed():
     assert {row["text"] for row in rows} == {path.stem for path in (labelled.FIXTURE / "passages").glob("*.json")}
     used = {(row["text"], number) for row in rows for number, _, _ in [*row["quotes"], *row.get("wrong", {}).get("quotes", [])]}
     assert used == {(text, number) for text in {row["text"] for row in rows} for number in range(len(labelled.passages(text)))}
+    assert set(labelled.CHANGED_FOR) < {row["id"] for row in rows}
     for pair in labelled.pairs():
         assert pair.claim.strip() and pair.quotes and all(quote == quote.strip() and quote for quote in pair.quotes), pair.id
+        # One sentence each; the one point in front of a capital letter is that of a German date.
+        assert not re.search(r"[.!?。]\s*(?=[^\W\d_])(?![a-zà-ÿа-я])(?!Dezember)", pair.claim[:-1]), pair.id
         for calculation in pair.calculations:
             assert calculation["result"] in pair.claim, pair.id
             for given in calculation["inputs"].values():
@@ -172,10 +191,23 @@ def test_the_checks_are_as_often_right_as_recorded(part):
     assert shares()[part] == json.loads(SHARES.read_text(encoding="utf-8"))[part]
 
 
-def test_no_exact_rule_on_quotes_objects_to_a_correct_pair():
+def test_no_correct_pair_is_called_a_problem():
     found = of_claims()
+    assert "problem" not in found["correct"]
+    # The rules on quotes were never changed for these pairs.
     assert found["applies_to"]["quotes"] >= ENOUGH
-    assert not {"quote_not_found", "quote_cuts_number", "quote_cuts_word", "quote_blank"} & set(found["correct"]["problem"])
+    assert not any(code.startswith("quote_") for code in labelled.CHANGED_FOR.values())
+
+
+def test_a_calculation_without_percent_signs_and_scale_words_is_judged_the_same():
+    with_calculations = [pair for pair in labelled.pairs() if pair.calculations]
+    assert sum(labelled.with_units(pair) != list(pair.calculations) for pair in with_calculations) > 30
+    for pair in with_calculations:
+        sources = [source("s", whole(pair.text))]
+        both = [claim(pair.claim, pair.quotes, "s", given) for given in (labelled.with_units(pair), pair.calculations)]
+        first, second = checked(sources, both)
+        assert first["numbers"] == second["numbers"], pair.id
+        assert [item["code"] for item in first["findings"]] == [item["code"] for item in second["findings"]], pair.id
 
 
 def test_a_quote_cut_in_a_number_or_a_word_is_never_passed_over():
@@ -186,7 +218,8 @@ def test_a_quote_cut_in_a_number_or_a_word_is_never_passed_over():
 
 def test_a_changed_number_is_never_passed_over_in_silence():
     planted = of_claims()["planted"]
-    assert not planted["digits in the wrong order"].get("nothing")
+    for error in ("digit changed", "digits in the wrong order"):
+        assert not planted[error].get("nothing"), error
 
 
 def test_sources_are_told_apart():
