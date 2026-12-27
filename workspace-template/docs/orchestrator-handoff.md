@@ -283,7 +283,7 @@ The output is JSON. This abridged example omits the large
   "artifact_schemas": {
     "workspace_status": "1.0",
     "question_intake": "1.0",
-    "answer_export": "1.0",
+    "answer_export": "1.1",
     "source_requests": "1.0",
     "citation_verification": "1.0",
     "publication_readiness": "1.1",

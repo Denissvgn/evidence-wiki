@@ -22,12 +22,13 @@ class GroundingNamespace(Namespace):
         *,
         write: bool = False,
         verified_by: str | None = None,
+        verified_model: str | None = None,
     ) -> dict[str, Any]:
         """Verify that each claim's quote is contained in an accepted source record.
 
         Returns exactly the document ``verify_quotes.py --format json`` prints.
-        ``write`` and ``verified_by`` mirror ``--write`` and ``--verified-by``, and
-        the stamping they request happens here -- a host that verifies-and-stamps
+        ``write``, ``verified_by`` and ``verified_model`` mirror the flags of the same
+        names, and the stamping they request happens here -- a host that verifies-and-stamps
         leaves the same audit trail on the question pages the CLI does.
 
         **A failed verification is not a refusal.** When the run completes and some
@@ -46,4 +47,5 @@ class GroundingNamespace(Namespace):
             QuestionError: a named slug does not exist, or none was given.
             ConfigError: the workspace cannot be read, or the handle is closed.
         """
-        return self._call("verify_quotes", "run_verify", self._root, slugs, write=write, verified_by=verified_by)
+        return self._call("verify_quotes", "run_verify", self._root, slugs, write=write, verified_by=verified_by,
+                          verified_model=verified_model)

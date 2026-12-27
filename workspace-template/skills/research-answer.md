@@ -79,6 +79,7 @@ python3 scripts/question_resolve.py answer \
 ```
 
 - Keep the original `question` text intact for traceability.
+- Add `--model <name>` with the model you are running, so exports can name it. Omit it if you do not know it; never guess.
 - Pass at least one `--source-id`; the resolver refuses uncited answers unless `--allow-uncited` is explicit.
 - Add the `source_ids` that ground the answer when they are not already carried by the answer page.
 - For high-stakes answers, run `scripts/coverage_manifest.py evaluate --slug example-question --format json` and pass `--require-coverage` only when the evaluated `coverage_verdict` is `pass`; the resolver then persists `coverage_required: true` and `coverage_manifest: sources/coverage/<slug>.yml` for status, lint, and export.

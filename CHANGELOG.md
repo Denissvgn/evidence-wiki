@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The answer export is now schema version 1.1. Each question carries
+  `self_reported_authors` and `self_reported_reviewers`, listing `{agent, model}`
+  as each agent reported itself; nothing verifies these names, and `null` or an
+  empty list means not recorded. Agents report a model with the optional
+  `question_resolve.py answer --model`, `review --model`, and
+  `verify_quotes.py --write --verified-model` (library keywords `model` and
+  `verified_model`). Version 1.0 fields are unchanged. Library API 71.
+
 ### Removed
 
 - **Breaking:** native Windows is no longer supported. The package and every

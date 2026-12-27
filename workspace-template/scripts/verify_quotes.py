@@ -193,6 +193,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output", default=None, help="Write the report to this path instead of stdout.")
     parser.add_argument("--write", action="store_true", help="Record verifier metadata on fully verified questions.")
     parser.add_argument("--verified-by", default=None, help="Verifier agent id required with --write.")
+    parser.add_argument(
+        "--verified-model", default=None, help="Model the verifier reports using, recorded with --write; not verified."
+    )
     return parser.parse_args(argv)
 
 
@@ -745,7 +748,9 @@ def set_frontmatter_scalar(lines: list[str], key: str, value: str) -> list[str]:
     return [*lines, f"{key}: {json.dumps(value)}"]
 
 
-def stamp_question_verification(project_root: Path, config: dict[str, Any], slug: str, verified_by: str) -> dict[str, Any]:
+def stamp_question_verification(
+    project_root: Path, config: dict[str, Any], slug: str, verified_by: str, verified_model: str = ""
+) -> dict[str, Any]:
     question_claim = load_sibling_module("question_claim")
     question = question_path(project_root, config, slug)
     with question_claim.question_lock(question):
@@ -764,12 +769,19 @@ def stamp_question_verification(project_root: Path, config: dict[str, Any], slug
             )
         frontmatter_lines, opening, rest = parts
         frontmatter_lines = set_frontmatter_scalar(frontmatter_lines, "verified_by", verified_by)
+        if verified_model:
+            frontmatter_lines = set_frontmatter_scalar(frontmatter_lines, "verified_model", verified_model)
+        else:
+            # A model reported for an earlier verification does not describe this one.
+            frontmatter_lines = remove_frontmatter_field_block(frontmatter_lines, "verified_model")
         frontmatter_lines = set_frontmatter_scalar(frontmatter_lines, "grounding_verified_at", timestamp_utc())
         question_claim.write_page_atomic(question, "\n".join([*opening, *frontmatter_lines, *rest]))
         return report
 
 
-def write_verification_metadata(project_root: Path, verified_by: str | None, report: dict[str, Any]) -> None:
+def write_verification_metadata(
+    project_root: Path, verified_by: str | None, report: dict[str, Any], verified_model: str | None = None
+) -> None:
     """Stamp verifier metadata onto every question in a fully verified report.
 
     Takes the verifier id rather than the parsed namespace: the ``--write`` audit
@@ -795,7 +807,7 @@ def write_verification_metadata(project_root: Path, verified_by: str | None, rep
     config = load_config(project_root)
     for question in report.get("questions", []):
         if isinstance(question, dict) and isinstance(question.get("slug"), str):
-            stamp_question_verification(project_root, config, question["slug"], verified_by)
+            stamp_question_verification(project_root, config, question["slug"], verified_by, (verified_model or "").strip())
 
 
 def render_text(report: dict[str, Any]) -> str:
@@ -827,6 +839,7 @@ def run_verify(
     *,
     write: bool = False,
     verified_by: str | None = None,
+    verified_model: str | None = None,
 ) -> dict[str, Any]:
     """Return exactly the grounding report ``main`` prints under ``--format json``.
 
@@ -851,7 +864,7 @@ def run_verify(
     try:
         report = build_grounding_report(root, slugs, claim_checks=True)
         if write:
-            write_verification_metadata(root, verified_by, report)
+            write_verification_metadata(root, verified_by, report, verified_model)
     except (Exception, SystemExit) as exc:
         if is_refusal(exc):
             # Already the shared refusal — VerifyQuotesError is one, and a sibling
@@ -882,6 +895,7 @@ def main(argv: list[str] | None = None) -> int:
             args.slug,
             write=args.write,
             verified_by=args.verified_by,
+            verified_model=args.verified_model,
         )
     except ScriptRefusal as refusal:
         return emit_refusal(refusal, json_mode=json_mode)

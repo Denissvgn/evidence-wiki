@@ -235,10 +235,16 @@ authorship, and neither weakens the publication gate.
 accepts every policy still pending.
 
 `review --slug SLUG --policy POLICY --verdict accepted|rejected --reviewed-by
-PRINCIPAL [--review-ref REF] [--note TEXT]` records one policy at a time, which
-lets a host collect the review in its own approval queue and point at it with
+PRINCIPAL [--review-ref REF] [--note TEXT] [--model NAME]` records one policy at a
+time, which lets a host collect the review in its own approval queue and point at it with
 `--review-ref`. The reference is opaque to the workspace: it is retained and
 exported, never resolved or validated.
+
+`answer --model NAME` records `answered_model`, `review --model NAME` records
+`model` on the review entry, and `verify_quotes.py --write --verified-model NAME`
+records `verified_model`. Each is optional, stored as reported, and not verified.
+A new answer or verification made without it removes the earlier name. The strict
+publication document, which strict workspaces export instead, does not carry these names.
 
 The agent recorded in `answered_by` cannot accept its own answer, with either
 command. It can still reject it, which returns the question to `open`.
@@ -836,13 +842,13 @@ python3 scripts/export_answers.py --format jsonl --output export.jsonl
 The export is read-only and deterministic for a fixed workspace (ordering:
 status, then priority, then slug).
 
-### Export Document Schema (version 1.0)
+### Export Document Schema (version 1.1)
 
 Envelope:
 
 | Field | Meaning |
 |-------|---------|
-| `schema_version` | Export schema version (`"1.0"`). |
+| `schema_version` | Export schema version (`"1.1"`). Version 1.1 adds `self_reported_authors`, `self_reported_reviewers`, and `human_reviews[].model` to 1.0; 1.0 fields are unchanged. |
 | `generated_at` | UTC timestamp. |
 | `project.name` | Project name from `research.yml`. |
 | `project.handoff` | `project.handoff` passthrough (upstream correlation IDs), or `null`. |
@@ -883,7 +889,9 @@ Per-question record:
 | `unconfirmed_claims` | Flattened `claim_probe` records for bounded arXiv/OpenAlex method or artifact existence probes that remain unconfirmed. These records do not add citations or source IDs. |
 | `policy_results` | Flattened coverage policy checks for the question, preserving evidence-path, source-policy, freshness-policy, and identity-policy verdicts. |
 | `human_review` | Aggregate review state: `required`, `status` (`not_required`, `pending`, `approved`), `pending`, `reviewer`, `approved_at`, and the manual-review `policies`. This is what publication readiness gates on. |
-| `human_reviews` | Per-policy review entries recorded by `question_resolve.py review` or `approve`: `policy`, `verdict`, `reviewed_by`, `review_ref`, `note`, `reviewed_at`, with `null` for absent optional fields. Empty for workspaces that never recorded one. Audit visibility only — the gate reads `human_review`. |
+| `human_reviews` | Per-policy review entries recorded by `question_resolve.py review` or `approve`: `policy`, `verdict`, `reviewed_by`, `review_ref`, `note`, `reviewed_at`, `model`, with `null` for absent optional fields. Empty for workspaces that never recorded one. Audit visibility only — the gate reads `human_review`. |
+| `self_reported_authors` | The author of the recorded answer as `{agent, model}`, taken from `answered_by` and `answered_model`. These are names the agent gave for itself; nothing verifies them. `null` means that part is not recorded, and an empty list means neither is. |
+| `self_reported_reviewers` | The verifier of the current grounding and every reviewer of the current answer as `{agent, model}`, from `verified_by`/`verified_model`, `human_reviews[].reviewed_by`/`model`, and `approved_by` (no model). Same rules and same lack of verification; distinct pairs, ordered by agent then model. |
 | `currentness` | Freshness/currentness policy checks, including legal-current-figure and product-spec currentness outcomes. |
 | `candidate_trace` | Discovery candidates linked to cited sources by `candidate_id` or fetched source id, including trust tier, recommended action, selection, and fetch status. |
 | `citation_verification` | Citation verification records for cited source ids when `sources/citation-verification.json` or a run evaluation artifact is present. |

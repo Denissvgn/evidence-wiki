@@ -529,7 +529,7 @@ CLI flag of the same name one for one, plus `no_cache` and `run_id`.
 | Operation | Signature |
 |-----------|-----------|
 | `coverage.evaluate` | `ws.coverage.evaluate(slug: str) -> dict` |
-| `grounding.verify` | `ws.grounding.verify(slugs: Sequence[str], *, write=False, verified_by=None) -> dict` |
+| `grounding.verify` | `ws.grounding.verify(slugs: Sequence[str], *, write=False, verified_by=None, verified_model=None) -> dict` |
 | `normalize.verify` | `ws.normalize.verify(source_ids: Sequence[str] \| None = None) -> dict` |
 | `normalize.profiles` | `ws.normalize.profiles() -> dict` |
 | `normalize.validate_packet` | `ws.normalize.validate_packet(source_id: str) -> dict` |
@@ -1786,13 +1786,13 @@ trail as one moved from a shell:
 |-----------|-----------|
 | `questions.claim` | `claim(*, slug, agent_id, steal=False, if_older_than=None)` |
 | `questions.release` | `release(*, slug, agent_id)` |
-| `questions.answer` | `answer(*, slug, agent_id, answer_page, source_id=None, allow_uncited=False, allow_unclaimed=False, confidence=None, evidence_strength=None, require_coverage=False, require_grounding=False, coverage_manifest=None, grounding_file=None)` |
+| `questions.answer` | `answer(*, slug, agent_id, answer_page, source_id=None, allow_uncited=False, allow_unclaimed=False, confidence=None, evidence_strength=None, require_coverage=False, require_grounding=False, coverage_manifest=None, grounding_file=None, model=None)` |
 | `questions.block` | `block(*, slug, agent_id, blocked_reason, request_id=None, allow_unclaimed=False)` |
 | `questions.defer` | `defer(*, slug, agent_id, reason, allow_unclaimed=False)` |
 | `questions.reject` | `reject(*, slug, agent_id, reason, allow_unclaimed=False)` |
 | `questions.reopen` | `reopen(*, slug, agent_id, source_id, request_id=None, require_decisive_scope=False)` |
 | `questions.approve` | `approve(*, slug, reviewer)` |
-| `questions.review` | `review(*, slug, policy, verdict, reviewed_by, review_ref=None, note=None)` |
+| `questions.review` | `review(*, slug, policy, verdict, reviewed_by, review_ref=None, note=None, model=None)` |
 | `questions.set_grounding` | `set_grounding(*, slug, agent_id, from_file, allow_unclaimed=False)` |
 | `questions.add_batch` | `add_batch(*, from_file="-", dry_run=False)` |
 

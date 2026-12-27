@@ -106,7 +106,7 @@ def prepare(root, arguments, *, input_sha256):
             refuse("ORIGINALS_CHANGED")
         text = resolver.apply_resolution_edits(raw.decode("utf-8"),
             {"status": "open", "coverage_required": True},
-            ("claimed_by", "claimed_at", "answer_page", "answered_by", "answered_at", "grounding",
+            ("claimed_by", "claimed_at", "answer_page", "answered_by", "answered_model", "answered_at", "grounding",
              "approved_by", "approved_at", "human_review_approved", "human_reviews", "human_review_requested_at",
              "human_review_status", "human_review_required", "human_review_policies", "blocked_reason",
              "blocking_request_ids", "confidence", "evidence_strength", "resolution_reason",

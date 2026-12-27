@@ -20,6 +20,7 @@ Both fields are optional question frontmatter, validated by lint when present:
 - `confidence`: `high` | `medium` | `low` — how strongly the evidence supports the recorded answer.
 - `evidence_strength`: `corroborated` (two or more independent sources agree; publication readiness refuses it on an answer that cites fewer than two) | `single_source` (one source grounds the answer) | `contested` (sources disagree or a claim conflict exists).
 - `verified_by`: verifier agent id written by `scripts/verify_quotes.py --write --verified-by <agent-id>`.
+- `verified_model`: the model the verifier reports, written by `--verified-model <name>`. Pass the model you are running; omit it if you do not know it.
 - `grounding_verified_at`: UTC timestamp written with `verified_by` when every grounding entry verifies, whichever form it carries.
 
 `export_answers.py` propagates confidence/evidence fields and per-claim grounding verification into the export record when present. For final high-stakes verification, `verified_by` must be a different agent id than `answered_by` (or a still-present `claimed_by`); same-agent final verification is a lint finding.

@@ -188,7 +188,7 @@ class PackageCliTests(unittest.TestCase):
         self.assertIn("orchestrator/skills/research-orchestrate.md", required_assets["orchestrator"])
         self.assertEqual("1.0", payload["artifact_schemas"]["workspace_status"])
         self.assertEqual("1.0", payload["artifact_schemas"]["question_intake"])
-        self.assertEqual("1.0", payload["artifact_schemas"]["answer_export"])
+        self.assertEqual("1.1", payload["artifact_schemas"]["answer_export"])
         self.assertEqual("1.0", payload["artifact_schemas"]["source_requests"])
         self.assertEqual("1.0", payload["artifact_schemas"]["fetch_sources"])
         self.assertEqual("1.0", payload["artifact_schemas"]["citation_verification"])
@@ -329,7 +329,7 @@ class PackageCliTests(unittest.TestCase):
         payload = json.loads(self.run_cli("contract"))
 
         library_api = payload["library_api"]
-        self.assertEqual("70", library_api["version"])
+        self.assertEqual("71", library_api["version"])
         surface = library_api["surface"]
         self.assertIsInstance(surface, list)
         for operation in (
@@ -557,7 +557,7 @@ class PackageCliTests(unittest.TestCase):
         direct_document = json.loads(direct.stdout)
         direct_document.pop("generated_at", None)
         self.assertEqual(direct_document, alias_document)
-        self.assertEqual("1.0", alias_document["schema_version"])
+        self.assertEqual("1.1", alias_document["schema_version"])
 
     def test_questions_add_cli_matches_copied_script_json_exit_and_writes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1004,7 +1004,7 @@ class PackageCliTests(unittest.TestCase):
 
             export_output = self.run_cli("questions", "export", f"--target={target}")
             export_document = json.loads(export_output)
-            self.assertEqual("1.0", export_document["schema_version"])
+            self.assertEqual("1.1", export_document["schema_version"])
             self.assertEqual(1, export_document["counts"]["total"])
             self.assertEqual(
                 ["what-benchmarks-matter"],

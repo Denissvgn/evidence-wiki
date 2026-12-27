@@ -134,7 +134,7 @@ PAIRING_DECIDED_BY_SCOPE = "scope"
 PAIRING_DECIDED_BY_TIE_BREAK = "tie_break"
 # Verifier stamps attest specific grounding entries. Replacing the block invalidates them,
 # so both write paths drop them rather than leave a page claiming verified state it lost.
-GROUNDING_VERIFICATION_STAMPS = ("verified_by", "grounding_verified_at")
+GROUNDING_VERIFICATION_STAMPS = ("verified_by", "verified_model", "grounding_verified_at")
 GROUNDING_VERIFICATION_NOT_PERFORMED = "not_performed"
 
 _SIBLING_CACHE: dict[str, ModuleType] = {}
@@ -188,6 +188,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     answer = subparsers.add_parser("answer", help="Resolve a question as answered.")
     add_common_resolution_args(answer)
+    answer.add_argument("--model", default=None, help="Model the answering agent reports using. Recorded as reported; not verified.")
     answer.add_argument("--answer-page", required=True, help="Workspace-relative wiki page that answers the question.")
     answer.add_argument("--source-id", action="append", default=None, help="Manifest source id cited by the answer. Repeatable.")
     answer.add_argument(
@@ -307,6 +308,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Opaque host-side pointer to where the review was collected, such as an approval-queue id.",
     )
     review.add_argument("--note", default=None, help="Optional reviewer note retained with the entry.")
+    review.add_argument("--model", default=None, help="Model the reviewer reports using. Recorded as reported; not verified.")
     review.add_argument(
         "--format",
         choices=("text", "json"),
@@ -1549,6 +1551,9 @@ def resolution_fields(
             "answer_page": validate_answer_page(project_root, config, question_path, args.answer_page),
             "answered_by": args.agent_id.strip(),
         }
+        model = (getattr(args, "model", None) or "").strip()
+        if model:
+            fields["answered_model"] = model
         if coverage_result is not None:
             fields["coverage_required"] = True
             fields["coverage_manifest"] = coverage_result["manifest_label"]
@@ -1564,13 +1569,14 @@ def resolution_fields(
             fields["confidence"] = args.confidence
         if args.evidence_strength:
             fields["evidence_strength"] = args.evidence_strength
-        remove_fields: tuple[str, ...] = ()
+        # A model reported for an earlier answer does not describe this one.
+        remove_fields: tuple[str, ...] = () if model else ("answered_model",)
         if file_entries is not None:
             # One dict, one apply_resolution_edits, one lock, one atomic write: the page
             # never exists in a state where the new grounding is present and the status is
             # still the old one.
             fields[GROUNDING_FIELD] = file_entries
-            remove_fields = GROUNDING_VERIFICATION_STAMPS
+            remove_fields = (*remove_fields, *GROUNDING_VERIFICATION_STAMPS)
         return {
             "status": status,
             "fields": fields,
@@ -1733,7 +1739,7 @@ def render_reopen_page(text: str, source_ids: list[str], now: str) -> str:
 def render_revision_page(text: str, revision_id: str) -> str:
     """Start a new answer/review cycle; original bytes belong to the revision archive."""
     return apply_resolution_edits(text, {"status": "open", "coverage_required": True, "requirements_revision": revision_id},
-        ("claimed_by", "claimed_at", "answer_page", "approved_by", "approved_at", "human_review_approved",
+        ("claimed_by", "claimed_at", "answer_page", "answered_model", "approved_by", "approved_at", "human_review_approved",
          "human_reviews", "human_review_requested_at", "human_review_status", "human_review_required", "human_review_policies",
          "blocked_reason", "blocking_request_ids", "confidence", "evidence_strength", *GROUNDING_VERIFICATION_STAMPS))
 
@@ -2090,6 +2096,7 @@ def record_human_reviews(
     policies: list[str] | None,
     review_ref: str | None = None,
     note: str | None = None,
+    model: str | None = None,
     status_error_code: str,
 ) -> dict[str, Any]:
     """Append per-policy review entries and apply the resulting lifecycle transition.
@@ -2166,6 +2173,8 @@ def record_human_reviews(
                 entry["review_ref"] = review_ref
             if note:
                 entry["note"] = note
+            if model:
+                entry["model"] = model
             entry["reviewed_at"] = now
             appended.append(entry)
         entries = [*retained, *appended]
@@ -2241,6 +2250,7 @@ def transition_review(page_path: Path, args: argparse.Namespace) -> dict[str, An
         policies=[policy],
         review_ref=(args.review_ref or "").strip() or None,
         note=(args.note or "").strip() or None,
+        model=(getattr(args, "model", None) or "").strip() or None,
         status_error_code="STATUS_NOT_REVIEWABLE",
     )
 
@@ -2536,6 +2546,7 @@ def run_answer(
     require_grounding: bool = False,
     coverage_manifest: str | None = None,
     grounding_file: str | None = None,
+    model: str | None = None,
     _before_write=None,
 ) -> dict[str, Any]:
     """Resolve a question as answered. Keyword arguments mirror the ``answer`` flags one for one."""
@@ -2555,6 +2566,7 @@ def run_answer(
             require_grounding=require_grounding,
             coverage_manifest=coverage_manifest,
             grounding_file=grounding_file,
+            model=model,
             _before_write=_before_write,
         ),
     )
@@ -2680,6 +2692,7 @@ def run_review(
     reviewed_by: str,
     review_ref: str | None = None,
     note: str | None = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Record one per-policy human review collected inside or outside the workspace."""
     return _run_command(
@@ -2692,6 +2705,7 @@ def run_review(
             reviewed_by=reviewed_by,
             review_ref=review_ref,
             note=note,
+            model=model,
         ),
     )
 
@@ -2750,6 +2764,7 @@ def dispatch_seam(args: argparse.Namespace) -> dict[str, Any]:
             require_grounding=args.require_grounding,
             coverage_manifest=args.coverage_manifest,
             grounding_file=args.grounding_file,
+            model=args.model,
         )
     if args.command == "block":
         return run_block(
@@ -2796,6 +2811,7 @@ def dispatch_seam(args: argparse.Namespace) -> dict[str, Any]:
             reviewed_by=args.reviewed_by,
             review_ref=args.review_ref,
             note=args.note,
+            model=args.model,
         )
     if args.command == GROUNDING_COMMAND:
         return run_grounding_set(
