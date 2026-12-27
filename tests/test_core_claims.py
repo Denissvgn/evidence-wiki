@@ -1034,7 +1034,7 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
         # 50 is no difference of 150M and 200M, and 50M none of 150 and 200, however the calculation writes them.
         ("It was $150M and then $200M.", None, "It rose by $50.", calculation("50", "b - a", a="150", b="200"), ["calculation_wrong", "number_not_found"]),
         ("It was €150k and then €200k.", None, "It rose by €50.", calculation("50", "b - a", a="150k", b="200k"), ["calculation_wrong", "number_not_found"]),
-        ("It was $150 and then $200.", None, "It rose by $50M.", calculation("50M", "b - a", a="150", b="200"), ["calculation_wrong", "number_not_found"]),
+        ("It was $150 and then $200.", None, "It rose by $50M.", calculation("50M", "b - a", a="150", b="200"), "number_unclear"),
         # Behind a currency a letter is a scale.
         ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150 million", "a + b", a="100M", b="50M"), "number_from_calculation"),
         ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150", "a + b", a="100", b="50"), "number_from_calculation"),
@@ -1051,7 +1051,7 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
         ("It was 5 m for 2 t.", None, "That is 2.5 each.", calculation("2.5", "a / b", a="5 m", b="2 t"), "number_unclear"),
         ("It was 150 m for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150 m", b="3"), "number_from_calculation"),
         ("It was $150M for 3 of them.", None, "That is $50M each.", calculation("50", "a / b", a="150", b="3"), "number_from_calculation"),
-        ("It was $150 and then $200.", None, "Up by $50M.", calculation("50", "b - a", a="150", b="200"), ["calculation_unused", "number_not_found"]),
+        ("It was $150 and then $200.", None, "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "number_unclear"),
         ("It was 12M of 1000.", None, "That is 1.2%.", calculation("1.2%", "a / b * 100", a="12", b="1000"), "number_unclear"),
         # Metres and tonnes beside a scale.
         ("Laying costs €2k per metre for 150 m.", None, "That makes €300k.", calculation("300", "a * b", a="2", b="150"), "number_from_calculation"),
@@ -2392,9 +2392,32 @@ def test_the_same_quote_given_twice_is_one_place():
         assert "number_looks_computed" in codes(check(sources, claim("It is 116 then.", *quotes))[0])
 
 
+@pytest.mark.parametrize(
+    "text, claimed, expected",
+    [
+        ("AUM: 4.21B (USD) in all.", "It has $4.2B.", ["number_unclear"]), ("| Raised ($) | 4.91m |", "It raised $4.9m.", ["number_unclear"]), ("It cost 4.91m US dollars.", "It cost $4.9m.", ["number_unclear"]), ('{"raised_usd": "4.91M"}', "It raised $4.9M.", ["number_unclear"]), ("It cost $4.91m in all.", "It cost 4.9m.", ["number_unclear"]),
+        ("| Revenue ($m) | 412.3 |", "Revenue was $412m.", ["number_unclear"]), ("| Revenue ($m) | 413.3 |", "Revenue was $412m.", ["number_not_found"]), ("It lost -$4.91m in all.", "It lost 4.9m.", ["number_unclear"]), ("It cost $4.91bn in all.", "It cost $4.9m.", ["number_not_found"]), ("It cost 5.02M in all.", "It cost $4.9M.", ["number_not_found"]),
+        ("It has 4.91M users.", "It has 4.9 million users.", ["number_unclear"]), ("| Raised ($) | 4.91M |", "It raised $4.9 million.", ["number_unclear"]), ("It has 4.91 million users.", "It has 4.9M users.", ["number_unclear"]), ("It has 4.91B users.", "It has 4.9 million users.", ["number_not_found"]),
+        ("Es waren 850.000 Euro.", "Es waren 850 T€.", ["number_unclear"]), ("Es waren 850 T EUR.", "Es waren 850.000 Euro.", ["number_unclear"]), ("Es waren 850 TEUR.", "Es waren 850.000 Euro.", ["number_unclear"]), ("Es waren 850 T€.", "Es waren 851.000 Euro.", ["number_not_found"]), ("It is $1.2 trillion.", "It is $1.2T.", []),
+        ("The boom came in the mid-90s.", "The mid-1990s boom.", ["number_unclear"]), ("The boom came in the late '90s.", "The late 1990s boom.", ["number_unclear"]), ("The boom came in the mid-90s.", "The mid-1980s boom.", ["number_not_found"]), ("Es kam in den 90er Jahren.", "Es kam in den 1990er Jahren.", ["number_unclear"]),
+        ("Es öffnete am 3.5.98 dort.", "Es öffnete 1998.", ["number_unclear"]),
+    ],
+)  # fmt: skip
+def test_a_letter_is_read_alike_where_only_one_text_has_the_currency(text, claimed, expected):
+    assert one(text, claimed, text) == expected
+
+
+def test_a_calculation_takes_the_scale_from_the_head_of_a_table():
+    table = "| | Revenue ($m) | | North | 4.91 | | South | 2.31 |"
+    given = calculation("$7.22m", "a + b", a="4.91", b="2.31")
+    assert one(table, "Together $7.22m.", table, calculations=[given]) == ["number_unclear"]
+    given = calculation("$7.32m", "a + b", a="4.91", b="2.31")
+    assert "calculation_wrong" in one(table, "Together $7.32m.", table, calculations=[given])
+
+
 def test_no_text_raises():
     chosen = random.Random(5)  # noqa: S311 - a fixed order
-    pieces = "0 1 2 5 12 58 200 000 1,200 1.200 12,345 1.5 1958 ½ ⅓ ½3 1/3 25/12/26 12.03.58 8:30 １２ ２ ３．５ ² ⁻¹ ^2 ×10 - – − + ＋ － 〜 / : . , ' ( ) [ ] $ € EUR USD % ％ percent pp k m bn t 万 億 兆 円 から 年 kg h Uhr million Million- -prozentig to and between of no nicht two zwölf zweihundert half March mid- '90s".split()  # fmt: skip
+    pieces = "0 1 2 5 12 58 200 000 1,200 1.200 12,345 1.5 1958 ½ ⅓ ½3 1/3 25/12/26 12.03.58 8:30 １２ ２ ３．５ ² ⁻¹ ^2 ×10 - – − + ＋ － 〜 / : . , ' ( ) [ ] $ € EUR USD % ％ percent pp k m bn t 万 億 兆 円 から 年 kg h Uhr T T€ TEUR 90s mid-90s 1990s 3.5.98 9e998 1e999 million Million- -prozentig to and between of no nicht two zwölf zweihundert half March mid- '90s".split()  # fmt: skip
     blanks = ["", "", "", " ", " ", "\n", "\u00a0", "\u202f", "\u3000"]
     texts = ["２ 1/3 ½3"]
     for _ in range(1500):

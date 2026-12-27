@@ -48,6 +48,7 @@ from _core_numbers import (
     SAME,
     SCALE_WORDS,
     SPACELESS,
+    THOUSANDS,
     UNCLEAR,
     NotRead,
     Number,
@@ -1207,7 +1208,7 @@ def _same_number_otherwise(mine: str, other: str) -> bool:
 _TOKEN = re.compile(r"\s*(?:([-+*/])|(\()|(\))|([A-Za-z][A-Za-z0-9_]*|\d+(?![A-Za-z_\d])))")
 _HUNDRED = re.compile(r"(?<!\w)100(?!\d)")
 _THOUSAND = re.compile(r"(?<!\w)1000(?!\d)")
-_SCALES = {*OPEN_SCALES, *(scale.upper() for scale in OPEN_SCALES)}
+_SCALES = {THOUSANDS, *OPEN_SCALES, *(scale.upper() for scale in OPEN_SCALES)}
 _TIMES_A_HUNDRED = re.compile(r"\*[\s(]*100(?!\d)|(?<!\w)100[\s)]*[*/]|/\s*\([^()]*/\s*100\s*\)")
 # How the result of a calculation stands for a number of the text, beside ``same`` and ``unclear``: it is of another kind,
 # such as percentage points for a percentage, or comes from a number with the other sign. That is a doubt even where the
@@ -1417,16 +1418,23 @@ def _gives_with_letters(expression: str, inputs: dict[str, tuple[Number, Any]], 
     return written and UNCLEAR
 
 
+def _is_plain(number: Number) -> bool:
+    return not number.mark and with_letter(number) is number
+
+
 def _gives_with_money(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> str | None:
     """The same for amounts of money such as $50M, too, whose letters are scales wherever that gives the result.
 
-    They count as they are written beside a factor of 1000 that turns one scale into another, and where the same letter
-    stands in both parts of a ratio: "$150M for 3M people".
+    What does not fit so may fit as it is written: with a factor of 1000 that turns one scale into another, with the same
+    letter in both parts of a ratio, "$150M for 3M people", or with inputs from a table that names the scale elsewhere.
     """
     found = _gives_with_letters(expression, inputs, stated)
-    if found == UNCLEAR or (found is None and _THOUSAND.search(expression) is not None):
+    # "It rose by $50" for $150M and $200M leaves the letter out, and only the evidence has it.
+    left_out = _is_plain(stated) and any(with_letter(number) is not number for number, _ in inputs.values())
+    if found == UNCLEAR or (found is None and (not left_out or _THOUSAND.search(expression) is not None)):
         plain = {name: (with_letter(number), seen) for name, (number, seen) in inputs.items()}
-        found = _gives_with_letters(expression, plain, with_letter(stated)) or found
+        written = _gives_with_letters(expression, plain, with_letter(stated))
+        found = written if found is not None and written is not None else found or (written and UNCLEAR)
     return found
 
 
