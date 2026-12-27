@@ -313,32 +313,40 @@ def lead_in(text, *cites):
         ("Dr. Smith saw 2.4 m, e.g. in May.", [sentence("Dr. Smith saw 2.4 m, e.g. in May.")]),
         ("One line\nof one sentence\nthat wraps [1].", [sentence("One line\nof one sentence\nthat wraps [1].", 1)]),
         ("We use\n**North** as base.", [sentence("We use\n**North** as base.")]),
-        # a short label in front of a sentence, and what is none
+        # a short label is one with the sentence behind it, and what is no label
         *(
-            (f"{label} North leads [1].", [heading(label), sentence("North leads [1].", 1)])
-            for label in ("**Speed.**", "**Speed**.", "*Speed!*", "__Why it matters?__", "***Cost and speed.***", "**速度。**", "**Да.**")
+            (f"{label} North leads [1].", [sentence(f"{label} North leads [1].", 1)])
+            for label in ("**Speed.**", "**Speed**.", "*Speed!*", "__Why it matters?__", "***Cost and speed.***", "**速度。**", "**Да.**", "**A.** *B.*")
         ),
-        ("1. **Speed.** A leads [1].\n2. **Cost.** B leads.", [heading("**Speed.**"), sentence("A leads [1].", 1), heading("**Cost.**"), sentence("B leads.")]),
-        ("**Speed.** A leads [1].\n**Cost.** B leads [2].", [heading("**Speed.**"), sentence("A leads [1].", 1), heading("**Cost.**"), sentence("B leads [2].", 2)]),
-        ("**Speed.**\nA leads [1].", [heading("**Speed.**"), sentence("A leads [1].", 1)]),
-        ("**速度。**北が勝った[1]。", [heading("**速度。**"), sentence("北が勝った[1]。", 1)]),
-        ("**Speed.** [1] A leads.", [heading("**Speed.** [1]", 1), sentence("A leads.")]),
+        ("1. **Speed.** A leads [1].\n2. **Cost.** B leads.", [sentence("**Speed.** A leads [1].", 1), sentence("**Cost.** B leads.")]),
+        ("**Speed.** A leads [1]. **Cost.** B leads [2].", [sentence("**Speed.** A leads [1].", 1), sentence("**Cost.** B leads [2].", 2)]),
+        ("**Speed.**\nA leads [1].", [sentence("**Speed.**\nA leads [1].", 1)]),
+        ("**速度。**北が勝った[1]。", [sentence("**速度。**北が勝った[1]。", 1)]),
+        ("**Speed.** A leads:\n- far [1]", [lead_in("**Speed.** A leads:"), sentence("far [1]", 1)]),
+        ("**Speed.** [1] A leads.", [sentence("**Speed.** [1]", 1), sentence("A leads.")]),
+        ("**Speed.** See [1]. A leads.", [sentence("**Speed.** See [1].", 1), sentence("A leads.")]),
+        ("The best is\n**North.** [1]", [sentence("The best is\n**North.** [1]", 1)]),
         ("**A leads the South.** B trails [1].", [sentence("**A leads the South.**"), sentence("B trails [1].", 1)]),
         ("**In 2020.** B trails [1].", [sentence("**In 2020.**"), sentence("B trails [1].", 1)]),
-        ("**北はとても速かったです。** B [1].", [sentence("**北はとても速かったです。"), sentence("** B [1].", 1)]),
+        ("**北が勝った。** B [1].", [sentence("**北が勝った。**"), sentence("B [1].", 1)]),
+        ("**三人死亡。** B [1].", [sentence("**三人死亡。**"), sentence("B [1].", 1)]),
         ("Speed. A leads [1].", [sentence("Speed."), sentence("A leads [1].", 1)]),
-        ("**A leads.**", [sentence("**A leads.**")]),
-        ("**A leads.** [1]", [sentence("**A leads.** [1]", 1)]),
-        ("A trails [1]. **B leads.** C is last [2].", [sentence("A trails [1].", 1), sentence("**B leads.**"), sentence("C is last [2].", 2)]),
-        # words that only introduce a citation
+        ("**A leads.**\n\nB trails [1].", [sentence("**A leads.**"), sentence("B trails [1].", 1)]),
+        # words that only introduce a citation, and those that hold none
         *(
             (f"A leads. {source} B trails [2].", [sentence(f"A leads. {source}", 1), sentence("B trails [2].", 2)])
-            for source in ("(see [1])", "(See also [1].)", "(cf. [1]).", "([1])", "(Source: [1])", "(siehe [1])", "(vgl. [1])", "(voir [1])", "(véase [1])", "(см. [1])", "See [1].", "Source: [1].")
+            for source in (
+                "(see [1])", "(See also [1].)", "(cf. [1]).", "([1])", "(Source: [1])", "*(see [1])*", "(siehe [1])", "(vgl. auch [1])", "(voir [1])",
+                "(véase [1])", "(см. также [1])", "See [1].", "See [1] for details.", "Source: [1].",
+            )
         ),
         ("A leads. (see [1], [2])", [sentence("A leads. (see [1], [2])", 1, 2)]),
-        ("北が勝った。（[1]参照）", [sentence("北が勝った。（[1]参照）", 1)]),
+        ("A leads. Ver [1] y [2].", [sentence("A leads. Ver [1] y [2].", 1, 2)]),
+        ("A leads. **Source:** [1]", [sentence("A leads. **Source:** [1]", 1)]),
+        *((f"北が勝った。{source}", [sentence(f"北が勝った。{source}", 1)]) for source in ("（[1]参照）", "（[1]を参照）", "（出典：[1]）")),
+        ("A leads. Facts:\n- B trails [1].", [sentence("A leads."), lead_in("Facts:"), sentence("B trails [1].", 1)]),
+        ("A leads. (see below) B trails [1].", [sentence("A leads."), sentence("(see below) B trails [1].", 1)]),
         ("A leads. (B trails [1])", [sentence("A leads."), sentence("(B trails [1])", 1)]),
-        ("A leads. (see below)", [sentence("A leads."), sentence("(see below)")]),
         ("A leads.\n\nSource: [1]", [sentence("A leads."), lead_in("Source: [1]", 1)]),
         ("See [1].", [sentence("See [1].", 1)]),
         ('_He said "no."_ Then left.', [sentence('_He said "no."_'), sentence("Then left.")]),
