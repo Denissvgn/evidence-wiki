@@ -33,7 +33,12 @@ OPEN_SCALES = {
     "百": 2, "千": 3, "万": 4, "萬": 4, "百万": 6, "百萬": 6, "千万": 7, "千萬": 7, "亿": 8, "億": 8,
 }  # fmt: skip
 PERCENT_SIGNS = "%％"
-CURRENCIES = "$€£¥₽₹"
+CURRENCIES = "$€£¥₽₹＄￡￥"
+CURRENCY_CODES = "USD|EUR|GBP|CHF|JPY|CNY|RMB|RUB|INR|AUD|CAD|NZD|HKD|SGD|SEK|NOK|DKK|PLN|CZK|HUF|BRL|MXN|ZAR|KRW"
+# What can stand between a sign and its amount: "-€5", "-€ 5", "-US$5" and "-USD 5".
+BEFORE_AMOUNT = (
+    rf"(?:(?:(?:US|[ACS]|NZ|HK)?\$|[{CURRENCIES[1:]}])[ \u00a0\u202f\u2009]?|(?:{CURRENCY_CODES})[ \u00a0\u202f\u2009])"
+)
 PERCENT_WORDS = (
     "percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent", "por ciento",
 )  # fmt: skip
@@ -68,7 +73,10 @@ NUMBER_WORDS = {
 }  # fmt: skip
 
 # Thai, Lao, Tibetan, Burmese, Khmer, Japanese and Chinese are written without blanks between words.
-SPACELESS = "\u0e00-\u0eff\u0f00-\u0fff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
+SPACELESS = (
+    "\u0e00-\u0eff\u0f00-\u0fff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f"
+    "\U00020000-\U0003ffff"
+)
 
 # Whatever the caller's own context is. Nothing here needs more than about sixty digits to be exact.
 _ARITHMETIC = Context(
@@ -143,14 +151,15 @@ _MARKER = re.compile(
     rf"(?m)^[ \t]*(?:#{{1,6}}[ \t]+)?(?!{_GERMAN_DAY})(?:\d{{1,3}}(?:\.\d{{1,3}})*[.)](?=[ \t])"
     r"|(?<=#[ \t])\d{1,3}(?:\.\d{1,3})*(?=[ \t]))"
 )
-# The fields of a row such as "INV,5,120,USD" or "[5,120.5]"; the digits alone would read as 5,120.
+# The fields of a row such as "INV,5,120.5,USD" or "[5,120]"; the digits alone would read as 5,120.
+_FIELD = re.compile(r",\S")
 _ROW = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)")
 _LEADING = re.compile(rf"[\d{_SEPARATORS}{_FIXED_BLANKS} ^{{}}+\-−]*\Z")
 _RUN = re.compile(r"\d+(?:[.,]\d+)*")
 # Full-width signs that belong to the number beside them: a point between digits of one width, and a comma, which mostly
 # stands between two numbers, in front of three full-width digits.
 _WIDE_SIGN = re.compile(
-    r"(?<=[0-9])．(?=[0-9])|(?<=[０-９])．(?=[０-９])|[＋－](?=\d)|(?<=[０-９])，(?=[０-９]{3}(?!\d))"
+    rf"(?<=[0-9])．(?=[0-9])|(?<=[０-９])．(?=[０-９])|[＋－](?={BEFORE_AMOUNT}?\d)|(?<=[０-９])，(?=[０-９]{{3}}(?!\d))"
 )
 # The one or two digits in front of such a point where they start a line; "０．６" is no marker. One is "１．５，０００人".
 _FIRST_NUMBER = re.compile(r"(?m)^[ \t\u3000]{0,8}[1-9１-９][0-9０-９]?\Z")
@@ -159,9 +168,9 @@ _WIDE = re.compile("[０-９．，＋－]")
 _WIDE_DIGITS = {ord("０") + digit: str(digit) for digit in range(10)}
 _WIDE_SIGNS = {ord("．"): ".", ord("，"): ",", ord("＋"): "+", ord("－"): "-"}
 _HALF_WIDTH = _WIDE_DIGITS | _WIDE_SIGNS | {ord(_PERHAPS_POINT): "."}
-_BODY = re.compile(rf"[{_SIGNS}]?[{CURRENCIES}]?([\d{_SEPARATORS}{_FIXED_BLANKS} ]+)")
+_BODY = re.compile(rf"[{_SIGNS}]?{BEFORE_AMOUNT}?([\d{_SEPARATORS}{_FIXED_BLANKS} ]+)")
 # "-$3" is read as "$-3", which has the same length.
-_BEFORE_CURRENCY = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰])([{_SIGNS}])([{CURRENCIES}])(?=\.?\d)")
+_BEFORE_CURRENCY = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰])([{_SIGNS}])({BEFORE_AMOUNT})(?=\.?\d)")
 
 # How each number word is looked for. "one" is left out, because it mostly is no number ("no one", "one of them"), and
 # "hundred" counts only as "a hundred" or "one hundred", not in "several hundred".
@@ -238,10 +247,11 @@ _DAY_AFTER = re.compile(
 _YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)([12]\d{3})(?!\d)")
 # "Jan. 2020" is a date, and "It was in January. 2020 was better" holds none.
 _SHORT_MONTHS = frozenset(
-    name.rstrip(".")
+    way.rstrip(".")
     for names in MONTHS
     for name in names
-    if name[-1] == "." or (name in names[1:3] and name.isascii() and len(name) < 5)
+    if name[-1] == "." or (name in names[1:3] and name.isascii())
+    for way in (name, name[0].upper() + name[1:])
 )
 # The point of a German day can be that of a list, if the item before or behind has the same number or the next one, and
 # in front of a name that English has too it can end a sentence: "It fell to 8. April 2024 was better."
@@ -307,9 +317,17 @@ def read_numbers(text: str) -> list[Number]:
 
 
 def _as_written(number: Number, text: str) -> Number:
-    """A number as a text has it, with the sign that stands in front of its currency sign."""
-    start = number.start - (text[number.start] in CURRENCIES)
+    """A number as a text has it, with the sign that stands in front of its currency."""
+    start = _start_of(number.start, text)
     return replace(number, start=start, text=text[start : number.end])
+
+
+def _start_of(place: int, text: str) -> int:
+    """Where a number starts that ``_plain`` has at a place: there, or at the sign in front of its currency."""
+    if text[place] in CURRENCIES or text[place].isspace():
+        while text[place] not in f"{_SIGNS}＋－":
+            place -= 1
+    return place
 
 
 def number_meant(given: Number, numbers: Iterable[Number]) -> Number | None:
@@ -333,6 +351,16 @@ def by_scale(number: Number) -> Number:
     swapped = number.swapped and (number.swapped[0].scaleb(shift, _ARITHMETIC), number.swapped[1] - shift)
     value = number.value.scaleb(shift, _ARITHMETIC)
     return replace(number, value=value, places=number.places - shift, mark="", swapped=swapped)
+
+
+def turned(number: Number) -> Number:
+    """The number with the other sign, as a loss of 3 is written for -3."""
+    text = number.text.lstrip(f"{_SIGNS}＋－")
+    if number.text[0] in f"+＋{text[0]}":
+        text = f"-{text}"
+    others = tuple(other.copy_negate() for other in number.others)
+    swapped = number.swapped and (number.swapped[0].copy_negate(), number.swapped[1])
+    return replace(number, text=text, value=number.value.copy_negate(), others=others, swapped=swapped)
 
 
 def _going_on(given: Number, numbers: Iterable[Number]) -> list[Number]:
@@ -611,10 +639,19 @@ def _swapped(body: str, decimal: str | None) -> tuple[Decimal, int] | None:
 
 
 def _is_row(text: str, start: int, body: str) -> bool:
-    """Whether the commas of a run of digits separate the fields of a row, as in a CSV file or a JSON list."""
+    """Whether the commas of a run of digits separate the fields of a row, as in a CSV file or a JSON list.
+
+    With decimals they mostly group thousands, also in brackets: "[1,234.5 to 1,367.8]". Such a run is part of a row only
+    if a field or the end of the line stands on both sides of it.
+    """
     if "," not in body or _ROW.fullmatch(body) is None:
         return False
     before, after = text[max(0, start - 1) : start], text[start + len(body) : start + len(body) + 2]
+    if "." in body:
+        if before and before in _SIGNS:
+            before = text[max(0, start - 2) : start - 1]
+        ends = after[:1] in ("", "\r", "\n") or _FIELD.match(after) is not None
+        return ends and before in ("", ",", "\n") and "," in (before, after[:1])
     return before in (",", "[") or after[:1] == "]" or (after[:1] == "," and after[1:].strip() != "")
 
 
@@ -848,6 +885,7 @@ class NumberIndex:
     """
 
     def __init__(self, text: str) -> None:
+        self._raw = text
         self.text = text = _plain(text)
         self._clean, moments = _without_moments(text)
         self._moments = _Moments(moments)
@@ -1063,8 +1101,7 @@ class NumberIndex:
         for index in firsts.values():
             if index not in self._places:
                 start, end = self._place(index)
-                behind = start and self.text[start] in _SIGNS and self.text[start - 1] in CURRENCIES
-                self._places[index] = start - bool(behind), end
+                self._places[index] = _start_of(start, self._raw), end
         return min((self._places[index] for index in firsts.values()), default=None)
 
     def _number(self, index: int) -> Number | None:

@@ -53,7 +53,7 @@ def _patterns() -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
 
     A piece is a run of characters of a script without blanks, or a run of others that starts with a word character.
     """
-    marks = _core_claims._marks()
+    marks = _core_claims._marks() + "\uff9e\uff9f"  # the voicing signs of half-width katakana belong to a character too
     return (
         re.compile(rf"\w[\w{marks}]*+"),
         re.compile(rf"([{SPACELESS}][{SPACELESS}{marks}]*+)|(?![{SPACELESS}])\w[^{SPACELESS}]*+"),

@@ -180,7 +180,7 @@ def test_what_no_calendar_or_clock_has_is_no_date_or_time(text):
         ("10:12月5日", [("10:12", "time"), ("5", "number")]),
         # A number behind the name of a month is a day only in English, and only if nothing makes it another number.
         ("In May 5,000 came", [("5,000", "number")]), ("In May 50,000 came", [("50,000", "number")]), ("In May 2.5 mm fell", [("2.5", "number")]),
-        ("In May 5% left", [("5%", "percent")]), ("In May 5 % left", [("5 %", "percent")]), ("In May 5‰ left", [("5‰", "percent")]), ("In May 5 percent left", [("5 percent", "percent")]),
+        ("5‰-7‰", [("5‰", "percent"), ("7‰", "percent")]), ("In May 5% left", [("5%", "percent")]), ("In May 5 % left", [("5 %", "percent")]), ("In May 5‰ left", [("5‰", "percent")]), ("In May 5 percent left", [("5 percent", "percent")]),
         ("In May 5 million came", [("5 million", "number")]), ("In May 5 millionaires came", [("May 5", "date")]), ("In May 5k came", [("5", "number")]), ("In May 5 people", [("May 5", "date")]),
         ("On May 5,2020", [("May 5,2020", "date")]), ("On May 5,20201", [("5,20201", "number")]), ("On May 5, 2020", [("May 5, 2020", "date")]), ("In May,2020", [("May,2020", "date")]),
         ("On May 5th", [("May 5th", "date")]), ("May 5th, 2020", [("May 5th, 2020", "date")]), ("May 5thousand", [("5thousand", "number")]), ("On May 5. It", [("May 5", "date")]), ("May 5, 6", [("May 5", "date"), ("6", "number")]),
@@ -342,17 +342,24 @@ def test_the_first_day_that_has_its_month_from_a_date_beside_it_is_shown():
 
 def test_percentages_and_points_are_known_in_several_languages():
     for text, kind in (("3,5 por ciento", "percent"), ("3,5 pour cent", "percent"), ("3,5 Prozent.", "percent"), ("3,5 процента", "percent"), ("3,5 Prozentpunkten", "points"), ("3,5 points de pourcentage", "points"),
-                       ("3,5 puntos porcentuales", "points"), ("3,5 процентными пунктами", "points"), ("3,5 п.п.", "points"), ("3,5 п. п. в год", "points"), ("3,5 п.п", "number"), ("3,5 Prozentpunktes", "number"), ("3,5 points", "number")):
+                       ("3,5 puntos porcentuales", "points"), ("3,5 процентными пунктами", "points"), ("3,5 п.п.", "points"), ("3,5 п. п. в год", "points"), ("3,5 п.п", "number"), ("3,5 пупс", "number"), ("3,5 Prozentpunktes", "number"), ("3,5 points", "number")):
         assert N.read_numbers(text)[0].kind == kind, text
 
 
 def test_a_sign_may_stand_in_front_of_the_currency():
     for text, written, value in (
         ("a loss of -$3 million", "-$3 million", "-3000000"), ("−€5.50", "−€5.50", "-5.50"), ("(-£2)", "-£2", "-2"), ("+$3", "+$3", "3"), ("-$.5", "-$.5", "-0.5"),
-        ("$5-$10", "5", "5"), ("a-$10", "10", "10"), ("- $10", "10", "10"), ("5%-$10", "5%", "5"), ("$-3", "-3", "-3"),
+        ("a loss of -US$3 million", "-US$3 million", "-3000000"), ("−A$3", "−A$3", "-3"), ("-HK$3", "-HK$3", "-3"), ("US$3", "3", "3"), ("US$-3", "-3", "-3"), ("$5-$10", "5", "5"),
+        ("a loss of -€ 5.2 million", "-€ 5.2 million", "-5200000"), ("−US$\u00a03", "−US$\u00a03", "-3"), ("-USD 3 million", "-USD 3 million", "-3000000"), ("–EUR\u202f3", "–EUR\u202f3", "-3"), ("－$3", "－$3", "-3"), ("－￥５００", "－￥５００", "-500"),
+        ("USD 3", "3", "3"), ("USD -3", "-3", "-3"), ("-usd 3", "3", "3"), ("-ABC 3", "3", "3"), ("-€  3", "3", "3"), ("€5 - € 10", "5", "5"), ("a-€ 10", "10", "10"), ("a-$10", "10", "10"), ("- $10", "10", "10"), ("5%-$10", "5%", "5"), ("$-3", "-3", "-3"),
     ):  # fmt: skip
         number = N.read_numbers(text)[0]
         assert (number.text, number.value, text[number.start : number.end]) == (written, Decimal(value), written), text
+    assert N.number_meant(one("-3"), N.read_numbers("a loss of -$3 million")).text == "-$3 million"
+    assert N.NumberIndex("so -US$3 million").relation(one("-$3 million")) == ("same", (3, 16))
+    assert N.NumberIndex("so -US$ 3 million").relation(one("-$3 million")) == N.NumberIndex("so -USD 3 million.").relation(one("-$3 million")) == ("same", (3, 17))
+    assert N.NumberIndex("so -€ 3 million").relation(one("€3 million")) == ("unclear", (3, 15))
+    assert N.number_meant(one("-3"), N.read_numbers("a loss of -USD 3 million")).text == "-USD 3 million"
     text = "It was $4, then -$3 million and $5."
     index = N.NumberIndex(text)
     for claim, relation, shown in (("$3 million", "unclear", "-$3 million"), ("-$3 million", "same", "-$3 million"), ("$5", "same", "5"), ("-$5", "unclear", "5")):
@@ -368,14 +375,25 @@ def test_an_exponent_counts_for_every_reading():
     number = one("1.5e3 m")
     assert (number.value, number.others, number.places) == (Decimal(1500), (Decimal(1500000000),), -2)
     assert one("1.234e3").swapped == (Decimal(1234000), -3)
+    assert (one("1,234e3").value, one("1,234e3").others) == (Decimal(1234000), (Decimal(1234),))
 
 
 def test_the_fields_of_a_row_may_have_decimals():
-    for text, fields in (("3,125.00,EUR", ["3", "125.00"]), ("[5,120.5]", ["5", "120.5"]), ("a,-5,120.5,b", ["-5", "120.5"])):
+    for text, fields in (("3,125.00,EUR", ["3", "125.00"]), ("INV,3,125.00", ["3", "125.00"]), ("a\n5,120.5,b", ["5", "120.5"]), ("b,5,120.5\r\na", ["5", "120.5"]), ("a,-5,120.5,b", ["-5", "120.5"])):
         assert [number.text for number in N.read_numbers(text)] == fields, text
         index = N.NumberIndex(text)
         assert all(index.relation(one(field))[0] == "same" for field in fields) and index.relation(one("5120.5")) is None
-    assert [number.text for number in N.read_numbers("5,120.5 of them, 3,125.00 of those")] == ["5,120.5", "3,125.00"]
+    # Elsewhere the commas group thousands, also in brackets.
+    for text in ("5,120.5 of them", "CI [5,120.5 to 6]", "[5,120.5]", "[5,120.5, 6]", "It was 5,120.5,not less", "5,120.5", "so 5,120.5, that is", "[4;5,120.5]"):
+        assert N.NumberIndex(text).relation(one("5,120.5"))[0] == "same", text
+        assert "5,120.5" in [number.text for number in N.read_numbers(text)], text
+
+
+def test_a_number_can_be_turned():
+    for text, back in (("3", "-3"), ("-3", "3"), ("+3", "-3"), ("＋3", "-3"), ("－3", "3"), ("−3.5%", "3.5%"), ("$3", "-3"), ("1,234", "-1,234")):
+        number = N.turned(N.read_numbers(text)[0])
+        assert (number.text, number.value) == (back, one(back).value) and N.turned(number).value == N.read_numbers(text)[0].value, text
+    assert N.turned(one("1,234")).others == (Decimal("-1.234"),) and N.turned(one("1,234")).swapped == (Decimal("-1.234"), 3)
 
 
 def test_a_letter_behind_a_number_can_be_read_as_a_scale():
@@ -566,6 +584,9 @@ def test_a_range_holds_two_numbers():
         ("in January 2020", "Janvier 2020 : 30 cas", {"same": "Janvier 2020"}),
         ("in January 2020", "Январь 2020: 30", {"same": "Январь 2020"}),
         ("in October 2020", "Okt. 2020: 30", {"same": "Okt. 2020"}),
+        ("in October 2020", "Окт. 2020: 30", {"same": "Окт. 2020"}),
+        ("in January 2020", "Janv. 2020 : 30", {"same": "Janv. 2020"}),
+        ("in December 2020", "Dic. 2020: 30", {"same": "Dic. 2020"}),
         ("in January 2020", "30 cas, janv. 2020", {"same": "janv. 2020"}),
         ("in March 2020", "en mars 2020", {"same": "mars 2020"}),
         ("5 March 2020", "le 5 Mars 2020", {"same": "5 Mars 2020"}),

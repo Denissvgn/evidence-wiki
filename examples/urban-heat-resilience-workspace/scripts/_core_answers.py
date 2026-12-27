@@ -30,6 +30,7 @@ from _core_numbers import (
     NAMED,
     PERCENT_SIGNS,
     PERCENT_WORDS,
+    POINT_WORDS,
     ROUNDED,
     SAME,
     SPACELESS,
@@ -47,10 +48,19 @@ _ONE_LINE = str.maketrans(_BREAKS, " " * len(_BREAKS))
 _BLANK_RUN = re.compile(r"\s++")
 
 _CLOSEST = (SAME, ROUNDED, UNCLEAR, NAMED)
-# Names of values that are percentages, such as "accuracy_pct", or percentage points.
-_NAMES_PERCENT = re.compile(f"(?:[{PERCENT_SIGNS}]|{'|'.join(PERCENT_WORDS)})(?!il)", re.IGNORECASE)
+# Names of values that are percentages, such as "accuracy_pct" and "share_per_cent", or percentage points. One word may
+# be a part of another, as in "Prozentpunkte". Several stand alone, because "cost_per_center" is no percentage.
+_PERCENT, _POINTS = (
+    "|".join(
+        word if word.isalpha() else rf"(?<![^\W\d_]){r'[\W_]+'.join(map(re.escape, word.split()))}(?![^\W\d_])"
+        for word in words
+        if word != "pp"
+    )
+    for words in (PERCENT_WORDS, POINT_WORDS)
+)
+_NAMES_PERCENT = re.compile(f"(?:[{PERCENT_SIGNS}]|{_PERCENT})(?!il)", re.IGNORECASE)
 _NAMES_POINTS = re.compile(
-    rf"(?:[{PERCENT_SIGNS}]|{'|'.join(PERCENT_WORDS)})[^\W_]*[\W_]*(?:point|pts|punkt|пункт)|(?<![^\W\d_])ppt?(?![^\W\d_])",
+    rf"(?:[{PERCENT_SIGNS}]|{_PERCENT})[^\W_]*[\W_]*(?:point|pts|punkt|пункт)|{_POINTS}|(?<![^\W\d_])ppt?(?![^\W\d_])",
     re.IGNORECASE,
 )
 
@@ -940,7 +950,7 @@ def check_answer(request: Any) -> dict[str, Any]:
     if not read.units:
         findings.append(_core_claims._finding("answer_blank", "/answer"))
     rows, found = _judge(request["answer"], read, facts, results)
-    findings = _core_claims._with_unneeded(findings + found, read.numbers, rows)
+    findings = _core_claims._with_unneeded(findings + found, rows)
     calculated = bool(request["calculations"])
     checks = {"citations": True, "numbers": rows, "calculations": calculated}
     return _core_requests.result(

@@ -374,6 +374,23 @@ def test_a_row_is_judged_with_the_facts_in_the_head_of_its_table():
     assert codes(unknown) == ["citation_unknown"]  # once, for the head
 
 
+@pytest.mark.parametrize("name", ["points de pourcentage", "points_de_pourcentage", "puntos porcentuales", "рост, п.п.", "п. п.", "Prozentpunkte", "change_pp", "percentage_points"])
+def test_a_column_named_for_percentage_points_holds_no_percentages(name):
+    assert codes(check("Up 2.4 pp [1].", [{name: "2.4"}])) == []
+    assert codes(check("Up 2.4 % [1].", [{name: "2.4"}])) == ["number_unclear"]
+
+
+@pytest.mark.parametrize("name", ["cost_per_center", "cost per center", "storms_per_century", "super-center", "тел. групп. п."])
+def test_a_part_of_another_word_says_nothing_about_a_column(name):
+    assert codes(check("Up 2.4 % [1].", [{name: "2.4"}])) == codes(check("Up 2.4 pp [1].", [{name: "2.4"}])) == ["number_unclear"]
+
+
+@pytest.mark.parametrize("name", ["share_per_cent", "part en pour cent", "por ciento", "доля в процентах", "share_pct"])
+def test_a_column_named_for_percentages_holds_no_points(name):
+    assert codes(check("It is 2.4 % [1].", [{name: "2.4"}])) == []
+    assert codes(check("It is 2.4 pp [1].", [{name: "2.4"}])) == ["number_unclear"]
+
+
 def test_a_column_that_is_named_as_a_percentage_holds_percentages():
     given = [
         {
