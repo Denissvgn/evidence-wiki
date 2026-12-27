@@ -6693,7 +6693,8 @@ def verification_semantic_value(
         value = {
             key: child
             for key, child in document.items()
-            if key not in {"generated_at", "workspace_status"}
+            # Findings on claims are information, and only the plain report of the command carries them.
+            if key not in {"generated_at", "workspace_status", "claim_checks"}
         }
     return strip_generated_timestamps(value)
 

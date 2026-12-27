@@ -199,7 +199,7 @@ class PackageCliTests(unittest.TestCase):
         self.assertEqual("1.0", payload["artifact_schemas"]["run_state"])
         self.assertEqual("1.0", payload["artifact_schemas"]["orchestration_attempt"])
         self.assertEqual("1.0", payload["artifact_schemas"]["coverage_manifest"])
-        self.assertEqual("1.0", payload["artifact_schemas"]["publication_readiness"])
+        self.assertEqual("1.1", payload["artifact_schemas"]["publication_readiness"])
         self.assertEqual("1.0", payload["artifact_schemas"]["error_envelope"])
         # An external normalizer targets the record contract, so the version it must
         # write and the versions this package reads are both discoverable up front.

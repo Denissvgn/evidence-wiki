@@ -69,6 +69,22 @@ answer. CLI, library and existing server calls through that owner share its
 decision. Directly editing a question's status or requirement fields cannot
 make an exported claim eligible.
 
+## Findings on claims
+
+`publication_readiness.py` reports, beside the strict publication, what the
+checks on claims find in the claims file: for example a number that no quote
+holds, or a quote cut inside a number. The findings are information and do not
+block: acceptance, verdicts, reasons and exit codes do not depend on them, and an
+accepted claim can have findings.
+
+The block is `claim_checks` at the top of that report, outside
+`strict_evidence`. No result, review, publication or export record holds it, so
+`strict check`, `strict export` and selected publication do not show it. A claim
+is named by `claim_id`, and `/evidence/<index>` in a finding counts its evidence.
+The numbers of a claim that has calculations, premises or an anchor are not
+checked. A reviewer who wants the findings runs
+`scripts/publication_readiness.py --format json`.
+
 ## Check and review
 
 ```sh

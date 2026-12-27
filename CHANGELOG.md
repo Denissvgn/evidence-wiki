@@ -37,6 +37,23 @@
 
 ### Added
 
+- `verify_quotes.py` and `publication_readiness.py` report what the checks on
+  claims find, in `claim_checks`: for example a number that no quote of the claim
+  holds, a quote cut inside a number or a word, or a quote that leaves out the
+  negation in front of it. Each finding has a code, a level (`problem`, `unclear`
+  or `note`), its place, what is wrong and the next step, and each claim and the
+  whole report say what was not checked. **Findings do not block:** no result,
+  verdict, reason, exit code or lint result changes, so `verified` and `ship` do
+  not mean that nothing was found. Entries of a question with the same claim text
+  are checked as one claim. Claims that cannot be checked, such as those resting
+  on an anchor, are listed with the reason. The block is in the grounding
+  verification report and the plain publication readiness report only, never in a
+  selected publication, an assessment or an evaluation bundle. A strict workspace
+  shows it in the readiness report, without any text of claims or sources. The
+  publication readiness report is now schema version 1.1; the grounding
+  verification report gains the key and stays 1.0. A run that is under way during
+  the upgrade has to make its verification bundle again.
+
 - Add `verification_core.source_digest` to `evidence_wiki.contract()`: the digest
   of the script source that the `evidence-wiki-core` distribution is generated
   from. A core build reports the same value from `evidence_wiki_core.identity()`,

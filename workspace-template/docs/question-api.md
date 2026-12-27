@@ -519,6 +519,133 @@ same-agent verification as `question_grounding_self_verified`. Lint also counts
 answered question, and writes `- grounding: quote=N anchor=M` into its `log.md`
 entry.
 
+#### Findings of the checks on claims
+
+`verified` says that a quote stands somewhere in the retained text. It does not
+say that the quote stands there whole, or that it holds what the claim states.
+Beside its results, the report of `verify_quotes.py` therefore carries
+`claim_checks`: what further checks on each claim find, for example a claim that
+says "24 degrees" from a quote that says "2.4 degrees", a quote "4 degrees" cut
+from "2.4 degrees", or a quote that leaves out the "not" in front of it.
+
+**A finding does not block.** `result`, `all_verified`, `overall_result`, the
+exit code, `--write`, answer resolution, lint and publication verdicts are the
+same with and without findings. Do not read `verified` or `ship` as "nothing
+found". No finding does not mean that a claim is true: whether it means the same
+as its quote, and whether a source is right, are not checked.
+
+```json
+"claim_checks": {
+  "blocking": false,
+  "notice": "Findings are information and do not block: ...",
+  "counts": {"claims": 2, "checked": 1, "partly_checked": 0, "not_checked": 1,
+             "problem": 1, "unclear": 0, "note": 0, "questions_not_checked": 0},
+  "not_checked_counts": {"hedges": 1, "meaning": 1,
+                         "negation_in_other_languages": 1,
+                         "quality_of_sources": 1, "units": 1},
+  "omitted_claims": 0,
+  "questions": [{"slug": "warming", "claims": [
+    {"claim": "The rise was 24 degrees.", "grounding": [0], "status": "checked",
+     "reasons": [],
+     "findings": [{"code": "number_not_found", "level": "problem", "rule": "guess",
+       "message": "The number is neither in the evidence nor in a calculation.",
+       "next_step": "fix_claim",
+       "place": {"path": "/claim", "start": 13, "end": 15, "text": "24"},
+       "seen": null}],
+     "not_checked": ["meaning", "quality_of_sources", "hedges",
+                     "negation_in_other_languages", "units"]},
+    {"claim": "The price is 23.99 EUR.", "grounding": [1], "status": "not_checked",
+     "reasons": [{"code": "anchor_evidence",
+       "message": "An entry with an anchor has no quote, so it cannot be checked this way."}],
+     "findings": [], "not_checked": []}
+  ]}]
+}
+```
+
+**What is compared**
+
+- Entries of one question whose claim texts are the same, or differ only in
+  blanks and line breaks, are one claim with several pieces of evidence: a number
+  may be held by any of their quotes. `grounding` lists their indexes in the
+  question's `grounding` list.
+- A quote is searched for as the quote check searches: in the record body, and in
+  the record title only for a `location_hint` that means the title. A number is
+  also looked for in the whole record and its title (`number_only_in_source`).
+- A record that says it does not hold the whole text of its source counts as
+  incomplete: `status` `partial`, `stubbed` or `failed`, `needs_ocr`, a
+  `rendered_coverage` that renders less than it has, a parse warning that text was
+  left out, or a table record that shows a sample of the rows or cut cells. A
+  LaTeX record that is `partial` only because it has no abstract counts as
+  complete. What is not found in an incomplete record is `unclear`
+  (`quote_not_in_given_part`, `number_not_in_given_part`,
+  `anchor_not_in_given_part`), not a `problem`.
+
+**Findings**
+
+- `level` is `problem` (wrong if the rule that found it is right), `unclear` (it
+  may be wrong) or `note` (worth knowing). `rule` is `exact` (it follows from the
+  texts) or `guess` (a rule of thumb, which can be mistaken); `number_not_found`
+  is a `problem` found by a `guess`. Compare the claim with the source before you
+  change it. A right claim can have a finding, mostly because the source writes a
+  number in words, gives the unit or scale in the head of a table, or the number
+  is known from elsewhere in the document.
+- `next_step` is `fix_claim`, `fix_quote`, `fix_location`, `find_evidence`,
+  `record_calculation` or `ask_person`; grounding records no calculations, so a
+  number that would need one is for a person to judge.
+- `place.path` is `/claim`, with `start`, `end` and `text` naming the number in
+  the claim, or `/grounding/<index>/quote`, `/location` or `/source`. `seen`, if
+  not null, shows the place in a record: `line` and offsets count in the text
+  after the frontmatter (`text_index` 0) or in the title (`text_index` 1).
+  `seen.text` is null where usage restrictions are configured for the source:
+  `evidence_usage` in the workspace, or a usage or eligibility declaration on the
+  record or its manifest entry.
+
+**What was not checked**
+
+`not_checked` on a claim, and `not_checked_counts` over all claims, say what a
+report without findings says nothing about:
+
+| Code | What was not checked |
+|------|----------------------|
+| `meaning` | Whether the claim means the same as its quote. |
+| `quality_of_sources` | Whether the sources are right. |
+| `hedges` | Whether words around a quote, such as "may" or "about", change what it says. |
+| `negation_in_other_languages` | Words that may reverse a quote are looked for in English and Russian only. |
+| `units` | Whether a number that was found has the same unit and stands for the same thing. |
+| `numbers_in_words` | Numbers that the claim writes as words. |
+| `numbers_in_names` | Digits that are part of a name or an address. |
+| `words_in_scripts_without_spaces` | Where words start and end in scripts written without blanks. |
+| `numbers` | The numbers of the claim, where it also rests on something the check does not read. |
+
+**Claims and questions that were not checked**
+
+- `status` of a claim is `checked`, `partly_checked` or `not_checked`, with
+  `reasons`. An anchor entry has no quote to check (`anchor_evidence`); a claim
+  that has both forms has its quotes checked and its numbers left alone
+  (`anchored_numbers`). A source without a normalized record
+  (`source_not_normalized`) and a limit of the check, such as `too_long`,
+  `too_many` or `too_much_text` for records over 4 MiB of text, leave the claim
+  unchecked.
+- A question that could not be checked at all has a `reason` of its own and is
+  counted in `questions_not_checked`: `grounding_invalid`, `record_unreadable` (a
+  cited record with broken frontmatter), `verification_failed` (the quote check
+  refused the question for another cause) or `check_failed`.
+- The findings add no failure of their own, but they do not repair one.
+  `verify_quotes.py` refuses a record with broken frontmatter (`PAGE_INVALID`),
+  and a record that is not UTF-8 ends it and `publication_readiness.py` with a
+  traceback, with or without findings. In a strict workspace an unreadable record
+  ends `publication_readiness.py` with exit code 2 and no report.
+- `questions` lists only claims that have a finding or were not fully checked,
+  and questions with a `reason`; the counts cover everything.
+
+**Where the block appears**
+
+In the report of `verify_quotes.py` and `ws.grounding.verify`, and in the plain
+report of `publication_readiness.py`. No record that is signed, hashed, compared
+or bounded in size holds it: not a publication of selected questions and so no
+assessment, not the evaluation bundle, not the `quote-verification.json` that
+orchestration writes, not the answer export and not `question_resolve.py answer`.
+
 ### Recorded Resolution Fields
 
 Answered questions store `answer_page`, cited `source_ids` unless explicitly

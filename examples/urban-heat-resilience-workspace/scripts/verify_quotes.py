@@ -20,6 +20,10 @@ value the claim asserts; equality against a named field proves the claim's own v
 what the evidence states. Anchors exist to close that gap, so the anchor path never falls
 back to containment, and a record with no structured view refuses per-entry rather than
 degrading to a weaker check that would report the same word, ``verified``.
+
+Beside the results, the report carries ``claim_checks``: what the checks on claims find, such
+as a quote cut inside a number or a number that the evidence does not have. That is information.
+No result, verdict or exit code depends on it, and ``verified`` does not mean nothing was found.
 """
 
 from __future__ import annotations
@@ -651,7 +655,9 @@ def verify_question(
     }
 
 
-def build_grounding_report(project_root: Path, slugs: Sequence[str] | None) -> dict[str, Any]:
+def build_grounding_report(
+    project_root: Path, slugs: Sequence[str] | None, *, claim_checks: bool = False
+) -> dict[str, Any]:
     """Verify every named question and return the document this command reports.
 
     Takes the slugs themselves rather than a parsed namespace, because both callers
@@ -676,7 +682,7 @@ def build_grounding_report(project_root: Path, slugs: Sequence[str] | None) -> d
     all_results = report_results(questions)
     failed_entries = failed_results(all_results)
     missing_grounding = [question["slug"] for question in questions if not question.get("grounding")]
-    return {
+    report = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": timestamp_utc(),
         "network_io_executed": False,
@@ -693,6 +699,16 @@ def build_grounding_report(project_root: Path, slugs: Sequence[str] | None) -> d
         },
         "overall_result": RESULT_VERIFIED if questions and not failed_entries and not missing_grounding else "not_verified",
     }
+    if claim_checks:
+        # Additive, like `by_form` above: information beside the results, on which nothing depends. It is asked for by
+        # the command and its library call; a run that keeps or compares the report does without it.
+        findings = load_sibling_module("_claim_findings")
+        report["claim_checks"] = findings.grounding_report(
+            [(question["slug"], question["grounding"], None) for question in questions],
+            findings.record_reader(lambda source_id: normalized_record_path(project_root, config, source_id)[0], cache.record),
+            restricted=findings.usage_restriction(project_root, config, lambda: load_sibling_module("_usage_gate")),
+        )
+    return report
 
 
 def build_report(project_root: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -789,6 +805,8 @@ def render_text(report: dict[str, Any]) -> str:
         for result in question.get("grounding", []):
             form = result.get("form") or GROUNDING_FORM_QUOTE
             lines.append(f"  - {result.get('source_id')} [{form}]: {result.get('result')} - {result.get('claim')}")
+    if "claim_checks" in report:
+        lines += ["", *load_sibling_module("_claim_findings").text_lines(report["claim_checks"])]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -831,7 +849,7 @@ def run_verify(
     """
     root = resolved_project_root(project_root)
     try:
-        report = build_grounding_report(root, slugs)
+        report = build_grounding_report(root, slugs, claim_checks=True)
         if write:
             write_verification_metadata(root, verified_by, report)
     except (Exception, SystemExit) as exc:

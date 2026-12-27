@@ -540,6 +540,11 @@ CLI flag of the same name one for one, plus `no_cache` and `run_id`.
 verdict and `updated_at` are written back to `sources/coverage/<slug>.yml`,
 exactly as the CLI leaves them. `normalize.verify(None)` means `--all`.
 
+The `grounding.verify` report carries `claim_checks`: what further checks on
+claims find, such as a number cut in a quote. It is information. It changes no
+`result`, `all_verified` or `overall_result` and refuses no `write`, so a
+verified report can have findings. `publish_selected` does not carry it.
+
 **Local source intake and coverage authoring:**
 
 | Operation | Signature |
