@@ -958,7 +958,7 @@ def _no_json_constant(text: str) -> float:
 #: with at most six (a stub's table of answers) and the file wraps a value in fewer than thirty, so no file
 #: the capture tool writes comes near it, and every build's JSON parser reads this many.
 MAX_JSON_NESTING = 8 * MAX_DEPTH
-_JSON_STRING = re.compile(rb'"(?:[^"\\]|\\.)*"')
+_JSON_STRING = re.compile(rb'"(?:[^"\\]++|\\.)*+"')  # possessive: a long string needs no memory to step back
 _BRACKETS = bytes(byte for byte in range(256) if byte not in b"[]{}")
 _BRACKET_STEP = [1 if byte in b"[{" else -1 for byte in range(256)]
 
@@ -1954,6 +1954,11 @@ def run_vector(module: ModuleType, vector: dict, trace: dict | None = None) -> d
     return on_fresh_stack(_run_vector, module, vector, trace)
 
 
+#: Classes that are no dataclass and may be a vector's receiver all the same, as (stem, class). What a call changes
+#: in such a receiver is not recorded: only its result is frozen.
+UNRECORDED_RECEIVERS = frozenset({("_core_numbers", "NumberIndex")})
+
+
 def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
     imported = IMPORTED_BY_VECTOR.setdefault(vector["id"], set()) if vector_needs(vector) else None
     with pinned_environment(vector_needs(vector), imported):
@@ -1971,7 +1976,7 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
             class_name, member = vector["target"].split(".")
             cls = getattr(module, class_name)
             if vector["receiver"] is not None:
-                if not dataclasses.is_dataclass(cls):
+                if not dataclasses.is_dataclass(cls) and (Path(module.__file__).stem, class_name) not in UNRECORDED_RECEIVERS:
                     raise VectorFormatError(f"{vector['id']}: receiver class {class_name} is not a dataclass, so its "
                                             "state cannot be recorded; call on the class or exclude the method")
                 receiver_args, receiver_kwargs = _arguments(vector["receiver"], module)
@@ -1995,7 +2000,10 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
             else:
                 bound = getattr(owner, member)
                 call = lambda: bound(*args, **kwargs)  # noqa: E731
-        before = None if receiver is None else encode(receiver, module)["$object"][1]
+        if receiver is None or not dataclasses.is_dataclass(receiver):
+            before = None
+        else:
+            before = encode(receiver, module)["$object"][1]
         outcome: dict = {}
         try:
             result = call()
@@ -2013,7 +2021,7 @@ def _run_vector(module: ModuleType, vector: dict, trace: dict | None) -> dict:
         unanswered = [what for stub in stubs for what in stub.failures]
         if unanswered:
             raise StubRefused(f"{vector['id']}: a stub {unanswered[0]}")
-        if receiver is not None:
+        if before is not None:
             # Only the dataclass fields the call changed, in declaration order.
             changed = [[name, item] for (name, item), (_, old) in zip(encode(receiver, module)["$object"][1], before,
                                                                        strict=True)
