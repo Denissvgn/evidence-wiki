@@ -1941,6 +1941,42 @@ def _proposal_limits(session, proposal, bindings):
         refuse("BUDGET_EXHAUSTED")
 
 
+def _observation_ran_out(session, before):
+    """Whether the run observed its judges' configuration after its first ``before`` observations, and that is too old by now.
+
+    Only an observation without a fault and with every configuration active counts: any other did not stop a step by its age.
+    """
+    if getattr(getattr(session.execution, "profile", None), "calibration", None) is None:
+        return False
+    probes = [row["data"]["probe"] for row in retained(session) if row["kind"] == "execution_qualification_probe"]
+    if len(probes) <= before:
+        return False
+    probe = probes[-1]
+    faults = [probe["reasons"], *probe.get("configuration_reasons", {}).values()]
+    return (not any(faults) and all(row["active"] is True for row in probe["configurations"].values())
+        and datetime.now(timezone.utc) >= datetime.fromisoformat(probe["expires_utc"]))
+
+
+def _apply_renewed(session, attempt_id):
+    """Apply a result, and once more from the start if the observation of its judge ran out before it was stored.
+
+    An observation is valid for at most 30 seconds, and on a slow host the checks before a review is registered can take
+    longer. The second try asks the host again and repeats every check. What the first one stored is found again, as after an
+    interruption, and an effect that began is not repeated. The limit stays as it is, and a second observation that runs out
+    refuses.
+    """
+    before = sum(row["kind"] == "execution_qualification_probe" for row in retained(session))
+    try:
+        return _apply_owned(session, attempt_id)
+    except (Exception, SystemExit):
+        with gate(session):
+            began = any(row["kind"] == "execution_native" and row["data"]["reservation"]["attempt_id"] == child_id(attempt_id, "register")
+                for row in retained(session))
+            if began or not _observation_ran_out(session, before):
+                raise
+    return _apply_owned(session, attempt_id)
+
+
 def _apply(session, attempt_id):
     services = session.execution.profile.review_services
     records = retained(session)
@@ -1949,7 +1985,7 @@ def _apply(session, attempt_id):
     if ordinary_service and any(item["kind"] == "execution_applied" and item["data"]["attempt_id"] == attempt_id for item in records):
         return
     try:
-        return _apply_owned(session, attempt_id)
+        return _apply_renewed(session, attempt_id)
     except (Exception, SystemExit) as error:
         if not ordinary_service:
             raise

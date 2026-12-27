@@ -399,6 +399,13 @@
 
 ### Fixed
 
+- Fewer sessions with calibrated judges drop a good review on slow computers. A review
+  is stored only while the observed configuration of its judge is at most 30 seconds
+  old. When the checks before that took longer, the session ended as `abstained` with
+  `unsupported_claim`. EvidenceWiki now asks the host once more and repeats the checks,
+  so `qualification_configuration` can be called twice for each judge and review. The
+  limit is unchanged. A session still stops when the second observation runs out too.
+
 - Fewer readability reviews stop on slow computers. Before EvidenceWiki stores a review
   step or its result, it asks the host for the selected configuration, and that observation
   is valid for at most 30 seconds. When it expired during the final checks, the step was

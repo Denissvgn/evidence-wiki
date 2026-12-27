@@ -1360,6 +1360,10 @@ Absent, mismatched, timed-out, expired or withdrawn observations cannot qualify.
 Callbacks run outside coordination locks; owner gates then check pure exact
 correlation before semantic dispatch/application/release and unfinished accepted
 recovery. A finite status snapshot cannot promise instantaneous future withdrawal.
+If the observation runs out during the checks before a finished review is stored,
+the host is asked once more and all of these checks are repeated; a second one that
+runs out refuses. The host is not asked again when the observation showed a fault or
+an inactive configuration, nor in other steps that use these judges.
 
 `host_qualification(session)` reads a dated, bounded observation of the current
 configured host. It requires the `host_qualification.current` and
