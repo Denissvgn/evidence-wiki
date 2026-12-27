@@ -39,13 +39,13 @@
   },
   "digit changed": {
    "note": 56,
-   "problem": 207,
-   "unclear": 72
+   "problem": 229,
+   "unclear": 50
   },
   "digits in the wrong order": {
    "note": 27,
-   "problem": 205,
-   "unclear": 64
+   "problem": 224,
+   "unclear": 45
   },
   "negation": {
    "unclear": 25
@@ -79,8 +79,8 @@
   },
   "unit": {
    "nothing": 13,
-   "problem": 1,
-   "unclear": 34
+   "problem": 2,
+   "unclear": 33
   }
  },
  "comparisons": {
@@ -100,7 +100,7 @@
  "citations": {
   "cites another fact, with numbers": {
    "all": 331,
-   "number_in_other_fact": 283
+   "number_in_other_fact": 285
   },
   "cites another fact, without numbers": {
    "all": 111,

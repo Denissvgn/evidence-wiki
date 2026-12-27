@@ -152,7 +152,9 @@ FINDINGS = {
         ("calculation_input_not_found", "problem", "exact", "record_calculation",
          "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
-         "The calculation cannot be read, uses more than + - * / and the numbers 100 and 1000, or does not use every input."),
+         "The calculation cannot be read, uses more than + - * / and the numbers that are allowed, or does not use every "
+         "input. Allowed are 100 and 1000; 2, 7, 12, 24, 60 and 365 to multiply or divide by; and the number of inputs to "
+         "divide by, for an average."),
         ("calculation_unused", "problem", "exact", "record_calculation",
          "The text does not hold the result of the calculation, and has a number that the evidence does not show."),
         ("calculation_not_needed", "unclear", "exact", "drop_calculation",
@@ -178,7 +180,7 @@ NEGATIONS = (
 # a digit comes next, and those that need a digit: "e.g. North", "5 p.m. on", "no. 5".
 ABBREVIATIONS = frozenset(
     "dr mr mrs ms prof st vs etc e.g i.e fig figs approx al inc ltd co jr sr dept est ca cf eq ref refs vol pp sec ch ed eds"
-    " u.s u.k z.b d.h i.d.r u.a bzw vgl ggf evtl sog bspw mio mrd str ex т.е т.д т.п т.к т.н г гг руб долл млн млрд тыс др им ул см стр"
+    " u.s u.k z.b d.h i.d.r u.a bzw vgl ggf evtl sog bspw mio mrd tsd mln bln str ex т.е т.д т.п т.к т.н г гг руб долл млн млрд тыс др им ул см стр"
     " рис табл напр".split()
 )
 _ABBREVIATIONS_WITHIN = frozenset("a.m p.m corp ph.d min max avg incl excl inkl exkl env usw u.s.a мин макс".split())
@@ -279,6 +281,8 @@ _ARITHMETIC = Context(
 )
 _POLICY = {"mode": "rounded", "precision": 28, "scale": None, "rounding": "ROUND_HALF_EVEN"}
 _FACTORS = (100, 1000)
+# These only multiply and divide: halves, days of a week, months of a year, hours, minutes and days.
+_ONLY_FACTORS = (2, 7, 12, 24, 60, 365)
 
 
 # --------------------------------------------------------------------------- texts
@@ -1111,12 +1115,13 @@ def _neutral(expression: str, names: dict[str, str]) -> str | None:
     return None if operand_next else "".join([*parts, expression[copied:]])
 
 
-def _operations(node: ast.AST, inputs: set[str]) -> int | None:
+def _operations(node: ast.AST, inputs: set[str], count: int = 0) -> int | None:
     """How many operations an expression has, or nothing if one of them is not allowed.
 
-    Allowed are ``+ - * /`` and a minus sign on the inputs, 100 and 1000. Every operation has an input on one side
-    at least, and nothing is subtracted from or divided by itself. That keeps out the plain ways to write down any
-    figure, not every way.
+    Allowed are ``+ - * /`` and a minus sign on the inputs, 100 and 1000. The numbers of ``_ONLY_FACTORS`` may only
+    multiply and divide, and ``count``, the number of inputs, only divide. Every operation has an input on one side at
+    least, and nothing is subtracted from or divided by itself. That keeps out the plain ways to write down any figure,
+    not every way.
     """
     if isinstance(node, ast.Name):
         inputs.add(node.id)
@@ -1132,9 +1137,18 @@ def _operations(node: ast.AST, inputs: set[str]) -> int | None:
     else:
         return None
     used: set[str] = set()
-    counts = [_operations(part, used) for part in parts]
+    counts = [0 if _only_factor(node, part, count) else _operations(part, used, count) for part in parts]
     inputs |= used
     return None if None in counts or not used else 1 + sum(count for count in counts if count is not None)
+
+
+def _only_factor(node: ast.AST, part: ast.AST, count: int) -> bool:
+    """Whether one side of an operation is a number that may only multiply or divide the other."""
+    if not isinstance(node, ast.BinOp) or not isinstance(part, ast.Constant) or type(part.value) is not int:
+        return False
+    if isinstance(node.op, ast.Div) and part is node.right:
+        return part.value in _ONLY_FACTORS or part.value == count > 1
+    return isinstance(node.op, ast.Mult) and part.value in _ONLY_FACTORS
 
 
 def _shape(node: ast.AST) -> tuple[Any, ...]:
@@ -1164,7 +1178,7 @@ def _calculation(
     except ValueError, RecursionError:
         return "calculation_not_allowed", None, UNCLEAR
     used: set[str] = set()
-    operations = _operations(tree.body, used)
+    operations = _operations(tree.body, used, len(neutral))
     if (
         operations is None
         or operations > LIMITS["operations_per_calculation"]
@@ -1383,11 +1397,11 @@ class _Numbers:
         whole = number.kind == "number" and number.value == number.value.to_integral_value()
         if whole and 0 <= number.value <= 12:
             return "nowhere", "number_may_be_a_word", None
+        in_words = any(text.has_words_for(number) for text in self._not_read)
         if number.kind in ("date", "time"):
-            return "nowhere", "number_not_found", None
+            return "nowhere", "number_may_be_a_word" if in_words else "number_not_found", None
         if self._without_scale(number) or any(text.has_year(number) for text in self._not_read):
             return UNCLEAR, "number_unclear", None
-        in_words = any(text.has_words_for(number) for text in self._not_read)
         return "nowhere", "number_may_be_a_word" if in_words else "number_not_found", None
 
     def _without_scale(self, number: Number) -> bool:
@@ -1797,7 +1811,8 @@ def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
             expression=described(
                 text(1024),
                 "How the result follows from the inputs: their names, + - * /, parentheses and the numbers 100 "
-                'and 1000, such as "(new - old) / old * 100".',
+                'and 1000, such as "(new - old) / old * 100". The numbers 2, 7, 12, 24, 60 and 365 may multiply or '
+                'divide, and the number of inputs may divide, for an average such as "(a + b + c) / 3".',
             ),
             inputs=described(
                 _core_requests.mapping(one_input, name=64, most=LIMITS["inputs_per_calculation"]),

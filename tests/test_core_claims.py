@@ -143,7 +143,8 @@ def one(evidence_text, claim_text, quoted, **options):
         ("It fell by a factor of 10³ in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
         ("It took about 3½ hours in all.", "It took about 3", ["quote_cuts_number"]),
         ("It rose by 5 ppl in May.", "It rose by 5", []),
-        ("The sum was 2.4 bn in May.", "The sum was 2.4", ["quote_may_cut_number"]),
+        ("The sum was 2.4 bn in May.", "The sum was 2.4", ["quote_cuts_number"]),
+        ("The sum was 2.4 tn in May.", "The sum was 2.4", ["quote_may_cut_number"]),
         ("The sum was 2.4 bnd in May.", "The sum was 2.4", []),
         ("1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
         ("In all 1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
@@ -645,7 +646,12 @@ def test_only_the_same_number_confirms_one(text, quoted, expected):
         ("It was 3 million euros.", "Es waren 3 Millionen Euro im Jahr.", []),
         ("It was 3 billion euros.", "C'était 3 milliards d'euros en tout.", []),
         ("It was 3 billion euros.", "Fueron 3 mil millones de euros en total.", []),
-        ("It was 3 billion euros.", "Es waren 3 Millionen Euro im Jahr.", ["number_unclear"]),
+        ("It was 3 billion euros.", "Es waren 3 Millionen Euro im Jahr.", ["number_not_found"]),
+        # Times, which can be written in words too.
+        ("It opens at 7 p.m.", "The doors open at 19:00 today.", []),
+        ("It opens at 8 p.m.", "The doors open at 19:00 today.", ["number_not_found"]),
+        ("Es öffnet um 8 Uhr.", "Es öffnet um acht Uhr am Morgen.", ["number_may_be_a_word"]),
+        ("Доходы выше расходов на 4,5 млн.", "Доходы 96,3 млн, расходы 91,8 млн. Пришло 215,4 тыс. человек.", ["number_looks_computed"]),
         ("It raised $3,000.", "It raised $3 mil in May of it.", ["number_unclear"]),
     ],
 )  # fmt: skip
@@ -799,6 +805,15 @@ def test_a_calculation_is_done_again(text, given, expected):
         ("max(a, 90)", {"a": "79"}),
         ("90 if a > 0 else 0", {"a": "79"}),
         ("a - a + 100", {"a": "79"}),
+        ("a + 60", {"a": "79"}),
+        ("a - 2", {"a": "79"}),
+        ("60 / a", {"a": "79"}),
+        ("a * 3", {"a": "79"}),
+        ("a / 3", {"a": "79"}),
+        ("a / 1", {"a": "79"}),
+        ("a * (2 * 60)", {"a": "79"}),
+        ("(a + b) * 2 / 3", {"a": "79", "b": "81.4"}),
+        ("(a + b) / 2 + 2", {"a": "79", "b": "81.4"}),
         ("a / a * 100", {"a": "79"}),
         ("a + 1000 / 100", {"a": "79"}),
         ("a ** 2", {"a": "79"}),
@@ -816,6 +831,19 @@ def test_a_calculation_cannot_be_made_to_fit(expression, inputs):
     given = calculation("90 %", expression)
     given["inputs"] = {name: {"evidence_index": 0, "number": number} for name, number in inputs.items()}
     assert one(SCORES, "Cut by 90 %.", SCORES, calculations=[given]) == ["calculation_not_allowed", "number_not_found"]
+
+
+@pytest.mark.parametrize(
+    "result, expression, inputs",
+    [
+        ("1.5", "a / 60", ["90"]), ("5400", "60 * a", ["90"]), ("2160", "a * 24", ["90"]), ("12.9", "a / 7", ["90"]), ("7.5", "a / 12", ["90"]), ("32850", "a * 365", ["90"]), ("45", "a / 2", ["90"]),
+        ("81", "(a + b + c) / 3", ["80", "81.5", "81.5"]), ("80.8", "(a + b) / 2", ["80", "81.5"]),
+    ],
+)  # fmt: skip
+def test_a_calculation_may_change_units_and_take_an_average(result, expression, inputs):
+    text = "The runs scored 80, 81.5 and 81.5 in 90 minutes."
+    given = calculation(result, expression, **dict(zip("abc", inputs, strict=False)))
+    assert one(text, f"It was {result}.", text, calculations=[given]) == ["number_from_calculation"]
 
 
 @pytest.mark.parametrize(

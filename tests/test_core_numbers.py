@@ -699,7 +699,8 @@ def test_a_range_holds_two_numbers():
         ("5%", "15% " * 20 + "5%,3%", {"same": "5%"}),
         ("10² m", "10² m", {"same": "10²"}),
         ("25", "5² cells", {"unclear": "5²"}),
-        ("3½", "3¼", {"unclear": "3¼"}),
+        ("3½", "3¼", {}),
+        ("3⅓", "3⅔", {"unclear": "3⅔"}),
         ("10^6", "10⁶", {"same": "10⁶"}),
         ("10^{-3}", "10⁻³", {"same": "10⁻³"}),
         ("10^6", "10^5", {"unclear": "10^5"}),
@@ -708,13 +709,14 @@ def test_a_range_holds_two_numbers():
         ("10", "10^n", {"named": "10"}),
         ("10", "10^2026", {"named": "10"}),
         ("3½", "3½", {"same": "3½"}),
-        ("3.5", "3½", {"unclear": "3½"}),
+        ("3.5", "3½", {"same": "3½"}),
         ("5 m", "5M", {"unclear": "5"}),
         ("5k", "5 K", {"same": "5"}),
         ("24万", "24亿元", {"unclear": "24"}),
         ("24万", "24万元", {"same": "24"}),
         ("240000", "24万元", {"unclear": "24"}),
-        ("2,4 Mio.", "2,4 Mrd.", {"unclear": "2,4"}),
+        ("2,4 Mio.", "2,4 Mrd.", {}),
+        ("2,4 Mio.", "2,4", {"unclear": "2,4"}),
         ("14", "13,7 Sekunden und 1.5 Meter", {"rounded": "13,7"}),
         ("1000", "on 5 May 1003", {}),
         ("1000", "953", {"rounded": "953"}),
@@ -768,7 +770,7 @@ def test_a_number_word_is_found_as_a_whole_word():
     text = "Threefold gains, two_x, then Two, then THREE"
     assert N.NumberIndex("atwo, two").relation(one("2")) == ("same", (6, 9))
     assert N.NumberIndex("see atwo, two").relation(one("2")) == ("same", (10, 13))
-    assert N.NumberIndex("Two bn or two bn").relation(one("2")) == ("unclear", (0, 3))
+    assert N.NumberIndex("Two tn or two tn").relation(one("2")) == ("unclear", (0, 3))
     assert N.NumberIndex("two").relation(one("2")) == ("same", (0, 3))
     assert N.NumberIndex(text).relation(one("2")) == ("same", (29, 32))
     assert N.NumberIndex(text).relation(one("3")) == ("same", (39, 44))
@@ -793,7 +795,7 @@ def test_a_part_of_a_longer_number_is_no_number_word(text):
 
 
 @pytest.mark.parametrize(
-    "text", ["two bn", "two B", "two 万", "two halves", "two quarters", "five two", "two five", "two third"]
+    "text", ["two tn", "two B", "two 万", "two halves", "two quarters", "five two", "two five", "two third"]
 )
 def test_what_may_be_a_longer_number_is_unclear(text):
     assert relation("2", f"It was {text} of them") == {"unclear": "two"}
@@ -900,10 +902,10 @@ def test_a_number_behind_many_longer_ones_is_shown_at_its_own_place():
     assert N.NumberIndex(text).relation(one("5%")) == ("same", (80, 82))
 
 
-@pytest.mark.parametrize("claim", ["2M", "2½", "2 m", "2²"])
+@pytest.mark.parametrize("claim", ["2M", "2⅓", "2 m", "2²"])
 def test_a_number_word_never_confirms_what_stands_behind_a_number(claim):
     assert relation(claim, "It was two at the most") == {"unclear": "two"}
-    assert relation(claim, "It was two bn at the most") == {"unclear": "two"}
+    assert relation(claim, "It was two tn at the most") == {"unclear": "two"}
     assert relation(claim, "It was twenty-two at the most") == {}
 
 
@@ -1042,13 +1044,13 @@ def test_looking_a_date_up_agrees_with_comparing_every_date():
 
 @pytest.mark.parametrize(
     "piece",
-    ["1", "1,", "1 ", "1.", "1:", "1/1/", "-", " ", "\n", "1 May 2020 ", "10:15:04 ", "http://1 ", "three", "٣", "１，", "１．", "＋", "8月", "8月5日", "1. Mai ", "\n1. ", "de "],
+    ["1", "1,", "1 ", "1.", "1:", "1/1/", "-", " ", "\n", "1 May 2020 ", "10:15:04 ", "http://1 ", "three", "٣", "１，", "１．", "＋", "8月", "8月5日", "1. Mai ", "\n1. ", "de ", "1万", "½", "1 ½ ", "1 h ", "1h", "8 Uhr ", "8.30 ", "0915 ", "1 to ", "1 kg ", "1 to 1 kg ", "1 min 1 s ", "at 7 am ", "12,50,", "1 abcdef "],
 )
 def test_an_awkward_text_takes_linear_time(piece):
     text = piece * (400_000 // len(piece))
     started = time.process_time()
     index = N.NumberIndex(text)
-    for wanted in ("77123", "3", "5 June 2021", "11:11"):
+    for wanted in ("77123", "3", "5 June 2021", "11:11", "7 Uhr", "77 km", "0.017 min", "61 s", "1.0007 t"):
         index.relation(one(wanted))
     # A quadratic search over 400,000 characters takes minutes.
     assert time.process_time() - started < 20
@@ -1078,6 +1080,147 @@ def test_many_numbers_are_looked_up_without_reading_the_text_again(text):
         index.relation(one(wanted))
     # Reading every number again for each one that is looked for takes minutes.
     assert time.process_time() - started < 20
+
+
+# Pairs of a claim, its evidence and a claim that is wrong.
+TIMES = [
+    ("8:30", "um 8.30 Uhr", "9:30"), ("14.05 Uhr", "um 14:05 Uhr", "15.04 Uhr"), ("18:00", "um 18 Uhr", "19:00"), ("20 Uhr", "um 20:00", "21 Uhr"),
+    ("7:45", "um 7 Uhr 45.", "7:54"), ("8 Uhr", "von 8 bis 18 Uhr", "7 Uhr"), ("13:00", "von 13 bis 18 Uhr", "14:00"), ("13.15 Uhr", "um 13:15 am Montag", "13.51 Uhr"),
+    ("14:05", "à 14h05", "14:50"), ("19:30", "a las 19.30 horas", "18:30"), ("19:00", "at 7 p.m.", "20:00"), ("7:30 p.m.", "at 7.30pm", "8:30 p.m."),
+    ("7.30 am", "at 7:30 a. m.", "7.50 am"), ("9:15", "at 0915 hours", "9:51"), ("14:30", "午後2時30分に", "15:30"), ("14:00", "14時に", "16:00"), ("14:30", "下午2点半", "15:30"),
+    ("5 p.m.", "from 9 a.m. to 5 p.m.", "6 p.m."), ("7 p.m.", "from 7 to 9 p.m.", "8 p.m."), ("8 o'clock", "at 8:00", "9 o'clock"), ("0:00", "12 a.m.", "1:00"),
+]  # fmt: skip
+PERHAPS = [
+    ("19 Uhr", "um 7 Uhr abends", "20 Uhr"), ("14:30", "at 2:30", "15:30"), ("2:30 pm", "at 2:30", "3:30 pm"), ("14:05", "The train at 14.05", "14:50"), ("8.30", "at 8:30", "9.31"),
+    ("19:00", "à 19 h", "18:00"), ("20h30", "à 20 h 30", "21h30"), ("17:00", "a las 5 de la tarde", "18:00"), ("19:30", "в 19 часов 30 минут", "18:30"), ("19:00", "в 7 часов вечера", "20:00"),
+    ("8:30", "um 8 Uhr 30 begann es", "9:30"), ("2:03:23", "in 2h 03m 23s", "2:03:32"), ("2:03:23", "in 2 hours, 3 minutes and 23 seconds", "2:03:32"), ("3:43", "in 3 min 43 s", "3:34"),
+    ("14:30", "at 1430 hours", "14:33"), ("14 h", "at 14:00", "15 h"), ("7 p.m.", "at 7 in the evening", "8 p.m."), ("19", "at 7 p.m.", "18"), ("7 a.m.", "waren 7 am Ende", "8 a.m."), ("0:00", "um 24 Uhr", "1:00"),
+    ("8 p.m.", "at eight", "9 p.m."),
+    # The same amount in another unit.
+    ("0.9 seconds", "in 900 ms", "0.8 seconds"), ("250 ms", "in 0.25 s", "520 ms"), ("1.5 kg", "of 1500 g", "15 kg"), ("2,500 g and 0.5", "of 2.5 kg", "25,000 g and 0.5"), ("2.5 m", "of 250 cm", "25 m"),
+    ("1.5 hours", "in 90 minutes", "2.6 hours"), ("45 minutes", "in 0.75 hours", "75 minutes"), ("3 days", "in 72 hours", "13 days"), ("24 months", "for 2 years", "42 months"), ("105 minutes", "in 1 hour 45 minutes", "145 minutes"),
+    ("105 minutes", "in 1 h 45", "145 minutes"), ("125 minutes", "in 2h05", "152 minutes"), ("1.5–2 hours", "in 90–120 minutes", "2.6–3 hours"), ("1,200 MW and 0.5", "of 1.2 GW", "12,000 MW and 0.5"), ("2,048 MB", "of 2 GB", "2,480 MB"),
+    ("1.5 million kg", "of 1.5 thousand tonnes", "1.4 million kg"), ("1,5 t", "von 1.500 kg", "2,6 t"), ("0,75 kg", "von 750 g", "7,5 kg"), ("500 ml", "von 0,5 Litern", "50 ml"), ("800 grammes", "de 0,8 kg", "80 grammes"),
+    ("2500 метров", "в 2,5 км", "5200 метров"), ("1500メートル", "長さ1.5キロメートル", "5100メートル"), ("30 min", "for ½ h", "50 min"), ("3 km", "of 3,245 m", "4 km"), ("90-minute", "a 1.5-hour film", "80-minute"), ("1.2 t", "1 200 kg", "2.1 t"),
+    ("1.23兆", "は1兆2,300億", "1.32兆"), ("1.2兆", "は1兆2,340億", "1.3兆"), ("12,300億", "は1兆2,300億", "13,200億"), ("15.5", "of 15 ½ inches", "15.2"), ("1,250,000", "of 12,50,000", "1,520,000"),
+]  # fmt: skip
+NOTATIONS = [
+    ("0.5", "add ½ cup", "0.7"), ("¼", "add 0.25 cups", "¾"), ("13¾", "13.75 inches", "13¼"), ("0.75 percentage points", "by ¾ percentage points", "0.57 percentage points"), ("5.5%", "by 5½%", "5.2%"), ("-0.5", "by -½", "-0.7"),
+    ("2.5 million", "of 2½ million", "2.2 million"), ("1兆2,300億", "は1兆2,300億", "1兆3,200億"), ("35,000", "は3万5000人", "53,000"), ("3万5千", "は35,000人", "3万8千"), ("120,000,000", "は1億2,000万人", "102,000,000"), ("-35,000", "は -3万5000", "-53,000"),
+    ("1,29 Milliarden", "von 1,29 Mrd. Euro", "1,29 Millionen"), ("1,29 Mrd.", "von 1,29 Milliarden", "1,29 Mio."), ("1200 Mio.", "von 1,2 Mrd Euro", "1300 Mio."), ("45.300.000", "von 45,3 Mio. Euro", "45.400.000"), ("12.500 und 0,5", "von 12,5 Tsd. Kunden", "125.000 und 0,5"),
+    ("$1,200 million", "was $1.2bn", "$1,300 million"), ("340 mln", "of 340 million", "340 bln"), ("0.25 percentage points", "by 25 basis points", "0.52 percentage points"), ("25 Basispunkte", "um 0,25 Prozentpunkte", "52 Basispunkte"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("claim, evidence, wrong", TIMES + NOTATIONS)
+def test_other_notations_are_the_same_number(claim, evidence, wrong):
+    assert list(relation(claim, evidence)) == ["same"]
+    assert relation(wrong, evidence) == {}
+
+
+@pytest.mark.parametrize("claim, evidence, wrong", PERHAPS)
+def test_what_may_be_the_same_time_or_amount_is_unclear(claim, evidence, wrong):
+    assert list(relation(claim, evidence)) == ["unclear"]
+    assert relation(wrong, evidence) == {}
+
+
+def test_the_number_of_a_claim_is_no_list():
+    for evidence in ("6 of 8", "4,8 % und 6,2 %", "5,8 und 6"):
+        assert relation("8,6 %", evidence) == {}, evidence
+        assert N.compare_numbers(one("8,6"), N.read_numbers(evidence)[0]) is None, evidence
+    assert relation("38", "417,38") == {"unclear": "417,38"} and relation("100,200,300", "100, 200 and 300") == {}
+    assert relation("4,5 млн", "96,3 млн, 215,4 тыс") == {}
+    number = one("8,6")
+    assert (number.others, number.fields) == ((8, 6), (8, 6)) and N.turned(number).fields == (-8, -6)
+
+
+def test_a_scale_word_is_compared_with_a_scale_word():
+    for claim, evidence, expected in (
+        ("2.4 million", "2.4 billion", None), ("2.4 million", "2.4", "unclear"), ("2.4", "2.4 million", "unclear"), ("2.4 million", "2.4 bn", None), ("1.234 Millionen", "1234 Millionen", "unclear"),
+        ("2.4 million", "2.4M", "unclear"), ("2.4 million", "2.4B", "unclear"), ("3 million", "2,3 million", None),
+    ):  # fmt: skip
+        found = N.NumberIndex(evidence).relation(one(claim))
+        assert (found and found[0]) == expected == N.compare_numbers(one(claim), one(evidence)), (claim, evidence)
+    assert not N.NumberIndex("45 Mio.").has_without_scale(one("45 Milliarden")) and N.NumberIndex("45,000").has_without_scale(one("45 million"))
+
+
+@pytest.mark.parametrize(
+    "text, times",
+    [
+        ("8.30 Uhr", [(8, 30)]), ("um 8 Uhr 30 Gäste", []), ("um 8 Uhr 30, dann", [(8, 30)]), ("8 Uhr 14.05", [(8, 0)]), ("25 Uhr", []), ("8.75 Uhr", []), ("2,5 Uhr", []), ("7am", [(7, 0)]), ("7 am.", [(7, 0)]),
+        ("waren 7 am Ende", []), ("um 7 am Montag", []), ("at 7 am Monday", [(7, 0)]), ("13 pm", []), ("5 pm2", []), ("24h7", []), ("24 h", []), ("14 h 05", []), ("19.30 horas", []), ("las 19.30 h", [(19, 30)]),
+        ("1430 hours", []), ("0930 hours", [(9, 30)]), ("98点", []), ("午後8点", [(20, 0)]), ("2点30分", [(2, 30)]), ("14時間", []), ("14時30分間", [(14, 0)]), ("10 to 6 pm", [(10, 0), (18, 0)]), ("7 to 9 p.m.", [(19, 0), (21, 0)]),
+        ("7 to 9 a.m.", [(7, 0), (9, 0)]), ("A8 Uhr", []), ("1.8 Uhr", []), ("8h30m", [(8, 30)]), ("12H30", [(12, 30)]), ("C12H22", []), ("午前0:30", [(0, 30)]), ("午後2:30", [(14, 30)]), ("8 Uhr 30", [(8, 30)]), ("13:15 am Montag", [(13, 15)]),
+    ],
+)  # fmt: skip
+def test_a_word_makes_a_number_a_time(text, times):
+    assert [number.value[:2] for number in N.read_numbers(text) if number.kind == "time"] == times
+
+
+def test_a_time_of_twelve_hours_can_be_in_the_other_half_of_the_day():
+    for text, others in (("2:30", [(14, 30, None)]), ("12:30", [(0, 30, None)]), ("02:30", []), ("14:30", []), ("2:30 am", []), ("2:30:05", []), ("8 Uhr", [(20, 0, None)]), ("24:00", [(0, 0, None)])):
+        assert list(one(text).others) == others, text
+
+
+def test_only_digits_of_one_number_make_up_a_composed_one():
+    for text, values in (
+        ("1兆2,300億5,000万", ["1230050000000"]), ("3万500", ["30500"]), ("3千5百", ["3500"]), ("2万5", ["2", "5"]), ("3万20000", ["3", "20000"]), ("5千5百万", ["5", "5"]), ("3万2024年", ["3", "2024"]), ("3万5,", ["3", "5"]),
+        ("1.5万2000", ["1.5", "2000"]), ("3万", ["3"]), ("は３万５０００人", ["35000"]), ("3 ½", ["3.5"]), ("in 2020 ½", ["2020"]), ("⅓", []),
+    ):  # fmt: skip
+        assert [str(int(number.value)) if number.value == int(number.value) else str(number.value) for number in N.read_numbers(text)] == values, text
+    assert N.number_meant(one("3½ million"), N.read_numbers("3.5 million")).text == "3.5 million" and N.NumberIndex("は3万5000人").meant(one("35000")).text == "3万5000"
+    assert N.NumberIndex("x 1兆2,300億 y").relation(one("1兆2,300億")) == ("same", (2, 10))
+
+
+def test_units_that_belong_to_something_else_name_no_amount():
+    for text in ("5 km/h", "5 kmh", "5 m^2", "5 minus 3", "5 Metropolen"):
+        assert N.read_numbers(text)[0].unit is None, text
+    for claim, evidence in (("5000 m", "at 5 km/h"), ("1.5 kg", "of 1500 ml"), ("1.5 kg", "of 1500 in all"), ("1.5", "of 1500 g"), ("60 minutes", "in 1 hour 45 minutes")):
+        assert relation(claim, evidence) == {}, (claim, evidence)
+    for kind, size, *_ in N._UNIT_TABLE:
+        assert Decimal(size) in N._SIZES[kind]
+    for _, _, signs, _ in N._UNIT_TABLE:
+        for sign in signs.split():
+            assert one(f"5 {sign}").unit == N._unit_of(sign), sign
+
+
+def test_times_in_words_are_seen():
+    wanted = one("12:00")
+    for text in ("at noon", "at half past eight", "at eight", "um acht Uhr", "halb neun", "Viertel nach neun", "à minuit", "huit heures", "las ocho y media", "в восемь часов", "полдень", "正午", "午後三時"):
+        assert N.not_read(f"es {text} x").has_words_for(wanted), text
+    for text in ("eight of them", "Vormittag", "Mittagessen", "acht Stunden", "半分", "at 8:00"):
+        assert not N.not_read(f"es {text} x").has_words_for(wanted), text
+
+
+NOTATION_PIECES = [
+    *(piece for pair in (*TIMES, *PERHAPS, *NOTATIONS) for piece in pair), "8,6", "8", "6", "417,38", "38", "12,50,000", "1430 hours", "2 h", "7", "19", "kg", "h", "Uhr", "p.m.", "½", "万", "30", "5", "-", "to", "9:58", "598 s", "5400 s",
+]  # fmt: skip
+
+
+def test_an_index_finds_other_notations_like_comparing_does():
+    choose = random.Random(17)  # noqa: S311
+
+    def text(most):
+        between = choose.choice([["; "], [" ", "; ", ", ", "\n"], [" ", "", ",", "-", "\n"]])
+        return "".join(
+            choose.choice(NOTATION_PIECES) + choose.choice(between) for _ in range(choose.randrange(1, most))
+        )
+
+    seen = set()
+    for _ in range(4000):
+        evidence, claim = text(7), text(3)
+        numbers, index = N.read_numbers(evidence), N.NumberIndex(evidence)
+        assert all(one.end <= other.start for one, other in zip(numbers, numbers[1:], strict=False)), evidence
+        words = "eight" in evidence
+        for wanted in [*N.read_numbers(claim), *numbers]:
+            if "date" in [number.kind for number in (wanted, *numbers)] or words:
+                continue
+            relations = {N.compare_numbers(wanted, number) for number in numbers}
+            closest = next((name for name in ("same", "rounded", "unclear") if name in relations), None)
+            found = index.relation(wanted)
+            assert (found and found[0] != "named" and found[0] or None) == closest, (evidence, wanted)
+            seen.add(closest)
+    assert seen == {"same", "rounded", "unclear", None}
 
 
 def test_the_word_lists_are_single_words_a_reader_can_find():
