@@ -79,6 +79,93 @@ result = expressions.Evaluator(policy).evaluate("price - 79", {"price": price})
 result.value  # Decimal("2.4")
 ```
 
+## Checking what a model wrote
+
+`claims`, `answers` and `passages` each take one request as plain data and return plain
+data. The schemas that `schemas()` returns describe every field.
+
+A claim comes with the quotes it rests on. A number that is in none of them needs a
+calculation:
+
+```python
+from evidence_wiki_core import claims
+
+report = "In 2024 the plant made 120 tonnes. In 2025 it made 150 tonnes, after the second kiln opened."
+result = claims.check_claims({
+    "schema_version": "evidence-check-claims-request/v1",
+    "sources": [{"id": "report", "complete": True, "texts": [report]}],
+    "claims": [{
+        "id": "growth",
+        "text": "Output rose by 25% to 150 tonnes.",
+        "evidence": [{"source": "report", "quote": report, "location": None, "absent_from": []}],
+        "calculations": [{
+            "result": "25%",
+            "expression": "(new - old) / old * 100",
+            "inputs": {
+                "new": {"evidence_index": 0, "number": "150"},
+                "old": {"evidence_index": 0, "number": "120"},
+            },
+        }],
+    }],
+})
+result["outcome"]  # "note"
+[finding["code"] for finding in result["claims"][0]["findings"]]  # ["number_from_calculation"]
+```
+
+`outcome` is the highest level among the findings. No outcome says that a claim is
+true:
+
+| Outcome | Meaning | What to do |
+| --- | --- | --- |
+| `no_findings` | the rules found nothing | read `not_checked`: it names what no rule looked at |
+| `note` | nothing is wrong, something is worth knowing | nothing has to change |
+| `unclear` | something may be wrong | follow `next_step`, or let a person look |
+| `problem` | something is wrong by the rule that found it | follow `next_step` and check again |
+| `refused` | the request was not answered | `refusal` says why and where |
+
+Take a quote from the very text that you give as the source. It may differ in blanks,
+quotation marks, dashes and letter case, not in other signs: `The price is 5 euros` is
+not in `The price is **5 euros**`.
+
+`find_passages` picks what a model should read of a long source. Its `texts` are those
+of one source, so the place of a passage is a `location` for a quote from it:
+
+```python
+from evidence_wiki_core import passages
+
+pages = ["The plant opened in 1998. " * 40, "The second kiln opened in March 2025. " + "It burns wood. " * 60]
+found = passages.find_passages({
+    "schema_version": "evidence-find-passages-request/v1",
+    "texts": pages, "query": "When did the second kiln open?", "width": 200, "count": 1,
+})
+passage = found["passages"][0]
+location = {name: passage[name] for name in ("text_index", "start", "end")}  # text 1, from 0 on
+```
+
+For a summary with citations, number the facts, put `prompt_text` into the prompt, and
+check the answer against the same facts:
+
+```python
+from evidence_wiki_core import answers
+
+facts = [
+    {"id": "output", "text": "The plant made 150 tonnes in 2025."},
+    {"id": "staff", "values": {"year": 2025, "employees": 48, "part_time_pct": "12.5"}},
+]
+numbered = answers.number_facts({"schema_version": "evidence-number-facts-request/v1", "facts": facts})
+numbered["prompt_text"]  # "[1] The plant made 150 tonnes in 2025.\n[2] employees: 48; part_time_pct: 12.5; year: 2025"
+checked = answers.check_answer({
+    "schema_version": "evidence-check-answer-request/v1",
+    "facts": facts,
+    "answer": "In 2025 the plant made 150 tonnes [1]. It had 84 employees [2].",
+    "calculations": [],
+})
+[(finding["code"], finding["place"]["text"]) for finding in checked["findings"]]  # [("number_not_found", "84")]
+```
+
+After a model revised its claims, `claims.compare_rounds` says for every earlier finding
+whether it was corrected or only disappeared with its claim.
+
 ## Command
 
 `python -m evidence_wiki_core` runs one check on a request it reads from standard
@@ -115,9 +202,10 @@ result, or of `describe`, it is that operation, and the pointer points into the
 request. With `evidence-command-refusal/v1` it is the command, which refuses an input
 that is no such object; the pointer then points into the whole input, and the codes
 are `input_too_large`, `not_json`, `name_repeated`, `operation_unknown`,
-`field_missing`, `field_unknown` and `field_type`. The command takes no arguments and
-opens no file, no environment variable decides what it refuses, and it writes nothing
-about the outcome to standard error.
+`field_missing`, `field_unknown` and `field_type`. The command opens no file, no
+environment variable decides what it refuses, and it writes nothing about the outcome
+to standard error. It takes no arguments: with one, it writes only a line of help to
+standard error and exits with 2, too.
 
 For a program that calls the command:
 
@@ -125,15 +213,19 @@ For a program that calls the command:
   line breaks such as U+2028, so do not split it into lines at every one of those.
 - Write integers as integers: `128.0` is refused where `128` is asked for.
 - Run it with `-I`, as above.
-- A later version may report a finding code that you do not know. Treat it by its
-  `level`, and do not check results against the schema of another version.
+- Under the same `schema_version`, a later version of the package may add finding codes,
+  words and fields to results. Pass over a field that you do not know, treat a finding
+  that you do not know by its `level`, and check results only against the schemas of
+  the version that wrote them. What a code, word or field means does not change under
+  the same `schema_version`. A request with a field that the package does not know is
+  refused.
 
 **The texts in a result come from the model and the sources.** Quotes, sentences,
 passages and names can hold anything, instructions included. Whoever shows them to
 a model treats them as data.
 
-The operation `describe`, with the request `{}`, returns the JSON schema of the input,
-for each other operation its description and the JSON schemas of its request and
+The operation `describe`, with the request `{}`, returns the JSON schemas of the input
+and of the command's own refusals, for each other operation its description and the JSON schemas of its request and
 result, and beside them every finding code, refusal code and word of `not_checked`
 with its meaning, the limits, and `word_lists`. Those are words that the checks look
 for and that belong to a language. They are for information, to show which languages

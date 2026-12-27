@@ -14,14 +14,15 @@
   },
   "pairs": {
    "note": 79,
-   "nothing": 392,
-   "unclear": 39
+   "nothing": 391,
+   "unclear": 40
   },
   "unclear": {
    "number_looks_computed": 1,
    "number_unclear": 35,
    "quote_ambiguous": 1,
-   "quote_follows_negation": 2
+   "quote_follows_negation": 2,
+   "quote_stops_before_negation": 1
   }
  },
  "planted": {
@@ -47,8 +48,7 @@
    "unclear": 64
   },
   "negation": {
-   "nothing": 10,
-   "unclear": 15
+   "unclear": 25
   },
   "no percent sign": {
    "note": 3,

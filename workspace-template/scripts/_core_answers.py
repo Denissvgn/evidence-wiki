@@ -82,9 +82,11 @@ _ESCAPE = re.compile(r"\\(?=[\[\]().%$~\-+!|])")
 _HARD_BREAK = re.compile(rf"(?<=\S)(?:\\| (?=  *+[{_BREAKS}]))(?= *+[{_BREAKS}])")
 _CODE = re.compile(rf"`([^`{_BREAKS}]+)`")
 
-# [1], [1, 2], [1;2], [1-3] and [1–3], on one line, with the address of a link: [1](https://...) or [[1]](#facts).
+# [1], [1, 2], [1;2], [1-3] and [1–3], on one line, with the address of a link: [1](https://...) or [[1]](#facts). Models
+# also write 【1】 and the mark of a footnote, [^1].
 _BLANK = rf"[^\S{_BREAKS}]*+"
-_NUMBERS = rf"\[{_BLANK}\d{{1,4}}(?:{_BLANK}[,;\-–]{_BLANK}\d{{1,4}})*+{_BLANK}\]"
+_LIST = rf"{_BLANK}\d{{1,4}}(?:{_BLANK}[,;\-–]{_BLANK}\d{{1,4}})*+{_BLANK}"
+_NUMBERS = rf"(?:\[\^?{_LIST}\]|【{_LIST}】)"
 _LINK = (
     r"\((?=[a-z][a-z0-9+.-]*+://|mailto:|www\.|[#/<]|\.\.?/)(?:[^()\s]++|\([^()\s]*+\))*+"
     rf"(?:{_BLANK}\"[^\"{_BREAKS}]*+\")?\)"
@@ -315,7 +317,7 @@ def _citations(text: str, facts: int) -> list[_Citation] | None:
             continue
         numbers: dict[int, None] = {}
         unknown = False
-        for item in re.split("[,;]", (match[1] or match[2])[1:-1]):
+        for item in re.split("[,;]", (match[1] or match[2])[1:-1].removeprefix("^")):
             ends = [int(end) for end in re.split("[-–]", item)]
             low, high = min(ends), max(ends)
             between = range(max(low + 1, 1), min(high, facts + 1))
@@ -448,7 +450,7 @@ class _Front:
 def _may_be_underlined(answer: str, bare: str, start: int, end: int) -> bool:
     """Whether a line above ``===`` or ``---`` is a heading: it ends neither like a sentence nor with a citation."""
     words = answer[start:end].rstrip(" \t*_")
-    cited = words.endswith("]") and bare[start + len(words) - 1] == " "
+    cited = words.endswith(("]", "】")) and bare[start + len(words) - 1] == " "
     return not cited and not _ends_a_sentence(bare[start:end])
 
 
@@ -611,8 +613,8 @@ def _read(answer: str, facts: int) -> tuple[dict[str, Any] | None, _Answer | Non
     bare = _apart(bare, blocks, citations)
     # All numbers at once, because the whole text shows how it writes decimals.
     numbers = [replace(number, start=number.start - 1, end=number.end - 1) for number in read_numbers(bare)]
-    if len(numbers) > LIMITS["numbers"]:
-        return _core_requests.refusal("too_many_numbers", "/answer", LIMITS["numbers"]), None
+    if len(numbers) > LIMITS["answer_numbers"]:
+        return _core_requests.refusal("too_many_numbers", "/answer", LIMITS["answer_numbers"]), None
     _give_out(citations, units, blocks, ranges)
     return None, _Answer(units, numbers, bare)
 
@@ -736,7 +738,7 @@ def _judge(
                     "text": answer[number.start : number.end],
                     "start": number.start,
                     "end": number.end,
-                    "kind": number.kind,
+                    "kind": _core_claims._kind_of(number),
                     "found": found,
                 }
             )
@@ -801,7 +803,8 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
         "check_answer": {
             "answer": described(
                 text(LIMITS["answer_characters"]),
-                "The answer in plain text or Markdown. It cites facts by their numbers, as [1], [1, 2] or [1-3].",
+                "The answer in plain text or Markdown. It cites facts by their numbers, as [1], [1, 2] or [1-3]; "
+                "【1】 and [^1] count too.",
             ),
             "calculations": described(
                 listing(calculation, LIMITS["calculations_per_answer"]),
@@ -864,7 +867,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
             "rounded": "a cited fact has a more exact number that rounds to it",
             "unclear": "a fact has a number that may be it",
             "other_fact": "in a fact that is not cited, or the result of a calculation that uses one",
-            "computed": "not found, but it could follow from numbers of the cited facts",
+            "maybe_computed": "not found, but it could follow from numbers of the cited facts",
             "nowhere": "not found",
         }
     )

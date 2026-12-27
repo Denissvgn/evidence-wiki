@@ -30,7 +30,20 @@ from ._core_claims import (
     REFUSALS,
 )
 from ._core_numbers import MONTHS, NUMBER_WORDS, OPEN_SCALES, PERCENT_WORDS, POINT_WORDS, SCALE_WORDS
-from ._core_requests import NULL, described, document, explained, record, refusal, shape_refusal
+from ._core_requests import (
+    MAX_INTEGER,
+    NULL,
+    choice,
+    described,
+    document,
+    either,
+    explained,
+    integer,
+    record,
+    refusal,
+    shape_refusal,
+    text,
+)
 
 MAX_INPUT_BYTES = 64 << 20
 # The most digits of an integer of the input, whatever the environment of the interpreter says.
@@ -52,6 +65,20 @@ _OPERATIONS: dict[str, tuple[Callable[[Any], dict[str, Any]], dict[str, Any]]] =
     for module in (claims, answers, passages)
     for name, shapes in module.schemas().items()
 }
+# What the output holds as ``result`` where the command itself refuses the input.
+_REFUSED_SCHEMA = document(
+    described(
+        record(
+            schema_version=choice("evidence-command-refusal/v1"),
+            refusal=record(
+                code=choice(*COMMAND_REFUSALS, "field_missing", "field_unknown", "field_type"),
+                path=described(text(), "A JSON pointer to the place in the input."),
+                limit=described(either(integer(-MAX_INTEGER), NULL), "The limit that was broken, if the code has one."),
+            ),
+        ),
+        "The result where the command itself refuses the input.",
+    )
+)
 _OPERATION = explained(
     "What to do.",
     {name: f"the function {name}" for name in _OPERATIONS} | {"describe": "say what the command can do"},
@@ -103,6 +130,7 @@ def _describe(request: Any) -> dict[str, Any]:
         "schema_version": version,
         "refusal": None,
         "input": _INPUT_SCHEMA,
+        "command_refusal": _REFUSED_SCHEMA,
         "operations": {
             name: {"description": shapes["request"]["description"], **shapes}
             for name, (_, shapes) in _OPERATIONS.items()

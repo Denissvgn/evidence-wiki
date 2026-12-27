@@ -584,7 +584,7 @@ as its quote, and whether a source is right, are not checked.
   LaTeX record that is `partial` only because it has no abstract counts as
   complete. What is not found in an incomplete record is `unclear`
   (`quote_not_in_given_part`, `number_not_in_given_part`,
-  `anchor_not_in_given_part`), not a `problem`.
+  `location_not_in_given_part`), not a `problem`.
 
 **Findings**
 
@@ -596,8 +596,10 @@ as its quote, and whether a source is right, are not checked.
   number in words, gives the unit or scale in the head of a table, or the number
   is known from elsewhere in the document.
 - `next_step` is `fix_claim`, `fix_quote`, `fix_location`, `find_evidence`,
-  `record_calculation` or `ask_person`; grounding records no calculations, so a
-  number that would need one is for a person to judge.
+  `check_number` (compare the number with the one in `seen`, and write it as the
+  source does or correct it), `record_calculation`, `ask_person` or `none`;
+  grounding records no calculations, so a number that would need one is for a
+  person to judge.
 - `place.path` is `/claim`, with `start`, `end` and `text` naming the number in
   the claim, or `/grounding/<index>/quote`, `/location` or `/source`. `seen`, if
   not null, shows the place in a record: `line` and offsets count in the text
@@ -616,7 +618,7 @@ report without findings says nothing about:
 | `meaning` | Whether the claim means the same as its quote. |
 | `quality_of_sources` | Whether the sources are right. |
 | `hedges` | Whether words around a quote, such as "may" or "about", change what it says. |
-| `negation_in_other_languages` | Words that may reverse a quote are looked for in English and Russian only. |
+| `negation_in_other_languages` | Words that may reverse a quote are looked for in front of it in English, French, German, Russian and Spanish, and right behind it in these and in Japanese, in no other language. |
 | `units` | Whether a number that was found has the same unit and stands for the same thing. |
 | `numbers_in_words` | Numbers that the claim writes as words. |
 | `numbers_in_names` | Digits that are part of a name or an address. |

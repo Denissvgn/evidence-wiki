@@ -39,7 +39,7 @@ def request(operation: str, **fields) -> dict:
 
 REQUESTS = {
     "check_claims": request("check_claims", sources=[SOURCE], claims=[CLAIM]),
-    "check_numbers": request("check_numbers", sources=[SOURCE], statements=[{"id": "a", "text": "Up 12%.", "sources": ["s"]}]),
+    "check_numbers": request("check_numbers", sources=[SOURCE], statements=[{"id": "a", "text": "Up 12%.", "source_ids": ["s"]}]),
     "compare_rounds": request("compare_rounds", sources=[SOURCE], before=[CLAIM], after=[CLAIM | {"text": "Sales rose."}]),
     "number_facts": request("number_facts", facts=FACTS),
     "check_answer": request("check_answer", facts=FACTS, answer="Sales rose by 12% [1]. Café «ok» [2].", calculations=[]),
@@ -347,6 +347,25 @@ def test_the_example_of_the_readme_gives_what_it_says(installed):
         ("number_not_found", "21%")]
 
 
+def test_the_examples_in_python_give_what_the_readme_says(installed, tmp_path):
+    section = README.split("## Checking what a model wrote")[1].split("## Command")[0]
+    blocks = re.findall(r"^```python\n(.*?)^```$", section, re.MULTILINE | re.DOTALL)
+    assert len(blocks) == 3
+    given = in_package(installed, "\n".join(blocks) + """
+found = {"outcome": result["outcome"], "codes": [f["code"] for f in result["claims"][0]["findings"]],
+         "location": location, "quoted": pages[1][location["start"]:location["end"]], "prompt": numbered["prompt_text"],
+         "findings": [[f["code"], f["place"]["text"]] for f in checked["findings"]]}
+""", tmp_path)
+    assert (given["outcome"], given["codes"]) == ("note", ["number_from_calculation"])
+    assert (given["location"]["text_index"], given["location"]["start"]) == (1, 0)
+    assert given["quoted"].startswith("The second kiln opened in March 2025.") and not given["quoted"].endswith("burn")
+    assert json.dumps(given["prompt"]) in section
+    assert given["findings"] == [["number_not_found", "84"]]
+    outcomes = re.findall(r"^\| `(\w+)` \|", section, re.MULTILINE)
+    package = in_package(installed, "from evidence_wiki_core import claims\nfound = claims.schemas()['check_claims']['result']", tmp_path)
+    assert outcomes == package["properties"]["outcome"]["enum"]
+
+
 # ----------------------------------------------------------------------------- describe
 
 
@@ -370,6 +389,13 @@ found = {"findings": claims.FINDINGS, "refusals": _core_claims.REFUSALS, "limits
     for meaning in [*described["refusals"].values(), *described["not_checked"].values()]:
         assert meaning["meaning"].endswith(".") and len(meaning["meaning"]) > 20
     assert described["input"]["properties"]["operation"]["enum"] == [*REQUESTS, "describe"]
+    refused = described["command_refusal"]["properties"]
+    assert refused["schema_version"]["enum"] == ["evidence-command-refusal/v1"]
+    codes = refused["refusal"]["properties"]["code"]["enum"]
+    for given in (b"", b"[]", b'{"operation": 1}', b'{"operation": "x", "request": 1}', b'{"a": 1, "a": 1}',
+                  b'{"operation": "describe", "request": {}, "more": 1}'):
+        status, result = answered(command(installed, given))
+        assert status == 2 and result["refusal"]["code"] in codes and set(result) == set(refused)
     assert sorted(described["input"]["required"]) == ["operation", "request"]
     assert described["limits"] == package["limits"] | {"input_bytes": LIMIT}
     assert sorted(described["word_lists"]) == ["abbreviations", "months", "negations", "number_words", "open_scales",

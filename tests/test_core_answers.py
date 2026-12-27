@@ -455,6 +455,11 @@ def test_an_answer_without_text_is_a_finding(text):
         ("[0-2]", [0, 1, 2]),
         ("[7-9]", [7, 9]),
         ("[9999]", [9999]),
+        ("【1】", [1]),
+        ("【1, 3】【2】", [1, 3, 2]),
+        ("[^1]", [1]),
+        ("[^1][^2]", [1, 2]),
+        ("[^9]", [9]),
     ],
 )
 def test_the_forms_of_a_citation(written, cites):
@@ -466,7 +471,7 @@ def test_the_forms_of_a_citation(written, cites):
     assert [finding["place"]["text"] for finding in result["findings"]] == ([written] if unknown else [])
 
 
-@pytest.mark.parametrize("written", ["[1.5]", "[12345]", "[^1]", "[x]", "[1,]", "[]", "[1,\n2]", "(1)", "[1 2]"])
+@pytest.mark.parametrize("written", ["[1.5]", "[12345]", "[^x]", "[x]", "[1,]", "[]", "[1,\n2]", "(1)", "[1 2]", "【1", "【1]", "[^^1]"])
 def test_what_is_no_citation(written):
     result = check(f"They ran {written}.")
     assert all(unit["cites"] == [] for unit in result["units"])
@@ -507,7 +512,7 @@ def elsewhere(fact_number):
     return ("other_fact", "number_in_other_fact", fact_number)
 
 
-COMPUTED = ("computed", "number_looks_computed", None)
+COMPUTED = ("maybe_computed", "number_looks_computed", None)
 WORD = ("nowhere", "number_may_be_a_word", None)
 NOWHERE = ("nowhere", "number_not_found", None)
 
@@ -765,7 +770,7 @@ def test_every_finding_of_an_answer_is_reached():
     ]
     reached = {code for result in answers for code in codes(result)}
     never = {code for code in CORE.FINDINGS if code.startswith(("quote_", "comparison_"))}
-    never |= {"claim_blank", "evidence_missing", "source_unknown", "anchor_not_found", "anchor_not_in_given_part"}
+    never |= {"claim_blank", "evidence_missing", "source_unknown", "location_not_found", "location_not_in_given_part"}
     never |= {"number_only_in_source", "number_not_in_given_part"}  # a fact is whole and is its own source
     assert reached == set(CORE.FINDINGS) - never
     for name in ("answer_blank", "sentence_uncited", "citation_unknown", "number_in_other_fact"):
@@ -843,7 +848,7 @@ REFUSED = [
     (said("a\n\n" * 2049), ("too_many_units", "/answer", 2048)),
     (said("a [1-512]\n" * 33, [fact(str(number), "x") for number in range(512)]), ("too_many_citations", "/answer", 16384)),
     (said("a " + "[1]" * 16385), ("too_many_citations", "/answer", 16384)),
-    (said("1 2 " * 129), ("too_many_numbers", "/answer", 256)),
+    (said("1 2 " * 257), ("too_many_numbers", "/answer", 512)),
 ]  # fmt: skip
 
 
@@ -884,7 +889,7 @@ VALUES = [None, 1, -1, 1.5, True, "", " ", [], {}, 10**30, "\ud800", [None], {""
 PIECES = [
     "word", "North", "а", "数", "5", "12.5", "81.4", "3", "2024", "May ", " ", " ", " ", "\t", "\u00a0", "\n", "\n", "\n\n",
     "\r\n", "\u2028", ". ", ".", "!", "?", "。", ":", "：", ",", "[1]", "[2, 3]", "[1-9]", "[9]", "[0]", "[1–2]", "[", "]",
-    "[^1]", "[1.5]", "- ", "* ", "+ ", "• ", "1. ", "1) ", "1.2. ", "# ", "## ", "> ", "|", "| ", "|---|", "--- | ---", "**",
+    "[^1]", "【2】", "[1.5]", "- ", "* ", "+ ", "• ", "1. ", "1) ", "1.2. ", "# ", "## ", "> ", "|", "| ", "|---|", "--- | ---", "**",
     "__", "*", "_", "```", "```py", "~~~", "===", "---", "e.g.", '"', ")", "`", "– ", "✅ ", "a) ", "(1) ", "B. ", "“", "»",
 ]  # fmt: skip
 
@@ -894,7 +899,8 @@ def noise(choose, most):
 
 
 # Written again here, so that the invariants do not rest on the code they check.
-CITATION = re.compile(r"\[[ \t\xa0]*\d{1,4}(?:[ \t\xa0]*[,;\-–][ \t\xa0]*\d{1,4})*[ \t\xa0]*\]")
+NAMED_NUMBERS = r"[ \t\xa0]*\d{1,4}(?:[ \t\xa0]*[,;\-–][ \t\xa0]*\d{1,4})*[ \t\xa0]*"
+CITATION = re.compile(rf"\[\^?{NAMED_NUMBERS}\]|【{NAMED_NUMBERS}】")
 IN_FRONT = re.compile(
     r"[\s>]*(?:(?:\(?(?:\d{1,3}(?:\.\d{1,3})*|[A-Za-z])\)|\d{1,3}(?:\.\d{1,3})*\.|[A-Za-z]\.|[-*+–])\s+|•\s*|\d{1,3}[.)](?=数))?"
     r"(?:✅\s*)*"
@@ -934,7 +940,7 @@ def no_text(answer):
         rest = row_of_text[front:].strip()
         inside = rest.lstrip("`~")
         fence = rest.startswith(("```", "~~~")) and not set(inside) & set("`~")
-        run = rf"{CITATION.pattern}(?:[ \t\xa0]*[,;+–-]?[ \t\xa0]*{CITATION.pattern})*"
+        run = rf"(?:{CITATION.pattern})(?:[ \t\xa0]*[,;+–-]?[ \t\xa0]*(?:{CITATION.pattern}))*"
         fence = fence and len(re.sub(rf"\[\s*{run}\s*\]|{run}", " ", inside).split()) <= 1
         places.update(range(at, at + (len(row_of_text) if fence else front)))
         places -= set() if counts else set(range(at + count.start(1), at + count.end(1)))
@@ -945,7 +951,7 @@ def no_text(answer):
 def named(citation, facts_there):
     """The numbers a citation names: the ends of its ranges and the facts between them."""
     numbers = []
-    for item in re.split("[,;]", citation[1:-1]):
+    for item in re.split("[,;]", citation[1:-1].lstrip("^")):
         ends = [int(end) for end in re.split("[-–]", item)]
         low, high = min(ends), max(ends)
         numbers += [low, *[n for n in range(1, facts_there + 1) if low < n < high], *([high] if high > low else [])]
@@ -1133,12 +1139,13 @@ def filled(number):
     return " ".join(f"item {number} scored {number * 1000 + place}.{place % 10} of x{place}," for place in range(200))
 
 
+MOST = LIMITS["answer_numbers"]
 LARGEST = {
-    "uncited sentences": " ".join(f"It is {900_000 + place}." for place in range(256)),
-    "many units": " ".join(f"It is {place} %." for place in range(13, 269)) + " Yes." * 1790,
-    "many scopes": " ".join(f"It is {900_000 + place} [{place + 1}]." for place in range(256)),
-    "wide scopes": " ".join(f"It is {900_000 + place} [{place + 1}-{place + 60}]." for place in range(256)),
-    "digits in names": " ".join(f"It is {place}." for place in range(100, 356)),
+    "uncited sentences": " ".join(f"It is {900_000 + place}." for place in range(MOST)),
+    "many units": " ".join(f"It is {place} %." for place in range(13, 13 + MOST)) + " Yes." * (2040 - MOST),
+    "many scopes": " ".join(f"It is {900_000 + place} [{place % 512 + 1}]." for place in range(MOST)),
+    "wide scopes": " ".join(f"It is {900_000 + place} [{place % 450 + 1}-{place % 450 + 31}]." for place in range(MOST)),
+    "digits in names": " ".join(f"It is {place}." for place in range(100, 100 + MOST)),
 }
 
 
@@ -1146,7 +1153,7 @@ LARGEST = {
 def test_the_largest_request_takes_a_few_seconds(name):
     given = [filled(number)[:2040] for number in range(512)]
     result = timed(answering(LARGEST[name], given))
-    assert (result["refusal"], len(result["numbers"])) == (None, 256)
+    assert (result["refusal"], len(result["numbers"])) == (None, MOST)
 
 
 def test_a_number_that_a_fact_has_in_a_way_that_is_not_read_is_a_doubt():

@@ -37,6 +37,8 @@ _MOST_PARTS, _SHORTEST_PART = 128, 3
 _LONGEST_SHOWN = 128
 # So many different words are remembered with the parts in them.
 _REMEMBERED = 4096
+# A passage gives up so many characters at each of its ends at most, so that it does not end inside a word or number.
+_MOST_TRIMMED = 128
 # Signs that choose between pictures of one character and are no part of a word that is looked for.
 _VARIATIONS = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
@@ -337,6 +339,33 @@ def _offers(places: _Places, weights: dict[int, int], low: int, high: int, width
     yield from at_edge(latest, range(closing, last))
 
 
+def _is_inside(text: str, place: int) -> bool:
+    """Whether a place in a text has a character on both sides, neither a blank nor of a script without blanks."""
+    beside = text[place - 1 : place + 1] if 0 < place < len(text) else " "
+    return not any(map(str.isspace, beside)) and _core_claims._SPACELESS.search(beside) is None
+
+
+def _whole_words(places: _Places, start: int, end: int) -> tuple[int, int]:
+    """A window of a text without the parts of words and numbers at its ends, but with every match that it holds.
+
+    An end that lies inside a run without blanks moves inwards to the next blank, or to the nearest match if that starts
+    or ends a word. It stays where neither is near.
+    """
+    text, (first, last) = places.text, places.inside(start, end)
+    if first == last:
+        return start, end
+    opens, closes = places.starts[first], places.starts[last - 1] + places.lengths[last - 1]
+    if _is_inside(text, start):
+        reach = range(start, min(opens, start + _MOST_TRIMMED))
+        near = opens - start <= _MOST_TRIMMED and not _core_claims._joined(text[opens - 1], text[opens])
+        start = next((place + 1 for place in reach if text[place].isspace()), opens if near else start)
+    if _is_inside(text, end):
+        reach = range(end - 1, max(closes, end - _MOST_TRIMMED) - 1, -1)
+        near = end - closes <= _MOST_TRIMMED and not _core_claims._joined(text[closes - 1], text[closes])
+        end = next((place for place in reach if text[place].isspace()), closes if near else end)
+    return start, end
+
+
 def _picked(found: list[_Places], weights: dict[int, int], width: int, count: int) -> list[tuple[int, int, int]]:
     """(text, start, end) of up to ``count`` passages that do not overlap, in the order in which they are picked."""
     same: dict[int, int] = {}  # one object for each score, not one for each match
@@ -360,7 +389,7 @@ def _picked(found: list[_Places], weights: dict[int, int], width: int, count: in
         free.remove(top)
         _score, index, start, low, high = top
         index, start = -index, -start
-        end = min(high, start + width)
+        start, end = _whole_words(found[index], start, min(high, start + width))
         picked.append((index, start, end))
         for left, right in ((low, start), (end, high)):
             if right - left >= _SMALLEST_REST:
@@ -370,11 +399,16 @@ def _picked(found: list[_Places], weights: dict[int, int], width: int, count: in
 
 def _request_shape() -> dict[str, Any]:
     text, integer, described = _core_requests.text, _core_requests.integer, _core_requests.described
-    texts = _core_requests.listing(text(LIMITS["passage_text_bytes"]), LIMITS["texts_per_source"], 1)
+    texts = _core_requests.listing(text(LIMITS["text_bytes"]), LIMITS["texts_per_source"], 1)
     shape = described(
         _core_requests.record(
             schema_version=_core_requests.request_version("find_passages"),
-            texts=described(texts, "The texts to search, such as pages. The result names each by its place from 0."),
+            texts=described(
+                texts,
+                "The texts to search, such as the pages of one source. The result names each by its place from 0. For a "
+                "source of check_claims, give its texts in the same order: a passage's text_index, start and end are "
+                "then a location in it. Search several sources one by one.",
+            ),
             query=described(
                 text(LIMITS["query_characters"], 1), "The question, or the words to look for: at least one."
             ),
@@ -389,7 +423,7 @@ def _request_shape() -> dict[str, Any]:
             ),
         ),
         "Picks the passages of some texts that share the most telling words with a question, each an exact slice "
-        "with its place. Use it to cut long texts down to what a model should read. Passages are chosen by shared "
+        "with its place, which starts and ends with whole words. Use it to cut long texts down to what a model should read. Passages are chosen by shared "
         "words; no result says that one of them answers the question.",
     )
     return _core_requests.document(shape)
@@ -435,8 +469,8 @@ def _prepared(request: Any) -> tuple[dict[str, Any] | None, dict[str, int]]:
     refused = _core_requests.shape_refusal(request, _REQUEST)
     if refused:
         return refused, {}
-    if sum(len(text.encode("utf-8")) for text in request["texts"]) > LIMITS["passage_text_bytes"]:
-        return _core_requests.refusal("too_much_text", "/texts", LIMITS["passage_text_bytes"]), {}
+    if sum(len(text.encode("utf-8")) for text in request["texts"]) > LIMITS["text_bytes"]:
+        return _core_requests.refusal("too_much_text", "/texts", LIMITS["text_bytes"]), {}
     words = dict.fromkeys(split_words(request["query"]))
     if not words:
         return _core_requests.refusal("too_short", "/query", 1), {}
@@ -448,8 +482,8 @@ def find_passages(request: Any) -> dict[str, Any]:
 
     ``request`` and the result are JSON values with the shapes ``schemas()["find_passages"]`` gives. Texts of at most
     ``width`` times ``count`` characters together come back whole. Else up to ``count`` passages of up to ``width``
-    characters are picked, the best first: each an exact slice of its text, with its place, its line and the words of
-    the question that stand whole in it. A word of the question that fewer parts of the texts hold counts more. Where
+    characters are picked, the best first: each an exact slice of its text that cuts no word, with its place, its line and
+    the words of the question that stand whole in it. A word of the question that fewer parts of the texts hold counts more. Where
     none of the words stands in any text, the first 128 of 3 or more characters are looked for inside their words.
     A request of the wrong form or over a limit is refused; no request raises.
     """

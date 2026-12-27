@@ -72,7 +72,7 @@ def use_claims(module, inputs: dict) -> None:
     result = module.check_numbers({
         "schema_version": "evidence-check-numbers-request/v1",
         "sources": [{"id": "s", "complete": True, "texts": ["Sales rose by 12%."]}],
-        "statements": [{"id": "a", "text": "A rise of 12%.", "sources": ["s"]}]})
+        "statements": [{"id": "a", "text": "A rise of 12%.", "source_ids": ["s"]}]})
     check(result["outcome"] == "no_findings", f"a number of the source was not found: {result}")
 
 
