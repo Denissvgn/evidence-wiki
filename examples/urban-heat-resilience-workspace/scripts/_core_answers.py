@@ -129,6 +129,19 @@ _CLOSERS = " \t\u00a0\u202f*_~`\"'”’»“‘«)]」』”）"
 # Emphasis behind the end of a sentence, as in "**Done.** Next", closes it like a bracket.
 _CLOSED = re.compile(r"[.!?…。！？][\"'”’»“‘«)\]」』）*_~`]*+")
 _AS_BRACKETS = str.maketrans("*_~`", "))))")
+# Emphasis that ends like a sentence in front of more words, as in "**Speed.** North leads" and "**Speed**. North leads".
+_EMPHASIZED = re.compile(
+    rf"(\*{{1,3}}|_{{1,3}})(?=[^\W_])((?:(?!\1)[^\d{_BREAKS}]){{1,60}})(?:(?<=[.!?…。！？])\1|\1[.!?…。！？])"
+    rf"(?=\s|\Z|[{SPACELESS}])"
+)
+_SPACELESS = re.compile(f"[{SPACELESS}]")
+# Words that only introduce a citation, in brackets behind a sentence, "North leads. (see [1])", or without: "See [1]."
+_REFERS = (
+    r"(?:[\s,;:.]*+(?i:see also|see|cf|compare|e\.g|sources?|refs?|references?|facts?|siehe auch|siehe|vgl|quellen?|voir aussi"
+    r"|voir|véase también|véase|ver|fuentes?|см|источники?|参照|出典|参考)(?![^\W\d_]))++[\s,;:.]*+"
+)
+_ONLY_REFERS = re.compile(rf"[(（]?{_REFERS}[)）]?[\s.]*+")
+_REFERS_BEHIND = re.compile(rf"[.!?…。！？][\"'”’»“‘«)\]」』）]*+\s*+[(（]{_REFERS}[)）]\.?+")
 
 
 # --------------------------------------------------------------------------- facts
@@ -383,6 +396,17 @@ def _ends_a_sentence(words: str) -> bool:
     return words[:end].endswith(_SENTENCE_ENDS)
 
 
+def _label_end(text: str, start: int, end: int) -> int | None:
+    """Where a label at the start of some words ends, as "**Speed.**" is one: emphasized, short and without a digit.
+
+    Short are three words, or eight characters of a script without blanks. More are taken for a sentence.
+    """
+    match = _EMPHASIZED.match(text, start, end)
+    if match is None or len(match[2].split()) > 3 or len(_SPACELESS.findall(match[2])) > 8:
+        return None
+    return match.end()
+
+
 def _is_bold_line(words: str) -> bool:
     match = _BOLD.fullmatch(words)
     return match is not None and not _ends_a_sentence(match[2] + match[3])
@@ -406,7 +430,8 @@ class _Front:
         self._start = _QUOTED.match(line).end()
         self._marker = _ITEM.match(line, self._start)
         at = self._start if self._marker is None else self._marker.end()
-        self._item = self._marker is not None or _NAMED_LINE.match(line, at) is not None
+        named = _NAMED_LINE.match(line, at) is not None or _label_end(line, at, len(line)) is not None
+        self._item = self._marker is not None or named
         if at < len(line) and _is_sign(line[at]):
             self._item = True
             while at < len(line) and (_is_sign(line[at]) or line[at].isspace()):
@@ -534,19 +559,26 @@ def _units(bare: str, blocks: list[list[Any]]) -> tuple[list[_Unit], list[tuple[
     for kind, start, end, _ in blocks:
         first = len(units)
         if kind == "text":
+            label = _label_end(bare, start, end)
+            if label is not None and _has_text(bare[label:end]):
+                units.append(_Unit("heading", start, label))
+                start = label
             # A line break inside a paragraph ends no sentence, even where a citation was all that the line had.
             part = bare[start:end].translate(_ONE_LINE)
             if not part.isascii():
                 part = "".join(" " if _is_sign(sign) or sign in "†‡" else sign for sign in part)
             part = _CLOSED.sub(lambda match: match.group().translate(_AS_BRACKETS), part)
+            part = _REFERS_BEHIND.sub(lambda match: ".".rjust(len(match.group())), part)
             spans = [(start + left, start + right) for left, right in _core_claims.sentences(part)]
         else:
             spans = [(start, end)]
         for left, right in spans:
-            if kind == "head" or _has_text(bare[left:right]):
-                units.append(_Unit("heading" if kind == "head" else kind.removesuffix(" without head"), left, right))
-            elif len(units) > first:  # a full stop behind a citation, for example
+            words = bare[left:right]
+            goes_on = len(units) > first and (not _has_text(words) or _ONLY_REFERS.fullmatch(words) is not None)
+            if goes_on:  # a full stop behind a citation, for example, or "See [1]."
                 units[-1].end = right
+            elif kind == "head" or _has_text(words):
+                units.append(_Unit("heading" if kind == "head" else kind.removesuffix(" without head"), left, right))
         if kind == "head":
             head = units[-1]
         elif kind == "row":
@@ -847,7 +879,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         kind=explained(
             "What part of the answer it is.",
             {
-                "heading": "a heading or the head of a table",
+                "heading": "a heading, a short label in front of a sentence, as in **Speed.** North leads, or the head of a table",
                 "lead_in": "a sentence that ends with a colon",
                 "row": "a table row",
                 "sentence": "any other sentence",
