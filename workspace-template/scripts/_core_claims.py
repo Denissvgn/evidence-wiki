@@ -168,11 +168,13 @@ FINDINGS = {
     )
 }  # fmt: skip
 
+# "False positives" and "Fehlalarme" are results of a test, not a verdict.
+_NO_TEST_RESULT = "(?![ -]?(?:positi|negati|n[ée]gati|alarm))"
 # Regular expressions for words beside a quote that may reverse it, in English, Russian, German, French and Spanish.
 NEGATIONS = (
     r"no(?!\.\s?\d)", "not", "never", "none", "neither", "nor", "without", "cannot", "fails? to", "failed to", "failure to",
     "lack(?:s|ed)? of", "lack(?:s|ed)? evidence", "rather than", "instead of", "unlikely", "untrue", "unproven", "myth",
-    "(?:false(?:ly)?|falsch|fals[oa]s?|faux|fausses?)(?![ -]?(?:positi|negati|n[ée]gati|alarm))", "wrong that", "unwahr",
+    f"(?:false(?:ly)?|falsch|fals[oa]s?|faux|fausses?){_NO_TEST_RESULT}", "wrong that", "unwahr",
     "неверно", "ложн\\w+", "опроверг\\w+", "widerlegt",
     "den(?:y|ies|ied)", "refut(?:e|es|ed)", "disprov(?:e|es|ed)", "rul(?:e|es|ed) out", "не", "нет", "ни", "без", "никогда",
     "nicht", "kein(?:e[mnrs]?)?", "nie(?:mals)?", "ohne", "weder", "statt", "(?-i:ne)", "pas(?!-de-)", "aucune?", "jamais",
@@ -204,9 +206,9 @@ _NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b|\bn['’](?=[
 _NEGATION_BEHIND = re.compile(
     r"(?<!,)(?<!,\s)\b(?:(?P<far>nicht|nie|niemals|keine[mnrs]?)|not|pas|не(?=\s(?:\d|[ав]\b|на\b|к\b|из\b)))\b"
     r"|\b(?:never|cannot|никогда|не(?!\s(?:\d|[ав]\b|на\b|к\b|из\b))|jamais|nunca|jamás)\b|n['’]t\b"
-    r"|\b(?:absent|untrue|false|wrong|incorrect|denied|refuted|disproved|disproven|unproven|rejected|ruled\sout"
+    r"|\b(?:absent|untrue|wrong|incorrect|denied|refuted|disproved|disproven|unproven|rejected|ruled\sout"
     r"|(?:in|under)\sno\s(?:way|case|circumstances?|event)|at\sno\s(?:time|point)|by\sno\smeans"
-    r"|falsch|unwahr|widerlegt|fehlt|fehlen|faux|fausses?|fals[oa]s?|desmentid[oa]s?"
+    rf"|(?:false|falsch|faux|fausses?|fals[oa]s?){_NO_TEST_RESULT}|unwahr|widerlegt|fehlt|fehlen|desmentid[oa]s?"
     r"|неверн\w+|ложн\w+|опроверг\w+|отсутству\w+)\b",
     re.IGNORECASE,
 )
@@ -265,6 +267,9 @@ _PLAIN_GROUP_AFTER = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3
 _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]")
 # "can" is a part of "can't".
 _NOT = re.compile(r"['’][tT](?!\w)")
+# 1兆2,300億 and 3万5000 go on behind each of these signs.
+_LARGE_SIGNS = "百千万萬亿億兆"
+_PART_BEHIND = re.compile(rf"\d[{_LARGE_SIGNS}](?=\d)")
 _LIST_MARKER = re.compile(r"\d{1,3}(?:\.\d{1,3})*\.")
 _BLANKS = re.compile(r"\s*+")
 _LAST_WORD = re.compile(r"[^\s(\[«“\"]*\Z")
@@ -588,6 +593,8 @@ def _cut(text: str, start: int, end: int) -> str | None:
         wounds.add("number")
     if text[end - 1].isdecimal() and _BELONGS_TO_NUMBER.match(text, end):
         wounds.add("number")
+    if any(place > 1 and _PART_BEHIND.match(text, place - 2) for place in (start, end)):
+        wounds.add("number")
     if text[end - 1].isalpha() and _NOT.match(text, end):
         wounds.add("word")
     return "number" if "number" in wounds else "word" if "word" in wounds else None
@@ -678,6 +685,7 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
     if needle[0].isdecimal():
         before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})", rf"(?<!{_MINUS.pattern}{back})"]
         before += [rf"(?<!{_MINUS.pattern}{sign}{back})" for sign in _CURRENCIES_IN_FRONT]
+        before.append(rf"(?<!\d[{_LARGE_SIGNS}]{back})")
         if _THREE_DIGITS.match(needle):
             before.append(rf"(?<!\d['’]{back})")
     if _AMOUNT.match(needle):
@@ -690,8 +698,10 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
         after.append(f"(?!{mark}{word})")
     if needle[-1].isdecimal():
         after += [r"(?!\d)", r"(?![.,]\d)", f"(?!{_BELONGS_TO_NUMBER.pattern})"]
-    if needle[-1] in ".," and needle[-2].isdecimal():
+    if needle[-1] in f".,{_LARGE_SIGNS}" and needle[-2:-1].isdecimal():
         after.append(r"(?!\d)")
+    if needle in tuple(_LARGE_SIGNS):
+        after.append(rf"(?:(?<!\d{back})|(?!\d))")
     if needle[-1].isalpha():
         after.append(f"(?!{_NOT.pattern})")
     return re.compile("".join([passage, *after, *before]))

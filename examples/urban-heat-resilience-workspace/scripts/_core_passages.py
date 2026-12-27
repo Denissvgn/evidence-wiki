@@ -346,7 +346,18 @@ def _is_inside(text: str, place: int) -> bool:
 
 
 def _cuts(text: str, start: int, end: int) -> bool:
-    """Whether the check of quotes would say that a part of a text cuts a word or a number."""
+    """Whether the check of quotes would say that a part of a text, without a blank at its ends, cuts something.
+
+    A part that starts with the "million" of "5 million" leaves out its number, which no quote is told. One blank at most
+    stands between the parts of a number.
+    """
+    before = start - 1 if start and text[start - 1].isspace() else start
+    start += start < end and text[start].isspace()
+    end -= start < end and text[end - 1].isspace()
+    if start == end:
+        return False
+    if before and text[before - 1].isdecimal() and _core_claims._BELONGS_TO_NUMBER.match(text, before):
+        return True
     return _core_claims._cut(text, start, end) is not None or _core_claims._may_cut_number(text, start, end)
 
 

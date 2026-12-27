@@ -476,6 +476,30 @@ ENDS = {
 }
 
 
+@pytest.mark.parametrize(
+    "text, query, shown, left_out",
+    [
+        ("filler " * 85 + "alpha " + "x" * 77 + " 5 million and more " + "filler " * 85, "alpha", "x", "5"),
+        ("filler " * 85 + "alpha " + "x" * 78 + " 5 % and more " + "filler " * 85, "alpha", "x", "5"),
+        ("filler " * 85 + "alpha " + "x" * 75 + " 1 200 000 and more " + "filler " * 85, "alpha", "x", "1"),
+        ("filler " * 85 + "cost 5 million " + "x" * 33 + " alpha " + "filler " * 85, "alpha", "x", "million"),
+        ("窓" * 300 + "電力" + "の" * 78 + "1兆2,300億円です。" + "窓" * 300, "電力", "の", "1兆"),
+        ("窓" * 300 + "1兆2,300億円" + "の" * 35 + "電力" + "窓" * 300, "電力", "の", "300億"),
+    ],
+    ids=["a scale word", "a percent sign", "groups of digits", "behind its number", "Japanese end", "Japanese start"],
+)
+def test_a_passage_holds_all_of_a_number_or_nothing_of_it(text, query, shown, left_out):
+    (passage,) = find([text], query, 128, 1)["passages"]
+    assert query in passage["text"] and shown in passage["text"] and left_out not in passage["text"].split(query)[-1 if left_out in text.split(query)[1] else 0]
+
+
+def test_blanks_at_the_ends_of_a_window_take_no_time():
+    text = "alpha 5" + " " * 1_000_000 + "million alpha" + " " * 1_000_000
+    started = time.process_time()
+    assert find([text], "alpha", 4096, 16)["passages"]
+    assert time.process_time() - started < 20
+
+
 @pytest.mark.parametrize("language", list(ENDS))
 def test_every_passage_can_be_quoted_without_a_cut(language):
     choose = random.Random(7)  # noqa: S311
@@ -485,7 +509,7 @@ def test_every_passage_can_be_quoted_without_a_cut(language):
         text = blank.join(choose.choice(ENDS[language]) for _ in range(140))
         for passage in find([text], "kiln 窯の 電力量 печь", choose.choice([128, 131, 200]), 4)["passages"]:
             location = {name: passage[name] for name in ("text_index", "start", "end")}
-            given = {"source": "s", "quote": passage["text"], "location": location, "absent_from": []}
+            given = {"source": "s", "quote": passage["text"].strip(), "location": location, "absent_from": []}
             checked = C.check_claims(
                 {
                     "schema_version": "evidence-check-claims-request/v1",

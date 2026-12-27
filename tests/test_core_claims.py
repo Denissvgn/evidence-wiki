@@ -423,6 +423,13 @@ def test_the_sentence_around_a_quote_has_an_end():
     assert len(checked["evidence"][0]["sentence"]) == 2 * 1000 + len("a quote of words")
 
 
+def test_a_quote_holds_all_of_a_number_with_large_signs():
+    body = "売上高は1兆2,300億円、来場者は3万5000人だった。"
+    for quoted, expected in (("1兆2,300億円", []), ("売上高は1兆", ["quote_cuts_number"]), ("2,300億円、来場者", ["quote_cuts_number"]), ("来場者は3万", ["quote_cuts_number"]), ("5000人だった", ["quote_cuts_number"]), ("来場者は3万5000人", [])):
+        found = [code for code in codes(check([source("s", body)], claim("x", quote("s", quoted)))[0]) if code.startswith("quote_cuts")]
+        assert found == expected, quoted
+
+
 def test_the_quick_search_finds_the_same_whole_places():
     choose = random.Random(3)  # noqa: S311
     pieces = [
@@ -456,6 +463,9 @@ def test_the_quick_search_finds_the_same_whole_places():
         "e",
         "\u0301",
         "数",
+        "兆",
+        "2万",
+        "3億5",
         "ก",
         "'t",
         "’t",
@@ -1458,6 +1468,9 @@ def test_only_numbers_in_words_that_were_not_read_are_listed():
         ("Der Strompreis wird 2025 nach Angaben der Regierung nicht erhöht.", "Der Strompreis wird 2025", "quote_stops_before_negation"),
         ("Der Eintritt ist frei, eine Anmeldung ist nicht nötig.", "Der Eintritt ist frei", None),
         ("Die Firma baut 300 Häuser und will sie nicht verkaufen.", "Die Firma baut 300 Häuser", None),
+        ("The test gave 5 false positives in May.", "The test gave 5", None),
+        ("The scanner raised 5 false alarms in May.", "The scanner raised 5", None),
+        ("Die Prüfung ergab 5 falsch-positive Werte im Mai.", "Die Prüfung ergab 5", None),
         ("The firm builds 300 houses and does not sell them.", "The firm builds 300 houses", None),
         ("Die Annahme, dass das Mittel hilft, ist falsch.", "dass das Mittel hilft", "quote_stops_before_negation"),
         ("L'idée que le vaccin protège est fausse.", "le vaccin protège", "quote_stops_before_negation"),
