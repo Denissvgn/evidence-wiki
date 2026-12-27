@@ -601,8 +601,8 @@ def _read(answer: str, facts: int) -> tuple[dict[str, Any] | None, _Answer | Non
 # --------------------------------------------------------------------------- judging
 
 
-# The result of a calculation, whether it is certain, and the numbers of the facts its inputs are from.
-_Results = list[tuple[Number, bool, frozenset[int]]]
+# The result of a calculation, how certain it is, and the numbers of the facts its inputs are from.
+_Results = list[tuple[Number, str, frozenset[int]]]
 
 
 class _Scope(_core_claims._Numbers):
@@ -610,15 +610,20 @@ class _Scope(_core_claims._Numbers):
 
     def __init__(self, facts: dict[int, _Fact], scope: tuple[int, ...], results: _Results) -> None:
         inside = frozenset(scope)
-        super().__init__([], [(result, certain) for result, certain, used in results if used <= inside], [])
+        super().__init__([], [(result, standing) for result, standing, used in results if used <= inside], [])
         self._facts, self._scope, self._inside = facts, scope, inside
-        self._elsewhere = [(result, used) for result, certain, used in results if certain and not used <= inside]
+        self._elsewhere = [
+            (result, used) for result, standing, used in results if standing == SAME and not used <= inside
+        ]
 
     def _values(self) -> Iterable[list[Decimal]]:
         return (self._facts[fact].values for fact in self._scope)
 
     def judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         """Where a number was found, the code of the finding this leads to, and the fact that shows it."""
+        calculated = self._calculated(number)
+        if calculated == _core_claims.DOUBTED:
+            return "unclear", "number_unclear", None
         close: dict[str, int] = {}
         for fact in self._scope:
             found = self._facts[fact].relation(number)
@@ -626,7 +631,6 @@ class _Scope(_core_claims._Numbers):
                 return "evidence", None, None
             if found is not None:
                 close.setdefault(found, fact)
-        calculated = self._calculated(number)
         if calculated == SAME:
             return "calculation", "number_from_calculation", None
         for relation in (ROUNDED, UNCLEAR):
@@ -660,11 +664,11 @@ def _calculations(
     findings = []
     for index, calculation in enumerate(given):
         used = frozenset(source["fact_number"] for source in calculation["inputs"].values())
-        code, number, certain = _core_claims._calculation(calculation, stated, facts, "fact_number")
+        code, number, standing = _core_claims._calculation(calculation, stated, facts, "fact_number")
         if code is not None:
             findings.append(_core_claims._finding(code, f"/calculations/{index}"))
         elif number is not None:
-            results.append((number, certain, used))
+            results.append((number, standing, used))
     return results, findings
 
 

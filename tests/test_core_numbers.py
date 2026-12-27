@@ -186,6 +186,10 @@ def test_what_no_calendar_or_clock_has_is_no_date_or_time(text):
         ("On May 5th", [("May 5th", "date")]), ("May 5th, 2020", [("May 5th, 2020", "date")]), ("May 5thousand", [("5thousand", "number")]), ("On May 5. It", [("May 5", "date")]), ("May 5, 6", [("May 5", "date"), ("6", "number")]),
         ("Im April 20 Fälle", [("20", "number")]), ("im April 20 Fälle", [("20", "number")]), ("In April 20 cases", [("April 20", "date")]), ("Tim April 20", [("April 20", "date")]),
         ("Im Mai 20 Fälle", [("20", "number")]), ("En mayo 20 casos", [("20", "number")]), ("5 Mars 2020", [("5 Mars 2020", "date")]),
+        # The point behind the whole name of a month ends a sentence, that of a short name does not.
+        ("in March. 1200 came", [("1200", "number")]), ("in Sept. 2019", [("Sept. 2019", "date")]), ("in Mar. 2019", [("Mar. 2019", "date")]), ("in May. 2019 was", [("2019", "number")]), ("июля. 2019", [("2019", "number")]),
+        ("am 8. Mai. 2019 war", [("8. Mai", "date"), ("2019", "number")]), ("in June. 5 came", [("5", "number")]), ("on Jun. 5, 2019", [("Jun. 5, 2019", "date")]), ("5 März. 2019", [("5 März", "date"), ("2019", "number")]),
+        ("in March 5000 came", [("5000", "number")]), ("in March 1200", [("March 1200", "date")]), ("8月0日", [("8", "number"), ("0", "number")]),
         # Chinese and Japanese letters stand beside a date or time without a blank.
         ("午前10:15に", [("10:15", "time")]), ("截至2026-12-25日", [("2026-12-25", "date")]), ("は25.12.2026に", [("25.12.2026", "date")]), ("は25.12.26に", [("25.12.26", "date")]),
     ],
@@ -334,6 +338,44 @@ def test_a_day_may_have_its_month_from_a_date_beside_it(text, claims):
 
 def test_the_first_day_that_has_its_month_from_a_date_beside_it_is_shown():
     assert N.NumberIndex("5 and 8 May 2020. 5 and 9 May 2020").relation(one("5 May 2020")) == ("unclear", (0, 1))
+
+
+def test_percentages_and_points_are_known_in_several_languages():
+    for text, kind in (("3,5 por ciento", "percent"), ("3,5 pour cent", "percent"), ("3,5 Prozent.", "percent"), ("3,5 процента", "percent"), ("3,5 Prozentpunkten", "points"), ("3,5 points de pourcentage", "points"),
+                       ("3,5 puntos porcentuales", "points"), ("3,5 процентными пунктами", "points"), ("3,5 п.п.", "points"), ("3,5 п. п. в год", "points"), ("3,5 п.п", "number"), ("3,5 Prozentpunktes", "number"), ("3,5 points", "number")):
+        assert N.read_numbers(text)[0].kind == kind, text
+
+
+def test_a_sign_may_stand_in_front_of_the_currency():
+    for text, written, value in (
+        ("a loss of -$3 million", "-$3 million", "-3000000"), ("−€5.50", "−€5.50", "-5.50"), ("(-£2)", "-£2", "-2"), ("+$3", "+$3", "3"), ("-$.5", "-$.5", "-0.5"),
+        ("$5-$10", "5", "5"), ("a-$10", "10", "10"), ("- $10", "10", "10"), ("5%-$10", "5%", "5"), ("$-3", "-3", "-3"),
+    ):  # fmt: skip
+        number = N.read_numbers(text)[0]
+        assert (number.text, number.value, text[number.start : number.end]) == (written, Decimal(value), written), text
+    text = "It was $4, then -$3 million and $5."
+    index = N.NumberIndex(text)
+    for claim, relation, shown in (("$3 million", "unclear", "-$3 million"), ("-$3 million", "same", "-$3 million"), ("$5", "same", "5"), ("-$5", "unclear", "5")):
+        found = index.relation(one(claim))
+        assert (found[0], text[slice(*found[1])]) == (relation, shown), claim
+
+
+def test_two_digits_of_a_year_stand_for_the_near_one():
+    assert [one(text).value[0] for text in ("24.12.85", "24.12.69", "24.12.68", "24.12.26", "24.12.00")] == [1985, 1969, 2068, 2026, 2000]
+
+
+def test_an_exponent_counts_for_every_reading():
+    number = one("1.5e3 m")
+    assert (number.value, number.others, number.places) == (Decimal(1500), (Decimal(1500000000),), -2)
+    assert one("1.234e3").swapped == (Decimal(1234000), -3)
+
+
+def test_the_fields_of_a_row_may_have_decimals():
+    for text, fields in (("3,125.00,EUR", ["3", "125.00"]), ("[5,120.5]", ["5", "120.5"]), ("a,-5,120.5,b", ["-5", "120.5"])):
+        assert [number.text for number in N.read_numbers(text)] == fields, text
+        index = N.NumberIndex(text)
+        assert all(index.relation(one(field))[0] == "same" for field in fields) and index.relation(one("5120.5")) is None
+    assert [number.text for number in N.read_numbers("5,120.5 of them, 3,125.00 of those")] == ["5,120.5", "3,125.00"]
 
 
 def test_a_letter_behind_a_number_can_be_read_as_a_scale():

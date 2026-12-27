@@ -193,6 +193,171 @@
    ]
   },
   {
+   "claims": [
+    {
+     "id": "cpi-annual-rate",
+     "text": "The October 2026 release says the annual CPI rate rose to 3.6% from 3.5% in September.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The Consumer Prices Index (CPI) rose by 3.6% in the 12 months to October 2026, up from 3.5% the previous month.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "motor-fuel-annual-rate",
+     "text": "The October 2026 release says the annual rate for overall motor fuel prices rose to 33.2% from 29.8% in September, a rise of 3.4 percentage points.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "overall motor fuel prices rising by 33.2% in the 12 months to October 2026, compared with a rise of 29.8% the previous month",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": [
+      {
+       "result": "3.4%",
+       "expression": "new - old",
+       "inputs": {
+        "new": {
+         "evidence_index": 0,
+         "number": "33.2%"
+        },
+        "old": {
+         "evidence_index": 0,
+         "number": "29.8%"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "petrol-rise",
+     "text": "The October 2026 release says the average price of petrol rose by 5.2 pence per litre between September and October 2026.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The average price of petrol rose by 5.2 pence per litre between September and October 2026, compared with a rise of 0.7 pence per litre between September and October 2025.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "petrol-level",
+     "text": "The October 2026 release says the average petrol price stood at 174.7 pence per litre in October 2026.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The average price stood at 174.7 pence per litre in October 2026.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "diesel-rise",
+     "text": "The October 2026 release says diesel prices rose by 7.0 pence per litre in October 2026 and the average price stood at 199.5 pence per litre.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Diesel prices rose by 7.0 pence per litre in October 2026, compared with a rise of 1.2 pence per litre in October 2025.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The average price stood at 199.5 pence per litre in October 2026.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "diesel-record",
+     "text": "The October 2026 release says the diesel price of 199.5 pence per litre is the highest recorded since records began in January 1996, a statement that the September release does not make.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "This is the highest price recorded since our records began in January 1996.",
+       "location": null,
+       "absent_from": [
+        "september"
+       ]
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "cpi-goods-rate",
+     "text": "The October 2026 release says the CPI goods annual rate rose from 3.2% to 3.5%.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "the CPI goods annual rate rose from 3.2% to 3.5%",
+       "location": null,
+       "absent_from": [
+        "september"
+       ]
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "motor-fuel-record-rise",
+     "text": "The October 2026 release says the rise in motor fuel prices over 12 months is the largest annual rise since July 2022, a statement that the September release does not make.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "This is the largest annual rise since July 2022.",
+       "location": null,
+       "absent_from": [
+        "september"
+       ]
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "cause-tobacco-duty",
+     "text": "The October 2026 release says the rise in the tobacco price may have been influenced by the timing of an increase in tobacco duty that took effect on 1 October 2026, a cause that stands only in the October release.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The rise was possibly influenced by the timing of an increase in tobacco duty, which took effect on 1 October 2026.",
+       "location": null,
+       "absent_from": [
+        "september"
+       ]
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "cause-electricity-vat",
+     "text": "The October 2026 release says the cut in VAT on electricity from 5% to 0% from 1 October 2026 contributed to the downward effect from electricity, a cause that stands only in the October release.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The government’s announcement that Value Added Tax (VAT) on electricity would be reduced from 5% to 0% from 1 October 2026 contributed to this downward effect.",
+       "location": null,
+       "absent_from": [
+        "september"
+       ]
+      }
+     ],
+     "calculations": []
+    }
+   ]
+  },
+  {
    "answer": "The annual CPI rate rose to 3.6% from 3.5%, a rise of 0.1 percentage points [1]. The annual rate for overall motor fuel prices rose to 33.2% from 29.8%, a rise of 3.4 percentage points [2]. Petrol rose by 5.2 pence per litre to an average of 174.7 pence per litre [3, 4]. Diesel rose by 7.0 pence per litre to an average of 199.5 pence per litre, the highest recorded since records began in January 1996 [5, 6]. Only the October release reports that the CPI goods annual rate rose from 3.2% to 3.5% and that the rise in motor fuel prices is the largest annual rise since July 2022 [7, 8]. Only the October release gives the tobacco duty timing and the cut in VAT on electricity as causes of price movements [9, 10].",
    "calculations": [
     {

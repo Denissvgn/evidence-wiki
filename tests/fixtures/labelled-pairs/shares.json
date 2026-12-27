@@ -37,8 +37,8 @@
    "unclear": 26
   },
   "digit changed": {
-   "note": 57,
-   "problem": 208,
+   "note": 56,
+   "problem": 209,
    "unclear": 70
   },
   "digits in the wrong order": {
@@ -57,9 +57,8 @@
    "unclear": 57
   },
   "percent sign added": {
-   "note": 1,
-   "problem": 18,
-   "unclear": 191
+   "problem": 1,
+   "unclear": 209
   },
   "quote cut in a number": {
    "problem": 264,
@@ -79,9 +78,9 @@
    "unclear": 13
   },
   "unit": {
-   "nothing": 15,
-   "problem": 2,
-   "unclear": 31
+   "nothing": 14,
+   "problem": 1,
+   "unclear": 33
   }
  },
  "comparisons": {

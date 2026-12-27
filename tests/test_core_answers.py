@@ -688,7 +688,14 @@ def test_a_calculation_may_leave_out_the_sign_of_a_percentage():
     given = calculation("0.1", "a - b", a=(1, "3.6"), b=(2, "3.5"))
     assert codes(check("Up by 0.1 percentage points [1, 2].", named, [given])) == ["number_from_calculation"]
     given = calculation("0.1", "a - b", a=(3, "3.6"), b=(4, "3.5"))
-    assert "calculation_unused" in codes(check("Up by 0.1 percentage points [3, 4].", named, [given]))
+    assert codes(check("Up by 0.1 percentage points [3, 4].", named, [given])) == ["number_unclear"]
+
+
+def test_a_result_of_another_kind_is_a_doubt_even_where_the_fact_has_the_number():
+    known = ["The rate rose from 29.8% to 33.2%. Exports grew by 3.4%."]
+    given = calculation("3.4 percentage points", "a - b", a=(1, "33.2%"), b=(1, "29.8%"))
+    assert codes(check("The rate rose by 3.4% [1].", known, [given])) == ["number_unclear"]
+    assert codes(check("The rate rose by 3.4 percentage points [1].", known, [given])) == ["number_from_calculation"]
 
 
 def test_what_fits_only_by_an_open_reading_of_a_fact_is_unclear():

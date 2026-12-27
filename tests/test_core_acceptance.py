@@ -61,14 +61,16 @@ def test_a_run_ends_by_itself_with_checked_claims_and_a_checked_answer(ended, na
 
 def test_the_runs_hold_a_repair_a_comparison_and_calculations(ended):
     """What the recorded answers happen to show; without one of these, the runs would test less than they say."""
-    host, _, _ = ended["drivers"]
-    assert outcomes(host, "check_claims") == ["problem", "note"]
-    compared = next(result for name, _, result in host.calls if name == "compare_rounds")
-    assert {claim["id"]: claim["state"] for claim in compared["claims"]}["petrol-rise"] == "changed"
-    assert compared["removed_findings"] == 0
+    # The one corrected its quote, the other took back a calculation that nothing needed.
+    for name, first, claim, removed in (("drivers", "problem", "petrol-rise", 0), ("prices", "unclear", "cpi-annual-rate", 1)):
+        host, _, _ = ended[name]
+        assert outcomes(host, "check_claims") == [first, "note"]
+        compared = next(result for operation, _, result in host.calls if operation == "compare_rounds")
+        assert [item["id"] for item in compared["claims"] if item["state"] == "changed"] == [claim]
+        assert compared["removed_findings"] == removed
     claims = [claim for _, end, _ in ended.values() for claim in end["claims"]]
     assert sum(bool(item["absent_from"]) for claim in claims for item in claim["evidence"]) >= 5
-    assert sum(len(claim["calculations"]) for claim in claims) >= 3
+    assert sum(len(claim["calculations"]) for claim in claims) >= 2
     assert any(end["calculations"] for _, end, _ in ended.values())
 
 
@@ -124,8 +126,7 @@ def with_errors(claim: dict[str, Any], language: str, sources: list[str]) -> lis
         if other != first["source"]:
             with_evidence("another source named", source=other)
     for index, given in enumerate(claim["calculations"]):
-        if not given["expression"].count("-") == 1:
-            continue
+        assert given["expression"].count("-") == 1
         turned = {**given, "expression": given["expression"].replace("-", "+")}
         copies.append(("a sum for a difference", {**claim, "calculations": [*claim["calculations"][:index], turned, *claim["calculations"][index + 1:]]}))
     return copies
@@ -148,6 +149,26 @@ def test_every_planted_error_in_a_claim_is_found(ended, name):
 
 
 @pytest.mark.parametrize("name", RUNS)
+def test_a_quote_is_found_at_its_place_and_nowhere_else(ended, name):
+    """The recorded model names no locations, so the places at which the first round found its quotes stand in for them."""
+    sources, claims = recorded.sources_of(recorded.load(name)), ended[name][1]["claims"]
+    right = list(checked(sources, claims))
+    for claim, before in zip(claims, right, strict=True):
+        held, wanted = claim["evidence"][0], before["evidence"][0]["position"]
+        texts = next(source["texts"] for source in sources if source["id"] == held["source"])
+        elsewhere = next(index for index, text in enumerate(texts) if held["quote"] not in text)
+        for place, expected in (
+            ({key: wanted[key] for key in ("text_index", "start", "end")}, set()),
+            ({"text_index": wanted["text_index"], "start": 0, "end": len(texts[wanted["text_index"]])}, set()),
+            ({"text_index": wanted["text_index"], "start": wanted["start"], "end": wanted["end"] - 12}, {"quote_not_at_anchor"}),
+            ({"text_index": elsewhere, "start": 0, "end": len(texts[elsewhere])}, {"quote_not_at_anchor"}),
+        ):
+            moved = {**claim, "evidence": [{**held, "location": place}, *claim["evidence"][1:]]}
+            found = {finding["code"] for finding in added(before, next(checked(sources, [moved])))}
+            assert {code for code in found if code.startswith("quote")} == expected, (claim["id"], place)
+
+
+@pytest.mark.parametrize("name", RUNS)
 def test_every_planted_error_in_the_answer_is_found(ended, name):
     end = ended[name][1]
     answer = end["answer"]
@@ -162,8 +183,23 @@ def test_every_planted_error_in_the_answer_is_found(ended, name):
         before, after = answer[: citation.start()], answer[citation.end():]
         assert "sentence_uncited" in found(before + after)
         assert "citation_unknown" in found(f"{before} [{len(end['facts']) + 1}]{after}")
+    # Another fact cited, where the sentence has a number that this fact lacks.
+    numbers = [set(re.findall(r"\d+[.,]\d", fact["text"])) for fact in end["facts"]]
+    moved = 0
+    for citation in citations:
+        first = answer.rfind("]", 0, citation.start()) + 1
+        for number in set(re.findall(r"\d+[.,]\d", answer[first : citation.start()])):
+            other = next((place for place, held in enumerate(numbers, 1) if number not in held), None)
+            if other is not None and any(number in held for held in numbers):
+                codes = found(f"{answer[: citation.start()]} [{other}]{answer[citation.end():]}")
+                assert {"number_in_other_fact", "number_unclear"} & set(codes), number
+                moved += "number_in_other_fact" in codes
+    # A last digit changed so that no fact has the number.
     held = json.dumps(end["facts"], ensure_ascii=False)
-    for number in re.finditer(r"\d+[.,]\d", answer):
-        other = number[0][:-1] + str((int(number[0][-1]) + 5) % 10)
-        if other not in held:
-            assert set(found(answer[: number.start()] + other + answer[number.end():])) & {"number_not_found", "number_looks_computed", "number_unclear", "calculation_unused"}, other
+    places = list(re.finditer(r"\d+[.,]\d", answer))
+    changed = 0
+    for number in places:
+        other = next(new for digit in "5678901234" if (new := number[0][:-1] + digit) not in held and new != number[0])
+        changed += 1
+        assert set(found(answer[: number.start()] + other + answer[number.end() :])) & {"number_not_found", "number_looks_computed", "number_unclear", "calculation_unused"}, other
+    assert moved >= 3 and changed == len(places) >= 6
