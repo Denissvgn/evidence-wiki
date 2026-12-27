@@ -1839,7 +1839,7 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
             letter = _LETTERS_OF_UNITS.get(wanted.unit) if wanted.unit == seen.unit else None
             named = {wanted.mark, seen.mark} == {"", letter}
             return SAME if named and shown else alike  # "6.87 metres" for "6.87 m"
-        if rounds_to(seen.value, wanted.value, wanted.places):
+        if rounds_to(seen.value, wanted.value, wanted.places, whole_zeros=not _has_decimals(wanted)):
             years = not wanted.mark and _is_year(wanted.text) and _is_year(seen.text)
             exact = years or _says_all_or_nothing(wanted.kind, wanted.value)
             return ROUNDED if alike == SAME and not exact else UNCLEAR
@@ -1849,7 +1849,9 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
         wanted.kind == seen.kind
         and not (wanted.listed or seen.listed)
         and any(
-            rounds_to(exact.value.copy_abs(), short.value.copy_abs(), short.places)
+            rounds_to(
+                exact.value.copy_abs(), short.value.copy_abs(), short.places, whole_zeros=not _has_decimals(short)
+            )
             for short in (wanted, _as_whole(wanted))
             for exact in (seen, _as_whole(seen))
             if short is not None and exact is not None
@@ -1878,6 +1880,11 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
         if short is not None and seen.firm and rounds_to(seen.value.copy_abs(), short.value.copy_abs(), short.places):
             return UNCLEAR  # "88.2 %" for 0.8823
     return None
+
+
+def _has_decimals(number: Number) -> bool:
+    """Whether a number with a scale is written with decimals: 2.500 million, whose zeros say that it is exact."""
+    return number.swapped is None and _unscaled(number) is not None
 
 
 def _unscaled(number: Number) -> Number | None:
@@ -2056,13 +2063,13 @@ def _is_year(text: str) -> bool:
     return len(text) == 4 and text.isdecimal() and 1800 <= int(text) < 2100
 
 
-def _rounding_range(short: Decimal, places: int) -> tuple[Decimal, Decimal]:
+def _rounding_range(short: Decimal, places: int, whole_zeros: bool = True) -> tuple[Decimal, Decimal]:
     """The smallest and the largest number that can round to ``short``, by the rules of ``rounds_to``."""
     size, do = short.copy_abs(), _ARITHMETIC
     half = Decimal((0, (5,), -places - 1))
     low, high = do.subtract(size, half), do.add(size, half)
     whole = str(_written_whole(size, places))
-    if len(whole) > 2 and (zeros := len(whole) - len(whole.rstrip("0"))):
+    if whole_zeros and len(whole) > 2 and (zeros := len(whole) - len(whole.rstrip("0"))):
         half = Decimal((0, (5,), zeros - places - 1))
         low = do.max(do.subtract(size, half), do.divide(do.multiply(size, 20), Decimal(21)))
         high = do.min(do.add(size, half), do.divide(do.multiply(size, 20), Decimal(19)))
@@ -2070,10 +2077,12 @@ def _rounding_range(short: Decimal, places: int) -> tuple[Decimal, Decimal]:
 
 
 @functools.lru_cache(maxsize=1024)
-def _rounding(short: Decimal, places: int) -> tuple[Decimal, Decimal, bool, bool]:
+def _rounding(short: Decimal, places: int, whole_zeros: bool = True) -> tuple[Decimal, Decimal, bool, bool]:
     """The same range, and whether each of its ends rounds to ``short`` too. One number is looked for in many texts."""
-    low, high = _rounding_range(short, places)
-    with_low, with_high = (end == short or rounds_to(end, short, places) for end in (low, high))
+    low, high = _rounding_range(short, places, whole_zeros)
+    with_low, with_high = (
+        end == short or rounds_to(end, short, places, whole_zeros=whole_zeros) for end in (low, high)
+    )
     return low, high, with_low, with_high
 
 
@@ -2834,8 +2843,10 @@ class NumberIndex:
         value = wanted.value.copy_negate() if turned else wanted.value
         alike: dict[int, int] = {}
         nearly: dict[int, int] = {}
-        for group, marks in self._sizes.get(kind, {}).items():
-            low, high, with_low, with_high = _rounding(value, wanted.places)
+        if kind not in self._sizes:
+            return alike, nearly
+        low, high, with_low, with_high = _rounding(value, wanted.places, not _has_decimals(wanted))
+        for group, marks in self._sizes[kind].items():
             for mark, found in ((wanted.mark, alike), (None, nearly), *([] if scaled else [(_OPEN_POINT, alike)])):
                 if mark not in marks:
                     continue
