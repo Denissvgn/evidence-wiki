@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal
@@ -53,14 +54,19 @@ from _core_numbers import (
     NumberIndex,
     by_scale,
     compare_numbers,
+    count_behind_month,
     digits_of,
     full_year,
     has_names_with_digits,
+    has_number_words,
+    has_small_number_words,
+    is_endless_fraction,
     not_read,
     number_meant,
     parts_of_list,
     read_numbers,
     rounds_to,
+    times_apart,
     turned,
     two_years,
 )
@@ -114,7 +120,7 @@ FINDINGS = {
          "The quote starts or ends inside a number, or leaves out its sign, percent sign or scale word."),
         ("quote_cuts_word", "problem", "exact", "fix_quote", "The quote starts or ends inside a word."),
         ("quote_may_cut_number", "unclear", "guess", "fix_quote",
-         "What stands beside a number at an end of the quote may belong to it, as in 1 200 or 2.4 m."),
+         "What stands beside a number at an end of the quote may belong to it, as in 1 200, 2.4 m or the range 5–10%."),
         ("quote_short", "unclear", "guess", "fix_quote",
          "The quote has fewer than 3 words or 12 characters and is no whole sentence or line."),
         ("quote_ambiguous", "unclear", "exact", "fix_location",
@@ -148,14 +154,17 @@ FINDINGS = {
          "The number is not in the evidence but could follow from numbers in the quotes or cited facts."),
         ("number_not_in_given_part", "unclear", "exact", "find_evidence",
          "The number is not in the evidence, and a source named is incomplete."),
-        ("number_not_found", "problem", "guess", "fix_claim", "The number is neither in the evidence nor in a calculation."),
+        ("number_not_found", "problem", "guess", "fix_claim",
+         "The number was looked for in digits and is neither in the evidence nor in a calculation. The source may still "
+         "write it in words."),
         ("calculation_wrong", "problem", "exact", "fix_claim", "The calculation gives another result."),
         ("calculation_input_not_found", "problem", "exact", "record_calculation",
          "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
-         "The calculation cannot be read, uses more than + - * / and the numbers that are allowed, or does not use every "
-         "input. Allowed are 100 and 1000; 2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 to multiply or divide by; and the "
-         "number of inputs to divide by, for an average."),
+         "The calculation cannot be read or done. It may use only its inputs, all of them, + - * / and some numbers: 100 and "
+         "1000; 2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 to multiply or divide by; and the number of inputs to divide by, for "
+         "an average. It is also refused if it divides by zero, has more than 16 operations, or takes something from itself or "
+         "divides it by itself, as in a - a."),
         ("calculation_unused", "problem", "exact", "record_calculation",
          "The text does not hold the result of the calculation, and has a number that the evidence does not show."),
         ("calculation_not_needed", "unclear", "exact", "drop_calculation",
@@ -207,6 +216,8 @@ _NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b|\bn['’](?=[
 _NEGATION_BEHIND = re.compile(
     r"(?<!,)(?<!,\s)\b(?:(?P<far>nicht|nie|niemals|keine[mnrs]?)|not|pas|не(?=\s(?:\d|[ав]\b|на\b|к\b|из\b)))\b"
     r"|\b(?:never|cannot|никогда|не(?!\s(?:\d|[ав]\b|на\b|к\b|из\b))|jamais|nunca|jamás)\b|n['’]t\b"
+    # The Spanish "no" stands in front of a verb: "no está demostrado".
+    r"|\bno\s(?:est[áa]n?|es|son|fue(?:ron)?|eran?|ha[ny]?|hay|se|puede[n]?|pudo|tiene[n]?|existe[n]?|funciona|queda|qued[óo]|lo|la|los|las|le)\b"
     r"|\b(?:absent|untrue|wrong|incorrect|denied|refuted|disproved|disproven|unproven|rejected|ruled\sout"
     r"|(?:in|under)\sno\s(?:way|case|circumstances?|event)|at\sno\s(?:time|point)|by\sno\smeans"
     rf"|(?:false|falsch|faux|fausses?|fals[oa]s?){_NO_TEST_RESULT}|unwahr|widerlegt|fehlt|fehlen|desmentid[oa]s?"
@@ -225,6 +236,10 @@ _SPACELESS = re.compile(f"[{SPACELESS}]")
 # Raised digits are a power behind 10 and behind one digit, and belong to a unit such as "km²" and to a single letter. Behind
 # any other number or word they mostly are the mark of a footnote.
 _RAISED_DIGITS = "¹²³⁴⁵⁶⁷⁸⁹⁰"
+_RAISED_RUN = re.compile(f"[{_RAISED_DIGITS}]+")
+# Normalizing makes "US¹" to "us1". Where that hides a quote, the marks of footnotes are such signs, which belong to no word.
+_AS_MARKS = {ord(digit): chr(0xE000 + unicodedata.digit(digit)) for digit in _RAISED_DIGITS}
+_FROM_MARKS = {ord(sign): chr(unicodedata.digit(chr(digit)) + ord("0")) for digit, sign in _AS_MARKS.items()}
 _LAST_LETTERS = re.compile(r"[^\W\d_]+\Z")
 _UNITS_WITH_POWERS = re.compile(
     r"[^\W\d_]|[kcdmnµμh]m|ft|in|yd|mi|sec|min|hr|[kmµμ]g|ml|[km]w|k?pa|mol|hz|[kmgt]?ev|ha|px|pixels?|км|см|мм|дм|га|сек|кг"
@@ -232,7 +247,7 @@ _UNITS_WITH_POWERS = re.compile(
     re.IGNORECASE,
 )
 _BELONGS_TO_NUMBER = re.compile(
-    rf"\s?(?:[{PERCENT_SIGNS}‰]|(?i:{'|'.join([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS])})\b)|['’]\d{{3}}(?!\d)"
+    rf"\s?[{PERCENT_SIGNS}‰]|[\s-]?(?i:{'|'.join([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS])})\b|['’]\d{{3}}(?!\d)"
     rf"|(?:(?<=(?<![\w.,])\d)|(?<=(?<![\w.,])10)|(?=[^{_RAISED_DIGITS}])){RAISED}"
 )
 _MAY_BELONG_TO_NUMBER = re.compile(rf"\s?{OPEN_SCALE}|[ \u00a0\u202f\u2009]\d{{3}}(?!\d)|{RAISED}")
@@ -266,6 +281,20 @@ _GROUP_BEFORE = re.compile(r"\d['’]")
 _PLAIN_GROUP_BEFORE = re.compile(r"(?<![\d.,])\d{1,3}[ \u00a0\u202f\u2009]\Z")
 _PLAIN_GROUP_AFTER = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})*\Z")
 _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]")
+# The first number of a range with what stands in front of the second: "5–", "5% – ", "5 to ", "between 5 and ". In "rose by
+# 5% to 10 million" there is none.
+_DASH = r"(?:[-‐‑–—]|\s[-‐‑–—]\s)"
+_TO = r"\s(?:to|bis|до|à|a)\s"
+_BETWEEN = rf"\b(?:between|zwischen|entre|между)\s[^\s\d]?[\d.,]+(?:\s?[{PERCENT_SIGNS}‰])?"
+_AND = r"\s(?:and|und|et|y|и)\s"
+_FIRST_OF_RANGE = re.compile(
+    rf"(?:\d(?:\s?[{PERCENT_SIGNS}‰])?{_DASH}|\d{_TO}|{_BETWEEN}{_AND})[{CURRENCIES}]?\Z", re.IGNORECASE
+)
+_REST_OF_RANGE = re.compile(rf"(?:{_DASH}|(?<=\d){_TO})[{CURRENCIES}]?\d", re.IGNORECASE)
+_ENDS_BETWEEN, _AND_A_NUMBER = (
+    re.compile(pattern, re.IGNORECASE) for pattern in (rf"{_BETWEEN}\Z", rf"{_AND}[{CURRENCIES}]?\d")
+)
+_ENDS_IN_NUMBER = re.compile(rf"\d(?:\s?[{PERCENT_SIGNS}‰])?\Z")
 # "can" is a part of "can't".
 _NOT = re.compile(r"['’][tT](?!\w)")
 # 1兆2,300億 and 3万5000 go on behind each of these signs.
@@ -378,6 +407,18 @@ class _Text:
             self._forms = _core_quotes._quote_forms(self.raw)
         return self._forms[step]
 
+    @cached_property
+    def marked(self) -> _Text:
+        """The same text with a sign of its own for each mark of a footnote. No place in it changes."""
+
+        def sign(run: re.Match[str]) -> str:
+            at = run.start()
+            power = self.raw[at - 1 : at].isdecimal() and _BELONGS_TO_NUMBER.match(self.raw, at) is not None
+            is_mark = at > 0 and not power and _takes_a_mark(self.raw, 0, at)
+            return run.group().translate(_AS_MARKS) if is_mark else run.group()
+
+        return _Text(_RAISED_RUN.sub(sign, self.raw))
+
     @property
     def numbers(self) -> NumberIndex:
         if self._numbers is None:
@@ -428,9 +469,14 @@ class _Part:
     def __init__(self, index: int, text: _Text, start: int, end: int) -> None:
         self.index = index
         first, last = _around(text.raw, start, start + 1)[0], _around(text.raw, end - 1, end)[1]
-        self._raw = text.raw, start, end
+        self._raw, self._text = (text.raw, start, end), text
         self._before, self._inside = _Text(text.raw[first:start]), _Text(text.raw[first:end])
         self._whole = _Text(text.raw[first:last])
+
+    @cached_property
+    def marked(self) -> _Part:
+        """The same part of the text whose footnotes have signs of their own."""
+        return _Part(self.index, self._text.marked, *self._raw[1:])
 
     def region(self, step: int) -> tuple[str, int, int]:
         """A form that shows what stands beside the part, and where the part starts and ends in it.
@@ -535,7 +581,7 @@ def _with_unneeded(findings: list[dict[str, Any]], rows: list[dict[str, Any]]) -
 
     ``rows`` say where each of its numbers was found.
     """
-    if any(row["found"] not in ("evidence", "calculation") for row in rows):
+    if any(row["found"] not in ("evidence", "calculation", ROUNDED) for row in rows):
         return findings
     return [
         _finding("calculation_not_needed", finding["place"]["path"])
@@ -608,11 +654,17 @@ def _takes_a_mark(text: str, start: int, end: int) -> bool:
 
 
 def _may_cut_number(text: str, start: int, end: int) -> bool:
-    """Whether what stands beside a passage may belong to a number at one of its ends, as in 1 200 or 2.4 m."""
+    """Whether what stands beside a passage may belong to a number at one of its ends, as in 1 200, 2.4 m or 5–10 %."""
     before = _THREE_DIGITS.match(text, start) and _PLAIN_GROUP_BEFORE.search(text, max(0, start - 5), start)
     after = _MAY_BELONG_TO_NUMBER.match(text, end) if text[end - 1].isdecimal() else None
     if after and after.group()[-1].isdecimal():  # digits, which make a group of thousands only after three or fewer
         after = _PLAIN_GROUP_AFTER.search(text, max(start, end - 20), end)
+    if not before and (text[start].isdecimal() or text[start] in CURRENCIES):
+        before = _FIRST_OF_RANGE.search(text, max(0, start - 30), start)
+    if not after and _ENDS_IN_NUMBER.search(text, max(start, end - 4), end):
+        after = _REST_OF_RANGE.match(text, end) or (
+            _AND_A_NUMBER.match(text, end) and _ENDS_BETWEEN.search(text, max(0, end - 24), end)
+        )
     return bool(before or after)
 
 
@@ -724,15 +776,31 @@ def _marks() -> str:
 def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_Hit | None, _Broken | None]:
     """Look for a quote as ``quote_match`` does, form by form, but only where it stands whole.
 
-    ``part`` limits the search to a part of one text; what stands beside the part still shows what a quote cuts.
+    ``part`` limits the search to a part of one text; what stands beside the part still shows what a quote cuts. In a
+    normalized form the mark of a footnote is a digit that a quote seems to cut, so that the text is then gone through once
+    more with other signs for these marks.
     """
     needles = _core_quotes._quote_forms(quote)
+    hit, broken = _look_up_in(source.texts, needles, part)
+    if (
+        hit is None
+        and broken is not None
+        and broken.step
+        and any(_RAISED_RUN.search(text.raw) for text in source.texts)
+    ):
+        hit, _ = _look_up_in([text.marked for text in source.texts], needles, None if part is None else part.marked)
+    return hit, broken
+
+
+def _look_up_in(
+    texts: list[_Text], needles: tuple[str, str, str], part: _Part | None
+) -> tuple[_Hit | None, _Broken | None]:
     broken: _Broken | None = None
     for step, needle in enumerate(needles):
         if not needle:
             continue
         places = []
-        for index, text in enumerate(source.texts):
+        for index, text in enumerate(texts):
             if part is not None and index != part.index:
                 continue
             form, start, end = (text.form(step), 0, len(text.form(step))) if part is None else part.region(step)
@@ -862,7 +930,7 @@ class _Evidence:
         self.result["also_in_texts"] = [other for other, _, _ in hit.places[1:]]
         once = len(places) == 1
         if once:
-            self.result["sentence"] = form[first:last]
+            self.result["sentence"] = form[first:last].translate(_FROM_MARKS) if hit.step else form[first:last]
             if hit.step == 0:
                 self.result["position"] = text.position(index, start, end)
         elif not misplaced:
@@ -1116,11 +1184,10 @@ def _neutral(expression: str, names: dict[str, str]) -> str | None:
     Anything else is not handed to the parser of the language, which has more to say about it than an error. No name
     of an input reaches it either, so that a name such as ``from`` is one like any other.
     """
-    stripped = expression.strip()
-    lead = len(expression) - len(expression.lstrip())
+    expression = expression.strip()
     parts, copied, at, operand_next = [], 0, 0, True
-    while at < len(stripped):
-        token = _TOKEN.match(stripped, at)
+    while at < len(expression):
+        token = _TOKEN.match(expression, at)
         if token is None:
             return None
         sign, opening, closing, operand = token.groups()
@@ -1128,8 +1195,8 @@ def _neutral(expression: str, names: dict[str, str]) -> str | None:
             if not operand_next or not (operand.isdecimal() or operand in names):
                 return None
             if operand in names:
-                parts += [expression[copied : lead + token.start(4)], names[operand]]
-                copied = lead + token.end(4)
+                parts += [expression[copied : token.start(4)], names[operand]]
+                copied = token.end(4)
         if (opening and not operand_next) or (closing and operand_next) or (sign and operand_next and sign != "-"):
             return None
         operand_next = bool(sign or opening)
@@ -1366,12 +1433,32 @@ class _Numbers:
         if found[1] == "number_not_found" and (parts := parts_of_list(number)):  # perhaps each in another quote
             if all(self._judge(part)[0] in ("evidence", "source", UNCLEAR) for part in parts):
                 return UNCLEAR, "number_unclear", None
-        if found[1] == "number_not_found" and any(near.has_times_apart(number, text) for near in self._not_read):
+        if found[1] == "number_not_found" and self._has_times_apart(number, text):
             return UNCLEAR, "number_unclear", None  # a calculation takes no times
+        if found[1] == "number_not_found" and (count := count_behind_month(number, text)) is not None:
+            code = self._judge(count)[1]
+            in_words = code == "number_may_be_a_word" and any(
+                has_small_number_words(near.text) for near in self._not_read
+            )
+            if in_words or code not in ("number_may_be_a_word", "number_not_found"):
+                return UNCLEAR, "number_unclear", None  # "In March 12 patients"
+        if found[1] == "number_not_found" and is_endless_fraction(number):
+            return UNCLEAR, "number_unclear", None
         if found[1] == "number_unclear" and (years := two_years(number, text)) is not None:
             if any(years in near.years for near in self._not_read):  # "2019-2020" for "2019/20"
                 return "evidence", None, None
         return found
+
+    def _has_times_apart(self, number: Number, text: str) -> bool:
+        """Whether a number is how far two times of the evidence are apart, in one quote or in two."""
+        near = self._not_read
+        return any(one.has_times_apart(number, text) for one in near) or (
+            len(near) > 1 and near[0].has_times_apart(number, text, self._times_apart)
+        )
+
+    @cached_property
+    def _times_apart(self) -> list[Decimal]:
+        return times_apart(self._not_read)
 
     def _judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         calculated = self._calculated(number)
@@ -1442,20 +1529,22 @@ class _Numbers:
         """The numbers of each quote, one quote after the other."""
         return (_values_of(quoted.quote) for quoted in self._near)
 
-    def _first_numbers(self, count: int) -> list[Decimal]:
-        """The first different numbers of the quotes, without their signs. Later quotes are not read if they are enough."""
-        first: dict[Decimal, None] = {}
+    def _first_numbers(self, count: int) -> dict[Decimal, int]:
+        """The first different numbers of the quotes, without their signs, and how often each stands there. Later quotes are
+        not read if they are enough."""
+        first: Counter[Decimal] = Counter()
         for values in self._values():
-            first |= dict.fromkeys(values)
+            first.update(values)
             if len(first) >= count:
                 break
-        return list(first)[:count]
+        return dict(islice(first.items(), count))
 
     def _could_follow(self, number: Number) -> bool:
         """Whether two numbers of the quotes add up to, differ by or divide to a number, or change by it in percent."""
         if self._results_of_two is None:
             pool, do = self._first_numbers(16), _ARITHMETIC
-            found: dict[Decimal, None] = {}
+            # Two that are equal add up as well: "58 here and 58 there".
+            found = {do.multiply(value, 2): None for value, places in pool.items() if places > 1}
             for left in pool:
                 for right in pool:
                     if left == right:
@@ -1497,7 +1586,7 @@ def _unchecked(text: str, numbers: bool, *more: str) -> list[str]:
     """What the check of a text says nothing about."""
     known = NUMBER_WORDS.keys() | _MORE_NUMBER_WORDS
     words = known & set(re.findall(r"[a-z]+", text.lower()))
-    if words and numbers:  # "million" in "5 million" was read
+    if numbers and (words or has_number_words(text)):  # "million" in "5 million" was read
         for number in read_numbers(text):
             text = text[: number.start] + " " * (number.end - number.start) + text[number.end :]
         words = known & set(re.findall(r"[a-z]+", text.lower()))
@@ -1506,7 +1595,7 @@ def _unchecked(text: str, numbers: bool, *more: str) -> list[str]:
         "quality_of_sources",
         *more,
         *(["units"] if numbers else []),
-        *(["numbers_in_words"] if words else []),
+        *(["numbers_in_words"] if words or has_number_words(text) else []),
         *(["numbers_in_names"] if has_names_with_digits(text) else []),
     ]
 

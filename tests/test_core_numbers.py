@@ -715,6 +715,7 @@ def test_a_range_holds_two_numbers():
         ("24万", "24亿元", {"unclear": "24"}),
         ("24万", "24万元", {"same": "24"}),
         ("240000", "24万元", {"unclear": "24"}),
+        ("价格为5万", "總計5萬元", {"same": "5"}), ("總計5億", "共5亿", {"same": "5"}), ("5百萬", "5百万", {"same": "5"}), ("5萬", "5亿", {"unclear": "5"}),
         ("2,4 Mio.", "2,4 Mrd.", {}),
         ("2,4 Mio.", "2,4", {"unclear": "2,4"}),
         ("14", "13,7 Sekunden und 1.5 Meter", {"rounded": "13,7"}),
@@ -722,7 +723,7 @@ def test_a_range_holds_two_numbers():
         ("1000", "953", {"rounded": "953"}),
         ("1000", "950", {}),
         ("-1000", "-1,049", {"rounded": "-1,049"}),
-        ("1000", "-1,049", {}),
+        ("1000", "-1,049", {"unclear": "-1,049"}),
         ("1.5 k", "1.49", {"unclear": "1.49"}),
         ("1.5 k", "1.49 k", {"rounded": "1.49"}),
         ("2", "2.5", {"rounded": "2.5"}),
@@ -1305,10 +1306,83 @@ def test_a_time_of_twelve_hours_can_be_in_the_other_half_of_the_day():
         assert list(one(text).others) == others, text
 
 
+def test_a_rounded_number_may_have_another_sign_blanks_or_be_a_share():
+    for claim, evidence, expected in (
+        ("2.4%", "-2.41%", "unclear"), ("$1.2 million", "-$1.23 million", "unclear"), ("-2.4%", "2.41%", "unclear"), ("-2.4%", "-2.41%", "rounded"), ("2.5%", "-2.41%", None), ("2.4", "-2.41%", None),
+        ("1200", "1 249", "unclear"), ("13 000", "12 950", "unclear"), ("13 000", "12950", "unclear"), ("1200", "1 251", None), ("1200", "-1 249", "unclear"), ("1200 %", "1 249 %", "unclear"), ("4", "3 ½", "unclear"),
+        ("88.2%", "0.8823", "unclear"), ("88%", "0.8823", "unclear"), ("88.23%", "0.8823", "unclear"), ("88.3%", "0.8823", None), ("88.2%", "-0.8823", "unclear"), ("0.88", "88.23%", "unclear"), ("0.88 m", "88.23%", None), ("2", "180%", None), ("33%", "⅓", "unclear"),
+    ):  # fmt: skip
+        wanted, seen = one(claim), one(evidence)
+        found = N.NumberIndex(evidence).relation(wanted)
+        assert (found and found[0]) == expected == N.compare_numbers(wanted, seen), (claim, evidence)
+
+
+def test_a_year_of_two_digits_is_a_doubt():
+    assert relation("2026", "Opened: 25.12.26.") == {"unclear": "25.12.26"} and relation("2025", "Opened: 25.12.26.") == {}
+    assert N.compare_numbers(one("2026"), one("25.12.26")) == "unclear" and relation("2026", "25.12.2026") == {"same": "2026"}
+
+
+def test_the_german_billion_may_be_a_trillion():
+    for claim, evidence, expected in (("1 trillion", "1 Billion", "unclear"), ("1 billion", "1 Billion", "same"), ("1 trillion", "1 billion", None), ("1 Billion", "1 trillion", "unclear"), ("2 trillion", "1 Billion", None), ("1 trillion", "1 Billionen", "same")):
+        found = N.NumberIndex(evidence).relation(one(claim))
+        assert (found and found[0]) == expected == N.compare_numbers(one(claim), one(evidence)), (claim, evidence)
+
+
+def test_a_scale_word_may_stand_behind_a_hyphen():
+    for text, value, written in (
+        ("the $5-million plan", 5_000_000, "5-million"), ("a $1.9-trillion package", 1_900_000_000_000, "1.9-trillion"), ("5-Millionen-Programm", 5_000_000, "5-Millionen"), ("das 3-Mio.-Euro-Projekt", 3_000_000, "3-Mio"), ("a 5-million-year-old rock", 5_000_000, "5-million"),
+        ("5-m boat", 5, "5"), ("5-k run", 5, "5"), ("a 5-millionth part", 5, "5"),
+    ):  # fmt: skip
+        number = one(text)
+        assert (number.kind, number.value, number.text) == ("number", value, written), text
+    assert read("a 5-percent rise") == [("5-percent", "percent", 5)] and read("5-Prozent-Hürde") == [("5-Prozent", "percent", 5)]
+    assert relation("$5-million plan", "$5-billion plan") == {} and relation("$5-million plan", "costs $5 million") == {"same": "5 million"}
+
+
+def test_a_currency_code_may_touch_the_digits():
+    for text, value in (("EUR5 million", 5_000_000), ("USD100", 100), ("100USD", 100), ("-USD5", -5), ("−EUR5.5 million", -5_500_000), ("(GBP7)", 7), ("CHF1,200", 1200)):
+        assert one(text).value == value, text
+        assert not N.has_names_with_digits(text), text
+    for text in ("CAD2024", "DKK1", "ZAR1", "BRL49653", "eur5", "XEUR5", "EURO5", "IUSD100", "USDA100"):
+        assert read(text) == [], text
+    assert relation("€5 million", "It cost EUR5 million") == {"same": "5 million"} and relation("EUR5 million", "EUR7 million") == {}
+    assert relation("-$5", "a loss of -EUR5 in all") == {"same": "-EUR5"} and relation("€5.30", "at EUR5.30") == {"same": "5.30"}
+    assert not one("EUR8.30").times
+
+
+def test_a_year_may_stand_behind_a_prefix():
+    for prefix in ("mid", "Mid", "early", "late", "pre", "post", "mi"):
+        assert read(f"in {prefix}-2021 it") == [("2021", "number", 2021)], prefix
+        assert relation(f"in {prefix}-2021 it", f"in {prefix}-2020 it") == {}, prefix
+    for text in ("COVID-19", "Expo-2020", "Boeing-747", "amid-2021", "mid-20", "mid-2021.5", "mid-20210", "mid-3021", "pre-1700", "pre-5"):
+        assert read(text) == [], text
+
+
+def test_a_fraction_that_no_decimal_is_can_be_found():
+    for claim, evidence, expected in (("⅓", "⅓ of them", {"same": "⅓"}), ("⅓", "1/3 of them", {"same": "1/3"}), ("⅓", "11/3 and 1/30 and 1/3/4", {}), ("⅓", "it was 2 1/3", {"unclear": "2 1/3"}), ("⅓", "⅔ of them", {}), ("0.33", "⅓ of them", {"rounded": "⅓"}), ("½", "1/2 of them", {"same": "1/2"}), ("½", "0.5", {"same": "0.5"}), ("⅓ million", "333,333", {})):
+        assert relation(claim, evidence) == expected, (claim, evidence)
+    assert N.is_endless_fraction(one("⅓")) and N.is_endless_fraction(one("-⅔")) and not N.is_endless_fraction(one("½")) and not N.is_endless_fraction(one("3⅓"))
+
+
+def test_a_day_behind_a_month_may_be_a_count():
+    for text, count in (("In March 12 patients came", 12), ("In May 20 people", 20), ("on March 12, it", None), ("on March 12 it was", None), ("on March 12 and later", None), ("12 March patients", None), ("In March 12th patients", None), ("March 12, 2020 patients", None), ("In May 2020 patients", None)):
+        found = N.count_behind_month(N.read_numbers(text)[0], text)
+        assert (found and found.value) == count, text
+        assert found is None or text[found.start : found.end] == str(count)
+    assert N.has_small_number_words("Twelve came") and N.has_small_number_words("zwölf") and N.has_small_number_words("十人") and not N.has_small_number_words("eine Person, one of them")
+
+
+def test_german_words_for_large_numbers_are_seen():
+    for text in ("zweihundert Personen", "dreitausend", "dreiundzwanzig", "fünfzehn", "hunderttausend", "neunzehnhundert", "deux cents", "двести"):
+        assert N.has_number_words(text), text
+    for text in ("ein Jahrhundert", "die Zwanziger", "zwei Personen", "acht geben"):
+        assert not N.has_number_words(text), text
+
+
 def test_only_digits_of_one_number_make_up_a_composed_one():
     for text, values in (
         ("1兆2,300億5,000万", ["1230050000000"]), ("3万500", ["30500"]), ("3千5百", ["3500"]), ("2万5", ["2", "5"]), ("3万20000", ["3", "20000"]), ("5千5百万", ["5", "5"]), ("3万2024年", ["3", "2024"]), ("3万5,", ["3", "5"]),
-        ("1.5万2000", ["1.5", "2000"]), ("3万", ["3"]), ("は３万５０００人", ["35000"]), ("3 ½", ["3.5"]), ("in 2020 ½", ["2020"]), ("⅓", []),
+        ("1.5万2000", ["1.5", "2000"]), ("3万", ["3"]), ("は３万５０００人", ["35000"]), ("3 ½", ["3.5"]), ("in 2020 ½", ["2020"]), ("3 ⅓", ["3.3333333333333333333333333333"]),
     ):  # fmt: skip
         assert [str(int(number.value)) if number.value == int(number.value) else str(number.value) for number in N.read_numbers(text)] == values, text
     assert N.number_meant(one("3½ million"), N.read_numbers("3.5 million")).text == "3.5 million" and N.NumberIndex("は3万5000人").meant(one("35000")).text == "3万5000"

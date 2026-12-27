@@ -129,7 +129,7 @@ def one(evidence_text, claim_text, quoted, **options):
         ("ผลการทดลองแสดงให้เห็นว่าอุณหภูมิสูงขึ้น", "แสดงให้เห็นว่า", []),
         ('{"delta":-2.4,"unit":"C" here}', '2.4,"unit":"C" here', ["quote_cuts_number"]),
         ("|-2.4| points are there", "2.4| points are there", ["quote_cuts_number"]),
-        ("On pages 12-24 there are words.", "24 there are words", []),
+        ("On pages 12-24 there are words.", "24 there are words", ["quote_may_cut_number"]),
         ("It rose by 5 pct in May.", "It rose by 5", ["quote_cuts_number"]),
         ("It rose by 5 pp in May.", "It rose by 5", ["quote_cuts_number"]),
         ("It rose by 5‰ in May.", "It rose by 5", ["quote_cuts_number"]),
@@ -139,7 +139,15 @@ def one(evidence_text, claim_text, quoted, **options):
         ("1 200 francs were paid.", "200 francs were paid", ["quote_may_cut_number"]),
         ("It fell by a factor of 10^-3 in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
         ("It fell by a factor of 10^{-3} in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
-        ("It stands on the pages 10-30 there.", "It STANDS on the pages 10", []),
+        ("It stands on the pages 10-30 there.", "It STANDS on the pages 10", ["quote_may_cut_number"]),
+        # The two numbers of a range belong together.
+        ("Output rose by 5–10% in the whole year.", "10% in the whole year", ["quote_may_cut_number"]), ("Output rose by 5–10% in the whole year.", "Output rose by 5", ["quote_may_cut_number"]), ("Output rose by 5% – 10% in it.", "Output rose by 5%", ["quote_may_cut_number"]),
+        ("Output rose by 5 to 10% in the whole year.", "10% in the whole year", ["quote_may_cut_number"]), ("Output rose by 5 bis 10% in it.", "Output rose by 5", ["quote_may_cut_number"]), ("It lay between 5 and 10% in the whole year.", "10% in the whole year", ["quote_may_cut_number"]), ("It lay between 5 and 10% in it.", "It lay between 5", ["quote_may_cut_number"]),
+        ("It cost $5-$10 in the whole year.", "$10 in the whole year", ["quote_may_cut_number"]), ("Sales rose by 5% to 412 million euros.", "Sales rose by 5%", []), ("Sales rose by 5% to $412 million in all.", "$412 million in all", []), ("It had 5 cars and 10% in the whole year.", "10% in the whole year", []),
+        ("It fell to a low. -10% in the whole year", "-10% in the whole year", []), ("The plan costs 5-million euros in all.", "The plan costs 5", ["quote_cuts_number"]),
+        # The mark of a footnote is one in a normalized text too.
+        ("We saw this in the US¹ and more.", "WE SAW this in the US", []), ("We saw this in the US¹ and more.", "We saw this\nin the US", []), ("We saw this in the US¹² and more.", "WE SAW this in the US", []), ("In all 45¹ people came late.", "IN ALL there were 45", ["quote_not_found"]), ("In May they had 45¹ people.", "IN MAY they had 45", []),
+        ("It is 5 km² of land in all.", "IT IS 5 KM", ["quote_cuts_word"]), ("It has 10² parts in all.", "IT HAS 10", ["quote_cuts_number"]), ("We saw this in the US¹ and more.", "WE SAW this in the US and more", ["quote_not_found"]), ("We saw this in the US1 and more.", "WE SAW this in the US", ["quote_cuts_word"]),
         ("It fell by a factor of 10³ in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
         ("It took about 3½ hours in all.", "It took about 3", ["quote_cuts_number"]),
         ("It rose by 5 ppl in May.", "It rose by 5", []),
@@ -790,7 +798,7 @@ def test_the_first_source_and_text_with_a_number_is_shown():
         # A result that the text lacks matters only where a number of it has no support.
         ("North is ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
         ("North has 81.4, South 79.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
-        ("North has about 81.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused", "number_rounded"]),
+        ("North has about 81.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed", "number_rounded"]),
         ("North is three ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
         ("North is 81.4 ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
         ("North has 81.4 %.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused", "number_unclear"]),
@@ -871,10 +879,50 @@ def test_a_list_is_a_doubt_only_if_all_its_parts_are_in_the_evidence():
     assert one("Trials 12 and 15 passed.", "Trials [12,15] passed.", "Trials 12 and 15 passed.") == ["number_unclear"]
 
 
-def test_two_times_are_compared_only_within_one_quote():
+def test_two_times_may_stand_in_two_quotes():
     both = "It opens at 8:00. It closes at 22:00."
     quotes = [quote("s", part) for part in ("It opens at 8:00.", "It closes at 22:00.")]
-    assert codes(check([source("s", both)], claim("It is open for 14 hours.", *quotes))[0]) == ["number_not_found"]
+    for hours, expected in ((14, ["number_unclear"]), (15, ["number_not_found"])):
+        assert codes(check([source("s", both)], claim(f"It is open for {hours} hours.", *quotes))[0]) == expected
+    apart = [quote("s", "It takes 5 h"), quote("s", "30 people came in.")]
+    text = "It takes 5 h\nand more. 30 people came in."
+    assert codes(check([source("s", text)], claim("It takes 330 minutes.", *apart))[0])[-1] == "number_not_found"
+
+
+def test_what_the_evidence_may_have_in_another_form_is_a_doubt():
+    for text, quoted, expected in (
+        ("In March 12 patients were enrolled.", "Twelve patients were enrolled in March.", ["number_unclear"]), ("In March 12 patients were enrolled.", "Im März kamen zwölf Personen.", ["number_unclear"]), ("In March 14 patients were enrolled.", "In March 40 patients were enrolled.", ["number_not_found"]),
+        ("In March 12 patients were enrolled.", "In March 40 patients were enrolled.", ["number_not_found"]), ("In March 14 patients were enrolled.", "It had 14 patients in March.", ["number_unclear"]), ("It ends on March 12.", "It ends on March 15 for all.", ["number_not_found"]),
+        ("⅓ of users left.", "⅔ of users left.", ["number_unclear"]), ("⅓ of users left.", "1/3 of all users left.", []), ("⅓ of users left.", "Here 33% of users left.", ["number_unclear"]), ("⅓ of users left.", "Here a third of users left.", ["number_may_be_a_word"]),
+        ("In all 116 came.", "It was 58 here and 58 there.", ["number_looks_computed"]), ("In all 116 came.", "It was 58 here and more there.", ["number_not_found"]), ("In all 116 came.", "It was 58 here and 58% there.", ["number_looks_computed"]),
+        ("Sales fell by 2.4%.", "Sales changed by -2.41% in 2024.", ["number_unclear"]), ("It cost EUR5 million.", "It cost EUR7 million in all.", ["number_not_found"]), ("The $5-million plan starts.", "The $5-billion plan starts.", ["number_not_found"]), ("In mid-2021 it closed.", "In mid-2020 it closed.", ["number_not_found"]),
+    ):  # fmt: skip
+        assert one(quoted, text, quoted) == expected, (text, quoted)
+
+
+def test_the_sum_of_two_equal_numbers_may_come_from_two_quotes():
+    quotes = [quote("s", part) for part in ("It was 58 here.", "It was 58 there.")]
+    assert codes(check([source("s", "It was 58 here. It was 58 there.")], claim("In all 116.", *quotes))[0]) == ["number_looks_computed"]
+
+
+def test_german_words_for_numbers_are_named_as_not_checked():
+    for text, expected in (("Es waren zweihundert Personen.", True), ("Es waren dreiundzwanzig Personen.", True), ("Es war im letzten Jahrhundert.", False), ("Es waren 300 Millionen.", False)):
+        checked = check([source("s", "Es kamen 300 Millionen.")], claim(text, quote("s", "Es kamen 300 Millionen.")))[0]
+        assert ("numbers_in_words" in checked["not_checked"]) is expected, text
+
+
+def test_a_spanish_no_behind_a_quote_denies_it():
+    for behind, expected in ((" no está demostrado.", True), (" no es cierto.", True), (" no se ha probado.", True), (", no solo aquí.", False), (" in no more than ten cases.", False)):
+        text = f"Que la vacuna causa autismo{behind}"
+        assert ("quote_stops_before_negation" in one(text, "La vacuna causa autismo.", "Que la vacuna causa autismo")) is expected, text
+
+
+def test_the_text_about_calculations_names_every_reason():
+    meaning = C.FINDINGS["calculation_not_allowed"]["meaning"]
+    assert all(words in meaning for words in ("zero", str(C.LIMITS["operations_per_calculation"]), "a - a", *map(str, C._ONLY_FACTORS), *map(str, C._FACTORS)))
+    for expression in ("a / (a - a)", "a - a", "a / 0", "a" + " + a" * 17):
+        given = calculation("1", expression, a="81.4")
+        assert "calculation_not_allowed" in one(SCORES, "North has 81.4.", SCORES, calculations=[given]), expression
 
 
 @pytest.mark.parametrize(
@@ -1767,12 +1815,18 @@ def test_an_input_may_be_named_like_a_word_of_the_language(name):
 
 @pytest.mark.parametrize(
     "expression",
-    [" a - b", "a -\nb", "a - b  # c", "a.real - b", "a ** b"],
-    ids=["lead", "break", "comment", "attribute", "power"],
+    ["a -\nb", "a - b  # c", "a.real - b", "a ** b"],
+    ids=["break", "comment", "attribute", "power"],
 )
 def test_an_expression_that_was_not_allowed_still_is_not(expression):
     given = calculation("2.4", expression, a="81.4", b="79")
     assert "calculation_not_allowed" in one(SCORES, "North is 2.4 ahead.", SCORES, calculations=[given])
+
+
+@pytest.mark.parametrize("around", [" {}", "{} ", "\n{}\n", "\t {}"])
+def test_blanks_around_an_expression_do_not_matter(around):
+    given = calculation("2.4", around.format("a - b"), a="81.4", b="79")
+    assert one(SCORES, "North is 2.4 ahead.", SCORES, calculations=[given]) == ["number_from_calculation"]
 
 
 def test_an_input_is_taken_with_its_scale_word_and_percent_sign():
