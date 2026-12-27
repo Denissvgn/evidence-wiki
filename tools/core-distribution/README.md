@@ -299,7 +299,7 @@ or a subclass of `str` or `dict`, is refused in the same way.
 ### `claims`
 
 - `claims.check_claims`: decides for each claim whether its quotes stand whole in the sources they name, whether its numbers are in the evidence or follow from a recorded calculation, and whether the sources said to lack a quote lack it; does not check that a claim means the same as its quote, or that a source is any good; raises nothing.
-- `claims.check_numbers`: decides whether the numbers of texts without quotes are in the sources named for each text; does not check that a number found there means the same; raises nothing.
+- `claims.check_numbers`: decides whether the numbers of texts without quotes are in the sources named for each text; looks only for digits in the sources, so 200 is not found where a source has "two hundred"; does not check that a number found there means the same; raises nothing.
 - `claims.compare_rounds`: checks an earlier and a later version of claims and says what became of every earlier finding; does not check that a new number or quote says the same as the one it replaced; raises nothing.
 - `claims.schemas`: returns the JSON schemas of the requests and results of the three functions; validates nothing; raises nothing.
 

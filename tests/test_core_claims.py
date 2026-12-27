@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import itertools
 import json
 import keyword
 import os
@@ -577,13 +578,13 @@ def test_a_number_word_of_the_quote_counts_like_the_number():
         ("It rose by 50%.", "fifty customers left the shop", ["number_not_found"]),
         ("1 customer complained.", "No one complained about it", ["number_may_be_a_word"]),
         ("It took 20 seconds.", "It took twenty whole seconds.", []),
-        ("It cost $2M.", "It cost two dollars at the most", ["number_unclear"]),
+        ("It cost $2M.", "It cost two dollars at the most", ["number_not_found"]),
         ("50 customers left.", "In the last quarter fifty customers left.", []),
         ("20 B cells", "there were twenty B cells in it", ["number_unclear"]),
         ("It lost 1.5E−3 in all.", "It lost 1.5E−5 in all.", ["number_not_found"]),
         ("The loss was 1.5e-3.", "the loss was 1.5e-5 here", ["number_not_found"]),
         ("The loss was 0.0015.", "the loss was 1.5e-3 here", []),
-        ("It cost $1.5M.", "It cost $1.5B in all.", ["number_unclear"]),
+        ("It cost $1.5M.", "It cost $1.5B in all.", ["number_not_found"]),
         ("There were 10² of them.", "10³ of them were there", ["number_unclear"]),
         ("There were 10 of them.", "10^6 of them were there", ["number_unclear"]),
         ("There were 10^6 of them.", "10⁶ of them were there", []),
@@ -1031,31 +1032,31 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
         ("There were 1250 and 1300, 0.5 each.", None, "Zusammen 2.550.", calculation("2.550", "a + b", a="1250", b="1300"), "number_unclear"),
         ("Es waren 1250 und 1300, je 0,5.", None, "Zusammen 2.550.", calculation("2.550", "a + b", a="1250", b="1300"), "number_from_calculation"),
         # 50 is no difference of 150M and 200M, and 50M none of 150 and 200, however the calculation writes them.
-        ("It was $150M and then $200M.", None, "It rose by $50.", calculation("50", "b - a", a="150", b="200"), "number_unclear"),
-        ("It was €150k and then €200k.", None, "It rose by €50.", calculation("50", "b - a", a="150k", b="200k"), "number_unclear"),
-        ("It was $150 and then $200.", None, "It rose by $50M.", calculation("50M", "b - a", a="150", b="200"), "number_unclear"),
-        # A letter may be a scale, or one of several.
-        ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150 million", "a + b", a="100M", b="50M"), "number_unclear"),
-        ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150", "a + b", a="100", b="50"), "number_unclear"),
-        ("It was $100 million, then $50 million.", None, "Together $150M.", calculation("150M", "a + b", a="100 million", b="50 million"), "number_unclear"),
-        ("It was $100 million, then $50 million.", None, "Together $150M.", calculation("150", "a + b", a="100", b="50"), "number_unclear"),
-        ("It was $100m, then $50 million.", None, "Together $150 million.", calculation("150 million", "a + b", a="100m", b="50 million"), "number_unclear"),
-        ("It was $1.2B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b", a="1.2B", b="300M"), "number_unclear"),
-        ("It was $1.24B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b", a="1.24B", b="300M"), "number_unclear"),
-        ("It was $1.2B, then $300M.", None, "It was 4 times as much.", calculation("4", "a / b", a="1.2B", b="300M"), "number_unclear"),
+        ("It was $150M and then $200M.", None, "It rose by $50.", calculation("50", "b - a", a="150", b="200"), ["calculation_wrong", "number_not_found"]),
+        ("It was €150k and then €200k.", None, "It rose by €50.", calculation("50", "b - a", a="150k", b="200k"), ["calculation_wrong", "number_not_found"]),
+        ("It was $150 and then $200.", None, "It rose by $50M.", calculation("50M", "b - a", a="150", b="200"), ["calculation_wrong", "number_not_found"]),
+        # Behind a currency a letter is a scale.
+        ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150 million", "a + b", a="100M", b="50M"), "number_from_calculation"),
+        ("It was $100M, then $50M.", None, "Together $150 million.", calculation("150", "a + b", a="100", b="50"), "number_from_calculation"),
+        ("It was $100 million, then $50 million.", None, "Together $150M.", calculation("150M", "a + b", a="100 million", b="50 million"), "number_from_calculation"),
+        ("It was $100 million, then $50 million.", None, "Together $150M.", calculation("150", "a + b", a="100", b="50"), "number_from_calculation"),
+        ("It was $100m, then $50 million.", None, "Together $150 million.", calculation("150 million", "a + b", a="100m", b="50 million"), "number_from_calculation"),
+        ("It was $1.2B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b", a="1.2B", b="300M"), "number_from_calculation"),
+        ("It was $1.24B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b", a="1.24B", b="300M"), "number_from_calculation"),
+        ("It was $1.2B, then $300M.", None, "It was 4 times as much.", calculation("4", "a / b", a="1.2B", b="300M"), "number_from_calculation"),
         ("１.２億円と3000万円だった。", None, "合計は1.5億円だった。", calculation("1.5億", "a + b", a="１.２億", b="3000万"), "number_unclear"),
-        ("Three sold at $1.234M each, 0,5 more.", None, "Together $3.702 million.", calculation("3.702 million", "a * b", a="3", b="1.234M"), "number_unclear"),
-        ("It was $150M for 1000 people.", None, "That is $150,000 each.", calculation("150,000", "a / b", a="150M", b="1000"), "number_unclear"),
-        ("It was $150M for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150M", b="3"), "number_unclear"),
+        ("Three sold at $1.234M each, 0,5 more.", None, "Together $3.702 million.", calculation("3.702 million", "a * b", a="3", b="1.234M"), "number_from_calculation"),
+        ("It was $150M for 1000 people.", None, "That is $150,000 each.", calculation("150,000", "a / b", a="150M", b="1000"), "number_from_calculation"),
+        ("It was $150M for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150M", b="3"), ["calculation_wrong", "number_not_found"]),
         ("It was 5 m for 2 t.", None, "That is 2.5 each.", calculation("2.5", "a / b", a="5 m", b="2 t"), "number_unclear"),
         ("It was 150 m for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150 m", b="3"), "number_from_calculation"),
         ("It was $150M for 3 of them.", None, "That is $50M each.", calculation("50", "a / b", a="150", b="3"), "number_from_calculation"),
-        ("It was $150 and then $200.", None, "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "number_unclear"),
+        ("It was $150 and then $200.", None, "Up by $50M.", calculation("50", "b - a", a="150", b="200"), ["calculation_unused", "number_not_found"]),
         ("It was 12M of 1000.", None, "That is 1.2%.", calculation("1.2%", "a / b * 100", a="12", b="1000"), "number_unclear"),
         # Metres and tonnes beside a scale.
         ("Laying costs €2k per metre for 150 m.", None, "That makes €300k.", calculation("300", "a * b", a="2", b="150"), "number_from_calculation"),
         ("The pipe cost €30k for 150 m.", None, "That is €0.2k per metre.", calculation("0.2k", "a / b", a="30k", b="150 m"), "number_from_calculation"),
-        ("The pipe cost €30k for 150 m.", None, "That is €200 per metre.", calculation("200", "a / b", a="30k", b="150 m"), "number_unclear"),
+        ("The pipe cost €30k for 150 m.", None, "That is €200 per metre.", calculation("200", "a / b", a="30k", b="150 m"), "number_from_calculation"),
         ("5 t 共3万元。", None, "每吨0.6万元。", calculation("0.6万", "a / b", a="3万", b="5 t"), "number_from_calculation"),
         ("It cost $30B for 150 m people.", None, "That is $200 each.", calculation("200", "a / b", a="30B", b="150 m"), "number_unclear"),
         # The factor between two scales, written out.
@@ -1109,7 +1110,8 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
          "a share by a hundredth", "points where the text has a percentage", "a difference where the text has a percentage", "a relative change where the text has points", "a table and the same percentage elsewhere", "counts and the same percentage elsewhere", "a doubt by an open reading", "a sign left out", "a percentage where the text has a count", "points without their whole word", "a Russian abbreviation", "a thousand is no hundred", "rest of a hundred"],
 )  # fmt: skip
 def test_a_calculation_that_fits_only_by_an_open_reading_is_unclear(text, quoted, claimed, given, expected):
-    assert one(text, claimed, quoted or text, calculations=[given]) == [expected]
+    expected = [expected] if isinstance(expected, str) else expected
+    assert one(text, claimed, quoted or text, calculations=[given]) == expected
 
 
 @pytest.mark.parametrize(
@@ -1815,8 +1817,8 @@ def test_an_input_may_be_named_like_a_word_of_the_language(name):
 
 @pytest.mark.parametrize(
     "expression",
-    ["a -\nb", "a - b  # c", "a.real - b", "a ** b"],
-    ids=["break", "comment", "attribute", "power"],
+    ["a - b  # c", "a.real - b", "a ** b"],
+    ids=["comment", "attribute", "power"],
 )
 def test_an_expression_that_was_not_allowed_still_is_not(expression):
     given = calculation("2.4", expression, a="81.4", b="79")
@@ -2317,3 +2319,78 @@ def test_blanks_in_front_of_a_sentence_are_gone_through_once():
     assert len(C.sentences(text)) == 2
     # Going through them again for every point takes much longer.
     assert time.process_time() - started < 5
+
+
+@pytest.mark.parametrize("expression", ["a -\nb", "\na\r\n-\tb\n", "(a\n- b)"])
+def test_a_line_break_in_an_expression_does_not_matter(expression):
+    given = calculation("2.4", expression, a="81.4", b="79")
+    assert one(SCORES, "North is 2.4 ahead.", SCORES, calculations=[given]) == ["number_from_calculation"]
+
+
+@pytest.mark.parametrize(
+    "text, claimed, expected",
+    [
+        ("It cost EUR4.91 million.", "It cost EUR4.9m.", ["number_rounded"]), ("It cost $4.91 million.", "It cost $4.9m.", ["number_rounded"]), ("It cost $1,234 in all.", "It cost $1.2k.", ["number_rounded"]), ("It cost £2,412 billion.", "It cost £2.4tn.", ["number_rounded"]),
+        ("It cost $4.9 billion.", "It cost $4.9m.", ["number_not_found"]), ("It cost $4.9 million.", "It cost $4.9m.", []), ("Revenue was $5M in all.", "Revenue was 5M.", []), ("It cost 4,9 M€ in all.", "It cost €4.9M.", []), ("It has 5.1 m² of it.", "It costs €5 m².", ["number_rounded"]),
+        ("It cost €4.91 million.", "It cost €4.9 m per year.", ["number_unclear"]), ("It cost $20 in all.", "The $20 T-shirt.", ["number_unclear"]),
+        ("Er starb am 12.03.58 dort.", "Er starb 1958.", ["number_unclear"]), ("Er starb am 12.03.58 dort.", "Er starb mid-1958.", ["number_unclear"]), ("Er starb am 12.03.58 dort.", "Er starb 1959.", ["number_not_found"]), ("Er starb am 12.03.58 dort.", "Er starb am 12. März 1958.", ["number_unclear"]),
+        ("It was on 25/12/26 there.", "It was in 2026.", ["number_unclear"]), ("It was on 25-12-26 there.", "It was in 2026.", ["number_unclear"]), ("It was on 25/12/26 there.", "It was in 2027.", ["number_not_found"]), ("It was on 25/12/26 there.", "It was on 25 December 2026.", ["number_unclear"]), ("It was on 25/12/26 there.", "It was on 26 December 2026.", ["number_not_found"]),
+        ("Er sprach von einer Million Euro.", "Der 1-Million-Euro-Plan.", ["number_may_be_a_word"]), ("Es war der fünfprozentige Anteil.", "Es war der 5-Prozent-Anteil.", ["number_may_be_a_word"]), ("Es war der Anteil.", "Es war der 5-Prozent-Anteil.", ["number_not_found"]),
+        ("Es kamen 12.345 dorthin.", "Rund 12 000 kamen.", ["number_unclear"]), ("Es kamen 134 957 dorthin.", "Rund 135.000 kamen.", ["number_unclear"]), ("En total 20 827 llegaron.", "Unos 21.000 llegaron.", ["number_unclear"]), ("Es kamen 12.345 dorthin.", "Rund 13 000 kamen.", ["number_not_found"]),
+        ("On June 9 voters chose him over two rivals.", "On June 7 voters chose him.", ["number_not_found"]), ("On June 9 voters chose him over seven rivals.", "On June 7 voters chose him.", ["number_unclear"]), ("Twenty-five patients were enrolled in March.", "In March 25 patients were enrolled.", ["number_unclear"]),
+        ("In March twelve of them left.", "In March 12 of them left.", ["number_unclear"]), ("It rose from 5 to 7 million there.", "The 5-to-7-million plan.", []), ("The 5-to-7-billion plan failed.", "The 5-to-7-million plan.", ["number_not_found"]),
+    ],
+)  # fmt: skip
+def test_what_a_letter_a_short_year_a_word_or_a_blank_may_stand_for(text, claimed, expected):
+    assert one(text, claimed, text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, quoted, cut",
+    [
+        ("Sales rose by 5% to 10% in May.", "Sales rose by 5%", True), ("It cost $5 million to $10 million.", "It cost $5 million", True), ("It cost $5 million–$10 million.", "It cost $5 million", True), ("It cost $5 million to $10 million in May.", "$10 million in May", True), ("It took them 5〜10 days.", "It took them 5", True),
+        ("It took them 5～10 days.", "It took them 5", True), ("その費用は全部で5から10円だった。", "その費用は全部で5", True), ("It fell by about 5−10 points.", "It fell by about 5", True), ("It rose from 5 percent to 10 percent.", "It rose from 5 percent", True), ("El precio subió de 5 a 10 euros.", "El precio subió de 5", True),
+        ("Sales rose by 5% to 412 million.", "Sales rose by 5%", False), ("Rose by 5% to 412 million in May.", "412 million in May", False), ("It was cut in 2005. A 42-percent cut came.", "It was cut in 2005.", False), ("In all it fell in 2005 a 42-percent cut.", "In all it fell in 2005", False), ("The north had 5 and 10 left.", "The north had 5", False),
+    ],
+)  # fmt: skip
+def test_a_quote_that_ends_inside_a_range_is_seen(text, quoted, cut):
+    assert ("quote_may_cut_number" in one(text, "It rose.", quoted)) is cut
+
+
+@pytest.mark.parametrize(
+    "text, quoted, denied",
+    [
+        ("Los precios en mayo no subieron.", "Los precios en mayo", True), ("El nuevo tratamiento no tuvo efecto.", "El nuevo tratamiento", True), ("El nuevo fármaco no redujo nada.", "El nuevo fármaco", True), ("The vaccine causes no harm.", "The vaccine causes", True),
+        ("Please see the rule No. 5 there.", "Please see the rule", False), ("Please see the rule no. 5 there.", "Please see the rule", False), ("The answer was no.", "The answer was", False), ("In all it costs no more than ten.", "In all it costs", False), ("Los precios en mayo no sólo subieron.", "Los precios en mayo", False),
+    ],
+)  # fmt: skip
+def test_no_as_the_next_word_denies_a_quote(text, quoted, denied):
+    assert ("quote_stops_before_negation" in one(text, "It rose.", quoted)) is denied
+
+
+@pytest.mark.parametrize(
+    "text, listed",
+    [
+        ("Drei Menschen starben.", True), ("Trois personnes sont mortes.", True), ("Murieron tres personas.", True), ("Погибли три человека.", True), ("三人が死亡した。", True), ("Three people died.", True),
+        ("A man died.", False), ("Es war ein Mann.", False), ("He once left in Sept. of that year.", False), ("Es waren nur wenige.", False), ("統一された。", False),
+    ],
+)  # fmt: skip
+def test_small_numbers_in_words_are_named_as_not_checked(text, listed):
+    checked = check([source("s", "x y")], claim(text, quote("s", "x y")))[0]
+    assert ("numbers_in_words" in checked["not_checked"]) is listed
+
+
+def test_no_text_raises():
+    chosen = random.Random(5)  # noqa: S311 - a fixed order
+    pieces = "0 1 2 5 12 58 200 000 1,200 1.200 12,345 1.5 1958 ½ ⅓ ½3 1/3 25/12/26 12.03.58 8:30 １２ ２ ３．５ ² ⁻¹ ^2 ×10 - – − + ＋ － 〜 / : . , ' ( ) [ ] $ € EUR USD % ％ percent pp k m bn t 万 億 兆 円 から 年 kg h Uhr million Million- -prozentig to and between of no nicht two zwölf zweihundert half March mid- '90s".split()  # fmt: skip
+    blanks = ["", "", "", " ", " ", "\n", "\u00a0", "\u202f", "\u3000"]
+    texts = ["２ 1/3 ½3"]
+    for _ in range(1500):
+        text = "".join(chosen.choice(pieces) + chosen.choice(blanks) for _ in range(chosen.randrange(1, 14))).strip()
+        texts.append(text)
+    for text, other in itertools.pairwise(texts):
+        for number in C.read_numbers(text):
+            assert text[number.start : number.end] == number.text, text
+        check([source("s", other)], claim(text, quote("s", other[chosen.randrange(len(other)) :].strip() or "x")))
+        statement = {"id": "a", "text": text, "source_ids": ["s"]}
+        answer("check_numbers", request("check_numbers", [source("s", other)], statements=[statement]))

@@ -1496,3 +1496,36 @@ def test_a_number_can_have_its_scale_elsewhere():
         ("2 million", "in 2019", False), ("2 million", "in 2019 and 2,019", True), ("1.0 million", "1,024 pages", False), ("1.2 million", "1,234-page", False), ("1,200,000", "1,234", False), ("1.2M", "1,234", True), ("1.2 million", "1.234", True), ("€1.2bn", "1,234", True), ("1.2m", "in 2019", False), ("1.2 kg", "1,234", False), ("5%", "5", False), ("1.2 million", "", False),
     ):  # fmt: skip
         assert N.NumberIndex(text).has_without_scale(one(wanted)) is expected, (wanted, text)
+
+
+def test_a_letter_behind_an_amount_of_money_is_its_scale():
+    for text, written, value in (
+        ("$4.9m", "4.9m", "4900000"), ("EUR 1.2 bn", "1.2 bn", "1.2E+9"), ("-£2.4tn", "-£2.4tn", "-2.4E+12"), ("USD100K", "100K", "100000"), ("45 M€", "45 M", "45000000"), ("5 m euros", "5 m", "5000000"), ("€5m/year", "5m", "5000000"),
+        ("€5 m²", "5", "5"), ("€5 m / year", "5", "5"), ("€30 t per hour", "30", "30"), ("a $20 T-shirt", "20", "20"), ("$20 B&B", "20", "20"), ("5 m", "5", "5"), ("100 m CHF 5", "100", "100"),
+    ):  # fmt: skip
+        number = N.read_numbers(text)[0]
+        assert (number.text, number.value) == (written, Decimal(value)), text
+
+
+def test_an_index_finds_amounts_of_money_as_a_comparison_does():
+    ways = ["$4.9m", "€4.91 million", "$1.2k", "$1,234", "4,9 M€", "5m euros", "$5 m per year", "$50M", "50M", "-$3.5m", "4.9m", "£2.4tn", "£2,412 billion", "5 t", "$20 T-shirt", "12 000", "12.345", "1958", "12.03.58"]  # fmt: skip
+    for text in (f"{one_way} and {other}." for one_way in ways for other in ways):
+        index, seen = N.NumberIndex(text), N.read_numbers(text)
+        for way in ways:
+            wanted = N.read_numbers(way)[0]
+            kinds = {N.compare_numbers(wanted, number) for number in seen} - {None}
+            best = next((kind for kind in ("same", "rounded", "unclear") if kind in kinds), None)
+            found = index.relation(wanted)
+            assert (found and found[0]) == best, (way, text)
+
+
+def test_numbers_that_overlap_are_read_once():
+    assert [number.text for number in N.read_numbers("２ 1/3 ½3")] == ["２ 1/3", "½"]
+
+
+def test_times_are_worked_out_only_for_a_number_that_can_be_one(monkeypatch):
+    unread, worked_out = N.not_read("from 8:00 to 22:00"), []
+    monkeypatch.setattr(N, "_times_in", lambda text, read=N._times_in: worked_out.append(text) or read(text))
+    assert not unread.has_times_apart(one("14%"), "14%") and not unread.has_times_apart(one("14"), "14 people")
+    assert not worked_out
+    assert unread.has_times_apart(N.read_numbers("14 hours")[0], "14 hours") and len(worked_out) == 1

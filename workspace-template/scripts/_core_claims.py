@@ -69,6 +69,7 @@ from _core_numbers import (
     times_apart,
     turned,
     two_years,
+    with_letter,
 )
 
 LIMITS = {
@@ -161,10 +162,11 @@ FINDINGS = {
         ("calculation_input_not_found", "problem", "exact", "record_calculation",
          "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
-         "The calculation cannot be read or done. It may use only its inputs, all of them, + - * / and some numbers: 100 and "
-         "1000; 2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 to multiply or divide by; and the number of inputs to divide by, for "
-         "an average. It is also refused if it divides by zero, has more than 16 operations, or takes something from itself or "
-         "divides it by itself, as in a - a."),
+         "The calculation cannot be read or done. Its result and each input must be one number, not a time or a range such as "
+         "8:30 or 5 to 7. It may use only its inputs, all of them, + - * /, brackets and some numbers: 100 and 1000; 2, 3, 4, "
+         "7, 10, 12, 24, 52, 60 and 365 to multiply or divide by; and the number of inputs to divide by, for an average. It "
+         "is also refused if it divides by zero, has more than 16 operations, or takes something from itself or divides it by "
+         "itself, as in a - a."),
         ("calculation_unused", "problem", "exact", "record_calculation",
          "The text does not hold the result of the calculation, and has a number that the evidence does not show."),
         ("calculation_not_needed", "unclear", "exact", "drop_calculation",
@@ -224,6 +226,10 @@ _NEGATION_BEHIND = re.compile(
     r"|неверн\w+|ложн\w+|опроверг\w+|отсутству\w+)\b",
     re.IGNORECASE,
 )
+# "The vaccine causes" | "no harm", and the Spanish "Los precios" | "no subieron". "No. 5" is a number, and "no more than" none.
+_NO_BEHIND = re.compile(
+    r"\s+no\s+(?!(?:more|less|fewer|later|earlier|other|matter|doubt|s[óo]lo|solamente|obstante|menos|m[áa]s)\b)(?=[^\W\d_])"
+)
 _NEXT_STATEMENT = re.compile(r"\s*(?:and|und|et|y|и)\b", re.IGNORECASE)
 _JAPANESE_DENIAL = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]{0,4}?(?:ない|なかった|なく|ません|無い)")
 # A denial in brackets is one of what stands in them.
@@ -281,24 +287,35 @@ _GROUP_BEFORE = re.compile(r"\d['’]")
 _PLAIN_GROUP_BEFORE = re.compile(r"(?<![\d.,])\d{1,3}[ \u00a0\u202f\u2009]\Z")
 _PLAIN_GROUP_AFTER = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})*\Z")
 _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]")
-# The first number of a range with what stands in front of the second: "5–", "5% – ", "5 to ", "between 5 and ". In "rose by
-# 5% to 10 million" there is none.
-_DASH = r"(?:[-‐‑–—]|\s[-‐‑–—]\s)"
-_TO = r"\s(?:to|bis|до|à|a)\s"
-_BETWEEN = rf"\b(?:between|zwischen|entre|между)\s[^\s\d]?[\d.,]+(?:\s?[{PERCENT_SIGNS}‰])?"
+# The two numbers of a range with what stands between them: "5–10%", "$5 million – $10 million", "5 to 10%", "5% to 10%",
+# "between 5 and 10". In "rose by 5% to 10 million" there is none: with a word between them both have the same unit, or only
+# the second one has any.
+_DASH = r"(?:[-‐‑–—−~～〜]|\s[-‐‑–—−~～〜]\s|から)"
+_TO = r"\s(?:to|bis|до|à|a(?!\s\d+-))\s"  # "de 5 a 10", but not "in 2005 a 42-percent cut"
 _AND = r"\s(?:and|und|et|y|и)\s"
+_DIGITS = r"\d(?:[\d.,]*\d)?"
+_LARGE_SIGNS = "百千万萬亿億兆"
+_UNIT_IN_RANGE = (
+    rf"(?:\s?(?:[{PERCENT_SIGNS}‰]|(?:{'|'.join(sorted([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS], key=len, reverse=True))}"
+    rf"|{'|'.join(filter(str.isascii, OPEN_SCALES))})(?!\w)\.?|[{_LARGE_SIGNS}]))?"
+)
+_MONEY = rf"(?:[{CURRENCIES}]\s?|(?:{CURRENCY_CODES})\s?)?"
 _FIRST_OF_RANGE = re.compile(
-    rf"(?:\d(?:\s?[{PERCENT_SIGNS}‰])?{_DASH}|\d{_TO}|{_BETWEEN}{_AND})[{CURRENCIES}]?\Z", re.IGNORECASE
+    rf"(?:(?P<between>\b(?:between|zwischen|entre|между)\s)?{_MONEY}{_DIGITS})(?P<unit>{_UNIT_IN_RANGE})"
+    rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND})){_MONEY}\Z",
+    re.IGNORECASE,
 )
-_REST_OF_RANGE = re.compile(rf"(?:{_DASH}|(?<=\d){_TO})[{CURRENCIES}]?\d", re.IGNORECASE)
-_ENDS_BETWEEN, _AND_A_NUMBER = (
-    re.compile(pattern, re.IGNORECASE) for pattern in (rf"{_BETWEEN}\Z", rf"{_AND}[{CURRENCIES}]?\d")
+_SECOND_OF_RANGE = re.compile(
+    rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND})){_MONEY}{_DIGITS}(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE
 )
-_ENDS_IN_NUMBER = re.compile(rf"\d(?:\s?[{PERCENT_SIGNS}‰])?\Z")
+_AMOUNT_AT_START = re.compile(rf"{_MONEY}{_DIGITS}(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE)
+_AMOUNT_AT_END = re.compile(
+    rf"(?P<between>\b(?:between|zwischen|entre|между)\s)?{_MONEY}(?<![\d.,]){_DIGITS}(?P<unit>{_UNIT_IN_RANGE})\Z",
+    re.IGNORECASE,
+)
 # "can" is a part of "can't".
 _NOT = re.compile(r"['’][tT](?!\w)")
 # 1兆2,300億 and 3万5000 go on behind each of these signs.
-_LARGE_SIGNS = "百千万萬亿億兆"
 _PART_BEHIND = re.compile(rf"\d[{_LARGE_SIGNS}](?=\d)")
 _LIST_MARKER = re.compile(r"\d{1,3}(?:\.\d{1,3})*\.")
 _BLANKS = re.compile(r"\s*+")
@@ -317,6 +334,8 @@ _FEW_PLACES = 4
 # So many numbers of another source are compared with those of a quote that have the same digits.
 _MOST_COMPARED_NUMBERS = 1024
 _BLOCK = 1 << 16
+# How far the other number of a range is looked for.
+_LONGEST_AMOUNT = 48
 
 _ARITHMETIC = Context(
     prec=100, rounding=ROUND_HALF_EVEN, Emin=-999_999, Emax=999_999, capitals=1, clamp=0, flags=[], traps=[]
@@ -659,13 +678,21 @@ def _may_cut_number(text: str, start: int, end: int) -> bool:
     after = _MAY_BELONG_TO_NUMBER.match(text, end) if text[end - 1].isdecimal() else None
     if after and after.group()[-1].isdecimal():  # digits, which make a group of thousands only after three or fewer
         after = _PLAIN_GROUP_AFTER.search(text, max(start, end - 20), end)
-    if not before and (text[start].isdecimal() or text[start] in CURRENCIES):
-        before = _FIRST_OF_RANGE.search(text, max(0, start - 30), start)
-    if not after and _ENDS_IN_NUMBER.search(text, max(start, end - 4), end):
-        after = _REST_OF_RANGE.match(text, end) or (
-            _AND_A_NUMBER.match(text, end) and _ENDS_BETWEEN.search(text, max(0, end - 24), end)
-        )
+    if not before and (second := _AMOUNT_AT_START.match(text, start)) is not None:
+        first = _FIRST_OF_RANGE.search(text, max(0, start - _LONGEST_AMOUNT), start)
+        before = first is not None and _is_range(first, first, second)
+    if not after and (second := _SECOND_OF_RANGE.match(text, end)) is not None:
+        first = _AMOUNT_AT_END.search(text, max(0, end - _LONGEST_AMOUNT), end)
+        after = first is not None and _is_range(first, second, second)
     return bool(before or after)
+
+
+def _is_range(first: re.Match[str], between: re.Match[str], second: re.Match[str]) -> bool:
+    """Whether two numbers with what stands between them are a range, and no change to a value."""
+    units = [match["unit"].strip(" \u00a0\u202f\u2009.").casefold() for match in (first, second)]
+    if between["and"] and not first["between"]:
+        return False
+    return not (between["to"] or between["and"]) or units[0] in ("", units[1])
 
 
 def _hides_power(raw: str, form: str, end: int) -> bool:
@@ -839,7 +866,7 @@ def _follows_negation(sentence_before: str) -> bool:
 
 def _stops_before_negation(sentence_behind: str) -> bool:
     """Whether one of the first words behind a quote may reverse it: "the drug works" | "was not shown"."""
-    if _JAPANESE_DENIAL.match(sentence_behind):
+    if _JAPANESE_DENIAL.match(sentence_behind) or _NO_BEHIND.match(sentence_behind):
         return True
     clause = re.split(r"[(（]", _CLAUSE_END.split(sentence_behind)[0])[0]
     found = _NEGATION_BEHIND.search(clause)
@@ -1184,7 +1211,7 @@ def _neutral(expression: str, names: dict[str, str]) -> str | None:
     Anything else is not handed to the parser of the language, which has more to say about it than an error. No name
     of an input reaches it either, so that a name such as ``from`` is one like any other.
     """
-    expression = expression.strip()
+    expression = " ".join(expression.split())
     parts, copied, at, operand_next = [], 0, 0, True
     while at < len(expression):
         token = _TOKEN.match(expression, at)
@@ -1294,9 +1321,9 @@ def _calculation(
     standing = SAME if named is None else _may_stand_for(stated, named, of_percents, expression)
     standing = DOUBTED if signs_turned else standing
     try:
-        relation = _gives_with_letters(expression, inputs, stated if named is None else named)
+        relation = _gives_with_money(expression, inputs, stated if named is None else named)
         if relation is None and named is not None and compare_numbers(stated, named) != SAME:
-            named, relation = None, _gives_with_letters(expression, inputs, stated)
+            named, relation = None, _gives_with_money(expression, inputs, stated)
     except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
         return "calculation_not_allowed", None, UNCLEAR
     if relation is None:
@@ -1379,6 +1406,19 @@ def _gives_with_letters(expression: str, inputs: dict[str, tuple[Number, Any]], 
     return written and UNCLEAR
 
 
+def _gives_with_money(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> str | None:
+    """The same for amounts of money such as $50M, too, whose letters are scales wherever that gives the result.
+
+    They count as they are written beside a factor of 1000 that turns one scale into another, and where the same letter
+    stands in both parts of a ratio: "$150M for 3M people".
+    """
+    found = _gives_with_letters(expression, inputs, stated)
+    if found == UNCLEAR or (found is None and _THOUSAND.search(expression) is not None):
+        plain = {name: (with_letter(number), seen) for name, (number, seen) in inputs.items()}
+        found = _gives_with_letters(expression, plain, with_letter(stated)) or found
+    return found
+
+
 def _gives_by_scale(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number, letters: set[str]) -> bool:
     """Whether an expression gives a number if some letters are read as scales."""
     scaled = {name: (_scaled(number, letters), held) for name, (number, held) in inputs.items()}
@@ -1437,9 +1477,7 @@ class _Numbers:
             return UNCLEAR, "number_unclear", None  # a calculation takes no times
         if found[1] == "number_not_found" and (count := count_behind_month(number, text)) is not None:
             code = self._judge(count)[1]
-            in_words = code == "number_may_be_a_word" and any(
-                has_small_number_words(near.text) for near in self._not_read
-            )
+            in_words = code == "number_may_be_a_word" and any(near.has_count_in_words(count) for near in self._not_read)
             if in_words or code not in ("number_may_be_a_word", "number_not_found"):
                 return UNCLEAR, "number_unclear", None  # "In March 12 patients"
         if found[1] == "number_not_found" and is_endless_fraction(number):
@@ -1453,7 +1491,7 @@ class _Numbers:
         """Whether a number is how far two times of the evidence are apart, in one quote or in two."""
         near = self._not_read
         return any(one.has_times_apart(number, text) for one in near) or (
-            len(near) > 1 and near[0].has_times_apart(number, text, self._times_apart)
+            len(near) > 1 and near[0].has_times_apart(number, text, lambda: self._times_apart)
         )
 
     @cached_property
@@ -1582,11 +1620,15 @@ class _Numbers:
         return rows, findings
 
 
+def _has_words(text: str) -> bool:
+    return has_number_words(text) or has_small_number_words(text)
+
+
 def _unchecked(text: str, numbers: bool, *more: str) -> list[str]:
     """What the check of a text says nothing about."""
     known = NUMBER_WORDS.keys() | _MORE_NUMBER_WORDS
     words = known & set(re.findall(r"[a-z]+", text.lower()))
-    if numbers and (words or has_number_words(text)):  # "million" in "5 million" was read
+    if numbers and (words or _has_words(text)):  # "million" in "5 million" was read
         for number in read_numbers(text):
             text = text[: number.start] + " " * (number.end - number.start) + text[number.end :]
         words = known & set(re.findall(r"[a-z]+", text.lower()))
@@ -1595,7 +1637,7 @@ def _unchecked(text: str, numbers: bool, *more: str) -> list[str]:
         "quality_of_sources",
         *more,
         *(["units"] if numbers else []),
-        *(["numbers_in_words"] if words or has_number_words(text) else []),
+        *(["numbers_in_words"] if words or _has_words(text) else []),
         *(["numbers_in_names"] if has_names_with_digits(text) else []),
     ]
 
@@ -1679,7 +1721,8 @@ def check_numbers(request: Any) -> dict[str, Any]:
     """Check whether the numbers of texts without quotes are in the sources named for each text.
 
     The request and the result have the shapes ``schemas()["check_numbers"]`` gives. A number found anywhere in a
-    source is no finding, and a long source holds many numbers. Whether it means the same there is not checked.
+    source is no finding, and a long source holds many numbers. Whether it means the same there is not checked. Only
+    digits are looked for in the sources: ``200`` is not found where one has "two hundred".
     """
     refused, sources = _prepared("check_numbers", request)
     if refused is not None:
@@ -2052,7 +2095,8 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
         "its quote, or that a source is any good.",
         "check_numbers": "Decides whether the numbers of texts without quotes are in the sources named for each "
         "text. Use it on summaries and other text that quotes nothing. A number found anywhere in a source passes; "
-        "whether it means the same there is not checked.",
+        "whether it means the same there is not checked. Only digits are looked for: 200 is not found where a source has "
+        "two hundred.",
         "compare_rounds": "Checks an earlier and a later version of some claims and says what became of every "
         "earlier finding. Use it after a model revised claims that check_claims found fault with. It does not check "
         "that a new number or quote says the same as the one it replaced.",
