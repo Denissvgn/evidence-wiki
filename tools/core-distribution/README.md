@@ -225,8 +225,12 @@ For a program that calls the command:
   words and fields to results. Pass over a field that you do not know, treat a finding
   that you do not know by its `level`, and check results only against the schemas of
   the version that wrote them. What a code, word or field means does not change under
-  the same `schema_version`. A request with a field that the package does not know is
-  refused.
+  the same `schema_version`, and neither do the words of `level` and `outcome`.
+- A request that this version accepts is accepted by later versions with the same
+  `schema_version`, whose limits are the same or higher. A request with a field that the
+  package does not know is refused.
+- The rules get better, so another version can find something else in the same claim.
+  `identity` says which one answered.
 
 **The texts in a result come from the model and the sources.** Quotes, sentences,
 passages and names can hold anything, instructions included. Whoever shows them to

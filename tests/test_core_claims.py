@@ -1431,6 +1431,16 @@ def test_only_numbers_in_words_that_were_not_read_are_listed():
         ("The team built it in no time.", "The team built it", None),
         ("Der Strompreis wird 2025 nicht erhöht.", "Der Strompreis wird 2025", "quote_stops_before_negation"),
         ("Der Strompreis wird 2025 nach Angaben der Regierung nicht erhöht.", "Der Strompreis wird 2025", "quote_stops_before_negation"),
+        ("Der Eintritt ist frei, eine Anmeldung ist nicht nötig.", "Der Eintritt ist frei", None),
+        ("Die Firma baut 300 Häuser und will sie nicht verkaufen.", "Die Firma baut 300 Häuser", None),
+        ("The firm builds 300 houses and does not sell them.", "The firm builds 300 houses", None),
+        ("Die Annahme, dass das Mittel hilft, ist falsch.", "dass das Mittel hilft", "quote_stops_before_negation"),
+        ("L'idée que le vaccin protège est fausse.", "le vaccin protège", "quote_stops_before_negation"),
+        ("La idea de que el café cura es falsa.", "el café cura", "quote_stops_before_negation"),
+        ("То, что кофе лечит рак, неверно.", "что кофе лечит рак", "quote_stops_before_negation"),
+        ("То, что кофе лечит рак, не доказано.", "что кофе лечит рак", "quote_stops_before_negation"),
+        ("Цены выросли на 5 % в 2025 году, не в 2024.", "Цены выросли на 5 % в 2025 году", None),
+        ("The drug, never tested, is popular in Asia now.", "The drug", "quote_stops_before_negation"),
         ("Les vaccins de 2020 ne sont pas en cause.", "Les vaccins de 2020", "quote_stops_before_negation"),
         ("La vacuna de 2020 nunca causó daño alguno.", "La vacuna de 2020", "quote_stops_before_negation"),
         ("Рост цен в 2025 году не ожидается.", "Рост цен в 2025 году", "quote_stops_before_negation"),
@@ -1441,8 +1451,16 @@ def test_only_numbers_in_words_that_were_not_read_are_listed():
         ("Kein Hinweis darauf, dass Kaffee Krebs auslöst.", "dass Kaffee Krebs auslöst", "quote_follows_negation"),
         ("Es wurde nie gezeigt, dass Kaffee Krebs auslöst.", "dass Kaffee Krebs auslöst", "quote_follows_negation"),
         ("No hay pruebas de que el café cause cáncer.", "que el café cause cáncer", "quote_follows_negation"),
+        ("Es ist falsch, dass das Mittel gut hilft.", "das Mittel gut hilft", "quote_follows_negation"),
+        ("Il est faux que le vaccin protège tout.", "le vaccin protège tout", "quote_follows_negation"),
+        ("Es falso que el café cure todo.", "el café cure todo", "quote_follows_negation"),
+        ("Неверно, что кофе лечит рак.", "кофе лечит рак", "quote_follows_negation"),
+        ("It is a myth that coffee cures cancer.", "coffee cures cancer", "quote_follows_negation"),
+        ("The number of false positives fell by 3% in 2024.", "fell by 3% in 2024", None),
+        ("Die Zahl der Falsch-Positiven sank um 3 % im Mai.", "sank um 3 % im Mai", None),
         ("Los valores (sin corrección) eran más altos en Puno.", "eran más altos en Puno", None),
         ("Sin embargo, los precios subieron un 3 %.", "los precios subieron un 3 %", None),
+        ("Sin pruebas de que el fármaco baja la presión.", "el fármaco baja la presión", "quote_follows_negation"),
         ("Sans surprise, les prix ont augmenté.", "les prix ont augmenté", None),
         ("Le Pas-de-Calais a perdu 3 000 habitants.", "a perdu 3 000 habitants", None),
         ("In the NE region sales rose by 5%.", "sales rose by 5%", None),
@@ -1463,10 +1481,13 @@ def test_a_request_without_a_claim_is_refused_and_not_reported_as_without_findin
         operation = "check_claims" if "claims" in given else "check_numbers"
         result = answer(operation, given)
         assert (result["refusal"]["code"], result["outcome"]) == ("too_few", "refused")
-    # A round may have lost or gained all of its claims.
-    after = [claim("2.4 seconds", quote("s", SEARCH))]
-    for before, later in ((after, []), ([], after)):
-        assert answer("compare_rounds", request("compare_rounds", sources, before=before, after=later))["refusal"] is None
+    # A round may have lost or gained all of its claims. If none is left, that is no good end.
+    good = [claim("2.4 seconds", quote("s", SEARCH))]
+    for before, after, outcome in ((good, [], "unclear"), ([], good, "no_findings"), (good, good, "no_findings")):
+        result = answer("compare_rounds", request("compare_rounds", sources, before=before, after=after))
+        assert (result["refusal"], result["outcome"]) == (None, outcome)
+    nothing = answer("compare_rounds", request("compare_rounds", sources, before=[], after=[]))
+    assert (nothing["refusal"]["code"], nothing["refusal"]["path"], nothing["outcome"]) == ("too_few", "/after", "refused")
 
 
 def test_a_result_says_what_was_and_what_was_not_checked():

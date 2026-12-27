@@ -171,10 +171,12 @@ FINDINGS = {
 # Regular expressions for words beside a quote that may reverse it, in English, Russian, German, French and Spanish.
 NEGATIONS = (
     r"no(?!\.\s?\d)", "not", "never", "none", "neither", "nor", "without", "cannot", "fails? to", "failed to", "failure to",
-    "lack(?:s|ed)? of", "lack(?:s|ed)? evidence", "rather than", "instead of", "unlikely", "untrue", "false",
+    "lack(?:s|ed)? of", "lack(?:s|ed)? evidence", "rather than", "instead of", "unlikely", "untrue", "unproven", "myth",
+    "(?:false(?:ly)?|falsch|fals[oa]s?|faux|fausses?)(?![ -]?(?:positi|negati|n[ée]gati|alarm))", "wrong that", "unwahr",
+    "неверно", "ложн\\w+", "опроверг\\w+", "widerlegt",
     "den(?:y|ies|ied)", "refut(?:e|es|ed)", "disprov(?:e|es|ed)", "rul(?:e|es|ed) out", "не", "нет", "ни", "без", "никогда",
     "nicht", "kein(?:e[mnrs]?)?", "nie(?:mals)?", "ohne", "weder", "statt", "(?-i:ne)", "pas(?!-de-)", "aucune?", "jamais",
-    "sans(?! (?:doute|surprise))", "nunca", "jamás", "(?-i:sin)(?! (?:embargo|duda))", "ning(?:ún|una?)", "tampoco",
+    "sans(?! (?:doute|surprise))", "nunca", "jamás", "[Ss]in(?! (?:embargo|duda|taxes))", "ning(?:ún|una?)", "tampoco",
 )  # fmt: skip
 # Words that a full stop follows without ending the sentence, then those of which that is so only if a small letter or
 # a digit comes next, and those that need a digit: "e.g. North", "5 p.m. on", "no. 5".
@@ -200,11 +202,15 @@ _NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b|\bn['’](?=[
 # What reverses a statement from behind it: the denial of its verb, or a verdict on it. "3 ports without a cable" does not,
 # and neither does a contrast as in "150 tonnes in 2025, not 140". A German denial can stand further behind.
 _NEGATION_BEHIND = re.compile(
-    r"(?<!,)(?<!,\s)\b(?:(?P<far>nicht|nie|niemals|keine[mnrs]?)|not|never|cannot|absent|untrue|false|wrong|incorrect|denied"
-    r"|refuted|disproved|disproven|rejected|ruled\sout|(?:in|under)\sno\s(?:way|case|circumstances?|event)|at\sno\s(?:time|point)"
-    r"|by\sno\smeans|не|никогда|отсутству\w+|fehlt|fehlen|pas|jamais|nunca|jamás)\b|n['’]t\b",
+    r"(?<!,)(?<!,\s)\b(?:(?P<far>nicht|nie|niemals|keine[mnrs]?)|not|pas|не(?=\s(?:\d|[ав]\b|на\b|к\b|из\b)))\b"
+    r"|\b(?:never|cannot|никогда|не(?!\s(?:\d|[ав]\b|на\b|к\b|из\b))|jamais|nunca|jamás)\b|n['’]t\b"
+    r"|\b(?:absent|untrue|false|wrong|incorrect|denied|refuted|disproved|disproven|unproven|rejected|ruled\sout"
+    r"|(?:in|under)\sno\s(?:way|case|circumstances?|event)|at\sno\s(?:time|point)|by\sno\smeans"
+    r"|falsch|unwahr|widerlegt|fehlt|fehlen|faux|fausses?|fals[oa]s?|desmentid[oa]s?"
+    r"|неверн\w+|ложн\w+|опроверг\w+|отсутству\w+)\b",
     re.IGNORECASE,
 )
+_NEXT_STATEMENT = re.compile(r"\s*(?:and|und|et|y|и)\b", re.IGNORECASE)
 _JAPANESE_DENIAL = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]{0,4}?(?:ない|なかった|なく|ません|無い)")
 # A denial in brackets is one of what stands in them.
 _IN_BRACKETS = re.compile(r"\([^()]*\)|（[^（）]*）")
@@ -758,7 +764,11 @@ def _stops_before_negation(sentence_behind: str) -> bool:
         return True
     clause = re.split(r"[(（]", _CLAUSE_END.split(sentence_behind)[0])[0]
     found = _NEGATION_BEHIND.search(clause)
-    return found is not None and len(clause[: found.start()].split()) <= (3 if found["far"] is None else 6)
+    if found is None or _NEXT_STATEMENT.match(clause):
+        return False
+    # Behind a comma, too, the denial of a verb mostly is another one's: "Der Eintritt ist frei, eine Anmeldung ist nicht nötig".
+    front = clause[: found.start()]
+    return len(front.split()) <= (6 if found["far"] is not None and "," not in front else 3)
 
 
 class _Evidence:
@@ -1618,7 +1628,7 @@ def compare_rounds(request: Any) -> dict[str, Any]:
     removed = sum(fate["became"] == "removed" for row in rows for fate in row["earlier"])
     outcome = max(
         _outcome(finding for row in rows for finding in row["findings"]),
-        "unclear" if removed else "no_findings",
+        "unclear" if removed or not request["after"] else "no_findings",
         key=_rank,
     )
     return _core_requests.result(
@@ -2227,7 +2237,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         "compare_rounds": {
             "outcome": _outcome_shape(
                 "The highest level among the findings about the later claims, and unclear at least if an earlier "
-                "finding was removed."
+                "finding was removed or no claim is left."
             ),
             "removed_findings": described(natural, "How many earlier findings have no place any more."),
             "claims": listing(round_of),
@@ -2289,6 +2299,8 @@ def _prepared(operation: str, request: Any) -> tuple[dict[str, Any] | None, dict
     for field in ("sources", "claims", "before", "after", "statements"):
         if refused is None and field in request:
             refused = _core_requests.repeated_id(request[field], f"/{field}")
+    if refused is None and operation == "compare_rounds" and not (request["before"] or request["after"]):
+        refused = _core_requests.refusal("too_few", "/after", 1)
     refused = refused or _over_a_limit(request)
     return refused, {} if refused else {given["id"]: _Source(given) for given in request["sources"]}
 
