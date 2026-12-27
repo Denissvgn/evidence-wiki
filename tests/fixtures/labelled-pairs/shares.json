@@ -10,11 +10,11 @@
   "note": {
    "number_from_calculation": 65,
    "number_only_in_source": 7,
-   "number_rounded": 11
+   "number_rounded": 10
   },
   "pairs": {
-   "note": 80,
-   "nothing": 391,
+   "note": 79,
+   "nothing": 392,
    "unclear": 39
   },
   "unclear": {
@@ -32,19 +32,19 @@
    "unclear": 7
   },
   "another year": {
-   "note": 74,
+   "note": 65,
    "problem": 122,
-   "unclear": 26
+   "unclear": 35
   },
   "digit changed": {
    "note": 56,
-   "problem": 209,
-   "unclear": 70
+   "problem": 207,
+   "unclear": 72
   },
   "digits in the wrong order": {
    "note": 27,
-   "problem": 206,
-   "unclear": 63
+   "problem": 205,
+   "unclear": 64
   },
   "negation": {
    "nothing": 10,
@@ -78,9 +78,9 @@
    "unclear": 13
   },
   "unit": {
-   "nothing": 14,
+   "nothing": 13,
    "problem": 1,
-   "unclear": 33
+   "unclear": 34
   }
  },
  "comparisons": {

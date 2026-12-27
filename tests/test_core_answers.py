@@ -1147,3 +1147,15 @@ def test_the_largest_request_takes_a_few_seconds(name):
     given = [filled(number)[:2040] for number in range(512)]
     result = timed(answering(LARGEST[name], given))
     assert (result["refusal"], len(result["numbers"])) == (None, 256)
+
+
+def test_a_number_that_a_fact_has_in_a_way_that_is_not_read_is_a_doubt():
+    for answer, fact, expected in (
+        ("There were 200 [1].", "There were two hundred left.", ["number_may_be_a_word"]),
+        ("There were 200 [1].", "There were 24 left.", ["number_not_found"]),
+        ("It grew in 2020-24 [1].", "It grew in 2020–2024.", []),
+        ("It grew in 2021 [1].", "It grew in 2020/21.", ["number_unclear"]),
+        ("It earned $1.2 million [1].", "Revenue: 1,234", ["number_unclear"]),
+        ("It earned 3 million [1].", "Es waren 3 Millionen Euro.", []),
+    ):
+        assert codes(check(answer, [fact])) == expected, answer

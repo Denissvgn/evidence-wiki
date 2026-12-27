@@ -35,9 +35,11 @@ from _core_numbers import (
     SAME,
     SPACELESS,
     UNCLEAR,
+    NotRead,
     Number,
     NumberIndex,
     compare_numbers,
+    not_read,
     read_numbers,
 )
 
@@ -174,6 +176,13 @@ class _Fact:
             if number is not None and number.kind == "number":
                 found.append(f"{number.text} {unit}")
         return NumberIndex("; ".join(found)) if found else None
+
+    @cached_property
+    def not_read(self) -> NotRead:
+        return not_read(self.line)
+
+    def has_without_scale(self, number: Number) -> bool:
+        return self._numbers.has_without_scale(number)
 
     @cached_property
     def values(self) -> list[Decimal]:
@@ -629,7 +638,14 @@ class _Scope(_core_claims._Numbers):
     def _values(self) -> Iterable[list[Decimal]]:
         return (self._facts[fact].values for fact in self._scope)
 
-    def judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
+    def _without_scale(self, number: Number) -> bool:
+        return any(self._facts[fact].has_without_scale(number) for fact in self._scope)
+
+    @property
+    def _not_read(self) -> list[NotRead]:
+        return [self._facts[fact].not_read for fact in self._scope]
+
+    def _judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         """Where a number was found, the code of the finding this leads to, and the fact that shows it."""
         calculated = self._calculated(number)
         if calculated == _core_claims.DOUBTED:
@@ -714,7 +730,7 @@ def _judge(
         if scope not in scopes:
             scopes[scope] = _Scope(facts, scope, results)
         for number in numbers:
-            found, code, seen = scopes[scope].judge(number)
+            found, code, seen = scopes[scope].judge(number, answer)
             rows.append(
                 {
                     "text": answer[number.start : number.end],

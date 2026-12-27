@@ -26,8 +26,12 @@ SCALE_WORDS = {
     "thousand": 3, "million": 6, "billion": 9, "trillion": 12,
     "тысяча": 3, "тысячи": 3, "тысяч": 3, "тыс": 3, "миллион": 6, "миллиона": 6, "миллионов": 6, "млн": 6,
     "миллиард": 9, "миллиарда": 9, "миллиардов": 9, "млрд": 9, "триллион": 12, "триллиона": 12, "триллионов": 12, "трлн": 12,
+    "tausend": 3, "millionen": 6, "milliarde": 9, "milliarden": 9, "billionen": 12,
+    "mille": 3, "millions": 6, "milliard": 9, "milliards": 9,
+    "millón": 6, "millones": 6, "mil millones": 9, "billón": 12, "billones": 12,
 }  # fmt: skip
-# What can be a scale and can be something else, as "m" for metres, or belongs to a language without a list here.
+# What can be a scale and can be something else, as "m" for metres. A German "Billion" is read as the English one, and
+# "3 mil", which is 3000 in Spanish and 3 million in English, is left open.
 OPEN_SCALES = {
     "k": 3, "m": 6, "mn": 6, "mio": 6, "b": 9, "bn": 9, "mrd": 9, "t": 12, "tn": 12,
     "百": 2, "千": 3, "万": 4, "萬": 4, "百万": 6, "百萬": 6, "千万": 7, "千萬": 7, "亿": 8, "億": 8,
@@ -195,6 +199,107 @@ _NUMBER_WORD, _SCALE_WORD = rf"(?:{_any_of(NUMBER_WORDS)})", rf"(?:hundred|{_any
 _APART = r"[\s\-‐‑–]+"
 
 
+# Number words that are not read, in the languages of the lists above: words from 13 on, and smaller ones in front of a
+# large one. Left out is what mostly says something else: "a two-year study", "per cent", "a few cents", "Jahrhundert",
+# "por mil", "十一月", and digits with a scale word.
+_LARGE = rf"(?:{_SCALE_WORD}|dozen)"
+_SMALL_WORDS = (
+    "eine?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze"
+    "|uno?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce"
+    "|один|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать|полтор[аы]"
+)
+_TENS_OF_OTHERS = (
+    r"zwanzig(?!er)|drei(?:ß|ss)ig(?!er)|(?:vier|fünf|sech|sieb|acht|neun)zig(?!er)|(?:drei|vier|fünf|sech|sieb|acht|neun)zehn"
+    r"|\b(?:treize|quatorze|quinze|vingts?|trente|quarante|cinquante|soixante|(?:sept|huit|non)ante)\b"
+    r"|\b(?:trece|catorce|quince|dieci\w+|veint\w+|treinta|(?:cuar|cincu|ses|set|och|nov)enta|cien)\b"
+    r"|(?<!один)(?<!две)надцат[ьи]|\b(?:двадцат[ьи]|тридцат[ьи]|сорока?|девяност[оа]|ст[оа])\b|\b(?:пят|шест|сем|восем|восьм)[ьи]десяти?\b"
+)
+_WHOLE_IN_WORDS = re.compile(
+    rf"\b(?:{_any_of(_TENS)}){_APART}(?:{_any_of(_UNITS)})\b|\b(?:{_NUMBER_WORD}|several){_APART}{_LARGE}\b"
+    rf"|\b{_LARGE}{_APART}(?:and{_APART})?{_NUMBER_WORD}\b|\b(?:an?|half(?:{_APART}an?)?){_APART}{_LARGE}\b"
+    rf"|\b(?:{_SMALL_WORDS})\s+(?:{_SCALE_WORD}|mil)\b|{_TENS_OF_OTHERS}|(?<!jahr)(?<!\d\s)(?:hundert|tausend)|\b(?:dutzend|douzaines?|docenas?|дюжин)"
+    r"|\b(?:deux|trois|quatre|cinq|sept|huit|neuf)\s+cents?\b|(?<!\d[\s-])(?<!\bpour\s)(?<!\bper[\s-])(?<!\b(?:one|red)\s)(?<!\ba\s)(?<!\b(?:each|last)\s)(?<!\bevery\s)\bcent\b"
+    r"|(?<!\d\s)(?<!\bpour\s)(?<!\bper\s)\bmille\b|\b(?:quinient[oa]s|\w{2,6}cient[oa]s)\b|(?<!\bpor\s)\bciento\b"
+    r"|(?<!\bpor\s)(?<!\d\s)\bmil\s(?=\w{3,}s\b)|\d\smil\s\d"
+    r"|\b(?:двести|двухсот|двумстам|триста|тр[её]хсот|четыреста|четыр[её]хсот|(?:пят|шест|сем|восем|восьм|девят)[ьи]сот)|(?<!\d\s)\bтысяч(?!елет)"
+    r"|(?<![\d月〇零一二三四五六七八九十百千])(?![一二][〇零一二三四五六七八九]{3}年)"
+    r"(?:[一二三四五六七八九十百千][〇零一二三四五六七八九十百千]+(?![月〇零一二三四五六七八九十百千])|[一二两兩三四五六七八九十百千][万萬亿億])",
+    re.IGNORECASE,
+)
+# The same for percentages and decimals. Left out are "the first half of 2023", "a third trial", "double-blind", "twice
+# daily", "Halbjahr", "cuarto trimestre", "上半年" and the like.
+_NAMED_PARTS = "third|quarter|fourth|fifth|sixth|eighth|tenth"
+_NO_PERIOD = r"(?!\s(?:of\s)?(?:growth|the\s(?:year|month|century)|[12]\d{3}))"
+_PART_IN_WORDS = re.compile(
+    rf"(?:\b{_NUMBER_WORD}|\b(?:{_SMALL_WORDS})|{_TENS_OF_OTHERS})[\s-]{{1,3}}(?:{_any_of(PERCENT_WORDS)})\b"
+    rf"|(?<!\bfirst\s)(?<!\bsecond\s)(?<!\blatter\s)(?<!\blast\s)\bhalf\s(?:of|the|all|an?|its|their)\b{_NO_PERIOD}"
+    r"|\b(?:about|around|nearly|almost|roughly|over|than|under|in|by|one|and\sa)[\s-]half\b(?!-)|\bhalve[sd]\b"
+    rf"|\bone[\s-](?:{_NAMED_PARTS})\b|\b(?:two|three|four|five|seven|nine)[\s-](?:{_NAMED_PARTS})s\b"
+    rf"|\ba\s(?:{_NAMED_PARTS})\b(?=\s(?:of|the|to|or|and|were|was|are|is|had|have|has|said|say|did|do|more|less|fewer|higher|lower)\b|\s?[.,;:)]|$){_NO_PERIOD}"
+    r"|\btwice\s(?:as|the|its|their|that)\b|\b(?:doubl|tripl)(?:ed|ing)\b|\bdouble\s(?:the|that|its|their)\b"
+    r"|(?<!\bersten\s)(?<!\bzweiten\s)hälfte|einhalb|\bhalb(?:e[rsnm]?|iert\w*)?\b(?!\sjahr)|\bdrittel|\b(?:drei)?viertel\b"
+    r"|\bdoppelt|verdoppel|dreifach"
+    r"|(?<!\bpremière\s)(?<!\bseconde\s)(?<!\bdeuxième\s)\bmoitié|\bet\sdemie?\b|\b(?:un|deux)\stiers\b|\b(?:un|trois)\squarts?\b|\b(?:doubl|tripl)é"
+    r"|(?<!\bprimera\s)(?<!\bsegunda\s)\bmitad\b(?!\sdel?\s(?:año|[12]\d{3}))|\by\smedi[oa]\b|\btercios?\b|\btres\scuart[oa]s\b|\bcuarta\sparte\b"
+    r"|\bduplic|\btriplic"
+    r"|(?<!\bперв\w\w\s)(?<!\bвтор\w\w\s)\b(?:половин|четверт[ьи]\b)|\bтрет[ьи]\b|\bвдвое|\bвтрое|\bудво|\bполтор"
+    r"|半分|半数|一半|[过過]半|分[之の][一二三四五六七八九十]|[二三四五六七八九十]分之",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class NotRead:
+    """What a text may say without a number that is read: whole numbers and parts in words, such as "two hundred" and
+    "zwei Drittel", and years such as 2021 in "2020/21", with the one in front of them, and "二〇二〇年", with none."""
+
+    whole: bool
+    part: bool
+    years: frozenset[tuple[int | None, int]]
+
+    def has_year(self, number: Number) -> bool:
+        return _is_year(number.text) and any(number.value == year for _, year in self.years)
+
+    def has_words_for(self, number: Number) -> bool:
+        """Whether some of the words could stand for a number."""
+        if number.kind in ("date", "time"):
+            return False
+        return self.whole if number.kind == "number" and number.value == number.value.to_integral_value() else self.part
+
+
+def not_read(text: str) -> NotRead:
+    years: set[tuple[int | None, int]] = {(None, int(year.translate(_CJK_DIGITS))) for year in _CJK_YEAR.findall(text)}
+    for first, last in _TWO_YEARS.findall(text):
+        if (year := _second_year(int(first), last)) is not None:
+            years.add((int(first), year))
+    return NotRead(
+        whole=_WHOLE_IN_WORDS.search(text) is not None,
+        part=_PART_IN_WORDS.search(text) is not None,
+        years=frozenset(years),
+    )
+
+
+def two_years(number: Number, text: str) -> tuple[int, int] | None:
+    """The year in front of a year and that year itself, as in "2019-2020". ``number`` is from ``text``."""
+    before = _YEAR_BEFORE.search(text, max(0, number.start - 7), number.start)
+    return (int(before[1]), int(number.value)) if before is not None and _is_year(number.text) else None
+
+
+def full_year(number: Number, text: str) -> Number | None:
+    """The year that two digits behind another one stand for, as in "2020-24" or "1999/00". ``number`` is from ``text``."""
+    before = _YEAR_BEFORE.search(text, max(0, number.start - 7), number.start)
+    if before is None or number.kind != "number" or len(number.text) != 2 or not number.text.isdecimal():
+        return None
+    year = _second_year(int(before[1]), number.text)
+    return None if year is None else replace(number, text=str(year), value=Decimal(year), others=())
+
+
+def _second_year(first: int, last: str) -> int | None:
+    """The later year with these last digits in the century of the first, or the first of the next one behind its last."""
+    year = first - first % 100 + int(last) + (100 if first % 100 == 99 and last in ("00", "００") else 0)
+    return year if year > first else None
+
+
 def _word_beside(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern, re.IGNORECASE)
 
@@ -245,6 +350,11 @@ _DAY_AFTER = re.compile(
     rf"\s{{1,2}}(\d{{1,2}})(?:(?:st|nd|rd|th)\b|(?!\d|{_LETTER}|[.,]\d(?!\d{{3}}(?!\d))|\s?[{PERCENT_SIGNS}‰]|\s(?i:{_UNIT})(?!\w)))"
 )
 _YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)([12]\d{3})(?!\d)")
+_YEAR_BEFORE = re.compile(r"(?<![\d.,])([12１２]\d{3})[-–—/－]\Z")
+_WORD_BEHIND = re.compile(r"[ \t\u00a0\u202f\u2009-]{0,3}([^\W\d_])")
+_CJK_YEAR = re.compile(r"(?<![〇零一二三四五六七八九])([一二][〇零一二三四五六七八九]{3})年")
+_CJK_DIGITS = str.maketrans("〇零一二三四五六七八九", "00123456789")
+_TWO_YEARS = re.compile(r"(?<![\d.,])([12１２]\d{3})[-–—/－](\d\d)(?![-–/.－]?\d)")  # "2010-11-05" is a day
 # "Jan. 2020" is a date, and "It was in January. 2020 was better" holds none.
 _SHORT_MONTHS = frozenset(
     way.rstrip(".")
@@ -772,7 +882,9 @@ def compare_numbers(wanted: Number, seen: Number) -> str | None:
         if wanted.value == seen.value:
             return alike
         if rounds_to(seen.value, wanted.value, wanted.places):
-            return ROUNDED if alike == SAME and not _says_all_or_nothing(wanted) else UNCLEAR
+            years = not wanted.mark and _is_year(wanted.text) and _is_year(seen.text)
+            exact = years or _says_all_or_nothing(wanted)
+            return ROUNDED if alike == SAME and not exact else UNCLEAR
     if mine & theirs:
         return UNCLEAR
     if {wanted.kind, seen.kind} == {"percent", "number"}:
@@ -790,6 +902,11 @@ def _spelled(number: Number) -> tuple[str, ...]:
 def _says_all_or_nothing(wanted: Number) -> bool:
     """Whether a rounded number says something else than the exact one, as "0 %" does for 0.4 % and "100 %" for 99.6 %."""
     return not wanted.value or (wanted.kind == "percent" and wanted.value.copy_abs() == 100)
+
+
+def _is_year(text: str) -> bool:
+    """Whether a number is written as a year is. 2020 does not stand for 2019, but "2,000" does for "1,998"."""
+    return len(text) == 4 and text.isdecimal() and 1800 <= int(text) < 2100
 
 
 def _rounding_range(short: Decimal, places: int) -> tuple[Decimal, Decimal]:
@@ -1104,6 +1221,27 @@ class NumberIndex:
                 self._places[index] = _start_of(start, self._raw), end
         return min((self._places[index] for index in firsts.values()), default=None)
 
+    def has_without_scale(self, wanted: Number) -> bool:
+        """Whether the text has a number without its scale, as a table in thousands has 1,234 for "1.2 million".
+
+        A word behind the number says what it counts, so "1,234 pages" is none. One with a capital can start the next
+        field of a table.
+        """
+        scaled = by_scale(wanted)
+        if wanted.kind != "number" or not (scaled.text[-1].isalpha() or (wanted.mark and scaled is not wanted)):
+            return False
+        for shift in (3, 6, 9):
+            value = scaled.value.scaleb(-shift, _ARITHMETIC)
+            if value.copy_abs() < 1:
+                break
+            # With the text of a year, so that no year of the text counts: 2 million is not the 2019 of "in 2019".
+            smaller = replace(scaled, text="2000", value=value, places=scaled.places + shift, mark="")
+            for index in self._rounded_from(smaller)[0].values():
+                behind = _WORD_BEHIND.match(self.text, self._place(index)[1])
+                if behind is None or behind[1].isupper():
+                    return True
+        return False
+
     def _number(self, index: int) -> Number | None:
         """The number that a way to write one is."""
         written, body, row, _ = self._written[index]
@@ -1146,8 +1284,11 @@ class NumberIndex:
                 sizes, indexes = self._sizes.get((wanted.kind, group, mark), ([], []))
                 start = (bisect.bisect_left if ends[0] else bisect.bisect_right)(sizes, low)
                 end = (bisect.bisect_right if ends[1] else bisect.bisect_left)(sizes, high)
-                if start < end:
-                    found[group] = min(indexes[start:end])
+                ways = indexes[start:end]
+                if found is alike and not wanted.mark and _is_year(wanted.text):
+                    ways = [index for index in ways if not _is_year(self._written[index][0])]
+                if ways:
+                    found[group] = min(ways)
         return ({}, nearly) if _says_all_or_nothing(wanted) else (alike, nearly)
 
     def _by_size(self) -> dict[tuple[str, int, str | None], tuple[list[Decimal], list[int]]]:

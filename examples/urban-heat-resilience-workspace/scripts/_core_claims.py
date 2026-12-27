@@ -48,16 +48,20 @@ from _core_numbers import (
     SCALE_WORDS,
     SPACELESS,
     UNCLEAR,
+    NotRead,
     Number,
     NumberIndex,
     by_scale,
     compare_numbers,
     digits_of,
+    full_year,
     has_names_with_digits,
+    not_read,
     number_meant,
     read_numbers,
     rounds_to,
     turned,
+    two_years,
 )
 
 LIMITS = {
@@ -132,10 +136,11 @@ FINDINGS = {
          "The number is the result of a recorded calculation. Whether that is the right calculation is not checked."),
         ("number_rounded", "note", "guess", "fix_claim", "The evidence has a more exact number that rounds to this one."),
         ("number_unclear", "unclear", "guess", "fix_claim",
-         "The evidence has a number that may be this one, with another sign, unit or notation, or in a name, or a "
+         "The evidence has a number that may be this one, with another sign, unit, scale or notation, or in a name, or a "
          "calculation gives it only by one of two ways to read its numbers."),
         ("number_may_be_a_word", "unclear", "guess", "fix_claim",
-         "A number up to 12 that the evidence does not have in digits; it may have it as a word."),
+         "The evidence does not have the number in digits, but may have it as a word: the number is 12 or less, or the "
+         "evidence has number words that are not read, such as \"two hundred\" or \"two thirds\"."),
         ("number_looks_computed", "unclear", "guess", "record_calculation",
          "The number is not in the evidence but could follow from numbers in the quotes or cited facts."),
         ("number_not_in_given_part", "unclear", "exact", "find_evidence",
@@ -189,10 +194,20 @@ _NEGATION = re.compile(rf"\b(?:{'|'.join(NEGATIONS)})\b|n['’]t\b", re.IGNORECA
 _CLAUSE_END = re.compile(r"[;:]|,\s+(?:but|however|yet|while|whereas|но|однако|а)\b|\b(?:but|however)\b", re.IGNORECASE)
 _SPACELESS = re.compile(f"[{SPACELESS}]")
 # What changes a number that ends in front of it, and what may do so.
-_BELONGS_TO_NUMBER = re.compile(
-    rf"\s?(?:[{PERCENT_SIGNS}‰]|(?i:{'|'.join([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS])})\b)|['’]\d{{3}}(?!\d)|{RAISED}"
+# Raised digits are a power behind 10 and behind one digit, and belong to a unit such as "km²" and to a single letter. Behind
+# any other number or word they mostly are the mark of a footnote.
+_RAISED_DIGITS = "¹²³⁴⁵⁶⁷⁸⁹⁰"
+_LAST_LETTERS = re.compile(r"[^\W\d_]+\Z")
+_UNITS_WITH_POWERS = re.compile(
+    r"[^\W\d_]|[kcdmnµμh]m|ft|in|yd|mi|sec|min|hr|[kmµμ]g|ml|[km]w|k?pa|mol|hz|[kmgt]?ev|ha|px|pixels?|км|см|мм|дм|га|сек|кг"
+    r"|\w*(?:met(?:er|re)[ns]?|mètres?|metros?|метр\w{0,3})|feet|inch(?:es)?|yards?|miles?",
+    re.IGNORECASE,
 )
-_MAY_BELONG_TO_NUMBER = re.compile(rf"\s?{OPEN_SCALE}|[ \u00a0\u202f\u2009]\d{{3}}(?!\d)")
+_BELONGS_TO_NUMBER = re.compile(
+    rf"\s?(?:[{PERCENT_SIGNS}‰]|(?i:{'|'.join([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS])})\b)|['’]\d{{3}}(?!\d)"
+    rf"|(?:(?<=(?<![\w.,])\d)|(?<=(?<![\w.,])10)|(?=[^{_RAISED_DIGITS}])){RAISED}"
+)
+_MAY_BELONG_TO_NUMBER = re.compile(rf"\s?{OPEN_SCALE}|[ \u00a0\u202f\u2009]\d{{3}}(?!\d)|{RAISED}")
 _MORE_NUMBER_WORDS = frozenset(
     "half twice double doubled triple tripled quarter dozen thousand million billion".split()
 )
@@ -534,7 +549,8 @@ def _splits(text: str, place: int) -> str | None:
 
 def _cut(text: str, start: int, end: int) -> str | None:
     """What a passage of a text cuts at one of its ends: ``number``, ``word`` or nothing."""
-    wounds = {_splits(text, start), _splits(text, end)}
+    marked = text[end : end + 1] in tuple(_RAISED_DIGITS) and _takes_a_mark(text, start, end)
+    wounds = {_splits(text, start), None if marked else _splits(text, end)}
     if start and (text[start].isdecimal() or _AMOUNT.match(text, start, end)):
         front = _CURRENCY_BEFORE if text[start].isdecimal() else _LETTERS_OF_CURRENCY
         before = front.search(text, max(0, start - 4), start)
@@ -548,6 +564,12 @@ def _cut(text: str, start: int, end: int) -> str | None:
     if text[end - 1].isalpha() and _NOT.match(text, end):
         wounds.add("word")
     return "number" if "number" in wounds else "word" if "word" in wounds else None
+
+
+def _takes_a_mark(text: str, start: int, end: int) -> bool:
+    """Whether raised digits behind a passage are the mark of a footnote and no part of a unit or word."""
+    word = _LAST_LETTERS.search(text, max(start, end - 20), end)
+    return text[end - 1].isdecimal() or (word is not None and not _UNITS_WITH_POWERS.fullmatch(word[0]))
 
 
 def _may_cut_number(text: str, start: int, end: int) -> bool:
@@ -637,7 +659,8 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
     if needle[0] in ".," and needle[1].isdecimal():
         before.append(rf"(?<!\d{back})")
     if _is_word_character(needle[-1]):
-        after.append(f"(?!{word})")
+        mark = f"(?![{_RAISED_DIGITS}])" if _takes_a_mark(needle, 0, len(needle)) else ""
+        after.append(f"(?!{mark}{word})")
     if needle[-1].isdecimal():
         after += [r"(?!\d)", r"(?![.,]\d)", f"(?!{_BELONGS_TO_NUMBER.pattern})"]
     if needle[-1] in ".," and needle[-2].isdecimal():
@@ -1260,8 +1283,17 @@ class _Numbers:
         self._texts = [(source, index, text) for source in sources for index, text in enumerate(source.texts)]
         self._results_of_two: dict[Decimal, None] | None = None
 
-    def judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
-        """Where a number was found, the code of the finding this leads to, and the place in a source that shows it."""
+    def judge(self, number: Number, text: str) -> tuple[str, str | None, dict[str, Any] | None]:
+        """Where a number of a text was found, the code of the finding this leads to, and the place in a source for it."""
+        found = self._judge(number)
+        if found[1] == "number_not_found" and (year := full_year(number, text)) is not None:
+            return self._judge(year)
+        if found[1] == "number_unclear" and (years := two_years(number, text)) is not None:
+            if any(years in near.years for near in self._not_read):  # "2019-2020" for "2019/20"
+                return "evidence", None, None
+        return found
+
+    def _judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         calculated = self._calculated(number)
         if calculated == DOUBTED:
             return UNCLEAR, "number_unclear", None
@@ -1305,9 +1337,22 @@ class _Numbers:
             return "computed", "number_looks_computed", None
         if not self._complete:
             return "unknown", "number_not_in_given_part", None
-        if number.kind == "number" and number.value == number.value.to_integral_value() and 0 <= number.value <= 12:
+        whole = number.kind == "number" and number.value == number.value.to_integral_value()
+        if whole and 0 <= number.value <= 12:
             return "nowhere", "number_may_be_a_word", None
-        return "nowhere", "number_not_found", None
+        if number.kind in ("date", "time"):
+            return "nowhere", "number_not_found", None
+        if self._without_scale(number) or any(text.has_year(number) for text in self._not_read):
+            return UNCLEAR, "number_unclear", None
+        in_words = any(text.has_words_for(number) for text in self._not_read)
+        return "nowhere", "number_may_be_a_word" if in_words else "number_not_found", None
+
+    def _without_scale(self, number: Number) -> bool:
+        return any(index.has_without_scale(number) for index in self._near)
+
+    @cached_property
+    def _not_read(self) -> list[NotRead]:
+        return [not_read(index.text) for index in self._near]
 
     def _values(self) -> Iterable[list[Decimal]]:
         """The numbers of each quote, one quote after the other."""
@@ -1349,7 +1394,7 @@ class _Numbers:
         """Every number of a text with where it was found, and the findings."""
         rows, findings = [], []
         for number in read_numbers(text):
-            found, code, seen = self.judge(number)
+            found, code, seen = self.judge(number, text)
             rows.append(
                 {"text": number.text, "start": number.start, "end": number.end, "kind": number.kind, "found": found}
             )
