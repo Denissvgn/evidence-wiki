@@ -145,7 +145,7 @@ def _source(view, record, records):
             unavailable = [reason for reason in unavailable if reason != "bundle_originals_not_checked"]
         query = owner("query_index")
         document = query.build_document(root, path, "normalized")
-        row["retrieval"] = "lexically_indexable" if document is not None and query.prepare_document(document).body_tokens else "empty"
+        row["retrieval"] = "lexically_indexable" if document is not None and query.has_words(document.body) else "empty"
         if record.get("kind") == "host_capture":
             inspected = owner("_host_capture").inspect_record(root, record)
             row["host_capture"] = inspected["profile"]

@@ -1,15 +1,18 @@
 import contextlib
 import io
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import yaml
 
+from tests._alphabet_cases import QUESTIONS
 from tests._script_loader import load_module as load_script_module
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -803,8 +806,12 @@ class QueryIndexTests(unittest.TestCase):
 
             config = QIDX.load_config(root)
             documents = QIDX.build_index(root, config, "all")
-            lexical_results = QIDX.rank_documents(documents, "retriev generat", 10)
-            self.assertEqual(lexical_results, [])
+            # Counting matches whole words only. The default ranking is BM25 with prefixes, like the persistent index.
+            self.assertEqual([], QIDX.rank_documents_by_count(documents, "retriev generat", 10))
+            self.assertEqual(
+                ["wiki/concepts/rag.md"],
+                [result["path"] for result in QIDX.rank_documents(documents, "retriev generat", 10)],
+            )
 
             self.build_index(root)
             code, output = self.run_cli(
@@ -821,6 +828,204 @@ class QueryIndexTests(unittest.TestCase):
             payload = json.loads(output)
             self.assertEqual(payload["result_count"], 1)
             self.assertEqual(payload["results"][0]["path"], "wiki/concepts/rag.md")
+
+    def write_pages(self, root: Path, pages: dict[str, str]) -> None:
+        (root / "research.yml").write_text("wiki:\n  root: wiki\nsources:\n  normalized_dir: sources/normalized\n")
+        (root / "wiki").mkdir()
+        for name, body in pages.items():
+            (root / "wiki" / f"{name}.md").write_text(body + "\n", encoding="utf-8")
+
+    def paths(self, root: Path, query: str) -> list[str]:
+        code, output = self.run_cli(["--project-root", str(root), "--format", "json", "--", query])
+        self.assertEqual(0, code)
+        return [result["path"] for result in json.loads(output)["results"]]
+
+    def test_rare_word_beats_a_long_document_that_repeats_a_common_one(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pages = {f"other{number}": "# Other\n\nThe model was trained." for number in range(5)}
+            pages["long"] = "# Long\n\n" + "model " * 500
+            pages["rare"] = "# Rare\n\nThe model shows grokking."
+            self.write_pages(root, pages)
+
+            self.assertEqual("wiki/rare.md", self.paths(root, "model grokking")[0])
+            documents = QIDX.build_index(root, QIDX.load_config(root), "all")
+            counted = QIDX.rank_documents_by_count(documents, "model grokking", 10)
+            self.assertEqual("wiki/long.md", counted[0]["path"])
+
+    def test_questions_in_every_alphabet_find_their_document(self):
+        for name, (query, text) in QUESTIONS.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                self.write_pages(root, {"answer": "# Page\n\n" + text, "other": "# Page\n\nNothing of the kind."})
+
+                self.assertEqual(["wiki/answer.md"], self.paths(root, query))
+                self.build_index(root)
+                self.assertEqual(["wiki/answer.md"], self.paths(root, query))
+
+    def test_a_word_is_found_however_its_letter_case_is_written(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.write_pages(root, {"answer": "# Page\n\nDie Größe zählt."})
+
+            for query in ("Größe", "größe", "GRÖSSE", "grösse"):
+                with self.subTest(query):
+                    self.assertEqual(["wiki/answer.md"], self.paths(root, query))
+            (root / "wiki" / "swiss.md").write_text("# Page\n\nDie Grösse zählt.\n", encoding="utf-8")
+            for query in ("Größe", "GRÖSSE"):
+                with self.subTest(query, pages=2):
+                    self.assertEqual({"wiki/answer.md", "wiki/swiss.md"}, set(self.paths(root, query)))
+
+    def test_letters_with_marks_are_found_in_both_forms(self):
+        for word in ("йод", "ανακλαστικότητα", "أثر", "tiếng", "반사율", "évaluation"):
+            with self.subTest(word), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                forms = {form: unicodedata.normalize(form, word) for form in ("NFC", "NFD")}
+                self.write_pages(root, {name: f"# Page\n\n{form} here" for name, form in forms.items()})
+
+                for indexed in (False, True):
+                    if indexed:
+                        self.build_index(root)
+                    for form in forms.values():
+                        self.assertEqual({"wiki/NFC.md", "wiki/NFD.md"}, set(self.paths(root, form)))
+
+    def test_exact_words_ids_and_phrases_come_first(self):
+        sources = {f"s{number}": f"---\nsource_id: web:source-{number}\n---\n# Report\n\n" for number in range(1, 13)}
+        filler = "nothing else is said here " * 4
+        for query, first, pages in (
+            ("web:source-1", "s1", {name: head + "text " * (900 if name == "s1" else 90) for name, head in sources.items()}),
+            ("art", "word", {"word": f"# A\n\nThe art. {filler}", "start": f"# B\n\nAn article, artificial. {filler}"}),
+            (
+                "machine learning",
+                "phrase",
+                {"phrase": f"# A\n\nOn machine learning. {filler}", "apart": f"# A\n\nLearning a machine. {filler}"},
+            ),
+        ):
+            with self.subTest(query), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                others = {f"other{number}": f"# Other\n\n{filler}" for number in range(6)}
+                self.write_pages(root, pages | others)
+
+                self.assertEqual(f"wiki/{first}.md", self.paths(root, query)[0])
+                self.build_index(root)
+                self.assertEqual(f"wiki/{first}.md", self.paths(root, query)[0])
+
+    def test_a_very_short_word_matches_only_as_a_whole(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.write_pages(root, {"long": "# Page\n\nnormal words на́чало", "short": "# Page\n\nno words на"})
+
+            for query, expected in (("no", ["short"]), ("nor", ["long"]), ("на", ["short"]), ("нач", ["long"]), ("not", [])):
+                with self.subTest(query):
+                    self.assertEqual([f"wiki/{name}.md" for name in expected], self.paths(root, query))
+
+    def test_words_with_accents_and_short_words_weigh_as_much_as_others(self):
+        accented = "laser fu\u0308r"
+        for query, rare in (
+            ("laser für", "laser"), (accented, "laser"), ("contrat été", "contrat"), ("AI contract", "AI"), ("йод λόγος", "йод"),
+        ):  # fmt: skip
+            common = next(word for word in query.split() if word != rare)
+            pages = {f"rare{number}": f"# Page\n\n{rare} and more" for number in range(2)}
+            pages |= {f"common{number}": f"# Page\n\n{common} and more" for number in range(3)}
+            pages |= {f"other{number}": "# Page\n\nnothing and more" for number in range(9)}
+            with self.subTest(query), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                self.write_pages(root, pages)
+
+                expected = [f"wiki/rare{number}.md" for number in range(2)]
+                self.assertEqual(expected, self.paths(root, query)[:2])
+                self.build_index(root)
+                self.assertEqual(expected, self.paths(root, query)[:2])
+
+    def test_the_first_words_of_a_very_long_question_count(self):
+        words = [f"word{number:03}" for number in range(QIDX.MAX_QUESTION_WORDS + 5)]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.write_pages(root, {"early": f"# Page\n\n{words[-6]}", "late": f"# Page\n\n{words[-5]}"})
+            documents = QIDX.build_index(root, QIDX.load_config(root), "all")
+
+            question = " ".join(f"{word} {words[0]}" for word in words)  # repeats do not count
+            self.assertEqual(["wiki/early.md"], self.paths(root, question))
+            counted = QIDX.rank_documents_by_count(documents, question, 10)
+            self.assertEqual(["wiki/early.md"], [result["path"] for result in counted])
+
+    def test_an_underscore_stands_between_words(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.write_pages(root, {"name": "# Page\n\nsample_reflectance", "other": "# Page\n\n反射"})
+            documents = QIDX.build_index(root, QIDX.load_config(root), "all")
+
+            for query in ("reflectance", "sample", "sample_reflectance"):
+                with self.subTest(query):
+                    counted = QIDX.rank_documents_by_count(documents, query, 10)
+                    self.assertEqual(["wiki/name.md"], [result["path"] for result in counted])
+                    self.assertEqual(["wiki/name.md"], self.paths(root, query))
+            self.assertEqual({"wiki/name.md", "wiki/other.md"}, set(self.paths(root, "sample 反射")))
+
+    def test_ranking_in_memory_leaves_no_text_in_a_file(self):
+        document = QIDX.prepare_document(
+            QIDX.Document(path="a.md", scope="wiki", kind="page", title="A", headings=[], source_ids=[], body="secret")
+        )
+        rank, stores = QIDX.fts_results, []
+
+        def observed(connection, *arguments):
+            stores.append(connection.execute("PRAGMA temp_store").fetchone()[0])
+            return rank(connection, *arguments)
+
+        with mock.patch.object(QIDX, "fts_results", side_effect=observed):
+            self.assertEqual(["a.md"], [result["path"] for result in QIDX.rank_documents([document], "secret", 10)])
+        self.assertEqual([2], stores)  # SQLite keeps what it sorts in memory
+
+    def test_a_word_inside_a_run_is_found_beside_a_word_that_fts5_finds(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.write_pages(
+                root,
+                {"inside": "# Page\n\n" + QUESTIONS["japanese"][1], "start": "# Page\n\n反射率 and more."},
+            )
+
+            self.assertEqual({"wiki/inside.md", "wiki/start.md"}, set(self.paths(root, "反射率")))
+            self.assertEqual(["wiki/inside.md"], self.paths(root, "試"))
+
+    def test_fts5_syntax_in_a_question_is_not_syntax(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = self.build_workspace(Path(tmpdir))
+            unrelated = ('"', "*", "^", "(", "-", ":", "NEAR(", "title: zzzz", "zzzz*", '"zzzz', "^zzzz", "_")
+            related = ('"scaling', "scaling*", "NEAR(scaling", "scaling AND zzzz", "-scaling", "title:scaling", "(scaling")
+            for indexed in (False, True):
+                if indexed:
+                    self.build_index(root)
+                for query in unrelated:
+                    with self.subTest(query=query, indexed=indexed):
+                        self.assertEqual([], self.paths(root, query))
+                for query in related:
+                    with self.subTest(query=query, indexed=indexed):
+                        self.assertIn("wiki/concepts/scaling-laws.md", self.paths(root, query))
+                        self.assertNotIn("wiki/concepts/tokenization.md", self.paths(root, query))
+
+    def test_persistent_and_in_memory_index_give_the_same_order(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = self.build_workspace(Path(tmpdir))
+            config = QIDX.load_config(root)
+            index_path = root / ".research-cache" / "query-index.sqlite3"
+            for query in ("scaling laws", "emergent abilities scale", "tokens"):
+                with self.subTest(query):
+                    in_memory = QIDX.rank_documents(QIDX.build_index(root, config, "all"), query, 10)
+                    self.build_index(root)
+                    stored, _indexed = QIDX.query_fts_index(index_path, query, "all", 10)
+                    self.assertTrue(in_memory)
+                    self.assertEqual(in_memory, stored)
+
+    def test_counting_answers_without_fts5(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = self.build_workspace(Path(tmpdir))
+            documents = QIDX.build_index(root, QIDX.load_config(root), "all")
+            missing = sqlite3.OperationalError("no such module: fts5")
+            with mock.patch.object(QIDX, "create_fts_schema", side_effect=missing):
+                results = QIDX.rank_documents(documents, "scaling laws", 10)
+
+            self.assertEqual(QIDX.rank_documents_by_count(documents, "scaling laws", 10), results)
+            self.assertTrue(results)
 
     def test_fts_scope_filtering(self):
         with tempfile.TemporaryDirectory() as tmpdir:

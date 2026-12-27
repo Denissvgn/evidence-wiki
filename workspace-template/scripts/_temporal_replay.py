@@ -29,7 +29,7 @@ from _temporal_contract import (
 )
 from _usage_gate import claims, documents_with_metadata
 from _yaml_safe import _LOADER_FAILURES
-from query_index import Document, extract_headings, extract_title, prepare_document, rank_documents
+from query_index import Document, extract_headings, extract_title, prepare_document, rank_documents_by_count
 
 
 def implementation_identity() -> str:
@@ -264,8 +264,9 @@ def evaluate_analysis(request: dict[str, Any], selection: Selection, selected: d
         grounding.append({"id": assertion["id"], "source_id": assertion["source_id"], "source_revision": revision,
                           "pointer": assertion["pointer"], "value": scalar, "outcome": "pass" if matches else "fail",
                           "reason": "matched" if matches else "temporal_grounding_unavailable" if scalar is None else "value_mismatch"})
+    # Counted, not BM25: the result is hashed into its identity, which must not depend on the SQLite build.
     return {"retrieval": {"query": analysis["query"], "engine": "lexical", "cache_used": False, "wiki_included": False,
-                           "indexed_documents": len(documents), "results": rank_documents(documents, analysis["query"], BOUNDS["sources"])},
+                           "indexed_documents": len(documents), "results": rank_documents_by_count(documents, analysis["query"], BOUNDS["sources"])},
             "facets": facets, "grounding": grounding}
 
 

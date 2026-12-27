@@ -1,8 +1,8 @@
 # Retrieval Upgrade Notes
 
-`scripts/query_index.py` is the default local retrieval layer for the research workspace. It is intentionally dependency-light: by default it can index Markdown files from the configured `wiki.root` and `sources.normalized_dir`, rank keyword matches in memory, and return paths, headings, source IDs, and snippets.
+`scripts/query_index.py` is the default local retrieval layer for the research workspace. It is intentionally dependency-light: by default it reads Markdown files from the configured `wiki.root` and `sources.normalized_dir`, ranks keyword matches with BM25 in an FTS5 index in memory, and returns paths, headings, source IDs, and snippets.
 
-SQLite FTS5 is the first retrieval upgrade. It adds a generated persistent index for faster repeated lexical search and prefix recall without adding runtime dependencies beyond stdlib `sqlite3` and the existing PyYAML dependency. The in-memory path remains the fallback when the SQLite index is absent, unreadable, or unsupported by the local SQLite build.
+SQLite FTS5 is the first retrieval upgrade. It adds a generated persistent index for faster repeated lexical search without adding runtime dependencies beyond stdlib `sqlite3` and the existing PyYAML dependency. The in-memory path remains the fallback when the SQLite index is absent, stale, or unreadable.
 
 ## Baseline: `query_index.py`
 
@@ -18,11 +18,24 @@ Strengths:
 - no new runtime service;
 - deterministic enough for agent workflows;
 - respects configured wiki and normalized-source paths;
-- supports wiki-first and normalized-source scoped search.
+- supports wiki-first and normalized-source scoped search;
+- weighs a rare word of the question above a common one, and matches the start of a word.
+
+How a question is matched:
+
+- questions in any alphabet have search terms, and letter case does not count;
+- FTS5 is asked for the start of each word with three or more letters, for the whole word and, up to eight words, for the question as a phrase, so an exact word, source ID or phrase counts more than a longer word or the words apart;
+- FTS5 ranks with the same column weights, boosts and tie-breaks whether the index is on disk or in memory;
+- in memory, all spellings of a word are the same: `STRASSE` and `Straße`, `CO2` and `CO₂`, full-width letters and ligatures. An index on disk holds the texts as they are written, so it may miss another spelling of this kind or put it further down;
+- of a question with more than 200 different words, the first 200 count;
+- `_` stands between words, so `reflectance` finds `sample_reflectance`;
+- where FTS5 is missing, fails or finds nothing, weighted counts of whole words decide instead;
+- a question with Chinese, Japanese, Thai or another script written without blanks is always answered by counting, because FTS5 does not find words inside a run of such characters;
+- with a scope narrower than the one an index was built with, word rarity is measured over the whole index, so the order can differ from the in-memory one.
 
 Limits:
 
-- each invocation rebuilds the in-memory index;
+- each invocation reads every document and rebuilds the in-memory index;
 - matching is lexical, so aliases and paraphrases may be missed;
 - ranking is useful but not a replacement for reading source notes and pages.
 
@@ -78,7 +91,7 @@ Use SQLite FTS when:
 Implemented shape:
 
 - stores document path, scope, kind, title, headings, source IDs, body text, and a content hash in a generated SQLite FTS5 database;
-- ranks matches with BM25-style column weights that keep titles and source IDs stronger than body text;
+- ranks matches with BM25 column weights that keep titles and source IDs stronger than body text;
 - supports prefix queries, which improves recall for partial terms such as `retriev generat`;
 - preserves wiki/normalized scope filtering and the JSON/text output shape;
 - records a corpus fingerprint and build scope so query mode can detect a stale or scope-mismatched index;
