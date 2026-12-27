@@ -302,6 +302,7 @@ _TENS_OF_OTHERS = (
     r"|\b(?:trece|catorce|quince|dieci\w+|veint\w+|treinta|(?:cuar|cincu|ses|set|och|nov)enta|cien)\b"
     r"|(?<!один)(?<!две)надцат[ьи]|\b(?:двадцат[ьи]|тридцат[ьи]|сорока?|девяност[оа]|ст[оа])\b|\b(?:пят|шест|сем|восем|восьм)[ьи]десяти?\b"
 )
+# These three are for a text in small letters, which takes half the time that ignoring the case of its letters does.
 _WHOLE_IN_WORDS = re.compile(
     rf"\b(?:{_any_of(_TENS)}){_APART}(?:{_any_of(_UNITS)})\b|\b(?:{_NUMBER_WORD}|several){_APART}{_LARGE}\b"
     rf"|\b{_LARGE}{_APART}(?:and{_APART})?{_NUMBER_WORD}\b|\b(?:an?|half(?:{_APART}an?)?){_APART}{_LARGE}\b"
@@ -312,7 +313,6 @@ _WHOLE_IN_WORDS = re.compile(
     r"|\b(?:двести|двухсот|двумстам|триста|тр[её]хсот|четыреста|четыр[её]хсот|(?:пят|шест|сем|восем|восьм|девят)[ьи]сот)|(?<!\d\s)\bтысяч(?!елет)"
     r"|(?<![\d月〇零一二三四五六七八九十百千])(?![一二][〇零一二三四五六七八九]{3}年)"
     r"(?:[一二三四五六七八九十百千][〇零一二三四五六七八九十百千]+(?![月〇零一二三四五六七八九十百千])|[一二两兩三四五六七八九十百千][万萬亿億])",
-    re.IGNORECASE,
 )
 # The same for percentages and decimals. Left out are "the first half of 2023", "a third trial", "double-blind", "twice
 # daily", "Halbjahr", "cuarto trimestre", "上半年" and the like.
@@ -332,14 +332,13 @@ _PART_IN_WORDS = re.compile(
     r"|\bduplic|\btriplic"
     r"|(?<!\bперв\w\w\s)(?<!\bвтор\w\w\s)\b(?:половин|четверт[ьи]\b)|\bтрет[ьи]\b|\bвдвое|\bвтрое|\bудво|\bполтор"
     r"|半分|半数|一半|[过過]半|分[之の][一二三四五六七八九十]|[二三四五六七八九十]分之",
-    re.IGNORECASE,
 )
 # And for times: "noon", "half past eight", "acht Uhr", "las ocho y media".
 _TIME_IN_WORDS = re.compile(
     rf"\b(?:noon|midday|midnight|half\spast|quarter\s(?:past|to)|at\s{_NUMBER_WORD}\b"
     rf"|{_NUMBER_WORD}\s(?:o['’]clock\b|[ap]\.?\s?m\b|in\sthe\s|at\snight))"
     rf"|\b(?:{_SMALL_WORDS}|{_TENS_OF_OTHERS})\s"
-    r"(?:Uhr|heures?|час(?:а|ов)?|утра|вечера|ночи|дня|horas?|de\sla\s(?:tarde|mañana|noche|madrugada))\b"
+    r"(?:uhr|heures?|час(?:а|ов)?|утра|вечера|ночи|дня|horas?|de\sla\s(?:tarde|mañana|noche|madrugada))\b"
     r"|\bhalb\s(?:eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b"
     r"|\bviertel\s(?:vor|nach)\b|mitternacht|\bmittags?\b"
     r"|\bmidi\b|\bminuit\b|\bet\s(?:demie|quart)\b|\bmedianoche|\bmedio\s?d[ií]a|\by\s(?:media|cuarto)\b"
@@ -348,7 +347,6 @@ _TIME_IN_WORDS = re.compile(
     rf"|\b(?:from|until|till|by|before|after|around|about)\s{_NUMBER_WORD}\b(?!\s\w+s\b)"
     rf"|\b[вк]\s(?:{_SMALL_WORDS}|восьми|семи|шести|пяти|девяти|десяти)\b(?!\sраз)"
     r"|\bполдень|\bполудн|\bполноч|正午|零時|零点|[一二三四五六七八九十][時时点點]",
-    re.IGNORECASE,
 )
 
 
@@ -426,10 +424,11 @@ def not_read(text: str) -> NotRead:
     for first, last in _TWO_YEARS.findall(text):
         if (year := _second_year(int(first), last)) is not None:
             years.add((int(first), year))
+    small = text.lower()
     return NotRead(
-        whole=_WHOLE_IN_WORDS.search(text) is not None,
-        part=_PART_IN_WORDS.search(text) is not None,
-        time=_TIME_IN_WORDS.search(text) is not None,
+        whole=_WHOLE_IN_WORDS.search(small) is not None,
+        part=_PART_IN_WORDS.search(small) is not None,
+        time=_TIME_IN_WORDS.search(small) is not None,
         years=frozenset(years),
         text=text,
     )
@@ -953,7 +952,7 @@ def has_small_number_words(text: str) -> bool:
 
 def has_number_words(text: str) -> bool:
     """Whether a text has whole numbers in words in some of the languages, such as "zweihundert"."""
-    return _WHOLE_IN_WORDS.search(text) is not None
+    return _WHOLE_IN_WORDS.search(text.lower()) is not None
 
 
 def parts_of_list(number: Number) -> list[Number]:
@@ -1819,7 +1818,7 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
             return SAME if named and shown else alike  # "6.87 metres" for "6.87 m"
         if rounds_to(seen.value, wanted.value, wanted.places):
             years = not wanted.mark and _is_year(wanted.text) and _is_year(seen.text)
-            exact = years or _says_all_or_nothing(wanted)
+            exact = years or _says_all_or_nothing(wanted.kind, wanted.value)
             return ROUNDED if alike == SAME and not exact else UNCLEAR
         if (scaled := _by_open_scale(wanted)) is not None and rounds_to(seen.value, scaled.value, scaled.places):
             return UNCLEAR
@@ -2001,9 +2000,9 @@ def _way_of(number: Number) -> tuple[Any, ...]:
     return plain.kind, plain.mark, bool(plain.listed), _spelled(plain)
 
 
-def _says_all_or_nothing(wanted: Number) -> bool:
+def _says_all_or_nothing(kind: str, value: Decimal) -> bool:
     """Whether a rounded number says something else than the exact one, as "0 %" does for 0.4 % and "100 %" for 99.6 %."""
-    return not wanted.value or (wanted.kind == "percent" and wanted.value.copy_abs() == 100)
+    return not value or (kind == "percent" and value.copy_abs() == 100)
 
 
 def _is_year(text: str) -> bool:
@@ -2021,6 +2020,14 @@ def _rounding_range(short: Decimal, places: int) -> tuple[Decimal, Decimal]:
         low = do.max(do.subtract(size, half), do.divide(do.multiply(size, 20), Decimal(21)))
         high = do.min(do.add(size, half), do.divide(do.multiply(size, 20), Decimal(19)))
     return (high.copy_negate(), low.copy_negate()) if short.is_signed() and size else (low, high)
+
+
+@functools.lru_cache(maxsize=1024)
+def _rounding(short: Decimal, places: int) -> tuple[Decimal, Decimal, bool, bool]:
+    """The same range, and whether each of its ends rounds to ``short`` too. One number is looked for in many texts."""
+    low, high = _rounding_range(short, places)
+    with_low, with_high = (end == short or rounds_to(end, short, places) for end in (low, high))
+    return low, high, with_low, with_high
 
 
 def _compare_dates(wanted: Number, seen: Number) -> str | None:
@@ -2063,6 +2070,7 @@ def _in_ascii(text: str) -> str:
 
 # Numbers by what they have in common, and for each the first way to write one in each group.
 _Table = dict[tuple[Any, ...], dict[int, int]]
+_NO_NUMBERS: tuple[_Table, _Table] = {}, {}
 
 
 class _Moments:
@@ -2136,6 +2144,8 @@ class _Moments:
 
 # Stands for the mark of a number such as ``1.500``, whose value is not certain.
 _OPEN_POINT = "?"
+# The numbers of a text in the order of their size with their ways, by kind, group and mark.
+_Sizes = dict[str, dict[int, dict[str | None, tuple[list[Decimal], list[int]]]]]
 
 
 class NumberIndex:
@@ -2220,7 +2230,7 @@ class NumberIndex:
         self._different: dict[str, list[Number]] = {}
         self._meant: dict[tuple[str, str, str], Number | None] = {}
         self._parts: dict[tuple[int | None, int, int | None], tuple[int, int]] | None = None
-        self._sizes: dict[tuple[str, int, str | None], tuple[list[Decimal], list[int]]] | None = None
+        self._sizes: _Sizes | None = None
         self._kinds: set[str] = set()
         self._places: dict[int, tuple[int, int]] = {}
         self._words: dict[Decimal, tuple[str, tuple[int, int]] | None] = {}
@@ -2559,8 +2569,9 @@ class NumberIndex:
             self._sizes = self._by_size()
         return any(
             bisect.bisect_left(sizes, first) < bisect.bisect_right(sizes, last)
-            for (kind, _, mark), (sizes, _) in self._sizes.items()
-            if mark is None and kind in ("number", "open")
+            for kind in ("number", "open")
+            for marks in self._sizes.get(kind, {}).values()
+            for sizes in (marks[None][0],)
             for first, last in ((low, high), (high.copy_negate(), low.copy_negate()))
         )
 
@@ -2611,16 +2622,18 @@ class NumberIndex:
     def _closest(self, wanted: Number) -> tuple[str, tuple[int, int]] | None:
         readings = [reading.copy_abs() for reading in _readings(wanted)]
         bare = {reading.copy_abs() for reading in wanted.bare}
-        same, _ = self._table(digits_of(format(readings[0], "f")))
+        tables = [self._table(digits_of(format(reading, "f"))) for reading in readings]
+        same, _ = tables[0]
         shown = not _is_open_point(wanted) or self._decimal == "."
-        found = [same.get((wanted.kind, wanted.mark, wanted.value), {})] if wanted.firm and shown else []
-        if wanted.firm and wanted.swapped is not None:
-            found.append(same.get((wanted.kind, wanted.mark, wanted.value, wanted.swapped), {}))
-        found.append(same.get(_way_of(wanted), {}))
-        if (place := self._first(found)) is not None:
-            return SAME, place
+        if same:
+            found = [same.get((wanted.kind, wanted.mark, wanted.value), {})] if wanted.firm and shown else []
+            if wanted.firm and wanted.swapped is not None:
+                found.append(same.get((wanted.kind, wanted.mark, wanted.value, wanted.swapped), {}))
+            found.append(same.get(_way_of(wanted), {}))
+            if (place := self._first(found)) is not None:
+                return SAME, place
         rounded, nearly = self._rounded_from(wanted) if wanted.firm else ({}, {})
-        if shown and (place := self._first([rounded])) is not None:
+        if rounded and shown and (place := self._first([rounded])) is not None:
             return ROUNDED, place
         found = [nearly]
         if wanted.firm and (scaled := _by_open_scale(wanted)) is not None:
@@ -2631,16 +2644,17 @@ class NumberIndex:
             found += self._rounded_otherwise(wanted)
         if wanted.firm or _is_perhaps_decimal(wanted):
             kinds = [*([f"list {wanted.kind}"] if self._lists else []), *([] if wanted.firm else [wanted.kind])]
-            found += [self._rounded_from(replace(wanted, kind=kind))[1] for kind in kinds]
-        for reading in readings:
-            _, unclear = self._table(digits_of(format(reading, "f")))
+            found += [self._rounded_from(wanted, kind=kind)[1] for kind in kinds]
+        for reading, (_, unclear) in zip(readings, tables, strict=True):
+            if not unclear:
+                continue
             # Two scale words are compared with each other: 1.2 million is not 1.2 billion.
             numbers = ("number",) if reading in bare else ("number", "scaled") if bare else ("number", "scaled", "bare")
             found += [unclear.get((kind, reading), {}) for kind in (*numbers, "percent", "points")]
             if wanted.kind != "points":  # 12 % is 0.12
                 others, shift = (numbers, -2) if wanted.kind == "percent" else (("percent",), 2)
                 found += [unclear.get((other, reading.scaleb(shift, _ARITHMETIC)), {}) for other in others]
-        if (place := self._first(found)) is not None:
+        if any(found) and (place := self._first(found)) is not None:
             return UNCLEAR, place
         date = self._moments.with_part(wanted.value) if wanted.kind == "number" else None
         return None if date is None else (UNCLEAR, (date.start, date.end))
@@ -2659,12 +2673,10 @@ class NumberIndex:
                     if kind in self._kinds and not (
                         turn == 1 and wanted.firm and short is wanted and kind == wanted.kind
                     ):
-                        value = short.value if turn == 1 else short.value.copy_negate()
-                        found.append(self._rounded_from(replace(short, kind=kind, value=value))[1])
+                        found.append(self._rounded_from(short, kind=kind, turned=turn == -1)[1])
         if (share := _as_share(wanted)) is not None and share.kind in self._kinds:
             for turn in turns:
-                value = share.value if turn == 1 else share.value.copy_negate()
-                found.append(self._rounded_from(replace(share, value=value))[1])
+                found.append(self._rounded_from(share, turned=turn == -1)[1])
         return found
 
     def _first(self, found: Iterable[dict[int, int]]) -> tuple[int, int] | None:
@@ -2720,10 +2732,12 @@ class NumberIndex:
 
         Each entry has the first way to write such a number for each group.
         """
+        if digits not in self._by_digits:
+            return _NO_NUMBERS
         if digits not in self._tables:
             same: _Table = {}
             unclear: _Table = {}
-            for index in self._by_digits.get(digits, ()):
+            for index in self._by_digits[digits]:
                 number, group = self._number(index), self._group[index]
                 if number is None:
                     continue
@@ -2741,22 +2755,28 @@ class NumberIndex:
             self._tables[digits] = same, unclear
         return self._tables[digits]
 
-    def _rounded_from(self, wanted: Number, *, scaled: bool = True) -> tuple[dict[int, int], dict[int, int]]:
+    def _rounded_from(
+        self, wanted: Number, *, scaled: bool = True, kind: str | None = None, turned: bool = False
+    ) -> tuple[dict[int, int], dict[int, int]]:
         """The first number of each group that rounds to ``wanted``, and the first that does so except for its mark.
 
-        Unless ``scaled``, the first ones are without a scale word.
+        Unless ``scaled``, the first ones are without a scale word. They are numbers of another ``kind`` if one is given,
+        and with the other sign if it is ``turned``.
         """
         if self._sizes is None:
             self._sizes = self._by_size()
-        low, high = _rounding_range(wanted.value, wanted.places)
-        ends = [end == wanted.value or rounds_to(end, wanted.value, wanted.places) for end in (low, high)]
+        kind = kind or wanted.kind
+        value = wanted.value.copy_negate() if turned else wanted.value
         alike: dict[int, int] = {}
         nearly: dict[int, int] = {}
-        for group in range(self._group[-1] + 1 if self._group else 0):
+        for group, marks in self._sizes.get(kind, {}).items():
+            low, high, with_low, with_high = _rounding(value, wanted.places)
             for mark, found in ((wanted.mark, alike), (None, nearly), *([] if scaled else [(_OPEN_POINT, alike)])):
-                sizes, indexes = self._sizes.get((wanted.kind, group, mark), ([], []))
-                start = (bisect.bisect_left if ends[0] else bisect.bisect_right)(sizes, low)
-                end = (bisect.bisect_right if ends[1] else bisect.bisect_left)(sizes, high)
+                if mark not in marks:
+                    continue
+                sizes, indexes = marks[mark]
+                start = (bisect.bisect_left if with_low else bisect.bisect_right)(sizes, low)
+                end = (bisect.bisect_right if with_high else bisect.bisect_left)(sizes, high)
                 ways = indexes[start:end]
                 if found is alike and not wanted.mark and _is_year(wanted.text):
                     ways = [index for index in ways if not _is_year(self._written[index][0])]
@@ -2764,9 +2784,9 @@ class NumberIndex:
                     ways = [index for index in ways if self._written[index][0][-1].isdecimal()]
                 if ways:
                     found[group] = min(*ways, found.get(group, ways[0]))
-        return ({}, nearly) if _says_all_or_nothing(wanted) else (alike, nearly)
+        return ({}, nearly) if _says_all_or_nothing(kind, value) else (alike, nearly)
 
-    def _by_size(self) -> dict[tuple[str, int, str | None], tuple[list[Decimal], list[int]]]:
+    def _by_size(self) -> _Sizes:
         """The certain numbers in the order of their size, by kind, group and mark, and with any mark under ``None``.
 
         The kind ``open`` has the numbers that are not certain and the other readings where the decimal sign is open,
@@ -2819,8 +2839,9 @@ class NumberIndex:
             if any(value.is_signed() for marks in found.values() for ways in marks.values() for value, _ in ways)
             else set()
         )
-        sizes: dict[tuple[str, int, str | None], tuple[list[Decimal], list[int]]] = {}
-        for (kind, group), marks in found.items():
+        sizes: _Sizes = {}
+        for kind, group in sorted(found):
+            marks = found[kind, group]
             for ways in marks.values():
                 ways.sort()
             every = (
@@ -2829,7 +2850,8 @@ class NumberIndex:
                 else sorted(way for ways in marks.values() for way in ways)
             )
             for mark, ways in (*marks.items(), (None, every)):
-                sizes[kind, group, mark] = [value for value, _ in ways], [index for _, index in ways]
+                sized = sizes.setdefault(kind, {}).setdefault(group, {})
+                sized[mark] = [value for value, _ in ways], [index for _, index in ways]
         return sizes
 
     def _place(self, index: int) -> tuple[int, int]:
