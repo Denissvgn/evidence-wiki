@@ -30,6 +30,7 @@ from _core_numbers import (
     NAMED,
     PERCENT_SIGNS,
     PERCENT_WORDS,
+    POINT_WORDS,
     ROUNDED,
     SAME,
     SPACELESS,
@@ -47,10 +48,19 @@ _ONE_LINE = str.maketrans(_BREAKS, " " * len(_BREAKS))
 _BLANK_RUN = re.compile(r"\s++")
 
 _CLOSEST = (SAME, ROUNDED, UNCLEAR, NAMED)
-# Names of values that are percentages, such as "accuracy_pct", or percentage points.
-_NAMES_PERCENT = re.compile(f"(?:[{PERCENT_SIGNS}]|{'|'.join(PERCENT_WORDS)})(?!il)", re.IGNORECASE)
+# Names of values that are percentages, such as "accuracy_pct" and "share_per_cent", or percentage points. One word may
+# be a part of another, as in "Prozentpunkte". Several stand alone, because "cost_per_center" is no percentage.
+_PERCENT, _POINTS = (
+    "|".join(
+        word if word.isalpha() else rf"(?<![^\W\d_]){r'[\W_]+'.join(map(re.escape, word.split()))}(?![^\W\d_])"
+        for word in words
+        if word != "pp"
+    )
+    for words in (PERCENT_WORDS, POINT_WORDS)
+)
+_NAMES_PERCENT = re.compile(f"(?:[{PERCENT_SIGNS}]|{_PERCENT})(?!il)", re.IGNORECASE)
 _NAMES_POINTS = re.compile(
-    rf"(?:[{PERCENT_SIGNS}]|{'|'.join(PERCENT_WORDS)})[^\W_]*[\W_]*(?:point|pts|punkt|пункт)|(?<![^\W\d_])ppt?(?![^\W\d_])",
+    rf"(?:[{PERCENT_SIGNS}]|{_PERCENT})[^\W_]*[\W_]*(?:point|pts|punkt|пункт)|{_POINTS}|(?<![^\W\d_])ppt?(?![^\W\d_])",
     re.IGNORECASE,
 )
 
@@ -601,8 +611,8 @@ def _read(answer: str, facts: int) -> tuple[dict[str, Any] | None, _Answer | Non
 # --------------------------------------------------------------------------- judging
 
 
-# The result of a calculation, whether it is certain, and the numbers of the facts its inputs are from.
-_Results = list[tuple[Number, bool, frozenset[int]]]
+# The result of a calculation, how certain it is, and the numbers of the facts its inputs are from.
+_Results = list[tuple[Number, str, frozenset[int]]]
 
 
 class _Scope(_core_claims._Numbers):
@@ -610,15 +620,20 @@ class _Scope(_core_claims._Numbers):
 
     def __init__(self, facts: dict[int, _Fact], scope: tuple[int, ...], results: _Results) -> None:
         inside = frozenset(scope)
-        super().__init__([], [(result, certain) for result, certain, used in results if used <= inside], [])
+        super().__init__([], [(result, standing) for result, standing, used in results if used <= inside], [])
         self._facts, self._scope, self._inside = facts, scope, inside
-        self._elsewhere = [(result, used) for result, certain, used in results if certain and not used <= inside]
+        self._elsewhere = [
+            (result, used) for result, standing, used in results if standing == SAME and not used <= inside
+        ]
 
     def _values(self) -> Iterable[list[Decimal]]:
         return (self._facts[fact].values for fact in self._scope)
 
     def judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         """Where a number was found, the code of the finding this leads to, and the fact that shows it."""
+        calculated = self._calculated(number)
+        if calculated == _core_claims.DOUBTED:
+            return "unclear", "number_unclear", None
         close: dict[str, int] = {}
         for fact in self._scope:
             found = self._facts[fact].relation(number)
@@ -626,7 +641,6 @@ class _Scope(_core_claims._Numbers):
                 return "evidence", None, None
             if found is not None:
                 close.setdefault(found, fact)
-        calculated = self._calculated(number)
         if calculated == SAME:
             return "calculation", "number_from_calculation", None
         for relation in (ROUNDED, UNCLEAR):
@@ -660,11 +674,11 @@ def _calculations(
     findings = []
     for index, calculation in enumerate(given):
         used = frozenset(source["fact_number"] for source in calculation["inputs"].values())
-        code, number, certain = _core_claims._calculation(calculation, stated, facts, "fact_number")
+        code, number, standing = _core_claims._calculation(calculation, stated, facts, "fact_number")
         if code is not None:
             findings.append(_core_claims._finding(code, f"/calculations/{index}"))
         elif number is not None:
-            results.append((number, certain, used))
+            results.append((number, standing, used))
     return results, findings
 
 
@@ -936,7 +950,7 @@ def check_answer(request: Any) -> dict[str, Any]:
     if not read.units:
         findings.append(_core_claims._finding("answer_blank", "/answer"))
     rows, found = _judge(request["answer"], read, facts, results)
-    findings += found
+    findings = _core_claims._with_unneeded(findings + found, rows)
     calculated = bool(request["calculations"])
     checks = {"citations": True, "numbers": rows, "calculations": calculated}
     return _core_requests.result(

@@ -105,7 +105,7 @@ def shape_refusal(value: Any, schema: dict[str, Any], path: str = "") -> dict[st
         if not shapes:
             return refusal("field_type", path)
         if type(value) is dict:  # the shape that knows most of the fields says what is wrong
-            shapes.sort(key=lambda shape: -sum(name in value for name in shape["properties"]))
+            shapes.sort(key=lambda shape: -sum(name in value for name in shape.get("properties", ())))
         return shape_refusal(value, shapes[0], path)
     if type(value) is not _KINDS[schema["type"]]:
         return refusal("field_type", path)

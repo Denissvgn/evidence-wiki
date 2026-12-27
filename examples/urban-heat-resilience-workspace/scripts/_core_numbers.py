@@ -33,8 +33,21 @@ OPEN_SCALES = {
     "百": 2, "千": 3, "万": 4, "萬": 4, "百万": 6, "百萬": 6, "千万": 7, "千萬": 7, "亿": 8, "億": 8,
 }  # fmt: skip
 PERCENT_SIGNS = "%％"
-PERCENT_WORDS = ("percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent")
-POINT_WORDS = ("percentage point", "percentage points", "pp")
+CURRENCIES = "$€£¥₽₹＄￡￥"
+CURRENCY_CODES = "USD|EUR|GBP|CHF|JPY|CNY|RMB|RUB|INR|AUD|CAD|NZD|HKD|SGD|SEK|NOK|DKK|PLN|CZK|HUF|BRL|MXN|ZAR|KRW"
+# What can stand between a sign and its amount: "-€5", "-€ 5", "-US$5" and "-USD 5".
+BEFORE_AMOUNT = (
+    rf"(?:(?:(?:US|[ACS]|NZ|HK)?\$|[{CURRENCIES[1:]}])[ \u00a0\u202f\u2009]?|(?:{CURRENCY_CODES})[ \u00a0\u202f\u2009])"
+)
+PERCENT_WORDS = (
+    "percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent", "por ciento",
+)  # fmt: skip
+POINT_WORDS = (
+    "percentage point", "percentage points", "pp", "prozentpunkt", "prozentpunkte", "prozentpunkten",
+    "point de pourcentage", "points de pourcentage", "punto porcentual", "puntos porcentuales",
+    "процентный пункт", "процентного пункта", "процентных пункта", "процентных пунктов", "процентными пунктами",
+    "процентным пунктам", "процентном пункте", "п.п.", "п. п.",
+)  # fmt: skip
 # English, Russian, German, French and Spanish, each name once. One in small letters also counts with a capital ("mai" is
 # French and German), and a short one that is written here with a point only with it ("Okt. 2020"). Those that end a
 # sentence as another word are left out, such as "ago." and "mar.".
@@ -60,7 +73,10 @@ NUMBER_WORDS = {
 }  # fmt: skip
 
 # Thai, Lao, Tibetan, Burmese, Khmer, Japanese and Chinese are written without blanks between words.
-SPACELESS = "\u0e00-\u0eff\u0f00-\u0fff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
+SPACELESS = (
+    "\u0e00-\u0eff\u0f00-\u0fff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f"
+    "\U00020000-\U0003ffff"
+)
 
 # Whatever the caller's own context is. Nothing here needs more than about sixty digits to be exact.
 _ARITHMETIC = Context(
@@ -92,8 +108,8 @@ def _any_of(words: Iterable[str]) -> str:
 # or after a point starts no number, but a script without blanks between words may have its letters there.
 _LETTER = rf"[^\W\d_{SPACELESS}]"
 _GROUPED = rf"(?:[{_FIXED_BLANKS} ]\d{{3}})+(?!\d)(?:[{_SEPARATORS}]\d+)?"
-_SIGN = rf"(?<![\w)\]{PERCENT_SIGNS}])(?P<sign>[{_SIGNS}])"
-_UNIT = _any_of([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS])
+_SIGN = rf"(?<![\w)\]{PERCENT_SIGNS}‰])(?P<sign>[{_SIGNS}])"
+_UNIT = _any_of(map(re.escape, [*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS]))
 OPEN_SCALE = (
     rf"(?:(?i:{_any_of(scale for scale in OPEN_SCALES if scale.isascii())})\b"
     rf"|{_any_of(scale for scale in OPEN_SCALES if not scale.isascii())})"
@@ -102,7 +118,7 @@ OPEN_SCALE = (
 _REST = (
     rf"(?:[eE](?P<exponent>[-+−–]\d{{1,3}}(?!\d)|\d{{1,3}}(?![^\W_])))?(?![eE][-+−–]?\d)"
     rf"(?P<power>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]{{1,3}}+(?![⁰¹²³⁴⁵⁶⁷⁸⁹])|\^\{{?[-+−]?\d{{1,3}}(?!\d)\}}?|[{_FRACTIONS}])?(?!\^|{_LETTER}+\d)"
-    rf"(?P<unit>\s?(?:[{PERCENT_SIGNS}‰]|(?i:{_UNIT})\b|{OPEN_SCALE}))?"
+    rf"(?P<unit>\s?(?:[{PERCENT_SIGNS}‰]|(?i:{_UNIT})(?!\w)|{OPEN_SCALE}))?"
 )
 # The digits are taken all or not at all: "120x80" is a name and not the number 12.
 _NUMBERS = (
@@ -135,14 +151,15 @@ _MARKER = re.compile(
     rf"(?m)^[ \t]*(?:#{{1,6}}[ \t]+)?(?!{_GERMAN_DAY})(?:\d{{1,3}}(?:\.\d{{1,3}})*[.)](?=[ \t])"
     r"|(?<=#[ \t])\d{1,3}(?:\.\d{1,3})*(?=[ \t]))"
 )
-# The fields of a row such as "INV,5,120,USD" or "[5,120]"; the digits alone would read as 5,120.
-_ROW = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)")
+# The fields of a row such as "INV,5,120.5,USD" or "[5,120]"; the digits alone would read as 5,120.
+_FIELD = re.compile(r",\S")
+_ROW = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)")
 _LEADING = re.compile(rf"[\d{_SEPARATORS}{_FIXED_BLANKS} ^{{}}+\-−]*\Z")
 _RUN = re.compile(r"\d+(?:[.,]\d+)*")
 # Full-width signs that belong to the number beside them: a point between digits of one width, and a comma, which mostly
 # stands between two numbers, in front of three full-width digits.
 _WIDE_SIGN = re.compile(
-    r"(?<=[0-9])．(?=[0-9])|(?<=[０-９])．(?=[０-９])|[＋－](?=\d)|(?<=[０-９])，(?=[０-９]{3}(?!\d))"
+    rf"(?<=[0-9])．(?=[0-9])|(?<=[０-９])．(?=[０-９])|[＋－](?={BEFORE_AMOUNT}?\d)|(?<=[０-９])，(?=[０-９]{{3}}(?!\d))"
 )
 # The one or two digits in front of such a point where they start a line; "０．６" is no marker. One is "１．５，０００人".
 _FIRST_NUMBER = re.compile(r"(?m)^[ \t\u3000]{0,8}[1-9１-９][0-9０-９]?\Z")
@@ -151,7 +168,9 @@ _WIDE = re.compile("[０-９．，＋－]")
 _WIDE_DIGITS = {ord("０") + digit: str(digit) for digit in range(10)}
 _WIDE_SIGNS = {ord("．"): ".", ord("，"): ",", ord("＋"): "+", ord("－"): "-"}
 _HALF_WIDTH = _WIDE_DIGITS | _WIDE_SIGNS | {ord(_PERHAPS_POINT): "."}
-_BODY = re.compile(rf"[{_SIGNS}]?([\d{_SEPARATORS}{_FIXED_BLANKS} ]+)")
+_BODY = re.compile(rf"[{_SIGNS}]?{BEFORE_AMOUNT}?([\d{_SEPARATORS}{_FIXED_BLANKS} ]+)")
+# "-$3" is read as "$-3", which has the same length.
+_BEFORE_CURRENCY = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰])([{_SIGNS}])({BEFORE_AMOUNT})(?=\.?\d)")
 
 # How each number word is looked for. "one" is left out, because it mostly is no number ("no one", "one of them"), and
 # "hundred" counts only as "a hundred" or "one hundred", not in "several hundred".
@@ -223,9 +242,17 @@ _DAY_BEFORE = re.compile(r"(?<!\w)(?<!\d[.,:])(\d{1,2})(?:st|nd|rd|th|-го|er|(
 _GERMAN_IN = re.compile(r"\b[Ii]m\s\Z")
 # "In May 5,000 people", "In May 2.5 mm", "In May 5 million" and "In May 5% of them" hold no day; "May 5,2020" does.
 _DAY_AFTER = re.compile(
-    rf"\s{{1,2}}(\d{{1,2}})(?:(?:st|nd|rd|th)\b|(?!\d|{_LETTER}|[.,]\d(?!\d{{3}}(?!\d))|\s?[{PERCENT_SIGNS}‰]|\s(?i:{_UNIT})\b))"
+    rf"\s{{1,2}}(\d{{1,2}})(?:(?:st|nd|rd|th)\b|(?!\d|{_LETTER}|[.,]\d(?!\d{{3}}(?!\d))|\s?[{PERCENT_SIGNS}‰]|\s(?i:{_UNIT})(?!\w)))"
 )
-_YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)(\d{4})(?!\d)")
+_YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)([12]\d{3})(?!\d)")
+# "Jan. 2020" is a date, and "It was in January. 2020 was better" holds none.
+_SHORT_MONTHS = frozenset(
+    way.rstrip(".")
+    for names in MONTHS
+    for name in names
+    if name[-1] == "." or (name in names[1:3] and name.isascii())
+    for way in (name, name[0].upper() + name[1:])
+)
 # The point of a German day can be that of a list, if the item before or behind has the same number or the next one, and
 # in front of a name that English has too it can end a sentence: "It fell to 8. April 2024 was better."
 _LINE_START = re.compile(r"(?m)^[ \t#]*\Z")
@@ -274,7 +301,7 @@ class Number:
 
 def read_numbers(text: str) -> list[Number]:
     """Every number of a text in order, with its place."""
-    plain = _in_half_width(text)
+    plain = _plain(text)
     clean, moments = _without_moments(plain)
     matches = [match for pattern in _NUMBERS for match in pattern.finditer(clean)]
     decimal = _decimal_sign({match["body"] for match in matches})
@@ -285,16 +312,31 @@ def read_numbers(text: str) -> list[Number]:
     ]
     numbers = sorted([*moments, *found], key=lambda number: number.start)
     if plain != text:
-        numbers = [replace(number, text=text[number.start : number.end]) for number in numbers]
+        numbers = [_as_written(number, text) for number in numbers]
     return numbers
+
+
+def _as_written(number: Number, text: str) -> Number:
+    """A number as a text has it, with the sign that stands in front of its currency."""
+    start = _start_of(number.start, text)
+    return replace(number, start=start, text=text[start : number.end])
+
+
+def _start_of(place: int, text: str) -> int:
+    """Where a number starts that ``_plain`` has at a place: there, or at the sign in front of its currency."""
+    if text[place] in CURRENCIES or text[place].isspace():
+        while text[place] not in f"{_SIGNS}＋－":
+            place -= 1
+    return place
 
 
 def number_meant(given: Number, numbers: Iterable[Number]) -> Number | None:
     """Which number of a text ``given`` stands for, as that text has it. ``numbers`` are those of the text.
 
     That is the same number or, where there is none, the only one that has its digits and goes on with a percent sign, a
-    scale word or a unit: ``25`` stands for ``25%`` or ``25 million``. Of several ways to write that number, the one with
-    as many decimals as ``given`` counts, then the one with the fewest.
+    scale word or a unit: ``25`` stands for ``25%`` or ``25 million``. ``3.4%`` stands for ``3.4 percentage points`` too,
+    and for ``3.4`` where the text says no more. Of several ways to write that number, the one with as many decimals as
+    ``given`` counts, then the one with the fewest.
     """
     numbers = [number for number in numbers if number.kind not in ("date", "time")]
     found = [number for number in numbers if compare_numbers(given, number) == SAME] or _going_on(given, numbers)
@@ -311,17 +353,35 @@ def by_scale(number: Number) -> Number:
     return replace(number, value=value, places=number.places - shift, mark="", swapped=swapped)
 
 
+def turned(number: Number) -> Number:
+    """The number with the other sign, as a loss of 3 is written for -3."""
+    text = number.text.lstrip(f"{_SIGNS}＋－")
+    if number.text[0] in f"+＋{text[0]}":
+        text = f"-{text}"
+    others = tuple(other.copy_negate() for other in number.others)
+    swapped = number.swapped and (number.swapped[0].copy_negate(), number.swapped[1])
+    return replace(number, text=text, value=number.value.copy_negate(), others=others, swapped=swapped)
+
+
 def _going_on(given: Number, numbers: Iterable[Number]) -> list[Number]:
-    """The ways to write the only number that has the digits of ``given`` and goes on with a sign or a word."""
-    if given.kind != "number" or given.mark:
+    """The ways to write the only number that has the digits of ``given`` and goes on in another way."""
+    if given.mark:
         return []
     readings, digits = {given.value, *given.others}, _digits_in(given)
     found: dict[tuple[Any, ...], list[Number]] = {}
     for number in numbers:
-        goes_on = number.kind in ("percent", "points") or number.mark.isalpha() or number.text[-1:].isalpha()
-        if goes_on and _digits_in(number) == digits and not readings.isdisjoint((number.value, *number.others)):
+        if _digits_in(number) == digits and not readings.isdisjoint((number.value, *number.others)):
             found.setdefault((number.kind, number.mark, number.value), []).append(number)
-    return next(iter(found.values())) if len(found) == 1 else []
+    if given.kind == "number":
+        ways = [
+            one
+            for one in found.values()
+            if one[0].kind != "number" or one[0].mark.isalpha() or one[0].text[-1:].isalpha()
+        ]
+    else:
+        signs = [one for one in found.values() if one[0].kind != "number"]
+        ways = signs or [one for one in found.values() if not one[0].mark]
+    return ways[0] if len(ways) == 1 else []
 
 
 def _digits_in(number: Number) -> str:
@@ -340,6 +400,11 @@ def has_names_with_digits(text: str) -> bool:
 
 def _blanked(pattern: re.Pattern[str], text: str) -> str:
     return pattern.sub(lambda match: " " * len(match.group()), text)
+
+
+def _plain(text: str) -> str:
+    """The text as its numbers are looked for: in half width, and each sign directly before its digits."""
+    return _BEFORE_CURRENCY.sub(r"\2\1", _in_half_width(text))
 
 
 def _in_half_width(text: str) -> str:
@@ -465,7 +530,7 @@ def _clock(match: re.Match[str]) -> Number | None:
         and not goes_on
         and not (after[:1] == "." and after[1:].isalnum())
     ):
-        year, pairs = 2000 + int(third), [(int(second), int(first))]
+        year, pairs = (2000 if int(third) < 69 else 1900) + int(third), [(int(second), int(first))]
     else:
         return None
     dates = [(year, month, day) for month, day in pairs if 1 <= month <= 12 and 1 <= day <= 31]
@@ -474,7 +539,7 @@ def _clock(match: re.Match[str]) -> Number | None:
 
 def _cjk_date(match: re.Match[str]) -> Number | None:
     year, month, day = (None if part is None else int(part) for part in match.groups())
-    if (year is None and day is None) or not 1 <= (month or 0) <= 12 or not 1 <= (day or 1) <= 31:
+    if (year is None and day is None) or not 1 <= (month or 0) <= 12 or (day is not None and not 1 <= day <= 31):
         return None
     return Number(match.group(), match.start(), match.end(), "date", (year, month, day))
 
@@ -482,15 +547,18 @@ def _cjk_date(match: re.Match[str]) -> Number | None:
 def _named_date(text: str, name: re.Match[str], earliest: int, latest: int) -> Number | None:
     """The date around the name of a month, between two places: with a day before or after it, or with only a year."""
     start, end, day, year = name.start(), name.end(), None, None
+    ended = name.group()[-1] == "." and name.group()[:-1] not in _SHORT_MONTHS
     if start < earliest or end > latest or text[start - 1 : start].isalnum() or text[start - 1 : start] == "_":
         return None
     before, after = _DAY_BEFORE.search(text, max(earliest, start - 12), start), _DAY_AFTER.match(text, end, latest)
     if before and 1 <= int(before[1]) <= 31:
         start, day = before.start(), int(before[1])
-    elif after and 1 <= int(after[1]) <= 31 and name.group().rstrip(".") in _ENGLISH_MONTHS:
+    elif after and not ended and 1 <= int(after[1]) <= 31 and name.group().rstrip(".") in _ENGLISH_MONTHS:
         if _GERMAN_IN.search(text, max(0, start - 4), start) is None:
             end, day = after.end(), int(after[1])
-    if (match := _YEAR_AFTER.match(text, end, latest)) is not None:
+    if ended:
+        end -= 1
+    elif (match := _YEAR_AFTER.match(text, end, latest)) is not None:
         end, year = match.end(), int(match[1])
     if start < name.start() and before and before[2]:  # a day with a point
         shared = name.group().rstrip(".") in _SHARED_MONTHS
@@ -571,10 +639,19 @@ def _swapped(body: str, decimal: str | None) -> tuple[Decimal, int] | None:
 
 
 def _is_row(text: str, start: int, body: str) -> bool:
-    """Whether the commas of a run of digits separate the fields of a row, as in a CSV file or a JSON list."""
+    """Whether the commas of a run of digits separate the fields of a row, as in a CSV file or a JSON list.
+
+    With decimals they mostly group thousands, also in brackets: "[1,234.5 to 1,367.8]". Such a run is part of a row only
+    if a field or the end of the line stands on both sides of it.
+    """
     if "," not in body or _ROW.fullmatch(body) is None:
         return False
     before, after = text[max(0, start - 1) : start], text[start + len(body) : start + len(body) + 2]
+    if "." in body:
+        if before and before in _SIGNS:
+            before = text[max(0, start - 2) : start - 1]
+        ends = after[:1] in ("", "\r", "\n") or _FIELD.match(after) is not None
+        return ends and before in ("", ",", "\n") and "," in (before, after[:1])
     return before in (",", "[") or after[:1] == "]" or (after[:1] == "," and after[1:].strip() != "")
 
 
@@ -605,6 +682,11 @@ def _numbers_of(match: re.Match[str], decimal: str | None, row: bool) -> list[Nu
     value, others, places = reading
     swapped = _swapped(body, decimal)
     end, mark, kind, shift = match.end("body"), "", "number", int((match["exponent"] or "0").translate(_SUPERSCRIPTS))
+    if shift:
+        value, places = value.scaleb(shift, _ARITHMETIC), places - shift
+        others = [other.scaleb(shift, _ARITHMETIC) for other in others]
+        swapped = swapped and (swapped[0].scaleb(shift, _ARITHMETIC), swapped[1] - shift)
+        shift = 0
     written = (match["unit"] or "").strip()
     unit = written.casefold()
     if match["exponent"]:
@@ -803,7 +885,8 @@ class NumberIndex:
     """
 
     def __init__(self, text: str) -> None:
-        self.text = text = _in_half_width(text)
+        self._raw = text
+        self.text = text = _plain(text)
         self._clean, moments = _without_moments(text)
         self._moments = _Moments(moments)
         # Ways to write a number: (match, digits, row or date it is part of, its place in that). Each group is in the
@@ -1017,7 +1100,8 @@ class NumberIndex:
                 firsts[group] = min(index, firsts.get(group, index))
         for index in firsts.values():
             if index not in self._places:
-                self._places[index] = self._place(index)
+                start, end = self._place(index)
+                self._places[index] = _start_of(start, self._raw), end
         return min((self._places[index] for index in firsts.values()), default=None)
 
     def _number(self, index: int) -> Number | None:

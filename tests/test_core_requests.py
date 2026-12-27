@@ -139,6 +139,15 @@ def test_a_list_or_text_without_a_limit_has_none():
     assert R.shape_refusal({"rows": ["x" * 100_000] * 10}, schema) is None
 
 
+def test_an_object_with_chosen_names_can_be_one_of_several_shapes():
+    schema = R.either(R.NULL, R.record(id=R.text(4)), R.mapping(R.integer(0, 3), name=4, most=1))
+    assert R.shape_refusal({"id": "x"}, schema) is None and R.shape_refusal(None, schema) is None
+    assert R.shape_refusal({"id": 1}, schema) == {"code": "field_type", "path": "/id", "limit": None}
+    only = R.either(R.NULL, R.mapping(R.integer(0, 3), name=4, most=1))
+    assert R.shape_refusal({}, only) is None and R.shape_refusal({"a": 1}, only) is None
+    assert R.shape_refusal({"a": 4}, only) == {"code": "out_of_range", "path": "/a", "limit": 3}
+
+
 def test_the_first_repeated_id_is_named():
     rows = [{"id": "a"}, {"id": "b"}, {"id": "a"}, {"id": "b"}]
     assert R.repeated_id(rows, "/rows") == {"code": "id_repeated", "path": "/rows/2/id", "limit": None}

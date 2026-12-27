@@ -374,6 +374,23 @@ def test_a_row_is_judged_with_the_facts_in_the_head_of_its_table():
     assert codes(unknown) == ["citation_unknown"]  # once, for the head
 
 
+@pytest.mark.parametrize("name", ["points de pourcentage", "points_de_pourcentage", "puntos porcentuales", "рост, п.п.", "п. п.", "Prozentpunkte", "change_pp", "percentage_points"])
+def test_a_column_named_for_percentage_points_holds_no_percentages(name):
+    assert codes(check("Up 2.4 pp [1].", [{name: "2.4"}])) == []
+    assert codes(check("Up 2.4 % [1].", [{name: "2.4"}])) == ["number_unclear"]
+
+
+@pytest.mark.parametrize("name", ["cost_per_center", "cost per center", "storms_per_century", "super-center", "тел. групп. п."])
+def test_a_part_of_another_word_says_nothing_about_a_column(name):
+    assert codes(check("Up 2.4 % [1].", [{name: "2.4"}])) == codes(check("Up 2.4 pp [1].", [{name: "2.4"}])) == ["number_unclear"]
+
+
+@pytest.mark.parametrize("name", ["share_per_cent", "part en pour cent", "por ciento", "доля в процентах", "share_pct"])
+def test_a_column_named_for_percentages_holds_no_points(name):
+    assert codes(check("It is 2.4 % [1].", [{name: "2.4"}])) == []
+    assert codes(check("It is 2.4 pp [1].", [{name: "2.4"}])) == ["number_unclear"]
+
+
 def test_a_column_that_is_named_as_a_percentage_holds_percentages():
     given = [
         {
@@ -663,7 +680,9 @@ def test_what_an_answer_says_in_words_and_names_is_listed_as_not_checked():
         ("Gap 2.4 [1, 2].", GAP, ["number_from_calculation"]),
         ("Gap 2.6 [1, 2].", calculation("2.6", "a - b", a=(1, "81.4"), b=(2, "79")), ["calculation_wrong", "number_not_found"]),
         ("Gap 99 [1, 2].", calculation("99", "a - a + 99", a=(1, "81.4")), ["calculation_not_allowed", "number_not_found"]),
-        ("Gap [1, 2].", GAP, ["calculation_unused"]),
+        ("Gap [1, 2].", GAP, ["calculation_not_needed"]),
+        ("From 81.4 to 79 [1, 2].", GAP, ["calculation_not_needed"]),
+        ("Gap 98 [1, 2].", GAP, ["calculation_unused", "number_not_found"]),
         ("Gap 2.4 [1, 2].", calculation("2.4", "a - b", a=(2, "81.4"), b=(1, "79")), ["calculation_input_not_found", "number_looks_computed"]),
         ("Gap 2.4 [1, 2].", calculation("2.4", "a - b", a=(1, "81.4"), b=(4, "79")), ["calculation_input_not_found", "number_looks_computed"]),
         ("Gap 2.4 [1, 2].", calculation("2.4", "a - b", a=(1, "81.4"), b=(512, "79")), ["calculation_input_not_found", "number_looks_computed"]),
@@ -686,7 +705,14 @@ def test_a_calculation_may_leave_out_the_sign_of_a_percentage():
     given = calculation("0.1", "a - b", a=(1, "3.6"), b=(2, "3.5"))
     assert codes(check("Up by 0.1 percentage points [1, 2].", named, [given])) == ["number_from_calculation"]
     given = calculation("0.1", "a - b", a=(3, "3.6"), b=(4, "3.5"))
-    assert "calculation_unused" in codes(check("Up by 0.1 percentage points [3, 4].", named, [given]))
+    assert codes(check("Up by 0.1 percentage points [3, 4].", named, [given])) == ["number_unclear"]
+
+
+def test_a_result_of_another_kind_is_a_doubt_even_where_the_fact_has_the_number():
+    known = ["The rate rose from 29.8% to 33.2%. Exports grew by 3.4%."]
+    given = calculation("3.4 percentage points", "a - b", a=(1, "33.2%"), b=(1, "29.8%"))
+    assert codes(check("The rate rose by 3.4% [1].", known, [given])) == ["number_unclear"]
+    assert codes(check("The rate rose by 3.4 percentage points [1].", known, [given])) == ["number_from_calculation"]
 
 
 def test_what_fits_only_by_an_open_reading_of_a_fact_is_unclear():
@@ -732,6 +758,7 @@ def test_every_finding_of_an_answer_is_reached():
         check("It is 7 [1]. It is 2.4 [1, 2]. It is 500 [1].", FACTS),
         check("It is 2.4 [1, 2].", FACTS, [GAP]),
         check("x [1]", FACTS, [GAP]),
+        check("98 [1]", FACTS, [GAP]),
         check("x [1]", FACTS, [calculation("9", "a", a=(1, "81.4"))]),
         check("x [1]", FACTS, [calculation("9", "a", a=(1, "9"))]),
         check("x [1]", FACTS, [calculation("9", "a / a", a=(1, "81.4"))]),

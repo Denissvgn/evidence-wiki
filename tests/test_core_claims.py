@@ -254,6 +254,72 @@ def test_a_passage_that_ends_inside_a_number_or_word_does_not_make_it_whole(quot
     assert codes(check([source("s", text)], claim("x", quote("s", "SAID THAT IT WAS", location)))[0]) == []
 
 
+def test_a_sign_in_front_of_a_currency_belongs_to_the_number():
+    text = "Net income was -$3 million in the year, after $5 million in the one before. And -US$7 million here."
+    for quoted, expected in (
+        ("$3 million in the year", ["quote_cuts_number"]), ("3 million in the year", ["quote_cuts_number"]), ("-$3 million in the year", []),
+        ("$5 million in the one", []), ("5 million in the one", []), ("US$7 million here", ["quote_cuts_number"]), ("$7 million here", ["quote_cuts_number"]), ("7 million here", ["quote_cuts_number"]), ("-US$7 million here", []),
+    ):  # fmt: skip
+        assert one(text, "It was so.", quoted) == expected, quoted
+        assert one(text, "It was so.", quoted.upper()) == expected, quoted
+    assert one(text, "Net income was $3 million.", text) == ["number_unclear"]
+    assert one(text, "Net income was −$3 million.", text) == []
+    given = calculation("$8 million", "b - a", a="-$3 million", b="$5 million")
+    assert one(text, "It was $8 million less.", text, calculations=[given]) == ["number_from_calculation"]
+    text = "Net income was -€ 3 million in the year, after € 5 million in the one before. And -USD 7 million here, with USD 9 million there."
+    for quoted, expected in (
+        ("€ 3 million in the year", ["quote_cuts_number"]), ("3 million in the year", ["quote_cuts_number"]), ("-€ 3 million in the year", []),
+        ("€ 5 million in the one", []), ("5 million in the one", []), ("USD 7 million here", ["quote_cuts_number"]), ("7 million here", ["quote_cuts_number"]), ("-USD 7 million here", []), ("USD 9 million there", []), ("9 million there", []),
+    ):  # fmt: skip
+        assert one(text, "It was so.", quoted) == expected, quoted
+        assert one(text, "It was so.", quoted.upper()) == expected, quoted
+    assert one(text, "Net income was € 3 million.", text) == ["number_unclear"]
+    assert one(text, "Net income was −€3 million.", text) == []
+    text = "Result: －＄12 million then, and －１２ million for １０－１５ plants."
+    for quoted, expected in (("＄12 million then", ["quote_cuts_number"]), ("12 million then", ["quote_cuts_number"]), ("－＄12 million then", []), ("１２ million for", ["quote_cuts_number"]), ("１５ plants", ["quote_short"])):
+        assert one(text, "It was so.", quoted) == expected, quoted
+
+
+def test_a_quote_that_stands_only_inside_a_longer_word_elsewhere_is_not_found():
+    text = "# One\nA new pump.\n# Two\nAn inefficient pump."
+    for location, expected in (({"hint": "One"}, "quote_not_found"), ({"hint": "Two"}, "quote_cuts_word"), (None, "quote_cuts_word")):
+        assert codes(check([source("s", text)], claim("x", quote("s", "efficient pump", location)))[0]) == [expected]
+    given = [source("s", text, complete=False)]
+    assert codes(check(given, claim("x", quote("s", "efficient pump", {"hint": "One"})))[0]) == ["quote_not_in_given_part"]
+
+
+@pytest.mark.parametrize(
+    "text, first, last, inside, outside",
+    [
+        # Normalizing joins what stands on both sides of the edge; the word there belongs to the location, no more.
+        ("Costs rose for the equip-\nment in May.", "\nment", None, "equipment in May", "Costs rose for"),
+        ("Costs rose for the equip-\nment in May.", "ment", None, "equipment in May", "Costs rose for"),
+        ("Costs rose for the equip-\nment in May.", "Costs", "\nment", "rose for the equipment", "in May"),
+        # An edge inside a word of the text as it is written stays where it is.
+        ("Costs rose for the equipment in May.", "ment", None, "IN MAY", "THE EQUIPMENT IN MAY"),
+        ("Costs rose for the equipment in May.", "Costs", "ment", "COSTS ROSE FOR THE", "THE EQUIPMENT"),
+        ("Costs rose for the equip-\nment in May.", "Costs", "ment", "rose for the equipment", "in May"),
+        ("Pumps were tested in the cafe\u0301 on Monday.", "\u0301", None, "CAFÉ ON MONDAY", "PUMPS WERE TESTED"),
+        ("Pumps were tested in the cafe\u0301 on Monday.", "Pumps", "\u0301", "IN THE CAFÉ", "ON MONDAY"),
+        ("Costs rose for equip-\nment", "Costs", "ment", "rose for equipment", "never"),
+        # Without blanks the character at the edge belongs to it, no more.
+        ("配管の試験は終わりましたか\u3099川の水位は下がった", "\u3099", None, "\u304c川の水位は下がった", "配管の試験は"),
+        ("配管の試験は終わりましたか\u3099川の水位は下がった", "配管", "\u3099", "終わりました\u304c", "川の水位は下がった"),
+        ("他们昨天使用equip-\nment在水中工作得很好", "ment", None, "equipment在水中", "他们昨天使用"),
+        ("他们昨天使用equip-\nment在水中工作得很好", "他们", "ment", "使用equipment", "在水中工作得很好"),
+        ("Costs rose,equip-\nment,or pumps", "ment", None, "equipment,or pumps", "Costs rose"),
+        ("Costs rose,equip-\nment,or pumps", "Costs", "ment", "Costs rose,equipment", "or pumps"),
+        ("नमूने का परा-\nवर्तन मापा गया", "वर्तन", None, "परावर्तन मापा गया", "नमूने का"),
+        ("नमूने का परा-\nवर्तन मापा गया", "नमूने", "वर्तन", "नमूने का परावर्तन", "मापा गया"),
+        ("नमूने का परावर्तन मापा गया", "वर्तन", None, "मापा गया", "परावर्तन मापा गया"),
+    ],
+)  # fmt: skip
+def test_the_word_at_the_edge_of_a_location_belongs_to_it(text, first, last, inside, outside):
+    location = {"text_index": 0, "start": text.index(first), "end": text.index(last) if last else len(text)}
+    assert codes(check([source("s", text)], claim("x", quote("s", inside, location)))[0]) in ([], ["quote_short"])
+    assert codes(check([source("s", text)], claim("x", quote("s", outside, location)))[0])[0] in ("quote_not_at_anchor", "quote_not_found")
+
+
 def test_a_position_in_a_named_part_counts_from_the_start_of_the_text():
     texts = "The rate is 12 here.", "# One\nother\n# Two\nThe rate is 12 here."
     for location in ({"hint": "Two"}, {"text_index": 1, "start": 12, "end": 38}):
@@ -372,6 +438,13 @@ def test_the_quick_search_finds_the_same_whole_places():
         "-",
         "−",
         "%",
+        "$",
+        "US$",
+        "-€",
+        "-€ ",
+        "-USD ",
+        "EUR 1",
+        "－",
         " million",
         "²",
         "⁻³",
@@ -439,6 +512,10 @@ def test_quotes_agree_with_the_verdict_on_one_quote():
             continue
         verdict = C._core_quotes.verify_quote({}, body, quoted, hint)["result"]
         found = codes(check([source("s", body)], claim("x", quote("s", quoted, hint and {"hint": hint})))[0])
+        if verdict == "quote_not_at_anchor" and "quote_not_found" in found:
+            # Elsewhere it stands only inside a longer word or number.
+            assert {"quote_cuts_word", "quote_cuts_number"} & set(codes(check([source("s", body)], claim("x", quote("s", quoted)))[0]))
+            continue
         assert [code for code in found if code in same] == ([verdict] if verdict in same else []), (body, quoted, hint)
         seen.add(verdict)
     assert seen == same | {"verified", "quote_ambiguous"}
@@ -603,7 +680,14 @@ def test_the_first_source_and_text_with_a_number_is_shown():
             calculation("2.4", "a - b", a="81.5", b="79"),
             ["calculation_input_not_found", "number_looks_computed"],
         ),
-        ("North is ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused"]),
+        # A result that the text lacks matters only where a number of it has no support.
+        ("North is ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
+        ("North has 81.4, South 79.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
+        ("North has about 81.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused", "number_rounded"]),
+        ("North is three ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
+        ("North is 81.4 ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
+        ("North has 81.4 %.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused", "number_unclear"]),
+        ("North is 98 ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused", "number_not_found"]),
         (
             "Together about 100.",
             calculation("100", "a + 1000 / a", a="81.4"),
@@ -695,11 +779,6 @@ def test_a_calculation_takes_a_number_as_the_text_means_it(text, claimed, given)
     [
         ("It rose to 3.6%, up from 3.5%.", "Up by 0.2 percentage points.", calculation("0.2", "a - b", a="3.6", b="3.5"), "calculation_wrong"),
         ("It rose to 3.6%, up from 3.5%.", "Up by 0.1 percentage points.", calculation("0.1", "a - b", a="3.7", b="3.6"), "calculation_input_not_found"),
-        ("There were 61 samples, then 31.", "Together 92% samples.", calculation("92", "a + b", a="61", b="31"), "calculation_unused"),
-        ("There were 61 samples, then 31.", "Together 192% samples.", calculation("192", "a + b + 100", a="61", b="31"), "calculation_unused"),
-        ("There were 61 samples, then 31.", "Together 1092% samples.", calculation("1092", "1000 + a + b", a="61", b="31"), "calculation_unused"),
-        ("There were 61 samples.", "That is 61000% of it.", calculation("61000", "a * 1000", a="61"), "calculation_unused"),
-        ("There were 61 samples, then 31.", "Together 92 percentage points.", calculation("92", "a + b", a="61", b="31"), "calculation_unused"),
         ("It was $150M and then $200B.", "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "calculation_wrong"),
         ("It was 12M of 15B.", "That is 80%.", calculation("80%", "a / b * 100", a="12", b="15"), "calculation_wrong"),
         ("It was 150 k and then 200 k.", "Up by 50 m.", calculation("50", "b - a", a="150", b="200"), "calculation_unused"),
@@ -708,7 +787,6 @@ def test_a_calculation_takes_a_number_as_the_text_means_it(text, claimed, given)
         ("Es waren 1.250 und 1.300 Orte.", "Together 2,550 places, 0.5 of all.", calculation("2,551", "a + b", a="1.250", b="1.300"), "calculation_wrong"),
         ("There were 1250 and 1300.", "Together 2.550 of them, 0.5 more.", calculation("2.550", "a + b", a="1250", b="1300"), "calculation_wrong"),
         ("5% of 5 million.", "It is 10.", calculation("10", "a + a", a="5"), "calculation_input_not_found"),
-        ("It is -3.5% now, not 1%.", "It is 4.5.", calculation("4.5", "a + b", a="3.5", b="1"), "calculation_input_not_found"),
         ("Von 22.414 Personen sind 11.736 Frauen und 10.618 Männer.", "Es fehlen 61 Personen.", calculation("61", "a - (b + c)", a="22.414", b="11.736", c="10.618"), "calculation_wrong"),
         ("It rose to 3.6%, up from 3.5%.", "By 0.1% or 0.1 points or 0.1 pp.", calculation("0.1", "a - b", a="3.6", b="3.5"), None),
         ("It rose to 3.6%, up from 3.5%.", "By 0.1% or 0.1 pp.", calculation("0.1", "a - b", a="3.6", b="3.5"), "calculation_unused"),
@@ -721,7 +799,7 @@ def test_a_calculation_takes_a_number_as_the_text_means_it(text, claimed, given)
         ("It was $1.2B, then $300M.", "That is 5 times as much.", calculation("5", "a / b", a="1.2B", b="300M"), "calculation_wrong"),
         ("It was 1e+250T, then 1T.", "Together 3T.", calculation("3T", "a + b", a="1e+250T", b="1T"), "calculation_wrong"),
     ],
-    ids=["wrong", "not there", "a count with a percent sign", "a hundred more", "a thousand more", "a thousand times", "points of counts", "two letters", "letters of the inputs", "another unit", "a settled decimal sign", "a settled decimal sign in a share", "a wrong sum of thousands", "a settled decimal sign in the claim", "two meanings", "sign left out", "wrong thousands", "the plain one", "two meanings of the result",
+    ids=["wrong", "not there",  "two letters", "letters of the inputs", "another unit", "a settled decimal sign", "a settled decimal sign in a share", "a wrong sum of thousands", "a settled decimal sign in the claim", "two meanings", "wrong thousands", "the plain one", "two meanings of the result",
          "two scales added", "two scales added, no letter", "a scale in the claim that is not that of the numbers", "a share of two scales", "a part with another scale", "two units added", "two scales divided", "too large by scale"],
 )  # fmt: skip
 def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given, code):
@@ -777,7 +855,37 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
         ("It sold 3 at $50M each.", None, "Together $150M.", calculation("150M", "a * b", a="3", b="50M"), "number_from_calculation"),
         # What is left of two percentages may be one, and their difference is one of points.
         ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10", "a - b", a="60", b="50"), "number_unclear"),
-        ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10%", "a - b", a="60", b="50"), "number_from_calculation"),
+        ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10%", "a - b", a="60", b="50"), "number_unclear"),
+        ("It was 33.2%, up from 29.8%.", None, "It rose by 3.4 percentage points.", calculation("3.4%", "a - b", a="33.2%", b="29.8%"), "number_from_calculation"),
+        ("Es waren 60,5 % und 46,6 %.", None, "Der Abstand beträgt 13,9 Prozentpunkte.", calculation("13,9 %", "a - b", a="60,5 %", b="46,6 %"), "number_from_calculation"),
+        ("Было 60,5 % и 46,6 %.", None, "Разница — 13,9 процентных пункта.", calculation("13,9 %", "a - b", a="60,5 %", b="46,6 %"), "number_from_calculation"),
+        ("It was 33.2%, up from 29.8%.", None, "It rose by 3.4 points.", calculation("3.4%", "a - b", a="33.2%", b="29.8%"), "number_unclear"),
+        ("It was 33.2%, up from 29.8%.", None, "It rose by 3.4%.", calculation("3.4 pp", "a - b", a="33.2%", b="29.8%"), "number_unclear"),
+        # A relative change is no difference in points, and the reverse.
+        ("It was 3.6%, up from 3.5%.", None, "It rose by 2.9 percentage points.", calculation("2.9", "(a - b) / b * 100", a="3.6%", b="3.5%"), "number_unclear"),
+        ("It was 3.6%, up from 3.5%.", None, "It rose by 2.9%.", calculation("2.9%", "(a - b) / b * 100", a="3.6%", b="3.5%"), "number_from_calculation"),
+        ("It was 9 of 50, then 12 of 50.", None, "It rose by 6 percentage points.", calculation("6", "(a - b) / n * 100", a="12", b="9", n="50"), "number_from_calculation"),
+        # A table leaves the percent signs out, so nothing shows whether the numbers are percentages or counts.
+        ("CPI 3.6 3.5", None, "It rose by 0.1 percentage points.", calculation("0.1", "a - b", a="3.6%", b="3.5%"), "number_unclear"),
+        ("Rate (%) 2020 6.1 2021 5.3", None, "It fell by 0.8 percentage points.", calculation("0.8 percentage points", "a - b", a="6.1", b="5.3"), "number_unclear"),
+        ("Rate (%) 2020 6.1 2021 5.3", None, "It fell by 0.8 percentage points.", calculation("0.8", "a - b", a="6.1", b="5.3"), "number_unclear"),
+        ("Rate (%) 2020 6.1 2021 5.3", None, "It fell by 0.8 percentage points.", calculation("0.8%", "a - b", a="6.1", b="5.3"), "number_unclear"),
+        ("Anteil in % Gas 12,1 Kohle 23,4", None, "Es sind 35,5 %.", calculation("35,5 %", "a + b", a="12,1", b="23,4"), "number_unclear"),
+        ("The index stood at 103.2.", None, "It is 3.2% above.", calculation("3.2%", "a - 100", a="103.2"), "number_unclear"),
+        ("There were 61 samples, then 31.", None, "Together 92% samples.", calculation("92", "a + b", a="61", b="31"), "number_unclear"),
+        ("There were 61 samples, then 31.", None, "Together 92 percentage points.", calculation("92", "a + b", a="61", b="31"), "number_unclear"),
+        ("Of 20 patients, 5 left.", None, "That is 25%.", calculation("25%", "a / (b / 100)", a="5", b="20"), "number_from_calculation"),
+        # A result of another kind than the number of the text is a doubt, even if the evidence has that number.
+        ("It rose from 29.8% to 33.2%. Exports grew by 3.4%.", None, "The rate rose by 3.4%.", calculation("3.4 pp", "a - b", a="33.2%", b="29.8%"), "number_unclear"),
+        ("It rose from 29.8% to 33.2%. Exports grew by 3.4%.", None, "The rate rose by 3.4%.", calculation("3.4%", "a - b", a="33.2%", b="29.8%"), "number_unclear"),
+        ("It was 3.6%, up from 3.5%, or 2.9 percentage points in all.", None, "It rose by 2.9 percentage points.", calculation("2.9%", "(a - b) / b * 100", a="3.6%", b="3.5%"), "number_unclear"),
+        ("Coal 20, gas 15 (percent). Exports grew by 5%.", None, "Coal led gas by 5%.", calculation("5", "a - b", a="20", b="15"), "number_unclear"),
+        ("12 boys and 18 girls sat the test; 30% passed.", None, "30% of them were there.", calculation("30%", "a + b", a="12", b="18"), "number_unclear"),
+        ("Es waren 1.250 % und 1.500 %. Exporte wuchsen um 250 %.", None, "Es stieg um 250 %.", calculation("250 pp", "b - a", a="1.250 %", b="1.500 %"), "number_unclear"),
+        ("It is -3.5% now, not 1%.", None, "It is 4.5.", calculation("4.5", "a + b", a="3.5", b="1"), "number_unclear"),
+        ("Of 200 people 50 left. 25 dogs stayed.", None, "25 people left.", calculation("25%", "a / b * 100", a="50", b="200"), "number_unclear"),
+        ("Es waren 60,5 % und 46,6 %.", None, "Der Abstand beträgt 13,9 Punkte.", calculation("13,9 %", "a - b", a="60,5 %", b="46,6 %"), "number_unclear"),
+        ("Было 60,5 % и 46,6 %.", None, "Разница — 13,9 п.п. в год.", calculation("13,9 п. п.", "a - b", a="60,5 %", b="46,6 %"), "number_from_calculation"),
         ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10", "(a - b) * 1000 / 1000", a="60", b="50"), "number_unclear"),
         ("It was 60%.", None, "The other 40% stayed.", calculation("40", "100 - a", a="60"), "number_from_calculation"),
     ],
@@ -785,7 +893,9 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
          "a word in the claim", "a word in the claim, left out", "a letter in the claim", "a letter in the claim, left out", "a small letter and a word", "two letters", "two letters, rounded", "two letters in a ratio", "two signs", "a letter and thousands", "a letter for each of many", "a letter of one input left out", "two units in a ratio", "a unit left out", "a letter for each of three", "a letter only in the claim, left out", "a letter of one input",
          "a price per metre times metres", "a price per metre", "a price per metre without its scale", "a price per tonne", "a small letter as a scale", "a factor between two scales", "a factor in a sum", "a factor before a sum",
          "a ratio of letters", "a letter in a product",
-         "left or difference", "with its sign", "a thousand is no hundred", "rest of a hundred"],
+         "left or difference", "with its sign", "a difference of percentages", "a difference in German", "a difference in Russian", "points without a word", "a percentage for points", "a relative change as points", "a relative change",
+         "points of counts", "percentages of a table", "a table without signs", "a table without signs, plain result", "a table without signs, percent for points", "a German table", "an index", "a sum of counts", "a sum of counts as points",
+         "a share by a hundredth", "points where the text has a percentage", "a difference where the text has a percentage", "a relative change where the text has points", "a table and the same percentage elsewhere", "counts and the same percentage elsewhere", "a doubt by an open reading", "a sign left out", "a percentage where the text has a count", "points without their whole word", "a Russian abbreviation", "a thousand is no hundred", "rest of a hundred"],
 )  # fmt: skip
 def test_a_calculation_that_fits_only_by_an_open_reading_is_unclear(text, quoted, claimed, given, expected):
     assert one(text, claimed, quoted or text, calculations=[given]) == [expected]
@@ -807,6 +917,46 @@ def test_a_date_or_a_decimal_that_the_evidence_leaves_open_is_unclear(text, clai
 def test_the_start_of_a_quote_is_not_that_of_a_list():
     text = "7. Mai war kalt.\nAm 8. Mai 2024 stieg der Wert auf 30."
     assert one(text, "Am 8. Mai 2024 waren es 30.", "8. Mai 2024 stieg der Wert auf 30.") == []
+
+
+def test_a_number_from_one_calculation_needs_no_other():
+    used, unneeded = calculation("2.4", "a - b", a="81.4", b="79"), calculation("160.4", "a + b", a="81.4", b="79")
+    assert one(SCORES, "North is 2.4 ahead.", SCORES, calculations=[unneeded, used]) == ["calculation_not_needed", "number_from_calculation"]
+
+
+def test_a_certain_calculation_outweighs_a_doubtful_one():
+    text = "It rose from 25% to 30%."
+    doubtful, right = calculation("20 pp", "(a - b) / b * 100", a="30%", b="25%"), calculation("20%", "(a - b) / b * 100", a="30%", b="25%")
+    assert one(text, "It rose by 20%.", text, calculations=[doubtful]) == ["number_unclear"]
+    for given in ([doubtful, right], [right, doubtful]):
+        assert one(text, "It rose by 20%.", text, calculations=given) == ["number_from_calculation"]
+    # A doubt counts for more than an open reading.
+    text = "Es waren 1.250 % und 1.500 %. Exporte wuchsen um 250 %."
+    open_one, doubtful = calculation("250 %", "b - a + 0 * a", a="1.250 %", b="1.500 %"), calculation("250 pp", "b - a", a="1.250 %", b="1.500 %")
+    open_one["expression"] = "(b - a) / 100 * 100"
+    assert one(text, "Es stieg um 250 %.", text, calculations=[open_one]) == []
+    assert one(text, "Es stieg um 250 %.", text, calculations=[open_one, doubtful]) == ["number_unclear"]
+
+
+def test_a_loss_may_be_given_without_its_sign():
+    text = "The result went from -$3 million to -$5 million, and the share from -2.5% to -4%."
+    given = calculation("$2 million", "b - a", a="$3 million", b="$5 million")
+    assert one(text, "The loss grew by $2 million.", text, calculations=[given]) == ["number_unclear"]
+    wide = calculation("2", "b + a", a="－3", b="5")
+    assert one("It was 3 and 5.", "It was 2 less.", "It was 3 and 5.", calculations=[wide]) == ["number_unclear"]
+    given = calculation("$2 million", "a - b", a="-$3 million", b="-$5 million")
+    assert one(text, "The loss grew by $2 million.", text, calculations=[given]) == ["number_from_calculation"]
+    given = calculation("1.5 percentage points", "b - a", a="2.5", b="4%")
+    assert one(text, "The fall was 1.5 percentage points larger.", text, calculations=[given]) == ["number_unclear"]
+    given = calculation("$3 million", "b - a", a="$3 million", b="$5 million")
+    assert one(text, "The loss grew by $3 million.", text, calculations=[given])[0] == "calculation_wrong"
+    # The other sign is a doubt, even if the evidence has the number of the text for something else.
+    text = "The result went from -$3 million to $5 million. Costs fell by $2 million."
+    given = calculation("$2 million", "b - a", a="$3 million", b="$5 million")
+    assert one(text, "The result improved by $2 million.", text, calculations=[given]) == ["number_unclear"]
+    text = "The result went from -$3 million to -$5 million, and the share from -2.5% to -4%."
+    given = calculation("$2 million", "b - a", a="$4 million", b="$6 million")
+    assert one(text, "The loss grew by $2 million.", text, calculations=[given])[0] == "calculation_input_not_found"
 
 
 def test_a_reading_that_cannot_be_computed_is_passed_over():
@@ -1435,7 +1585,8 @@ CASES = {
     "number_not_in_given_part": ([source("t", TASK, complete=False)], claim("98 seconds", quote("t", SEARCH))),
     "number_not_found": ([T], claim("98 seconds", quote("t", SEARCH))),
     "calculation_not_allowed": ([T], claim("x", quote("t", SEARCH), calculations=[calculation("1", "a / a", a="2.4")])),
-    "calculation_unused": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
+    "calculation_unused": ([source("t", SCORES)], claim("98 ahead", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
+    "calculation_not_needed": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
     "calculation_input_not_found": ([T], claim("x", quote("t", SEARCH), calculations=[calculation("3.4", "a + b", a="2.4", b="1")])),
     "calculation_wrong": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("3", "a - b", a="81.4", b="79")])),
     "claim_blank": ([T], claim(" ", quote("t", SEARCH))),
@@ -1550,6 +1701,13 @@ def test_the_work_of_a_request_is_counted_for_every_text_and_quote():
         given = claim("7 " * count, quote("0", "x", None, map(str, range(1, 17))))
         refused = C._over_a_limit(request("check_claims", sources, claims=[given]))
         assert (refused and refused["code"]) == expected
+
+
+def test_a_source_named_twice_by_a_statement_is_searched_once():
+    sources = [source("s", *["x"] * 64)]
+    for names in (["s"], ["s"] * 64):
+        given = request("check_numbers", sources, statements=[{"id": "a", "text": "1 2 3 4 5 6 7 8 9", "sources": names}])
+        assert answer("check_numbers", given)["refusal"] is None, len(names)
 
 
 def test_a_statement_may_name_only_given_sources():
@@ -1749,6 +1907,8 @@ def test_an_awkward_request_takes_linear_time(name):
         ("Es stieg bis 79. North ist besser. Nach 5. Das", ["Es stieg bis 79.", "North ist besser.", "Nach 5.", "Das"]),
         # Abbreviations, some only in front of a small letter or a digit.
         ("On Jan. 5 it ran. In Jan. North", ["On Jan. 5 it ran.", "In Jan.", "North"]),
+        ("Ouvert en Janv. 2020. Fermé en déc. Puis rien", ["Ouvert en Janv. 2020.", "Fermé en déc.", "Puis rien"]),
+        ("Abierto en abr. 2020 y cerrado en dic. 2021.", ["Abierto en abr. 2020 y cerrado en dic. 2021."]),
         (
             "It ran at 5 p.m. on Monday. It ended at 6 p.m. North won.",
             ["It ran at 5 p.m. on Monday.", "It ended at 6 p.m.", "North won."],
@@ -1808,16 +1968,22 @@ def test_sentences_end_where_a_reader_sees_it(text, expected):
 
 
 def test_dates_of_many_years_are_not_compared_with_each_other():
-    text = "; ".join(f"29 May {year}" for _ in range(20) for year in range(1000, 9700))
+    text = "; ".join(f"29 May {year}" for _ in range(100) for year in range(1000, 2750))
     claims = [
         claim(" ".join(f"29 May {year};" for year in range(at, at + 25)), quote("s", "x"), name=str(at))
-        for at in range(9700, 9950, 25)
+        for at in range(2750, 3000, 25)
     ]
     started = time.process_time()
     assert {number["found"] for checked in check([source("s", text)], *claims) for number in checked["numbers"]} == {
         "nowhere"
     }
     assert time.process_time() - started < 5
+
+
+def test_the_places_between_which_sentences_are_looked_for_are_those_of_a_slice():
+    text = "One. Two. Three"
+    for start, end, expected in ((0, None, ["One.", "Two.", "Three"]), (5, 9, ["Two."]), (6, 3, []), (0, 100, ["One.", "Two.", "Three"]), (-5, None, ["Three"]), (99, None, []), (4, 5, [])):
+        assert [text[first:last] for first, last in C.sentences(text, start, end)] == expected, (start, end)
 
 
 def test_blanks_in_front_of_a_sentence_are_gone_through_once():

@@ -180,12 +180,16 @@ def test_what_no_calendar_or_clock_has_is_no_date_or_time(text):
         ("10:12月5日", [("10:12", "time"), ("5", "number")]),
         # A number behind the name of a month is a day only in English, and only if nothing makes it another number.
         ("In May 5,000 came", [("5,000", "number")]), ("In May 50,000 came", [("50,000", "number")]), ("In May 2.5 mm fell", [("2.5", "number")]),
-        ("In May 5% left", [("5%", "percent")]), ("In May 5 % left", [("5 %", "percent")]), ("In May 5‰ left", [("5‰", "percent")]), ("In May 5 percent left", [("5 percent", "percent")]),
+        ("5‰-7‰", [("5‰", "percent"), ("7‰", "percent")]), ("In May 5% left", [("5%", "percent")]), ("In May 5 % left", [("5 %", "percent")]), ("In May 5‰ left", [("5‰", "percent")]), ("In May 5 percent left", [("5 percent", "percent")]),
         ("In May 5 million came", [("5 million", "number")]), ("In May 5 millionaires came", [("May 5", "date")]), ("In May 5k came", [("5", "number")]), ("In May 5 people", [("May 5", "date")]),
         ("On May 5,2020", [("May 5,2020", "date")]), ("On May 5,20201", [("5,20201", "number")]), ("On May 5, 2020", [("May 5, 2020", "date")]), ("In May,2020", [("May,2020", "date")]),
         ("On May 5th", [("May 5th", "date")]), ("May 5th, 2020", [("May 5th, 2020", "date")]), ("May 5thousand", [("5thousand", "number")]), ("On May 5. It", [("May 5", "date")]), ("May 5, 6", [("May 5", "date"), ("6", "number")]),
         ("Im April 20 Fälle", [("20", "number")]), ("im April 20 Fälle", [("20", "number")]), ("In April 20 cases", [("April 20", "date")]), ("Tim April 20", [("April 20", "date")]),
         ("Im Mai 20 Fälle", [("20", "number")]), ("En mayo 20 casos", [("20", "number")]), ("5 Mars 2020", [("5 Mars 2020", "date")]),
+        # The point behind the whole name of a month ends a sentence, that of a short name does not.
+        ("in March. 1200 came", [("1200", "number")]), ("in Sept. 2019", [("Sept. 2019", "date")]), ("in Mar. 2019", [("Mar. 2019", "date")]), ("in May. 2019 was", [("2019", "number")]), ("июля. 2019", [("2019", "number")]),
+        ("am 8. Mai. 2019 war", [("8. Mai", "date"), ("2019", "number")]), ("in June. 5 came", [("5", "number")]), ("on Jun. 5, 2019", [("Jun. 5, 2019", "date")]), ("5 März. 2019", [("5 März", "date"), ("2019", "number")]),
+        ("in March 5000 came", [("5000", "number")]), ("in March 1200", [("March 1200", "date")]), ("8月0日", [("8", "number"), ("0", "number")]),
         # Chinese and Japanese letters stand beside a date or time without a blank.
         ("午前10:15に", [("10:15", "time")]), ("截至2026-12-25日", [("2026-12-25", "date")]), ("は25.12.2026に", [("25.12.2026", "date")]), ("は25.12.26に", [("25.12.26", "date")]),
     ],
@@ -336,6 +340,62 @@ def test_the_first_day_that_has_its_month_from_a_date_beside_it_is_shown():
     assert N.NumberIndex("5 and 8 May 2020. 5 and 9 May 2020").relation(one("5 May 2020")) == ("unclear", (0, 1))
 
 
+def test_percentages_and_points_are_known_in_several_languages():
+    for text, kind in (("3,5 por ciento", "percent"), ("3,5 pour cent", "percent"), ("3,5 Prozent.", "percent"), ("3,5 процента", "percent"), ("3,5 Prozentpunkten", "points"), ("3,5 points de pourcentage", "points"),
+                       ("3,5 puntos porcentuales", "points"), ("3,5 процентными пунктами", "points"), ("3,5 п.п.", "points"), ("3,5 п. п. в год", "points"), ("3,5 п.п", "number"), ("3,5 пупс", "number"), ("3,5 Prozentpunktes", "number"), ("3,5 points", "number")):
+        assert N.read_numbers(text)[0].kind == kind, text
+
+
+def test_a_sign_may_stand_in_front_of_the_currency():
+    for text, written, value in (
+        ("a loss of -$3 million", "-$3 million", "-3000000"), ("−€5.50", "−€5.50", "-5.50"), ("(-£2)", "-£2", "-2"), ("+$3", "+$3", "3"), ("-$.5", "-$.5", "-0.5"),
+        ("a loss of -US$3 million", "-US$3 million", "-3000000"), ("−A$3", "−A$3", "-3"), ("-HK$3", "-HK$3", "-3"), ("US$3", "3", "3"), ("US$-3", "-3", "-3"), ("$5-$10", "5", "5"),
+        ("a loss of -€ 5.2 million", "-€ 5.2 million", "-5200000"), ("−US$\u00a03", "−US$\u00a03", "-3"), ("-USD 3 million", "-USD 3 million", "-3000000"), ("–EUR\u202f3", "–EUR\u202f3", "-3"), ("－$3", "－$3", "-3"), ("－￥５００", "－￥５００", "-500"),
+        ("USD 3", "3", "3"), ("USD -3", "-3", "-3"), ("-usd 3", "3", "3"), ("-ABC 3", "3", "3"), ("-€  3", "3", "3"), ("€5 - € 10", "5", "5"), ("a-€ 10", "10", "10"), ("a-$10", "10", "10"), ("- $10", "10", "10"), ("5%-$10", "5%", "5"), ("$-3", "-3", "-3"),
+    ):  # fmt: skip
+        number = N.read_numbers(text)[0]
+        assert (number.text, number.value, text[number.start : number.end]) == (written, Decimal(value), written), text
+    assert N.number_meant(one("-3"), N.read_numbers("a loss of -$3 million")).text == "-$3 million"
+    assert N.NumberIndex("so -US$3 million").relation(one("-$3 million")) == ("same", (3, 16))
+    assert N.NumberIndex("so -US$ 3 million").relation(one("-$3 million")) == N.NumberIndex("so -USD 3 million.").relation(one("-$3 million")) == ("same", (3, 17))
+    assert N.NumberIndex("so -€ 3 million").relation(one("€3 million")) == ("unclear", (3, 15))
+    assert N.number_meant(one("-3"), N.read_numbers("a loss of -USD 3 million")).text == "-USD 3 million"
+    text = "It was $4, then -$3 million and $5."
+    index = N.NumberIndex(text)
+    for claim, relation, shown in (("$3 million", "unclear", "-$3 million"), ("-$3 million", "same", "-$3 million"), ("$5", "same", "5"), ("-$5", "unclear", "5")):
+        found = index.relation(one(claim))
+        assert (found[0], text[slice(*found[1])]) == (relation, shown), claim
+
+
+def test_two_digits_of_a_year_stand_for_the_near_one():
+    assert [one(text).value[0] for text in ("24.12.85", "24.12.69", "24.12.68", "24.12.26", "24.12.00")] == [1985, 1969, 2068, 2026, 2000]
+
+
+def test_an_exponent_counts_for_every_reading():
+    number = one("1.5e3 m")
+    assert (number.value, number.others, number.places) == (Decimal(1500), (Decimal(1500000000),), -2)
+    assert one("1.234e3").swapped == (Decimal(1234000), -3)
+    assert (one("1,234e3").value, one("1,234e3").others) == (Decimal(1234000), (Decimal(1234),))
+
+
+def test_the_fields_of_a_row_may_have_decimals():
+    for text, fields in (("3,125.00,EUR", ["3", "125.00"]), ("INV,3,125.00", ["3", "125.00"]), ("a\n5,120.5,b", ["5", "120.5"]), ("b,5,120.5\r\na", ["5", "120.5"]), ("a,-5,120.5,b", ["-5", "120.5"])):
+        assert [number.text for number in N.read_numbers(text)] == fields, text
+        index = N.NumberIndex(text)
+        assert all(index.relation(one(field))[0] == "same" for field in fields) and index.relation(one("5120.5")) is None
+    # Elsewhere the commas group thousands, also in brackets.
+    for text in ("5,120.5 of them", "CI [5,120.5 to 6]", "[5,120.5]", "[5,120.5, 6]", "It was 5,120.5,not less", "5,120.5", "so 5,120.5, that is", "[4;5,120.5]"):
+        assert N.NumberIndex(text).relation(one("5,120.5"))[0] == "same", text
+        assert "5,120.5" in [number.text for number in N.read_numbers(text)], text
+
+
+def test_a_number_can_be_turned():
+    for text, back in (("3", "-3"), ("-3", "3"), ("+3", "-3"), ("＋3", "-3"), ("－3", "3"), ("−3.5%", "3.5%"), ("$3", "-3"), ("1,234", "-1,234")):
+        number = N.turned(N.read_numbers(text)[0])
+        assert (number.text, number.value) == (back, one(back).value) and N.turned(number).value == N.read_numbers(text)[0].value, text
+    assert N.turned(one("1,234")).others == (Decimal("-1.234"),) and N.turned(one("1,234")).swapped == (Decimal("-1.234"), 3)
+
+
 def test_a_letter_behind_a_number_can_be_read_as_a_scale():
     for text, value, places in (("$50M", "50000000", -6), ("-1.5bn", "-1500000000", -8), ("1.2億", "120000000", -7), ("5 t", "5000000000000", -12), ("50", "50", 0), ("10²", "10", 0), ("50 million", "50000000", -6)):
         number = N.by_scale(one(text))
@@ -372,7 +432,7 @@ MEANT = [
     ("5", "5% of 5 million", None), ("5", "5 million, or 5 m", None), ("5", "5 m or 5 k", None), ("5", "5% and 5 percent", "5 percent"),
     ("5", "5 percent and 5%", "5 percent"), ("5", "5% and 5 pp", None), ("5", "5.0% or 5%", "5%"), ("5", "5% or 5.0%", "5%"),
     ("5.0", "5% or 5.0%", "5.0%"), ("5.00", "5.0% or 5%", "5%"), ("10", "10² of it", None), ("1.5", "1.5e3 of it", None),
-    ("3.5", "-3.5%", None), ("3.5", "GPT-3.5", None), ("5", "15% or 5.1%", None), ("5%", "5 of it", None),
+    ("3.5", "-3.5%", None), ("3.5", "GPT-3.5", None), ("5", "15% or 5.1%", None), ("5%", "5 of it", "5"), ("5%", "5 percentage points and 5", "5 percentage points"), ("5 pp", "5% and 5", "5%"), ("5 pp", "5 or so", "5"), ("5%", "5 m", None), ("5%", "50 pp", None), ("5%", "5 pp and 5 or 5 k", "5 pp"), ("5%", "0.05", None),
     ("5m", "5% of it", None), ("2", "in May 2020", None), ("1", "1 744 %", None), ("1.234", "1.234 and 0,5", "1.234"), ("1234", "1.234% and 0,5", "1.234%"),
     ("3.5", "は３．５％", "３．５％"), ("３．５", "は3.5%", "3.5%"), ("7", "2 and 3", None),
     ("1.234", "1234 and 1.234 and 0,5", "1.234"),
@@ -524,6 +584,9 @@ def test_a_range_holds_two_numbers():
         ("in January 2020", "Janvier 2020 : 30 cas", {"same": "Janvier 2020"}),
         ("in January 2020", "Январь 2020: 30", {"same": "Январь 2020"}),
         ("in October 2020", "Okt. 2020: 30", {"same": "Okt. 2020"}),
+        ("in October 2020", "Окт. 2020: 30", {"same": "Окт. 2020"}),
+        ("in January 2020", "Janv. 2020 : 30", {"same": "Janv. 2020"}),
+        ("in December 2020", "Dic. 2020: 30", {"same": "Dic. 2020"}),
         ("in January 2020", "30 cas, janv. 2020", {"same": "janv. 2020"}),
         ("in March 2020", "en mars 2020", {"same": "mars 2020"}),
         ("5 March 2020", "le 5 Mars 2020", {"same": "5 Mars 2020"}),

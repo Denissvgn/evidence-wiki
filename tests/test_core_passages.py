@@ -476,6 +476,14 @@ def test_a_part_without_a_place_of_its_own_stands_for_a_word_that_is_not_long():
         assert [word in passage["text"] for passage in result["passages"]] == ([True] if shown else []), before
 
 
+def test_half_width_katakana_and_rare_characters_are_found_like_any_other():
+    assert P.split_words("ﾊﾟｿｺﾝとﾃﾞｰﾀ") == P.split_words("パソコンとデータ")
+    assert P.split_words("𠮷野家で") == ["𠮷野", "野家", "家で"]
+    around = "これは長い文です。" * 60
+    for query, words in (("データ", "ﾃﾞｰﾀ分析を行う。"), ("ﾃﾞｰﾀ", "データ分析を行う。"), ("𠮷野家", "昨日は𠮷野家で食べた。")):
+        assert words in find([around + words + around], query, count=1)["passages"][0]["text"], query
+
+
 def test_a_character_of_a_script_without_spaces_is_found_inside_a_run():
     text = filler(600) + "地下水位下降。" + filler(600) + "城市公园。" + filler(600)
     alone = find([text], "水", count=2)["passages"]

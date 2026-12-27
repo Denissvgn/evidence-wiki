@@ -31,6 +31,10 @@ import _computation_expression
 import _core_quotes
 import _core_requests
 from _core_numbers import (
+    BEFORE_AMOUNT,
+    CURRENCIES,
+    CURRENCY_CODES,
+    MONTHS,
     NAMED,
     NUMBER_WORDS,
     OPEN_SCALE,
@@ -53,6 +57,7 @@ from _core_numbers import (
     number_meant,
     read_numbers,
     rounds_to,
+    turned,
 )
 
 LIMITS = {
@@ -141,7 +146,11 @@ FINDINGS = {
          "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
          "The calculation cannot be read, uses more than + - * / and the numbers 100 and 1000, or does not use every input."),
-        ("calculation_unused", "problem", "exact", "record_calculation", "The text does not hold the result of the calculation."),
+        ("calculation_unused", "problem", "exact", "record_calculation",
+         "The text does not hold the result of the calculation, and has a number that the evidence does not show."),
+        ("calculation_not_needed", "unclear", "exact", "record_calculation",
+         "The text does not hold the result of the calculation. The evidence shows every number that the text has in digits, "
+         "so either nothing needs the calculation, or it contradicts the text."),
         ("answer_blank", "problem", "exact", "fix_claim", "The answer has no text."),
         ("sentence_uncited", "problem", "guess", "fix_claim", "The sentence or table row cites no fact."),
         ("citation_unknown", "problem", "exact", "fix_claim", "The citation names a number that no fact has."),
@@ -166,7 +175,7 @@ ABBREVIATIONS = frozenset(
 _ABBREVIATIONS_WITHIN = frozenset("a.m p.m corp ph.d min max avg incl excl inkl exkl env usw u.s.a мин макс".split())
 _ABBREVIATIONS_OF_DIGITS = frozenset(
     "no nos nr jan feb mar apr jun jul aug sep sept oct nov dec dez okt mär янв фев февр мар апр июн июл авг сен сент окт ноя нояб дек".split()
-)
+).union(name[:-1].casefold() for names in MONTHS for name in names if name[-1] == ".")
 # A number with a point is an ordinal behind one of these words, in front of a month, and in front of "und 2.".
 _BEFORE_ORDINAL = re.compile(
     r"(?<!\w)(?<!\bi )(?:am|vom|zum|zur|im|beim|den|dem|der|des|das|die|jede[mnrs]?|\d{1,2}\. (?:und|oder|bis|sowie))\s{1,2}\d{1,2}\Z",
@@ -198,7 +207,16 @@ _QUOTATION_MARK = re.compile("[\"'”’»“‘«]")
 _NEXT = re.compile(r"\s*+(\S?)")
 _DECIMAL = re.compile(r"\d[.,]\d")
 # A minus sign in front of a number, not the dash of a range or a name.
-_MINUS = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}])[-−–]")
+_MINUS = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰])[-−–－]")
+_AMOUNT, _CURRENCY_BEFORE = (re.compile(BEFORE_AMOUNT + end, re.IGNORECASE) for end in (r"\d", r"\Z"))
+_LETTERS_OF_CURRENCY = re.compile(r"(?:US|[ACS]|NZ|HK)\Z", re.IGNORECASE)
+# The same for a pattern that looks back, where each has its own length.
+_LETTERS_IN_FRONT = ("(?i:[ACS])", "(?i:US|NZ|HK)")
+_CURRENCIES_IN_FRONT = tuple(
+    f"{currency}{blank}"
+    for currency in (rf"[{CURRENCIES}]", *(rf"{letters}\$" for letters in _LETTERS_IN_FRONT), f"(?i:{CURRENCY_CODES})")
+    for blank in ("", "[ \u00a0\u202f\u2009]")
+)
 # Thousands: "1'" in front of "200", and with a blank "1 " in front of "200" or "120" in front of " 000".
 _THREE_DIGITS = re.compile(r"\d{3}(?!\d)")
 _GROUP_BEFORE = re.compile(r"\d['’]")
@@ -240,9 +258,11 @@ def sentences(text: str, start: int = 0, end: int | None = None) -> list[tuple[i
 
     A sentence ends at ``.``, ``!``, ``?``, ``…`` or their Chinese and Japanese forms, at an empty line, and before
     the item of a list, a heading or a table row. The point of an abbreviation, an initial, a decimal, a list number
-    or an ordinal as in "am 14. März" does not end one.
+    or an ordinal as in "am 14. März" does not end one. The two places are read like those of a slice.
     """
-    end = len(text) if end is None else end
+    start, end, _ = slice(start, end).indices(len(text))
+    if start >= end:
+        return []
     found, at = [], start
     first = _BLANKS.match(text, at, end).end()  # once for each sentence, however many points it has
     for match in _SENTENCE_END.finditer(text, start, end):
@@ -368,16 +388,40 @@ class _Part:
         """A form that shows what stands beside the part, and where the part starts and ends in it.
 
         In the form as written that is the whole text. Where normalizing joins the part to what stands beside it, the
-        sentences at its ends count as well.
+        whole word there counts as well. In a script without blanks that is the character.
         """
         if step == 0:
             return self._raw
         form, before, inside = self._whole.form(step), self._before.form(step), self._inside.form(step)
-        return (
-            form,
-            len(before) if form.startswith(before) else 0,
-            len(inside) if form.startswith(inside) else len(form),
-        )
+        start, end = _shared(form, before), _shared(form, inside)
+        raw, first, last = self._raw
+        if _in_a_word(form, start) and not _in_a_word(raw, first):
+            while start and _joined(form[start - 1], form[start]):
+                start -= 1
+        if _in_a_word(form, end) and not _in_a_word(raw, last):
+            end += 1
+            while end < len(form) and _joined(form[end - 1], form[end]):
+                end += 1
+        return form, start, end
+
+
+def _in_a_word(text: str, at: int) -> bool:
+    """Whether a place stands between two letters, of which the first may have a mark such as a vowel sign."""
+    if not 0 < at < len(text) or not text[at].isalnum():
+        return False
+    return text[at - 1].isalnum() or unicodedata.category(text[at - 1])[0] == "M"
+
+
+def _shared(one: str, other: str) -> int:
+    """How many characters two texts have in common at their start."""
+    low, high = 0, min(len(one), len(other))
+    while low < high:
+        middle = (low + high + 1) // 2
+        if one[low:middle] == other[low:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    return low
 
 
 class _Source:
@@ -438,6 +482,21 @@ def _finding(
     }
 
 
+def _with_unneeded(findings: list[dict[str, Any]], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The findings about a text, where a result that it lacks is only unclear if none of its numbers needs one.
+
+    ``rows`` say where each of its numbers was found.
+    """
+    if any(row["found"] not in ("evidence", "calculation") for row in rows):
+        return findings
+    return [
+        _finding("calculation_not_needed", finding["place"]["path"])
+        if finding["code"] == "calculation_unused"
+        else finding
+        for finding in findings
+    ]
+
+
 def _rank(level: str) -> int:
     return LEVELS.index(level) if level in LEVELS else -1
 
@@ -476,8 +535,12 @@ def _splits(text: str, place: int) -> str | None:
 def _cut(text: str, start: int, end: int) -> str | None:
     """What a passage of a text cuts at one of its ends: ``number``, ``word`` or nothing."""
     wounds = {_splits(text, start), _splits(text, end)}
-    if start and text[start].isdecimal() and _MINUS.match(text, start - 1):
-        wounds.add("number")
+    if start and (text[start].isdecimal() or _AMOUNT.match(text, start, end)):
+        front = _CURRENCY_BEFORE if text[start].isdecimal() else _LETTERS_OF_CURRENCY
+        before = front.search(text, max(0, start - 4), start)
+        sign = (start if before is None else before.start()) - 1
+        if sign >= 0 and _MINUS.match(text, sign):  # "-|3", "-|$3", "-$|3" or "-US|$3"
+            wounds.add("number")
     if _GROUP_BEFORE.match(text, max(0, start - 2)) and start > 1 and _THREE_DIGITS.match(text, start):
         wounds.add("number")
     if text[end - 1].isdecimal() and _BELONGS_TO_NUMBER.match(text, end):
@@ -565,8 +628,12 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
         before.append(rf"(?<!{word}{back})")
     if needle[0].isdecimal():
         before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})", rf"(?<!{_MINUS.pattern}{back})"]
+        before += [rf"(?<!{_MINUS.pattern}{sign}{back})" for sign in _CURRENCIES_IN_FRONT]
         if _THREE_DIGITS.match(needle):
             before.append(rf"(?<!\d['’]{back})")
+    if _AMOUNT.match(needle):
+        signs = ("", *_LETTERS_IN_FRONT) if needle[0] == "$" else ("",)
+        before += [rf"(?<!{_MINUS.pattern}{letters}{back})" for letters in signs]
     if needle[0] in ".," and needle[1].isdecimal():
         before.append(rf"(?<!\d{back})")
     if _is_word_character(needle[-1]):
@@ -695,7 +762,7 @@ class _Evidence:
             unseen = not source.complete and "hint" in location and source.lacks(location["hint"])
             self._note("anchor_not_in_given_part" if unseen else "anchor_not_found", "location")
         hit, broken = _look_up(source, self.quote, part)
-        if part is not None and hit is None and broken is None and any(_look_up(source, self.quote)):
+        if part is not None and hit is None and broken is None and _look_up(source, self.quote)[0] is not None:
             self._note("quote_not_at_anchor", "location")
             return
         self.may_stand = hit is None and not source.complete
@@ -952,7 +1019,11 @@ _TOKEN = re.compile(r"\s*(?:([-+*/])|(\()|(\))|([A-Za-z][A-Za-z0-9_]*|\d+(?![A-Z
 _HUNDRED = re.compile(r"(?<!\w)100(?!\d)")
 _THOUSAND = re.compile(r"(?<!\w)1000(?!\d)")
 _SCALES = {*OPEN_SCALES, *(scale.upper() for scale in OPEN_SCALES)}
-_TIMES_A_HUNDRED = re.compile(r"\*[\s(]*100(?!\d)|(?<!\w)100[\s)]*[*/]")
+_TIMES_A_HUNDRED = re.compile(r"\*[\s(]*100(?!\d)|(?<!\w)100[\s)]*[*/]|/\s*\([^()]*/\s*100\s*\)")
+# How the result of a calculation stands for a number of the text, beside ``same`` and ``unclear``: it is of another kind,
+# such as percentage points for a percentage, or comes from a number with the other sign. That is a doubt even where the
+# evidence has the number of the text.
+DOUBTED = "doubted"
 
 
 def _neutral(expression: str, names: dict[str, str]) -> str | None:
@@ -1017,8 +1088,8 @@ def _shape(node: ast.AST) -> tuple[Any, ...]:
 
 def _calculation(
     given: dict[str, Any], numbers: list[Number], evidence: dict[int, Any], key: str
-) -> tuple[str | None, Number | None, bool]:
-    """The code for what is wrong with a calculation, or the number of the text that it gives and whether that is certain.
+) -> tuple[str | None, Number | None, str]:
+    """The code for what is wrong with a calculation, or the number of the text that it gives, and how certain that is.
 
     ``numbers`` are those of the text. ``evidence`` holds for each text that an input may name by ``key`` something that
     tells with ``meant`` which of its numbers is meant, and with ``decimal_sign`` how it writes decimals.
@@ -1027,14 +1098,14 @@ def _calculation(
     # In sorted order, so that which fault is reported first does not depend on the order of the object.
     neutral = {name: f"v{index}" for index, name in enumerate(sorted(given["inputs"]))}
     if stated is None or not all(map(_computation_expression.NAME.fullmatch, neutral)):
-        return "calculation_not_allowed", None, False
+        return "calculation_not_allowed", None, UNCLEAR
     expression = _neutral(given["expression"], neutral)
     if expression is None:
-        return "calculation_not_allowed", None, False
+        return "calculation_not_allowed", None, UNCLEAR
     try:
         tree = _computation_expression.parse(expression)
     except ValueError, RecursionError:
-        return "calculation_not_allowed", None, False
+        return "calculation_not_allowed", None, UNCLEAR
     used: set[str] = set()
     operations = _operations(tree.body, used)
     if (
@@ -1043,50 +1114,56 @@ def _calculation(
         or not used
         or used != set(neutral.values())
     ):
-        return "calculation_not_allowed", None, False
+        return "calculation_not_allowed", None, UNCLEAR
     inputs: dict[str, tuple[Number, Any]] = {}
+    of_percents, open_signs, signs_turned = False, False, False
     for name, plain in neutral.items():
         source = given["inputs"][name]
         number, shown = _one_number(source["number"]), evidence.get(source[key])
         if number is None:
-            return "calculation_not_allowed", None, False
+            return "calculation_not_allowed", None, UNCLEAR
         meant = None if shown is None else shown.meant(number)
+        if meant is None and shown is not None and (other := shown.meant(turned(number))) is not None:
+            meant, signs_turned = turned(other), True  # "a loss of 3" for -3
         if meant is None:
-            return "calculation_input_not_found", None, False
+            return "calculation_input_not_found", None, UNCLEAR
         inputs[plain] = meant, shown
+        of_percents |= bool({number.kind, meant.kind} & {"percent", "points"})
+        open_signs |= number.kind != "number" and meant.kind == "number"  # the evidence does not show the sign
     named = number_meant(stated, numbers)
-    standing: str | None = SAME
-    if named is not None and compare_numbers(stated, named) != SAME:
-        standing = _may_stand_for(named, [number for number, _ in inputs.values()], expression)
-        named = None if standing is None else named
+    standing = SAME if named is None else _may_stand_for(stated, named, of_percents, expression)
+    standing = DOUBTED if signs_turned else standing
     try:
         relation = _gives_with_letters(expression, inputs, stated if named is None else named)
         if relation is None and named is not None and compare_numbers(stated, named) != SAME:
             named, relation = None, _gives_with_letters(expression, inputs, stated)
     except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
-        return "calculation_not_allowed", None, False
+        return "calculation_not_allowed", None, UNCLEAR
     if relation is None:
-        return "calculation_wrong", None, False
+        return "calculation_wrong", None, UNCLEAR
     if named is None:
-        return "calculation_unused", None, False
-    return None, named, standing == relation == SAME
+        return "calculation_unused", None, UNCLEAR
+    return None, named, standing if standing == DOUBTED or relation == SAME and not open_signs else UNCLEAR
 
 
-def _may_stand_for(named: Number, inputs: list[Number], expression: str) -> str | None:
-    """Whether the digits of a result can stand for a number of the text that goes on with a sign or a word.
+def _may_stand_for(stated: Number, named: Number, of_percents: bool, expression: str) -> str:
+    """How far a result can stand for a number of the text that has the same digits.
 
-    A sum of counts is no percentage, whatever the text says. Between two percentages lie percentage points, but what is
-    left of them can be a percentage ("the other 10%"), so that is ``unclear``. Whether a scale fits, the calculation
-    itself shows.
+    ``of_percents`` says that some input is a percentage. Without one, a sum or a difference is one of percentages only
+    if the evidence leaves the signs out, as tables do. Between two percentages lie percentage points, and "3.4%"
+    may be written for them; but "by 3.4%" in the text is mostly wrong then, although what is left of two percentages can
+    be one ("the other 10%"). A share is no number of points. Whether a scale fits, the calculation itself shows.
     """
-    if named.kind in ("percent", "points"):
-        if _TIMES_A_HUNDRED.search(expression):
-            return SAME
-        if not any(number.kind in ("percent", "points") for number in inputs):
-            return None
-        left = named.kind == "percent" and "-" in expression and _HUNDRED.search(expression) is None
-        return UNCLEAR if left else SAME
-    return SAME
+    if named.kind == "number":
+        return SAME if stated.kind == "number" else DOUBTED
+    if stated.kind == "points" and named.kind == "percent":
+        return DOUBTED
+    shares = _TIMES_A_HUNDRED.search(expression) is not None
+    if not of_percents:
+        return SAME if shares else DOUBTED
+    if named.kind == "points":
+        return DOUBTED if shares else SAME
+    return DOUBTED if "-" in expression and _HUNDRED.search(expression) is None else SAME
 
 
 def _gives(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> str | None:
@@ -1176,8 +1253,8 @@ def _values_of(text: str) -> list[Decimal]:
 class _Numbers:
     """Where the numbers of a text are looked for: in quotes first, then in the whole of some sources."""
 
-    def __init__(self, near: list[NumberIndex], results: list[tuple[Number, bool]], sources: list[_Source]) -> None:
-        """``results`` are those of calculations, each with whether it is certain."""
+    def __init__(self, near: list[NumberIndex], results: list[tuple[Number, str]], sources: list[_Source]) -> None:
+        """``results`` are those of calculations, each with how certain it is."""
         self._near, self._results = near, results
         self._complete = all(source.complete for source in sources)
         self._texts = [(source, index, text) for source in sources for index, text in enumerate(source.texts)]
@@ -1185,10 +1262,12 @@ class _Numbers:
 
     def judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         """Where a number was found, the code of the finding this leads to, and the place in a source that shows it."""
+        calculated = self._calculated(number)
+        if calculated == DOUBTED:
+            return UNCLEAR, "number_unclear", None
         close = {found[0] for index in self._near if (found := index.relation(number)) is not None}
         if SAME in close:
             return "evidence", None, None
-        calculated = self._calculated(number)
         if calculated == SAME:
             return "calculation", "number_from_calculation", None
         for relation in (ROUNDED, UNCLEAR):
@@ -1197,9 +1276,9 @@ class _Numbers:
         return self._judge_in_sources(number)
 
     def _calculated(self, number: Number) -> str | None:
-        """Whether a calculation gives a number: ``same``, or ``unclear`` if that is not certain."""
-        certain = {certain for result, certain in self._results if compare_numbers(number, result) == SAME}
-        return SAME if True in certain else UNCLEAR if certain else None
+        """Whether a calculation gives a number, and how certain that is."""
+        found = {standing for result, standing in self._results if compare_numbers(number, result) == SAME}
+        return next((standing for standing in (SAME, DOUBTED, UNCLEAR) if standing in found), None)
 
     def _judge_in_sources(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         places: dict[str, tuple[_Source, int, tuple[int, int]]] = {}
@@ -1308,15 +1387,15 @@ def _check_claim(claim: dict[str, Any], path: str, sources: dict[str, _Source]) 
     # A quote that may stand in the part of a source that is not given shows none, but is no fault of a calculation.
     perhaps = {index: item for index, item in enumerate(evidence) if item.may_stand}
     stated = read_numbers(text)
-    results: list[tuple[Number, bool]] = []
+    results: list[tuple[Number, str]] = []
     for index, given in enumerate(claim["calculations"]):
-        code, number, certain = _calculation(given, stated, near | perhaps, "evidence_index")
+        code, number, standing = _calculation(given, stated, near | perhaps, "evidence_index")
         if code is not None:
             findings.append(_finding(code, f"{path}/calculations/{index}"))
         elif number is not None and perhaps.keys().isdisjoint(
             source["evidence_index"] for source in given["inputs"].values()
         ):
-            results.append((number, certain))
+            results.append((number, standing))
     compared = any(given["absent_from"] for given in claim["evidence"])
     rows: list[dict[str, Any]] = []
     if evidence:
@@ -1326,6 +1405,7 @@ def _check_claim(claim: dict[str, Any], path: str, sources: dict[str, _Source]) 
         named = [sources[name] for name in dict.fromkeys(names) if name in sources]
         rows, found = _Numbers([item.numbers for item in near.values()], results, named).check(text, f"{path}/text")
         findings += found
+    findings = _with_unneeded(findings, rows)
     checks = {"quotes": evidence, "comparisons": compared, "numbers": rows, "calculations": claim["calculations"]}
     gaps = {
         "hedges": evidence,
@@ -2107,7 +2187,7 @@ def _over_a_limit(request: dict[str, Any]) -> dict[str, Any] | None:
     )
     for given in (*claims, *statements):
         found = len(read_numbers(given["text"]))
-        names = given.get("sources") or {
+        names = set(given.get("sources", ())) or {
             name for item in given.get("evidence", ()) for name in (item["source"], *item["absent_from"])
         }
         numbers += found
