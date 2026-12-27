@@ -268,21 +268,20 @@ def test_a_tie_goes_to_the_earlier_text_and_then_to_the_earlier_place():
     assert [(index, start) for index, start, _end in places(result)] == expected
 
 
-def test_a_word_cut_by_an_earlier_passage_does_not_count():
-    # The first passage ends inside the second "alpha", whose other part is then in no whole stretch.
+def test_a_word_that_an_earlier_passage_would_cut_is_left_to_the_next_one():
+    # The first window would end inside the second "alpha".
     text = filler(595) + " alpha" + " " * 80 + "alpha " + filler(600)
     second = text.index("alpha", 610)
     result = find([text], "alpha", count=2)
-    ((_index, start, end),) = places(result)
-    assert start < second < end < second + len("alpha")
-    assert result["passages"][0]["matched_words"] == ["alpha"]
+    first, other = places(result)
+    assert first[1] < first[2] == second - 1 and other[1] == second - 1
+    assert [passage["matched_words"] for passage in result["passages"]] == [["alpha"], ["alpha"]]
 
 
-def test_a_word_cut_by_an_earlier_passage_holds_none_of_its_parts():
-    # "arratio" and "rrat" stand inside "narration". The first passage starts behind the end of "rrat" in the word
-    # at 595 and before the end of "arratio" there.
+def test_a_word_with_a_part_of_the_question_is_not_cut_either():
+    # "arratio" and "rrat" stand inside "narration". The first window would start inside the word at 595.
     text = filler(595) + "narration" + " " * 39 + "narration " * 8 + filler(600)
-    assert places(find([text], "arratio rrat", count=2)) == [(0, 602, 730)]
+    assert places(find([text], "arratio rrat", count=2)) == [(0, 605, 730), (0, 483, 605)]
 
 
 def test_a_rest_of_a_stretch_shorter_than_32_characters_is_left_alone():
@@ -296,6 +295,34 @@ def test_a_rest_of_a_stretch_shorter_than_32_characters_is_left_alone():
             assert second == (0, 0, 32)
         else:
             assert second[1] > opening + 128
+
+
+def whole_words(text, matches, start, low, high, width):
+    """The window at ``start`` when each of its ends that is inside a word gives up the part of it, up to 128 characters.
+
+    The next blank inwards ends it, else the next place that is not inside a word, else such a place outwards. These texts
+    have no numbers to cut.
+    """
+    end = min(high, start + width)
+    shown = [match for match in matches if start <= match[0] and match[1] <= end]
+    if not shown:
+        return start, end
+
+    def apart(place):
+        return not re.fullmatch(r"\w\w", text[place - 1 : place + 1]) or place == 0
+
+    if start and re.fullmatch(r"\S\S", text[start - 1 : start + 1]):
+        places = [place for place in range(start, min(shown[0][0], start + 128) + 1) if apart(place)]
+        places = [place for place in places if text[place - 1].isspace()] or places
+        before = range(start - 1, max(low, start - 128, shown[-1][1] - width) - 1, -1)
+        start = (places or [place for place in before if apart(place)] or [start])[0]
+        end = min(end, start + width)
+    if re.fullmatch(r"\S\S", text[end - 1 : end + 1]):
+        places = [place for place in range(end, max(shown[-1][1], end - 128) - 1, -1) if apart(place)]
+        places = [place for place in places if text[place : place + 1].isspace()] or places
+        behind = range(end + 1, min(high, start + width, end + 128) + 1)
+        end = (places or [place for place in behind if apart(place)] or [end])[0]
+    return start, end
 
 
 def reference(texts, query, width, count):
@@ -353,7 +380,7 @@ def reference(texts, query, width, count):
             break
         (_score, start), (index, low, high) = max(offers, key=lambda item: (item[0][0], -item[1][0], -item[0][1]))
         free.remove((index, low, high))
-        end = min(high, start + width)
+        start, end = whole_words(texts[index], found[index], start, low, high, width)
         picked.append((index, start, end))
         free += [(index, left, right) for left, right in ((low, start), (end, high)) if right - left >= 32]
     matched = [
@@ -408,7 +435,7 @@ def test_the_passages_are_those_of_the_plain_rule():
     assert picked_some > 150 and by_parts_some > 20
 
 
-def test_the_first_passage_of_one_text_is_its_excerpt():
+def test_the_first_passage_of_one_text_is_its_excerpt_without_cut_words():
     choose = random.Random(13)  # noqa: S311
     compared = 0
     for _ in range(600):
@@ -419,15 +446,128 @@ def test_the_first_passage_of_one_text_is_its_excerpt():
             continue
         passage = find([text], query, width, count)["passages"][0]
         excerpt = P.excerpt(text, query, width=width)
-        assert (passage["start"], passage["end"]) == (excerpt["start_char"], excerpt["end_char"]), (text, query, width)
+        start, end = excerpt["start_char"], excerpt["end_char"]
+        assert start <= passage["start"] < passage["end"] <= end, (text, query, width)
+        left_out = text[start : passage["start"]].split(), text[passage["end"] : end].split()
+        assert max(map(len, left_out)) <= 1, (text, query, width)  # a part of one word at most
         compared += 1
     assert compared > 250
+
+
+def is_cut(text, place):
+    return 0 < place < len(text) and not text[place - 1].isspace() and not text[place].isspace()
+
+
+def test_a_passage_starts_and_ends_with_whole_words_and_can_be_quoted():
+    body = " ".join(f"In week {number} the kiln used 1,2{number:02} kWh, 3.{number}% more than before." for number in range(90))
+    result = find([body], "How much energy did the kiln use in week 47?", 200, 6)
+    assert len(result["passages"]) == 6
+    for passage in result["passages"]:
+        assert not is_cut(body, passage["start"]) and not is_cut(body, passage["end"]), passage["text"]
+        location = {name: passage[name] for name in ("text_index", "start", "end")}
+        given = {"source": "s", "quote": passage["text"].strip(), "location": location, "absent_from": []}
+        checked = C.check_claims(
+            {
+                "schema_version": "evidence-check-claims-request/v1",
+                "sources": [{"id": "s", "complete": True, "texts": [body]}],
+                "claims": [{"id": "c", "text": "The kiln used energy.", "evidence": [given], "calculations": []}],
+            }
+        )
+        assert checked["claims"][0]["findings"] == []
+
+
+ENDS = {
+    "English": ["the kiln", "used 1 200 000 kWh", "for $5.2 million", "-3 °C", "Wind", "in 2025,", "1,234.5 t", "well-known", "3.5%", "it's", "no. 5"],
+    "Japanese": ["窯の", "費用は", "1兆2,300億円", "で、", "Windows搭載", "2025年", "12.5％", "電力量", "ﾃﾞｰﾀ", "3万5000人", "。"],
+    "Russian": ["печь", "за 5 млн руб.", "1 200 кВт·ч", "в 2025 г.", "−3,5 °C", "2,4 %", "это", "не так"],
+}
+
+
+@pytest.mark.parametrize(
+    "text, query, shown, left_out",
+    [
+        ("filler " * 85 + "alpha " + "x" * 77 + " 5 million and more " + "filler " * 85, "alpha", "x", "5"),
+        ("filler " * 85 + "alpha " + "x" * 78 + " 5 % and more " + "filler " * 85, "alpha", "x", "5"),
+        ("filler " * 85 + "alpha " + "x" * 75 + " 1 200 000 and more " + "filler " * 85, "alpha", "x", "1"),
+        ("filler " * 85 + "cost 5 million " + "x" * 33 + " alpha " + "filler " * 85, "alpha", "x", "million"),
+        ("窓" * 300 + "電力" + "の" * 78 + "1兆2,300億円です。" + "窓" * 300, "電力", "の", "1兆"),
+        ("窓" * 300 + "1兆2,300億円" + "の" * 35 + "電力" + "窓" * 300, "電力", "の", "300億"),
+        ("窓" * 300 + "1兆2,300億円" + "の" * 38 + "電力" + "窓" * 300, "電力", "の", "億"),
+        ("窓" * 300 + "3万5000人" + "の" * 36 + "電力" + "窓" * 300, "電力", "の", "万5000"),
+    ],
+    ids=["a scale word", "a percent sign", "groups of digits", "behind its number", "Japanese end", "Japanese start",
+         "at a large sign", "at a smaller sign"],
+)
+def test_a_passage_holds_all_of_a_number_or_nothing_of_it(text, query, shown, left_out):
+    (passage,) = find([text], query, 128, 1)["passages"]
+    assert query in passage["text"] and shown in passage["text"] and left_out not in passage["text"].split(query)[-1 if left_out in text.split(query)[1] else 0]
+
+
+def test_a_number_that_a_match_belongs_to_is_not_cut():
+    choose = random.Random(4)  # noqa: S311
+    said = [
+        "Sales reached $5.2 million in May.", "The firm employs 40 people.", "Costs fell to $3.75 million.", "It opened a plant.",
+        "Der Umsatz stieg auf 1.234,5 Mio. Euro.", "The board met twice.", "Profit was 12.5 % higher.", "It borrowed €1.25 million.",
+    ]  # fmt: skip
+    seen = 0
+    for _ in range(400):
+        text = " ".join(choose.choice(said) for _ in range(30))
+        query, width = choose.choice(["million", "How many million did it borrow?", "Umsatz Mio"]), choose.choice([128, 140, 200])
+        for passage in find([text], query, width, 3)["passages"]:
+            assert passage["end"] - passage["start"] <= width
+            assert C._cut(text, passage["start"], passage["end"]) is None, passage["text"]
+            seen += 1
+    assert seen > 1000
+
+
+def test_blanks_at_the_ends_of_a_window_take_no_time():
+    text = "alpha 5" + " " * 1_000_000 + "million alpha" + " " * 1_000_000
+    started = time.process_time()
+    assert find([text], "alpha", 4096, 16)["passages"]
+    assert time.process_time() - started < 20
+
+
+@pytest.mark.parametrize("language", list(ENDS))
+def test_every_passage_can_be_quoted_without_a_cut(language):
+    choose = random.Random(7)  # noqa: S311
+    blank = "" if language == "Japanese" else " "
+    seen = 0
+    for _ in range(150):
+        text = blank.join(choose.choice(ENDS[language]) for _ in range(140))
+        for passage in find([text], "kiln 窯の 電力量 печь", choose.choice([128, 131, 200]), 4)["passages"]:
+            location = {name: passage[name] for name in ("text_index", "start", "end")}
+            given = {"source": "s", "quote": passage["text"].strip(), "location": location, "absent_from": []}
+            checked = C.check_claims(
+                {
+                    "schema_version": "evidence-check-claims-request/v1",
+                    "sources": [{"id": "s", "complete": True, "texts": [text]}],
+                    "claims": [{"id": "c", "text": "x", "evidence": [given], "calculations": []}],
+                }
+            )
+            codes = {finding["code"] for finding in checked["claims"][0]["findings"]}
+            assert not codes & {"quote_cuts_word", "quote_cuts_number", "quote_may_cut_number", "quote_not_at_location"}, passage
+            seen += 1
+    assert seen > 300
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["x" * 900 + " kiln " + "y" * 900, "窯" * 300 + "の電力" + "量" * 600, "kiln" + "-a" * 900, "a" * 300 + ",kiln," + "b" * 300],
+    ids=["long runs", "no blanks", "one long word", "a long row"],
+)
+def test_a_run_without_blanks_is_cut_and_the_match_stays(text):
+    result = find([text], "kiln 電力", 128, 2)
+    assert result["passages"] and all(0 < len(passage["text"]) <= 128 for passage in result["passages"])
+    assert result["passages"][0]["matched_words"]
 
 
 def test_parts_of_words_count_only_where_no_word_stands_whole():
     text = filler(600) + "The narrations ran long. " + filler(600)
     result = find([text, filler(600)], "narration ON", count=2)
-    assert places(result) == [(0, text.index("narrations") - 128 // 3, text.index("narrations") - 128 // 3 + 128)]
+    ((_index, start, end),) = places(result)
+    window = text.index("narrations") - 128 // 3, text.index("narrations") - 128 // 3 + 128
+    assert window[0] < start < window[0] + 10 and window[1] - 10 < end < window[1]
+    assert "narrations" in text[start:end] and text[start - 1] == text[end] == " "
     assert result["passages"][0]["matched_words"] == []
     assert result["not_checked"] == ["relevance", "whole_words"]
     # A word of less than 3 characters is not looked for inside other words.
@@ -645,7 +785,7 @@ def changed(**fields):
     return {**request(["a text"], "a question"), **fields}
 
 
-BIG = "x" * LIMITS["passage_text_bytes"]
+BIG = "x" * LIMITS["text_bytes"]
 REFUSED = [
     (None, ("field_type", "", None)),
     ([], ("field_type", "", None)),
@@ -657,9 +797,9 @@ REFUSED = [
     (changed(texts="a"), ("field_type", "/texts", None)),
     (changed(texts=["a", 1]), ("field_type", "/texts/1", None)),
     (changed(texts=["\ud800"]), ("text_not_unicode", "/texts/0", None)),
-    (changed(texts=[BIG + "x"]), ("too_long", "/texts/0", LIMITS["passage_text_bytes"])),
-    (changed(texts=[BIG, "x"]), ("too_much_text", "/texts", LIMITS["passage_text_bytes"])),
-    (changed(texts=["é" * (LIMITS["passage_text_bytes"] // 2 + 1)]), ("too_much_text", "/texts", 2 << 20)),
+    (changed(texts=[BIG + "x"]), ("too_long", "/texts/0", LIMITS["text_bytes"])),
+    (changed(texts=[BIG, "x"]), ("too_much_text", "/texts", LIMITS["text_bytes"])),
+    (changed(texts=["é" * (LIMITS["text_bytes"] // 2 + 1)]), ("too_much_text", "/texts", LIMITS["text_bytes"])),
     (changed(query=""), ("too_short", "/query", 1)),
     (changed(query=" ?! \u0301"), ("too_short", "/query", 1)),
     (changed(query="a" * 4097), ("too_long", "/query", 4096)),

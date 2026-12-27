@@ -37,6 +37,8 @@ _MOST_PARTS, _SHORTEST_PART = 128, 3
 _LONGEST_SHOWN = 128
 # So many different words are remembered with the parts in them.
 _REMEMBERED = 4096
+# A passage gives up so many characters at each of its ends at most, so that it does not end inside a word or number.
+_MOST_TRIMMED = 128
 # Signs that choose between pictures of one character and are no part of a word that is looked for.
 _VARIATIONS = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
@@ -337,6 +339,62 @@ def _offers(places: _Places, weights: dict[int, int], low: int, high: int, width
     yield from at_edge(latest, range(closing, last))
 
 
+def _is_inside(text: str, place: int) -> bool:
+    """Whether a place in a text has a character on both sides, neither a blank nor of a script without blanks."""
+    beside = text[place - 1 : place + 1] if 0 < place < len(text) else " "
+    return not any(map(str.isspace, beside)) and _core_claims._SPACELESS.search(beside) is None
+
+
+def _cuts(text: str, start: int, end: int) -> bool:
+    """Whether the check of quotes would say that a part of a text, without a blank at its ends, cuts something.
+
+    A part that starts with the "million" of "5 million" or the 億 of 300億 leaves out its number, which no quote is told.
+    One blank at most stands between the parts of a number.
+    """
+    before = start - 1 if start and text[start - 1].isspace() else start
+    start += start < end and text[start].isspace()
+    end -= start < end and text[end - 1].isspace()
+    if start == end:
+        return False
+    if before and text[before - 1].isdecimal():
+        if text[before] in _core_claims._LARGE_SIGNS or _core_claims._BELONGS_TO_NUMBER.match(text, before):
+            return True
+    return _core_claims._cut(text, start, end) is not None or _core_claims._may_cut_number(text, start, end)
+
+
+def _whole_words(places: _Places, start: int, low: int, high: int, width: int) -> tuple[int, int]:
+    """The window that starts at a place of a stretch, without parts of words and numbers at its ends.
+
+    An end that lies inside a run without blanks, or cuts a number such as "1 200" or "5 million", moves inwards to the
+    next blank where nothing is cut, else to the next place of that kind, but over no match. Where there is none, as with
+    the "million" of "$3.75 million" as the match, it moves outwards, as far as the width allows, or leaves out the number
+    whole. It stays where nothing of this is near.
+    """
+    text, end = places.text, min(high, start + width)
+    first, last = places.inside(start, end)
+    if first == last:
+        return start, end
+    opens, closes = places.starts[first], places.starts[last - 1] + places.lengths[last - 1]
+
+    def moved(place: int, inwards: range, outwards: range, part: Callable[[int], tuple[int, int]], blank: int) -> int:
+        whole = [other for other in inwards if not _cuts(text, *part(other))]
+        at_blank = (other for other in whole if text[other + blank : other + blank + 1].isspace())
+        outside = (other for other in outwards if not _cuts(text, *part(other)))
+        without = (other for other in inwards if _core_claims._cut(text, *part(other)) is None)
+        return next(at_blank, whole[0] if whole else next(outside, next(without, place)))
+
+    if _is_inside(text, start) or _cuts(text, start, len(text)):
+        inwards = range(start, min(opens, start + _MOST_TRIMMED) + 1)
+        outwards = range(start - 1, max(low, start - _MOST_TRIMMED, closes - width) - 1, -1)
+        start = moved(start, inwards, outwards, lambda place: (place, len(text)), -1)
+        end = min(end, start + width)
+    if _is_inside(text, end) or _cuts(text, 0, end):
+        inwards = range(end, max(closes, end - _MOST_TRIMMED) - 1, -1)
+        outwards = range(end + 1, min(high, start + width, end + _MOST_TRIMMED) + 1)
+        end = moved(end, inwards, outwards, lambda place: (0, place), 0)
+    return start, end
+
+
 def _picked(found: list[_Places], weights: dict[int, int], width: int, count: int) -> list[tuple[int, int, int]]:
     """(text, start, end) of up to ``count`` passages that do not overlap, in the order in which they are picked."""
     same: dict[int, int] = {}  # one object for each score, not one for each match
@@ -360,7 +418,7 @@ def _picked(found: list[_Places], weights: dict[int, int], width: int, count: in
         free.remove(top)
         _score, index, start, low, high = top
         index, start = -index, -start
-        end = min(high, start + width)
+        start, end = _whole_words(found[index], start, low, high, width)
         picked.append((index, start, end))
         for left, right in ((low, start), (end, high)):
             if right - left >= _SMALLEST_REST:
@@ -370,11 +428,16 @@ def _picked(found: list[_Places], weights: dict[int, int], width: int, count: in
 
 def _request_shape() -> dict[str, Any]:
     text, integer, described = _core_requests.text, _core_requests.integer, _core_requests.described
-    texts = _core_requests.listing(text(LIMITS["passage_text_bytes"]), LIMITS["texts_per_source"], 1)
+    texts = _core_requests.listing(text(LIMITS["text_bytes"]), LIMITS["texts_per_source"], 1)
     shape = described(
         _core_requests.record(
             schema_version=_core_requests.request_version("find_passages"),
-            texts=described(texts, "The texts to search, such as pages. The result names each by its place from 0."),
+            texts=described(
+                texts,
+                "The texts to search, such as the pages of one source. The result names each by its place from 0. For a "
+                "source of check_claims, give its texts in the same order: a passage's text_index, start and end are "
+                "then a location in it. Search several sources one by one.",
+            ),
             query=described(
                 text(LIMITS["query_characters"], 1), "The question, or the words to look for: at least one."
             ),
@@ -389,7 +452,7 @@ def _request_shape() -> dict[str, Any]:
             ),
         ),
         "Picks the passages of some texts that share the most telling words with a question, each an exact slice "
-        "with its place. Use it to cut long texts down to what a model should read. Passages are chosen by shared "
+        "with its place, which starts and ends with whole words. Use it to cut long texts down to what a model should read. Passages are chosen by shared "
         "words; no result says that one of them answers the question.",
     )
     return _core_requests.document(shape)
@@ -435,8 +498,8 @@ def _prepared(request: Any) -> tuple[dict[str, Any] | None, dict[str, int]]:
     refused = _core_requests.shape_refusal(request, _REQUEST)
     if refused:
         return refused, {}
-    if sum(len(text.encode("utf-8")) for text in request["texts"]) > LIMITS["passage_text_bytes"]:
-        return _core_requests.refusal("too_much_text", "/texts", LIMITS["passage_text_bytes"]), {}
+    if sum(len(text.encode("utf-8")) for text in request["texts"]) > LIMITS["text_bytes"]:
+        return _core_requests.refusal("too_much_text", "/texts", LIMITS["text_bytes"]), {}
     words = dict.fromkeys(split_words(request["query"]))
     if not words:
         return _core_requests.refusal("too_short", "/query", 1), {}
@@ -448,8 +511,8 @@ def find_passages(request: Any) -> dict[str, Any]:
 
     ``request`` and the result are JSON values with the shapes ``schemas()["find_passages"]`` gives. Texts of at most
     ``width`` times ``count`` characters together come back whole. Else up to ``count`` passages of up to ``width``
-    characters are picked, the best first: each an exact slice of its text, with its place, its line and the words of
-    the question that stand whole in it. A word of the question that fewer parts of the texts hold counts more. Where
+    characters are picked, the best first: each an exact slice of its text that cuts no word, with its place, its line and
+    the words of the question that stand whole in it. A word of the question that fewer parts of the texts hold counts more. Where
     none of the words stands in any text, the first 128 of 3 or more characters are looked for inside their words.
     A request of the wrong form or over a limit is refused; no request raises.
     """

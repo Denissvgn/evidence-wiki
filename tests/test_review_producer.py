@@ -270,6 +270,32 @@ def test_complete_logical_identity_matches_source_and_installed_layouts(tmp_path
     assert result.stdout.strip() == source_id
 
 
+def test_only_another_folder_in_the_place_of_a_root_is_a_changed_root(tmp_path, monkeypatch):
+    """Other programs create folders beside a project all the time; that must not refuse its producer."""
+    outer = tmp_path.resolve() / "outer"
+    root = outer / "project"
+    root.mkdir(parents=True)
+    real, beside = os.open, iter(range(100))
+
+    def busy(path, *arguments, **options):
+        if path == "outer":
+            (outer / f"beside-{next(beside)}").mkdir()
+        elif path == "project" and swapped:
+            root.rename(outer / f"old-{next(beside)}")
+            root.mkdir()
+        return real(path, *arguments, **options)
+
+    monkeypatch.setattr(producer.os, "supports_dir_fd", os.supports_dir_fd | {busy})
+    monkeypatch.setattr(producer.os, "open", busy)
+    swapped = False
+    with producer._open_root(root) as (_descriptor, chain):
+        (outer / "later").mkdir()
+    assert len(chain) == len(root.parts)
+    swapped = True
+    with pytest.raises(producer.ProducerUnavailable, match="root_changed"), producer._open_root(root):
+        pass
+
+
 def test_non_python_owned_changes_after_import_refuse_first_capture(tmp_path):
     from tests._usage_fixture import require_bounded_inventory
     require_bounded_inventory()

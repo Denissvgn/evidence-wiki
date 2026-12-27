@@ -143,7 +143,8 @@ def one(evidence_text, claim_text, quoted, **options):
         ("It fell by a factor of 10³ in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
         ("It took about 3½ hours in all.", "It took about 3", ["quote_cuts_number"]),
         ("It rose by 5 ppl in May.", "It rose by 5", []),
-        ("The sum was 2.4 bn in May.", "The sum was 2.4", ["quote_may_cut_number"]),
+        ("The sum was 2.4 bn in May.", "The sum was 2.4", ["quote_cuts_number"]),
+        ("The sum was 2.4 tn in May.", "The sum was 2.4", ["quote_may_cut_number"]),
         ("The sum was 2.4 bnd in May.", "The sum was 2.4", []),
         ("1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
         ("In all 1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
@@ -210,13 +211,13 @@ REPEATED = "# One\nThe rate is 12 here.\n# Two\nThe rate is 12 here.\nAn ineffec
         ("The rate is 12", {"hint": "One"}, []),
         ("The rate is 12", {"text_index": 0, "start": 30, "end": 60}, []),
         ("the RATE is 12", {"text_index": 0, "start": 30, "end": 60}, []),
-        ("An ineffective drug", {"hint": "One"}, ["quote_not_at_anchor"]),
-        ("The rate is 12", {"hint": "Three"}, ["anchor_not_found"]),
-        ("The rate is 12", {"hint": ""}, ["anchor_not_found"]),
-        ("The rate is 12", {"hint": "title"}, ["anchor_not_found"]),
-        ("The rate is 12", {"text_index": 1, "start": 0, "end": 5}, ["anchor_not_found"]),
-        ("The rate is 12", {"text_index": 0, "start": 5, "end": 5}, ["anchor_not_found"]),
-        ("The rate is 12", {"text_index": 0, "start": 0, "end": 5000}, ["anchor_not_found"]),
+        ("An ineffective drug", {"hint": "One"}, ["quote_not_at_location"]),
+        ("The rate is 12", {"hint": "Three"}, ["location_not_found"]),
+        ("The rate is 12", {"hint": ""}, ["location_not_found"]),
+        ("The rate is 12", {"hint": "title"}, ["location_not_found"]),
+        ("The rate is 12", {"text_index": 1, "start": 0, "end": 5}, ["location_not_found"]),
+        ("The rate is 12", {"text_index": 0, "start": 5, "end": 5}, ["location_not_found"]),
+        ("The rate is 12", {"text_index": 0, "start": 0, "end": 5000}, ["location_not_found"]),
     ],
 )
 def test_a_location_names_the_place_of_a_quote(quoted, location, expected):
@@ -229,7 +230,7 @@ def test_the_edge_of_a_passage_hides_no_cut(quoted):
     start = text.index("effective")
     location = {"text_index": 0, "start": start, "end": start + 30}
     found = codes(check([source("s", text)], claim("x", quote("s", quoted, location)))[0])
-    assert found in (["quote_cuts_word"], ["quote_not_at_anchor"])
+    assert found in (["quote_cuts_word"], ["quote_not_at_location"])
 
 
 @pytest.mark.parametrize("cut", ["12.4 degrees was", "2.4 degrees was", "4 degrees was", ".4 degrees was"])
@@ -317,7 +318,7 @@ def test_a_quote_that_stands_only_inside_a_longer_word_elsewhere_is_not_found():
 def test_the_word_at_the_edge_of_a_location_belongs_to_it(text, first, last, inside, outside):
     location = {"text_index": 0, "start": text.index(first), "end": text.index(last) if last else len(text)}
     assert codes(check([source("s", text)], claim("x", quote("s", inside, location)))[0]) in ([], ["quote_short"])
-    assert codes(check([source("s", text)], claim("x", quote("s", outside, location)))[0])[0] in ("quote_not_at_anchor", "quote_not_found")
+    assert codes(check([source("s", text)], claim("x", quote("s", outside, location)))[0])[0] in ("quote_not_at_location", "quote_not_found")
 
 
 def test_a_position_in_a_named_part_counts_from_the_start_of_the_text():
@@ -347,14 +348,14 @@ def test_a_cut_quote_comes_with_the_sentence_that_shows_it():
 
 def test_a_section_named_title_is_not_what_a_title_hint_means():
     given = claim("x", quote("s", "The rate is 12", {"hint": "Title"}))
-    assert codes(check([source("s", "# Title\nThe rate is 12 here.")], given)[0]) == ["anchor_not_found"]
+    assert codes(check([source("s", "# Title\nThe rate is 12 here.")], given)[0]) == ["location_not_found"]
 
 
 def test_a_hint_that_two_texts_have_selects_nothing():
     checked = check(
         [source("s", "# One\nThe rate is 12", "# One\nmore")], claim("x", quote("s", "The rate is 12", {"hint": "One"}))
     )[0]
-    assert codes(checked) == ["anchor_not_found"]
+    assert codes(checked) == ["location_not_found"]
 
 
 def test_a_whole_place_is_found_behind_many_cut_ones():
@@ -404,10 +405,10 @@ def test_what_stands_beside_a_location_still_counts(text, first, last, quoted, e
     [
         ("one two three", "one", " four", []),
         ("ONE two three", "one", " four", []),
-        ("two three four", "one", " four", ["quote_not_at_anchor"]),
-        ("TWO three four", "one", " four", ["quote_not_at_anchor"]),
-        ("two three four", "three", " five", ["quote_not_at_anchor"]),
-        ("TWO three four", "three", " five", ["quote_not_at_anchor"]),
+        ("two three four", "one", " four", ["quote_not_at_location"]),
+        ("TWO three four", "one", " four", ["quote_not_at_location"]),
+        ("two three four", "three", " five", ["quote_not_at_location"]),
+        ("TWO three four", "three", " five", ["quote_not_at_location"]),
     ],
 )
 def test_what_stands_outside_a_location_is_not_at_it(quoted, start, end, expected):
@@ -420,6 +421,13 @@ def test_the_sentence_around_a_quote_has_an_end():
     long = "word " * 1000
     checked = check([source("s", long + "a quote of words " + long)], claim("x", quote("s", "a quote of words")))[0]
     assert len(checked["evidence"][0]["sentence"]) == 2 * 1000 + len("a quote of words")
+
+
+def test_a_quote_holds_all_of_a_number_with_large_signs():
+    body = "売上高は1兆2,300億円、来場者は3万5000人だった。"
+    for quoted, expected in (("1兆2,300億円", []), ("売上高は1兆", ["quote_cuts_number"]), ("2,300億円、来場者", ["quote_cuts_number"]), ("来場者は3万", ["quote_cuts_number"]), ("5000人だった", ["quote_cuts_number"]), ("来場者は3万5000人", [])):
+        found = [code for code in codes(check([source("s", body)], claim("x", quote("s", quoted)))[0]) if code.startswith("quote_cuts")]
+        assert found == expected, quoted
 
 
 def test_the_quick_search_finds_the_same_whole_places():
@@ -455,6 +463,9 @@ def test_the_quick_search_finds_the_same_whole_places():
         "e",
         "\u0301",
         "数",
+        "兆",
+        "2万",
+        "3億5",
         "ก",
         "'t",
         "’t",
@@ -500,7 +511,8 @@ def test_quotes_agree_with_the_verdict_on_one_quote():
     def text(size):
         return "".join(choose.choice(pieces) + choose.choice(["", "", " "]) for _ in range(size))
 
-    same = {"quote_not_found", "anchor_not_found", "quote_not_at_anchor"}
+    named = {"anchor_not_found": "location_not_found", "quote_not_at_anchor": "quote_not_at_location"}
+    same = {"quote_not_found", *named.values()}
     seen = set()
     for _ in range(3000):
         body = "".join(f"{head}{text(choose.randrange(1, 7))}\n" for head in ("# One\n", "page 1\n", "# Two\n"))
@@ -511,8 +523,9 @@ def test_quotes_agree_with_the_verdict_on_one_quote():
         if not C._core_quotes.normalize_quote_text(quoted):
             continue
         verdict = C._core_quotes.verify_quote({}, body, quoted, hint)["result"]
+        verdict = named.get(verdict, verdict)
         found = codes(check([source("s", body)], claim("x", quote("s", quoted, hint and {"hint": hint})))[0])
-        if verdict == "quote_not_at_anchor" and "quote_not_found" in found:
+        if verdict == "quote_not_at_location" and "quote_not_found" in found:
             # Elsewhere it stands only inside a longer word or number.
             assert {"quote_cuts_word", "quote_cuts_number"} & set(codes(check([source("s", body)], claim("x", quote("s", quoted)))[0]))
             continue
@@ -643,7 +656,12 @@ def test_only_the_same_number_confirms_one(text, quoted, expected):
         ("It was 3 million euros.", "Es waren 3 Millionen Euro im Jahr.", []),
         ("It was 3 billion euros.", "C'était 3 milliards d'euros en tout.", []),
         ("It was 3 billion euros.", "Fueron 3 mil millones de euros en total.", []),
-        ("It was 3 billion euros.", "Es waren 3 Millionen Euro im Jahr.", ["number_unclear"]),
+        ("It was 3 billion euros.", "Es waren 3 Millionen Euro im Jahr.", ["number_not_found"]),
+        # Times, which can be written in words too.
+        ("It opens at 7 p.m.", "The doors open at 19:00 today.", []),
+        ("It opens at 8 p.m.", "The doors open at 19:00 today.", ["number_not_found"]),
+        ("Es öffnet um 8 Uhr.", "Es öffnet um acht Uhr am Morgen.", ["number_may_be_a_word"]),
+        ("Доходы выше расходов на 4,5 млн.", "Доходы 96,3 млн, расходы 91,8 млн. Пришло 215,4 тыс. человек.", ["number_looks_computed"]),
         ("It raised $3,000.", "It raised $3 mil in May of it.", ["number_unclear"]),
     ],
 )  # fmt: skip
@@ -797,6 +815,17 @@ def test_a_calculation_is_done_again(text, given, expected):
         ("max(a, 90)", {"a": "79"}),
         ("90 if a > 0 else 0", {"a": "79"}),
         ("a - a + 100", {"a": "79"}),
+        ("a + 60", {"a": "79"}),
+        ("a - 2", {"a": "79"}),
+        ("60 / a", {"a": "79"}),
+        ("a * 5", {"a": "79"}),
+        ("a / 5", {"a": "79"}),
+        ("a + 3", {"a": "79"}),
+        ("10 - a", {"a": "79"}),
+        ("a / 1", {"a": "79"}),
+        ("a * (2 * 60)", {"a": "79"}),
+        ("(a + b) * 2 / 5", {"a": "79", "b": "81.4"}),
+        ("(a + b) / 2 + 2", {"a": "79", "b": "81.4"}),
         ("a / a * 100", {"a": "79"}),
         ("a + 1000 / 100", {"a": "79"}),
         ("a ** 2", {"a": "79"}),
@@ -814,6 +843,51 @@ def test_a_calculation_cannot_be_made_to_fit(expression, inputs):
     given = calculation("90 %", expression)
     given["inputs"] = {name: {"evidence_index": 0, "number": number} for name, number in inputs.items()}
     assert one(SCORES, "Cut by 90 %.", SCORES, calculations=[given]) == ["calculation_not_allowed", "number_not_found"]
+
+
+RACE = "Lind won in 1:58.42, ahead of Roth (1:58.97)."
+
+
+@pytest.mark.parametrize(
+    "text, quoted, expected",
+    [
+        ("Lind won by 0.55 seconds.", RACE, True), ("Lind won by 0.6 s.", RACE, True), ("Lind won by 0.65 seconds.", RACE, False), ("Lind was 0.55 faster.", RACE, True), ("Lind had 0.55 points.", RACE, False), ("Lind won by 0.55.", RACE, False), ("Lind won by 0.55 minutes.", RACE, False),
+        ("It is open for 14 hours a day.", "It is open from 8:00 to 22:00.", True), ("It is open for 15 hours a day.", "It is open from 8:00 to 22:00.", False), ("It has 14 rooms.", "It is open from 8:00 to 22:00.", False), ("It is open for 840 minutes.", "It is open from 8:00 to 22:00.", True),
+        ("It is open for 13 hours a day.", "It is open from 21:00 to 10:00.", True), ("Es dauert 45 Minuten.", "Von 8.15 bis 9.00 Uhr ist Pause.", True), ("Es dauert 55 Minuten.", "Von 8.15 bis 9.00 Uhr ist Pause.", False),
+        ("The trip is 23 minutes faster.", "The trip takes 1 h 52 min instead of 2 h 15 min.", True), ("The trip is 23 minutes faster.", "The trip takes 1:52 instead of 2:15.", True), ("The trip is 32 minutes faster.", "The trip takes 1 h 52 min instead of 2 h 15 min.", False), ("The trip is 0:23 faster.", "The trip takes 1:52 instead of 2:15.", True),
+        ("It took 23 hours.", "It took 1 h, then 2 h.", False), ("It took 22 hours.", "It took 1 h 30 min, then 3 h 30 min.", False), ("C'est ouvert 13 heures.", "C'est ouvert de 20 h à 9 h.", True), ("C'est ouvert 13 heures.", "C'est ouvert de 20 h 30 à 9 h 30.", True), ("It took 13 hours.", "It took 20 h, then 9 h.", False),
+        ("Er war 23 schneller.", "Er brauchte 1:52 statt 2:15.", True), ("Er war 23 stark.", "Er brauchte 1:52 statt 2:15.", False), ("It took 23 kg.", "The trip takes 1:52 instead of 2:15.", False),
+    ],
+)  # fmt: skip
+def test_how_far_two_times_are_apart_is_a_doubt(text, quoted, expected):
+    assert one(quoted, text, quoted) == ["number_unclear" if expected else "number_not_found"]
+
+
+def test_a_list_is_a_doubt_only_if_all_its_parts_are_in_the_evidence():
+    text = "Group 4 failed. Group 5 did not. Group 6 was closed on 3 May."
+    for quoted, expected in ((["Group 4 failed.", "Group 5 did not."], ["number_unclear"]), (["Group 4 failed."], ["number_unclear"]), (["Group 6 was closed on 3 May."], ["number_unclear"])):
+        assert codes(check([source("s", text)], claim("Groups 4,5 and 6 were seen.", *(quote("s", part) for part in quoted)))[0])[:1] == expected, quoted
+    assert one("Groups 4 and 6 failed.", "Groups 4,5 and 6 failed.", "Groups 4 and 6 failed.") == ["number_not_found"]
+    assert one("Trials 12 and 15 passed.", "Trials [12,15] passed.", "Trials 12 and 15 passed.") == ["number_unclear"]
+
+
+def test_two_times_are_compared_only_within_one_quote():
+    both = "It opens at 8:00. It closes at 22:00."
+    quotes = [quote("s", part) for part in ("It opens at 8:00.", "It closes at 22:00.")]
+    assert codes(check([source("s", both)], claim("It is open for 14 hours.", *quotes))[0]) == ["number_not_found"]
+
+
+@pytest.mark.parametrize(
+    "result, expression, inputs",
+    [
+        ("1.5", "a / 60", ["90"]), ("5400", "60 * a", ["90"]), ("2160", "a * 24", ["90"]), ("12.9", "a / 7", ["90"]), ("7.5", "a / 12", ["90"]), ("32850", "a * 365", ["90"]), ("45", "a / 2", ["90"]), ("270", "a * 3", ["90"]), ("22.5", "a / 4", ["90"]), ("900", "10 * a", ["90"]), ("4680", "a * 52", ["90"]),
+        ("81", "(a + b + c) / 3", ["80", "81.5", "81.5"]), ("80.8", "(a + b) / 2", ["80", "81.5"]),
+    ],
+)  # fmt: skip
+def test_a_calculation_may_change_units_and_take_an_average(result, expression, inputs):
+    text = "The runs scored 80, 81.5 and 81.5 in 90 minutes."
+    given = calculation(result, expression, **dict(zip("abc", inputs, strict=False)))
+    assert one(text, f"It was {result}.", text, calculations=[given]) == ["number_from_calculation"]
 
 
 @pytest.mark.parametrize(
@@ -1116,7 +1190,7 @@ def test_a_calculation_on_a_quote_that_may_be_in_a_missing_part_is_no_problem():
         for given, more in ((right, []), (wrong, ["calculation_wrong"]), (missing, ["calculation_input_not_found"])):
             claims = [claim(f"It is {given['result']} more.", quote("s", quoted, location), calculations=[given])]
             checked = check([source("s", "Another part.", complete=False)], *claims)[0]
-            unclear = "quote_not_in_given_part" if location is None else "anchor_not_in_given_part"
+            unclear = "quote_not_in_given_part" if location is None else "location_not_in_given_part"
             assert codes(checked) == [unclear, *more, "number_not_in_given_part"], (location, given)
             assert checked["outcome"] == ("problem" if more else "unclear")
     whole = check([source("s", "Another part.")], claim("It is 30 more.", quote("s", quoted), calculations=[right]))[0]
@@ -1353,7 +1427,114 @@ def test_the_outcome_is_the_highest_level():
     assert [row["outcome"] for row in check(sources, *rows)] == outcomes
     for size, outcome in enumerate(outcomes, 1):
         assert answer("check_claims", request("check_claims", sources, claims=rows[:size]))["outcome"] == outcome
-    assert answer("check_claims", request("check_claims", [], claims=[]))["outcome"] == "no_findings"
+
+
+def test_a_doubt_about_a_number_of_a_quote_points_to_its_place_in_the_source():
+    text = "Intro.\n\nSearch takes 2.4 seconds on the list of projects."
+    for stated, seen in (("It takes 2.4 %.", "2.4"), ("It takes about 2 seconds.", "2.4")):
+        finding = check([source("s", "Another text.", text)], claim(stated, quote("s", "takes 2.4 seconds on the list")))[0]["findings"][-1]
+        assert finding["code"] in ("number_unclear", "number_rounded")
+        shown = finding["seen"]
+        assert (shown["source"], shown["text_index"], shown["line"], shown["text"]) == ("s", 1, 3, seen)
+        assert text[shown["start"] : shown["end"]] == seen
+    # The place of a quote that stands there in another form is not known.
+    finding = check([source("s", text)], claim("It takes 2.4 %.", quote("s", "TAKES 2.4 seconds on the list")))[0]["findings"][-1]
+    assert (finding["code"], finding["seen"]) == ("number_unclear", None)
+
+
+def test_the_kind_and_the_place_of_a_number_have_plain_names():
+    given = claim("It rose by 2.4 percentage points, 5 % and 160.4 on 3 May 2020 at 14:30.", quote("s", SCORES))
+    rows = check([source("s", SCORES)], given)[0]["numbers"]
+    assert [row["kind"] for row in rows] == ["percentage_points", "percent", "number", "date", "time"]
+    assert rows[2]["found"] == "maybe_computed"  # 81.4 + 79
+    kinds = C.schemas()["check_claims"]["result"]["properties"]["claims"]["items"]["properties"]["numbers"]["items"]["properties"]
+    assert {row["kind"] for row in rows} == set(kinds["kind"]["enum"])
+
+
+def test_only_numbers_in_words_that_were_not_read_are_listed():
+    for text, expected in (("It cost 5 million.", False), ("It cost five million.", True), ("Two of 5 million.", True)):
+        row = check([source("s", "x")], claim(text, quote("s", "x")))[0]
+        assert ("numbers_in_words" in row["not_checked"]) is expected, text
+
+
+@pytest.mark.parametrize(
+    "text, quoted, expected",
+    [
+        # behind the quote
+        ("That the drug reduces mortality was not supported by the data.", "the drug reduces mortality", "quote_stops_before_negation"),
+        ("That the drug reduces mortality is false.", "the drug reduces mortality", "quote_stops_before_negation"),
+        ("The filter may be rinsed under water in no circumstances.", "The filter may be rinsed under water", "quote_stops_before_negation"),
+        ("The drug works. That was not known before.", "The drug works", None),
+        ("The device has 3 ports without a cable.", "The device has 3 ports", None),
+        ("The device has 3 ports; it does not need a cable.", "The device has 3 ports", None),
+        ("The device has 3 ports (which are not in use).", "The device has 3 ports", None),
+        ("The device has 3 ports and one of them is not in use.", "The device has 3 ports", None),
+        ("The plant made 150 tonnes in 2025, not 140.", "The plant made 150 tonnes in 2025", None),
+        ("La hausse a eu lieu en mai, pas en juin.", "La hausse a eu lieu en mai", None),
+        ("The bank lent 5 million at no interest.", "The bank lent 5 million", None),
+        ("The team built it in no time.", "The team built it", None),
+        ("Der Strompreis wird 2025 nicht erhöht.", "Der Strompreis wird 2025", "quote_stops_before_negation"),
+        ("Der Strompreis wird 2025 nach Angaben der Regierung nicht erhöht.", "Der Strompreis wird 2025", "quote_stops_before_negation"),
+        ("Der Eintritt ist frei, eine Anmeldung ist nicht nötig.", "Der Eintritt ist frei", None),
+        ("Die Firma baut 300 Häuser und will sie nicht verkaufen.", "Die Firma baut 300 Häuser", None),
+        ("The test gave 5 false positives in May.", "The test gave 5", None),
+        ("The scanner raised 5 false alarms in May.", "The scanner raised 5", None),
+        ("Die Prüfung ergab 5 falsch-positive Werte im Mai.", "Die Prüfung ergab 5", None),
+        ("The firm builds 300 houses and does not sell them.", "The firm builds 300 houses", None),
+        ("Die Annahme, dass das Mittel hilft, ist falsch.", "dass das Mittel hilft", "quote_stops_before_negation"),
+        ("L'idée que le vaccin protège est fausse.", "le vaccin protège", "quote_stops_before_negation"),
+        ("La idea de que el café cura es falsa.", "el café cura", "quote_stops_before_negation"),
+        ("То, что кофе лечит рак, неверно.", "что кофе лечит рак", "quote_stops_before_negation"),
+        ("То, что кофе лечит рак, не доказано.", "что кофе лечит рак", "quote_stops_before_negation"),
+        ("Цены выросли на 5 % в 2025 году, не в 2024.", "Цены выросли на 5 % в 2025 году", None),
+        ("The drug, never tested, is popular in Asia now.", "The drug", "quote_stops_before_negation"),
+        ("Les vaccins de 2020 ne sont pas en cause.", "Les vaccins de 2020", "quote_stops_before_negation"),
+        ("La vacuna de 2020 nunca causó daño alguno.", "La vacuna de 2020", "quote_stops_before_negation"),
+        ("Рост цен в 2025 году не ожидается.", "Рост цен в 2025 году", "quote_stops_before_negation"),
+        ("2025年は台風が発生していない。", "2025年は台風が発生してい", "quote_stops_before_negation"),
+        ("2025年は台風が発生していた。", "2025年は台風が発生してい", None),
+        # in front of it
+        ("Les vaccins ne sont pas responsables de l'autisme.", "responsables de l'autisme", "quote_follows_negation"),
+        ("Kein Hinweis darauf, dass Kaffee Krebs auslöst.", "dass Kaffee Krebs auslöst", "quote_follows_negation"),
+        ("Es wurde nie gezeigt, dass Kaffee Krebs auslöst.", "dass Kaffee Krebs auslöst", "quote_follows_negation"),
+        ("No hay pruebas de que el café cause cáncer.", "que el café cause cáncer", "quote_follows_negation"),
+        ("Es ist falsch, dass das Mittel gut hilft.", "das Mittel gut hilft", "quote_follows_negation"),
+        ("Il est faux que le vaccin protège tout.", "le vaccin protège tout", "quote_follows_negation"),
+        ("Es falso que el café cure todo.", "el café cure todo", "quote_follows_negation"),
+        ("Неверно, что кофе лечит рак.", "кофе лечит рак", "quote_follows_negation"),
+        ("It is a myth that coffee cures cancer.", "coffee cures cancer", "quote_follows_negation"),
+        ("The number of false positives fell by 3% in 2024.", "fell by 3% in 2024", None),
+        ("Die Zahl der Falsch-Positiven sank um 3 % im Mai.", "sank um 3 % im Mai", None),
+        ("Los valores (sin corrección) eran más altos en Puno.", "eran más altos en Puno", None),
+        ("Sin embargo, los precios subieron un 3 %.", "los precios subieron un 3 %", None),
+        ("Sin pruebas de que el fármaco baja la presión.", "el fármaco baja la presión", "quote_follows_negation"),
+        ("Sans surprise, les prix ont augmenté.", "les prix ont augmenté", None),
+        ("Le Pas-de-Calais a perdu 3 000 habitants.", "a perdu 3 000 habitants", None),
+        ("In the NE region sales rose by 5%.", "sales rose by 5%", None),
+        ("Highway No. 5 is 40 km long today.", "is 40 km long today", None),
+        ("It does not rain here — the average is 3 mm a year.", "the average is 3 mm a year", None),
+    ],
+    ids=lambda value: value[:40] if isinstance(value, str) else None,
+)  # fmt: skip
+def test_words_beside_a_quote_that_may_reverse_it(text, quoted, expected):
+    found = codes(check([source("s", text)], claim("x", quote("s", quoted)))[0])
+    beside = [code for code in found if code in ("quote_follows_negation", "quote_stops_before_negation")]
+    assert beside == ([expected] if expected else [])
+
+
+def test_a_request_without_a_claim_is_refused_and_not_reported_as_without_findings():
+    sources = [source("s", TASK)]
+    for given in (request("check_claims", sources, claims=[]), request("check_numbers", sources, statements=[])):
+        operation = "check_claims" if "claims" in given else "check_numbers"
+        result = answer(operation, given)
+        assert (result["refusal"]["code"], result["outcome"]) == ("too_few", "refused")
+    # A round may have lost or gained all of its claims. If none is left, that is no good end.
+    good = [claim("2.4 seconds", quote("s", SEARCH))]
+    for before, after, outcome in ((good, [], "unclear"), ([], good, "no_findings"), (good, good, "no_findings")):
+        result = answer("compare_rounds", request("compare_rounds", sources, before=before, after=after))
+        assert (result["refusal"], result["outcome"]) == (None, outcome)
+    nothing = answer("compare_rounds", request("compare_rounds", sources, before=[], after=[]))
+    assert (nothing["refusal"]["code"], nothing["refusal"]["path"], nothing["outcome"]) == ("too_few", "/after", "refused")
 
 
 def test_a_result_says_what_was_and_what_was_not_checked():
@@ -1398,9 +1579,9 @@ def test_a_result_names_the_contents_it_is_about():
 def test_numbers_of_a_text_are_looked_for_in_the_sources_it_names():
     sources = [source("title", "Speed up 7 pages"), source("text", TASK)]
     statements = [
-        {"id": "a", "text": "## 1. Goal\n1. Cut latency by 90%.\n2. Tell 2 customers.", "sources": ["title", "text"]},
-        {"id": "b", "text": "There are 7 pages and 24 tests.", "sources": ["text"]},
-        {"id": "c", "text": "", "sources": []},
+        {"id": "a", "text": "## 1. Goal\n1. Cut latency by 90%.\n2. Tell 2 customers.", "source_ids": ["title", "text"]},
+        {"id": "b", "text": "There are 7 pages and 24 tests.", "source_ids": ["text"]},
+        {"id": "c", "text": "", "source_ids": []},
     ]
     result = answer("check_numbers", request("check_numbers", sources, statements=statements))
     assert [codes(row) for row in result["statements"]] == [["number_not_found"], ["number_may_be_a_word"], []]
@@ -1506,9 +1687,9 @@ WRONG, RIGHT = calculation("24", "a * 100 / 100 / 1000", a="12"), calculation("1
         # Taking the evidence away repairs no number.
         (claim("99 seconds", quote("s", RATE)), claim("99 seconds"), [("number_not_found", "open")]),
         # The same quote at two places stays two quotes.
-        (SAME, SAME, [("quote_not_at_anchor", "open")]),
-        (SAME, {**SAME, "text": "y"}, [("quote_not_at_anchor", "open")]),
-        (SAME, {**SAME, "evidence": SAME["evidence"][::-1]}, [("quote_not_at_anchor", "open")]),
+        (SAME, SAME, [("quote_not_at_location", "open")]),
+        (SAME, {**SAME, "text": "y"}, [("quote_not_at_location", "open")]),
+        (SAME, {**SAME, "evidence": SAME["evidence"][::-1]}, [("quote_not_at_location", "open")]),
         # A comparison that is no longer made is not repaired.
         (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", " ", None, ["t"])), [("comparison_text_present", "open")]),
         # Calculations in another order stay the same calculations.
@@ -1519,7 +1700,7 @@ WRONG, RIGHT = calculation("24", "a * 100 / 100 / 1000", a="12"), calculation("1
         (claim("x"), claim("x", quote("s", RATE)), [("evidence_missing", "corrected")]),
         (claim(" ", quote("s", RATE)), claim("99 of them", quote("s", RATE)), [("claim_blank", "open")]),
         # A copy of the quote beside it hides neither the wrong place nor the comparison.
-        (claim("x", quote("s", RATE, {"hint": "Two"})), claim("x", quote("s", RATE, {"hint": "One"}), quote("s", RATE, {"hint": "Two"}, ["s"])), [("quote_not_at_anchor", "open")]),
+        (claim("x", quote("s", RATE, {"hint": "Two"})), claim("x", quote("s", RATE, {"hint": "One"}), quote("s", RATE, {"hint": "Two"}, ["s"])), [("quote_not_at_location", "open")]),
         (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", RATE), quote("s", RATE, None, ["t", "s"])), [("comparison_text_present", "open")]),
         (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", RATE), quote("s", RATE, {"hint": "One"}, ["s", "t"])), [("comparison_text_present", "open")]),
         (claim("x", quote("s", RATE, None, ["t"])), claim("x", quote("s", RATE), quote("t", RATE, None, ["t"])), [("comparison_text_present", "removed")]),
@@ -1535,14 +1716,14 @@ def test_only_a_repair_counts_as_one(before, after, expected):
 @pytest.mark.parametrize(
     "location, expected",
     [
-        ({"hint": "Three"}, "anchor_not_in_given_part"),
-        ({"hint": "page 3"}, "anchor_not_in_given_part"),
+        ({"hint": "Three"}, "location_not_in_given_part"),
+        ({"hint": "page 3"}, "location_not_in_given_part"),
         # What is there twice, can never be found or is no place in the texts, no other part would help with.
-        ({"hint": "o"}, "anchor_not_found"),
-        ({"hint": ""}, "anchor_not_found"),
-        ({"hint": "title"}, "anchor_not_found"),
-        ({"text_index": 1, "start": 0, "end": 5}, "anchor_not_found"),
-        ({"text_index": 0, "start": 0, "end": 5000}, "anchor_not_found"),
+        ({"hint": "o"}, "location_not_found"),
+        ({"hint": ""}, "location_not_found"),
+        ({"hint": "title"}, "location_not_found"),
+        ({"text_index": 1, "start": 0, "end": 5}, "location_not_found"),
+        ({"text_index": 0, "start": 0, "end": 5000}, "location_not_found"),
     ],
     ids=["heading", "page", "twice", "blank", "title", "no-text", "beyond"],
 )
@@ -1550,7 +1731,7 @@ def test_a_location_that_an_incomplete_source_does_not_have(location, expected):
     given = claim("x", quote("s", RATE, location))
     checked = check([source("s", HERE, complete=False)], given)[0]
     assert codes(checked) == [expected]
-    assert codes(check([source("s", HERE)], given)[0]) == ["anchor_not_found"]
+    assert codes(check([source("s", HERE)], given)[0]) == ["location_not_found"]
 
 
 @pytest.mark.parametrize(
@@ -1566,14 +1747,14 @@ def test_a_location_of_an_incomplete_source_is_followed(location, complete, expe
     sources = [source("s", HERE, complete=complete)]
     before = claim("x", quote("s", RATE, {"hint": "Three"}))
     after = claim("x", quote("s", RATE if location else "not there", location))
-    assert became(before, after, sources)[0] == [("anchor_not_in_given_part", expected)]
+    assert became(before, after, sources)[0] == [("location_not_in_given_part", expected)]
 
 
 def test_a_location_that_the_whole_source_lacks_is_weaker_in_a_part_of_it():
     sources = [source("s", HERE), source("t", HERE, complete=False)]
     before = claim("x", quote("s", RATE, {"hint": "Three"}))
     after = claim("x", quote("t", RATE, {"hint": "Three"}))
-    assert became(before, after, sources)[0] == [("anchor_not_found", "weaker")]
+    assert became(before, after, sources)[0] == [("location_not_found", "weaker")]
 
 
 @pytest.mark.parametrize("name", sorted({*keyword.kwlist, *keyword.softkwlist} - {"_"}))
@@ -1615,7 +1796,7 @@ def test_a_hint_finds_a_page_by_every_marker_that_its_description_names(marker):
         check([source("s", "A page 3 of it.\nThe rate is 12 here.")], claim("x", quote("s", RATE, {"hint": "page 3"})))[
             0
         ]
-    ) == ["anchor_not_found"]
+    ) == ["location_not_found"]
 
 
 def test_every_claim_of_both_rounds_has_a_row():
@@ -1656,10 +1837,11 @@ CASES = {
     "quote_cuts_word": ([T], claim("x", quote("t", "conds on the project list"))),
     "quote_may_cut_number": ([source("t", "It cost 1 200 francs in all")], claim("x", quote("t", "200 francs in all"))),
     "quote_follows_negation": ([source("t", "It is not true that tea cures a cold")], claim("x", quote("t", "tea cures a cold"))),
+    "quote_stops_before_negation": ([source("t", "That tea cures a cold was not shown")], claim("x", quote("t", "tea cures a cold"))),
     "quote_ambiguous": ([source("t", TASK + TASK)], claim("x", quote("t", SEARCH))),
-    "quote_not_at_anchor": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Two"}))),
-    "anchor_not_found": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Three"}))),
-    "anchor_not_in_given_part": ([source("t", HERE, complete=False)], claim("x", quote("t", RATE, {"hint": "Three"}))),
+    "quote_not_at_location": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Two"}))),
+    "location_not_found": ([source("t", HERE)], claim("x", quote("t", RATE, {"hint": "Three"}))),
+    "location_not_in_given_part": ([source("t", HERE, complete=False)], claim("x", quote("t", RATE, {"hint": "Three"}))),
     "quote_short": ([T], claim("x", quote("t", "tests"))),
     "comparison_text_present": ([T, source("u", TASK)], claim("x", quote("t", SEARCH, None, ["u"]))),
     "comparison_numbers_only": ([T, U], claim("x", quote("t", SEARCH, None, ["u"]))),
@@ -1717,7 +1899,7 @@ BIG = "x" * (C.LIMITS["text_bytes"] // 2)
         (limited(sources=[source("s")]), "too_few", "/sources/0/texts"),
         (limited(sources=[source("s", BIG, BIG, "é")]), "too_much_text", "/sources"),
         (limited(claims=[claim("x" * 4097)]), "too_long", "/claims/0/text"),
-        (limited(claims=[claim("1 " * 257)]), "too_many_numbers", ""),
+        (limited(claims=[claim("1 " * 1025)]), "too_many_numbers", ""),
         (limited(claims=[claim("x", *[quote("s", "x")] * 16, name=str(index)) for index in range(65)]), "too_many_quotes", ""),
         (limited(sources=[source("s", BIG)], claims=[claim("x", *[quote("s", "x")] * 16, name=str(index)) for index in range(5)]), "too_much_search", ""),
         (limited(sources=[source(str(index), *["x"] * 64) for index in range(64)], claims=[claim("1 2 " * 20, quote("0", "x", None, map(str, range(16))))]), "too_much_search", ""),
@@ -1795,15 +1977,15 @@ def test_the_work_of_a_request_is_counted_for_every_text_and_quote():
 def test_a_source_named_twice_by_a_statement_is_searched_once():
     sources = [source("s", *["x"] * 64)]
     for names in (["s"], ["s"] * 64):
-        given = request("check_numbers", sources, statements=[{"id": "a", "text": "1 2 3 4 5 6 7 8 9", "sources": names}])
+        given = request("check_numbers", sources, statements=[{"id": "a", "text": "1 2 3 4 5 6 7 8 9", "source_ids": names}])
         assert answer("check_numbers", given)["refusal"] is None, len(names)
 
 
 def test_a_statement_may_name_only_given_sources():
-    given = request("check_numbers", [], statements=[{"id": "a", "text": "x", "sources": ["nope"]}])
+    given = request("check_numbers", [], statements=[{"id": "a", "text": "x", "source_ids": ["nope"]}])
     assert answer("check_numbers", given)["refusal"] == {
         "code": "id_unknown",
-        "path": "/statements/0/sources/0",
+        "path": "/statements/0/source_ids/0",
         "limit": None,
     }
     refused = answer("compare_rounds", {})
@@ -1881,7 +2063,7 @@ def test_no_request_raises():
         operation = choose.choice(["check_claims", "check_numbers", "compare_rounds"])
         fields = {
             "check_claims": {"claims": claims()},
-            "check_numbers": {"statements": [{"id": "t", "text": text(9), "sources": names}]},
+            "check_numbers": {"statements": [{"id": "t", "text": text(9), "source_ids": names}]},
             "compare_rounds": {"before": claims(), "after": claims()},
         }[operation]
         given = damaged(request(operation, sources, **fields))

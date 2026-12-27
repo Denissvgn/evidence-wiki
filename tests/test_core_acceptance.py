@@ -160,8 +160,8 @@ def test_a_quote_is_found_at_its_place_and_nowhere_else(ended, name):
         for place, expected in (
             ({key: wanted[key] for key in ("text_index", "start", "end")}, set()),
             ({"text_index": wanted["text_index"], "start": 0, "end": len(texts[wanted["text_index"]])}, set()),
-            ({"text_index": wanted["text_index"], "start": wanted["start"], "end": wanted["end"] - 12}, {"quote_not_at_anchor"}),
-            ({"text_index": elsewhere, "start": 0, "end": len(texts[elsewhere])}, {"quote_not_at_anchor"}),
+            ({"text_index": wanted["text_index"], "start": wanted["start"], "end": wanted["end"] - 12}, {"quote_not_at_location"}),
+            ({"text_index": elsewhere, "start": 0, "end": len(texts[elsewhere])}, {"quote_not_at_location"}),
         ):
             moved = {**claim, "evidence": [{**held, "location": place}, *claim["evidence"][1:]]}
             found = {finding["code"] for finding in added(before, next(checked(sources, [moved])))}

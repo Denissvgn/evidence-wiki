@@ -111,7 +111,8 @@ def _open_root(path):
             _safe_type(named, True)
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
             descriptors.append(child)
-            if _observation(named) != _observation(os.fstat(child)):
+            # The same folder, whatever other programs create in it: what the root holds is observed by its caller.
+            if _directory_identity(named) != _directory_identity(os.fstat(child)):
                 _fail("root_changed")
             descriptor = child
             chain.append(_directory_identity(named))

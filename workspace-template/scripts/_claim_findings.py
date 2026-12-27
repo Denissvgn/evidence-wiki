@@ -381,7 +381,7 @@ def _findings(
         # A place is /claims/<n>/<field> or /claims/<n>/evidence/<quote>/<field>.
         _, _, _, *parts = finding["place"]["path"].split("/")
         code = finding["code"]
-        if code == "quote_not_at_anchor":
+        if code == "quote_not_at_location":
             entry = claim["quotes"][int(parts[1])][1]
             record = records.get(entry["source_id"])[0]
             # The quote check says "not at the location" of a quote that the body holds. One that only the title holds

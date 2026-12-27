@@ -209,7 +209,7 @@ def test_the_title_counts_as_the_quote_check_counts_it(workspace):
     found = rows(report)
     assert "A note on 3 cities." not in found
     assert codes(found["Cities."]) == ["quote_not_found"]
-    assert codes(found["Rise."]) == ["quote_not_at_anchor"]
+    assert codes(found["Rise."]) == ["quote_not_at_location"]
 
 
 def test_a_title_named_by_one_question_changes_nothing_in_another(workspace):
@@ -305,7 +305,7 @@ def test_a_title_that_looks_like_a_marker_moves_no_location(workspace, title, hi
     assert [entry["result"] for entry in report["questions"][0]["grounding"]] == ["verified", "quote_not_at_anchor"]
     found = rows(report)
     assert "Rise 2.4." not in found
-    assert codes(found["Rise."])[0] == "quote_not_at_anchor"
+    assert codes(found["Rise."])[0] == "quote_not_at_location"
 
 
 def test_a_number_in_the_title_is_found_and_a_quote_is_still_looked_for_in_the_body(workspace):
@@ -428,12 +428,12 @@ def test_claims_on_different_sources_share_requests_within_the_limits(workspace)
 
 
 def test_more_numbers_than_one_request_takes_are_spread_without_a_refusal(workspace):
-    grounding = [quoted(f"In {2000 + index % 20} it was {index} of 5 things.", RISE) for index in range(100)]
+    grounding = [quoted(f"In {2000 + index % 20} it was {index} of 5 things.", RISE) for index in range(400)]
 
     made, checks = requests_of(workspace, {"q": grounding})
 
-    assert 2 <= len(made) <= 3 and sum(claims for claims, _ in made) == 100
-    assert checks["counts"]["checked"] == 100
+    assert 2 <= len(made) <= 3 and sum(claims for claims, _ in made) == 400
+    assert checks["counts"]["checked"] == 400
 
 
 def test_the_controller_keeps_the_quote_report_without_findings(workspace):
