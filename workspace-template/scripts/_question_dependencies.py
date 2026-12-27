@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 _SIBLINGS = {}
 SCHEMA = "research-question-dependency-projection/v1"
 COORDINATION = frozenset({
-    "status", "claimed_by", "answered_by", "verified_by", "approved_by",
+    "status", "claimed_by", "answered_by", "answered_model", "verified_by", "verified_model", "approved_by",
     "claimed_at", "grounding_verified_at", "approved_at", "human_review_requested_at",
     "updated", "human_review_status", "human_review_approved", "human_reviews",
 })
@@ -25,7 +25,7 @@ MIRRORS = frozenset({
 })
 STATUSES = frozenset({"open", "in_progress", "answered", "human_review", "blocked", "deferred", "rejected"})
 _TIMES = frozenset({"claimed_at", "grounding_verified_at", "approved_at", "human_review_requested_at"})
-_PEOPLE = frozenset({"claimed_by", "answered_by", "verified_by", "approved_by"})
+_PEOPLE = frozenset({"claimed_by", "answered_by", "answered_model", "verified_by", "verified_model", "approved_by"})
 
 
 def sibling(name):
@@ -159,7 +159,7 @@ def validate_coordination(frontmatter):
         require(type(entries) is list and len(entries) <= 4096, "selective_question_coordination_invalid")
         required = {"policy", "verdict", "reviewed_by", "reviewed_at"}
         for entry in entries:
-            require(type(entry) is dict and required <= entry.keys() <= required | {"review_ref", "note"},
+            require(type(entry) is dict and required <= entry.keys() <= required | {"review_ref", "note", "model"},
                     "selective_question_coordination_invalid")
             require(all(_nonempty(value) for value in entry.values()), "selective_question_coordination_invalid")
             require(entry["verdict"] in {"accepted", "rejected"}, "selective_question_coordination_invalid")

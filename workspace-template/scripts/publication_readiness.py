@@ -33,7 +33,9 @@ except ImportError as exc:  # pragma: no cover - environment guard
     raise SystemExit("PyYAML is required to evaluate publication readiness") from exc
 
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
+# The rows of findings the report carries; the counts cover all, and `verify_quotes.py` lists all.
+CLAIM_CHECK_BYTES = 524_288
 EXIT_READY = 0
 EXIT_NOT_READY = 1
 EXIT_UNREADABLE = 2
@@ -721,7 +723,14 @@ def build_readiness_document(
     *,
     citation_verification_path: Path | None = None,
     embedded_inputs: dict[str, Any] | None = None,
+    claim_findings: bool = False,
 ) -> dict[str, Any]:
+    """The readiness report of a workspace.
+
+    ``claim_findings`` adds ``claim_checks``, what the checks on claims find, which no verdict depends on. Only the
+    plain report of the command asks for it: the other callers put this report into records that are signed, hashed,
+    compared or bounded in size, and a finding belongs in none of them.
+    """
     workspace_health = evaluate_workspace_health(project_root)
     if not workspace_health["materially_valid"]:
         reasons = empty_reasons()
@@ -739,7 +748,7 @@ def build_readiness_document(
         for item in invalid_findings:
             append_reason(reasons, "source_quality", f"{item['code']}: {item['message']}")
         status = {
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": "1.0",
             "workspace_health": workspace_health,
             "readiness": {
                 "verdict": "attention_required",
@@ -747,7 +756,7 @@ def build_readiness_document(
                 "verdict_reasons": structured_invalid_findings,
             },
         }
-        return {
+        invalid = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": timestamp_utc(),
             "project": {"name": None, "handoff": None},
@@ -763,6 +772,7 @@ def build_readiness_document(
             "citation_verification": None,
             "export_summary": {"counts": {}, "warnings": []},
         }
+        return {**invalid, "claim_checks": None} if claim_findings else invalid
     config = load_config(project_root)
     status_module = load_sibling_module("workspace_status")
     lint_module = load_sibling_module("lint")
@@ -770,9 +780,17 @@ def build_readiness_document(
     strict = load_sibling_module("_strict_evidence")
     if strict.configured(project_root, config):
         result = strict.publication(project_root)
-        return {"schema_version": SCHEMA_VERSION, "generated_at": timestamp_utc(), "verdict": result["verdict"],
-                "network_io_executed": False, "strict_evidence": result,
-                "reasons": {"strict_evidence": [] if result["verdict"] == "ship" else ["Required strict checks did not pass."]}}
+        document = {"schema_version": SCHEMA_VERSION, "generated_at": timestamp_utc(), "verdict": result["verdict"],
+                    "network_io_executed": False, "strict_evidence": result,
+                    "reasons": {"strict_evidence": [] if result["verdict"] == "ship" else ["Required strict checks did not pass."]}}
+        if claim_findings:
+            # Beside the publication, never in it: no record, review or identity holds a finding.
+            found = load_sibling_module("_claim_findings").beside_strict_publication(
+                strict, load_sibling_module("verify_quotes"), project_root, config, document
+            )
+            if found is not None:
+                document["claim_checks"] = found
+        return document
 
     status = embedded_inputs.get("status") if embedded_inputs else None
     if not isinstance(status, dict):
@@ -829,7 +847,7 @@ def build_readiness_document(
         verdict = VERDICT_SHIP
 
     project = config.get("project") if isinstance(config.get("project"), dict) else {}
-    return {
+    document = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": timestamp_utc(),
         "project": {
@@ -856,6 +874,29 @@ def build_readiness_document(
             "warnings": export.get("warnings", []),
         },
     }
+    if claim_findings:
+        document["claim_checks"] = export_claim_checks(project_root, config, export)
+    return document
+
+
+def export_claim_checks(project_root: Path, config: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
+    """What the checks on claims find in the exported grounding. No verdict or reason is taken from it."""
+    questions = []
+    for question in export.get("questions") if isinstance(export.get("questions"), list) else []:
+        if not isinstance(question, dict):
+            continue
+        entries = question.get("grounding") if isinstance(question.get("grounding"), list) else []
+        verification = question.get("grounding_verification")
+        error = verification.get("error_code") if isinstance(verification, dict) else None
+        if entries or error:
+            questions.append((str(question.get("slug", "<unknown>")), entries, error))
+    verifier, findings = load_sibling_module("verify_quotes"), load_sibling_module("_claim_findings")
+    read = findings.record_reader(
+        lambda source_id: verifier.normalized_record_path(project_root, config, source_id)[0],
+        verifier.EvidenceCache().record,
+    )
+    restricted = findings.usage_restriction(project_root, config, lambda: load_sibling_module("_usage_gate"))
+    return findings.grounding_report(questions, read, restricted=restricted, budget=CLAIM_CHECK_BYTES)
 
 
 def write_json(path: Path, document: dict[str, Any]) -> None:
@@ -952,7 +993,9 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = EXIT_READY if document["publication_readiness"]["verdict"] == VERDICT_SHIP else EXIT_NOT_READY
         else:
             citation_path = Path(args.citation_verification).expanduser().resolve() if args.citation_verification else None
-            document = build_readiness_document(project_root, citation_verification_path=citation_path)
+            document = build_readiness_document(
+                project_root, citation_verification_path=citation_path, claim_findings=True
+            )
             workspace_health = document.get("workspace_health")
             if isinstance(workspace_health, dict) and not workspace_health.get("materially_valid", False):
                 exit_code = EXIT_UNREADABLE

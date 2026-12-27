@@ -1090,3 +1090,47 @@ def test_the_word_lists_are_single_words_a_reader_can_find():
         assert re.fullmatch("[a-z]+", word)
         found = N.NumberIndex(f"so {word} so").relation(one(str(value)))
         assert found == (None if word in ("one", "hundred") else ("same", (3, 3 + len(word))))
+
+
+def test_a_year_is_not_rounded():
+    for wanted, seen, relation in (("2020", "2019", "unclear"), ("2000", "1998", "unclear"), ("2000", "1,998", "rounded"), ("2,000", "1998", "rounded"), ("1500", "1498", "rounded"), ("2,020", "2,019", "rounded"), ("2020", "2020", "same")):
+        assert N.compare_numbers(one(wanted), one(seen)) == relation, (wanted, seen)
+        assert N.NumberIndex(f"in {seen} it").relation(one(wanted))[0] == relation, (wanted, seen)
+    assert N.NumberIndex("in 2019, and 2,019 of them").relation(one("2020")) == ("rounded", (13, 18))
+
+
+def test_two_digits_behind_a_year_are_a_year():
+    for text, year in (("2020-24", 2024), ("in 2019–20", 2020), ("2020/21", 2021), ("1999/00", 2000), ("2020-19", None), ("2020/20", None), ("2020 24", None), ("12020-24", None), ("20.2020-24", None), ("2020-245", None)):
+        number = N.read_numbers(text)[-1]
+        found = N.full_year(number, text)
+        assert (found and int(found.value)) == year, text
+        assert found is None or (found.start, found.end, text[found.start : found.end]) == (number.start, number.end, number.text)
+    assert N.full_year(one("24"), "24") is None
+    for year, text, expected in ((2021, "in 2020/21", True), (2000, "1999/00", True), (2021, "２０２０/２１", True), (2024, "２０２０－２４", True), (2021, "2020/210", False), (2021, "2021/21", False), (1921, "2020/21", False), (21, "2020/21", False), (2022, "2020/21", False)):
+        assert N.not_read(text).has_year(one(str(year))) is expected, (year, text)
+    assert N.not_read("2019/20 and 二〇二一年").years == {(2019, 2020), (None, 2021)}
+    assert N.not_read("二〇二〇年").has_year(one("2020")) and not N.not_read("2020/21").has_year(one("2,021"))
+    for text, years in (("2019-2020", (2019, 2020)), ("2019 2020", None), ("1-2020", None), ("2019-2,020", None)):
+        assert N.two_years(N.read_numbers(text)[-1], text) == years, text
+
+
+def test_number_words_that_are_not_read_are_seen():
+    whole, part = one("200"), one("50%")
+    for text in ("two hundred", "A THOUSAND", "twenty-one", "half a million", "several dozen", "zweihundert", "Dreißig", "deux millions", "deux cents", "cent", "mille", "cien", "doscientas", "dos mil", "mil euros", "45 mil 300", "тысячи", "сорока", "сто", "пятьдесят", "三百", "二十", "一万", "二十三人"):
+        unread = N.not_read(f"es {text} x")
+        assert unread.has_words_for(whole) and not unread.has_words_for(one("May 2020")), text
+    for text in ("two of them", "a third of", "a two-year study", "a one-time fee", "12 thousand", "3 mil", "mil-spec", "por mil habitantes", "pour mille", "5 тысяч", "12 Tausend", "12 per-cent", "двенадцать", "Jahrhundert", "die Zwanziger Jahre", "per cent", "pour cent", "por ciento", "5 cents", "a few cents", "not a cent", "each cent", "stock", "место", "十分", "一部", "十一月", "二〇二〇年", "5百万", "3千万", "third quarter"):
+        assert not N.not_read(f"es {text} x").has_words_for(whole), text
+    for text in ("half of", "one half", "two thirds", "a quarter of", "doubled", "twice as", "Hälfte", "ein halbes", "zwei Drittel", "doppelt", "la moitié", "trois quarts", "la mitad", "un tercio", "половина", "треть", "半分", "三分之二", "三分の二"):
+        unread = N.not_read(f"es {text} x")
+        assert unread.has_words_for(part) and unread.has_words_for(one("0.5")), text
+    for text in ("the third quarter", "the first half of 2023", "a third trial", "half-life", "in half-year results", "double-blind", "twice daily", "two hundred", "behalf", "Halbjahr", "Doppelblindstudie", "Vierteljahr", "cuarto trimestre", "третий", "четверг", "четвертом", "上半年", "半導体"):
+        assert not N.not_read(f"es {text} x").has_words_for(part), text
+
+
+def test_a_number_can_have_its_scale_elsewhere():
+    for wanted, text, expected in (
+        ("1.2 million", "Revenue | 1,234 |", True), ("1.23 billion", "1,234", True), ("1.2 billion", "1,234,567", True), ("-1.2 million", "-1,234", True), ("1.3 million", "1,234", False),
+        ("2 million", "in 2019", False), ("2 million", "in 2019 and 2,019", True), ("1.0 million", "1,024 pages", False), ("1.2 million", "1,234-page", False), ("1,200,000", "1,234", False), ("1.2M", "1,234", True), ("€1.2bn", "1,234", True), ("1.2m", "in 2019", False), ("1.2 kg", "1,234", False), ("5%", "5", False), ("1.2 million", "", False),
+    ):  # fmt: skip
+        assert N.NumberIndex(text).has_without_scale(one(wanted)) is expected, (wanted, text)

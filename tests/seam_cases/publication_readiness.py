@@ -17,7 +17,7 @@ def cases(workspace: Path) -> tuple[SeamCase, ...]:
     capture_supported = os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
     unsupported_code = None if capture_supported else "EVIDENCE_REVISION_UNSUPPORTED"
     return (
-        SeamCase("readiness_document", argv, lambda module: module.build_readiness_document(root),
+        SeamCase("readiness_document", argv, lambda module: module.build_readiness_document(root, claim_findings=True),
                  volatile=("generated_at", "workspace_status.generated_at")),
         SeamCase("selected_publication", (*argv, "--question", "vendor-product-spec"),
                  lambda module: module.run_selected_publication(root, ["vendor-product-spec"]),

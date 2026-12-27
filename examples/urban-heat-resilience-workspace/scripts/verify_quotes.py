@@ -20,6 +20,10 @@ value the claim asserts; equality against a named field proves the claim's own v
 what the evidence states. Anchors exist to close that gap, so the anchor path never falls
 back to containment, and a record with no structured view refuses per-entry rather than
 degrading to a weaker check that would report the same word, ``verified``.
+
+Beside the results, the report carries ``claim_checks``: what the checks on claims find, such
+as a quote cut inside a number or a number that the evidence does not have. That is information.
+No result, verdict or exit code depends on it, and ``verified`` does not mean nothing was found.
 """
 
 from __future__ import annotations
@@ -189,6 +193,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output", default=None, help="Write the report to this path instead of stdout.")
     parser.add_argument("--write", action="store_true", help="Record verifier metadata on fully verified questions.")
     parser.add_argument("--verified-by", default=None, help="Verifier agent id required with --write.")
+    parser.add_argument(
+        "--verified-model", default=None, help="Model the verifier reports using, recorded with --write; not verified."
+    )
     return parser.parse_args(argv)
 
 
@@ -651,7 +658,9 @@ def verify_question(
     }
 
 
-def build_grounding_report(project_root: Path, slugs: Sequence[str] | None) -> dict[str, Any]:
+def build_grounding_report(
+    project_root: Path, slugs: Sequence[str] | None, *, claim_checks: bool = False
+) -> dict[str, Any]:
     """Verify every named question and return the document this command reports.
 
     Takes the slugs themselves rather than a parsed namespace, because both callers
@@ -676,7 +685,7 @@ def build_grounding_report(project_root: Path, slugs: Sequence[str] | None) -> d
     all_results = report_results(questions)
     failed_entries = failed_results(all_results)
     missing_grounding = [question["slug"] for question in questions if not question.get("grounding")]
-    return {
+    report = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": timestamp_utc(),
         "network_io_executed": False,
@@ -693,6 +702,16 @@ def build_grounding_report(project_root: Path, slugs: Sequence[str] | None) -> d
         },
         "overall_result": RESULT_VERIFIED if questions and not failed_entries and not missing_grounding else "not_verified",
     }
+    if claim_checks:
+        # Additive, like `by_form` above: information beside the results, on which nothing depends. It is asked for by
+        # the command and its library call; a run that keeps or compares the report does without it.
+        findings = load_sibling_module("_claim_findings")
+        report["claim_checks"] = findings.grounding_report(
+            [(question["slug"], question["grounding"], None) for question in questions],
+            findings.record_reader(lambda source_id: normalized_record_path(project_root, config, source_id)[0], cache.record),
+            restricted=findings.usage_restriction(project_root, config, lambda: load_sibling_module("_usage_gate")),
+        )
+    return report
 
 
 def build_report(project_root: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -729,7 +748,9 @@ def set_frontmatter_scalar(lines: list[str], key: str, value: str) -> list[str]:
     return [*lines, f"{key}: {json.dumps(value)}"]
 
 
-def stamp_question_verification(project_root: Path, config: dict[str, Any], slug: str, verified_by: str) -> dict[str, Any]:
+def stamp_question_verification(
+    project_root: Path, config: dict[str, Any], slug: str, verified_by: str, verified_model: str = ""
+) -> dict[str, Any]:
     question_claim = load_sibling_module("question_claim")
     question = question_path(project_root, config, slug)
     with question_claim.question_lock(question):
@@ -748,12 +769,19 @@ def stamp_question_verification(project_root: Path, config: dict[str, Any], slug
             )
         frontmatter_lines, opening, rest = parts
         frontmatter_lines = set_frontmatter_scalar(frontmatter_lines, "verified_by", verified_by)
+        if verified_model:
+            frontmatter_lines = set_frontmatter_scalar(frontmatter_lines, "verified_model", verified_model)
+        else:
+            # A model reported for an earlier verification does not describe this one.
+            frontmatter_lines = remove_frontmatter_field_block(frontmatter_lines, "verified_model")
         frontmatter_lines = set_frontmatter_scalar(frontmatter_lines, "grounding_verified_at", timestamp_utc())
         question_claim.write_page_atomic(question, "\n".join([*opening, *frontmatter_lines, *rest]))
         return report
 
 
-def write_verification_metadata(project_root: Path, verified_by: str | None, report: dict[str, Any]) -> None:
+def write_verification_metadata(
+    project_root: Path, verified_by: str | None, report: dict[str, Any], verified_model: str | None = None
+) -> None:
     """Stamp verifier metadata onto every question in a fully verified report.
 
     Takes the verifier id rather than the parsed namespace: the ``--write`` audit
@@ -779,7 +807,7 @@ def write_verification_metadata(project_root: Path, verified_by: str | None, rep
     config = load_config(project_root)
     for question in report.get("questions", []):
         if isinstance(question, dict) and isinstance(question.get("slug"), str):
-            stamp_question_verification(project_root, config, question["slug"], verified_by)
+            stamp_question_verification(project_root, config, question["slug"], verified_by, (verified_model or "").strip())
 
 
 def render_text(report: dict[str, Any]) -> str:
@@ -789,6 +817,8 @@ def render_text(report: dict[str, Any]) -> str:
         for result in question.get("grounding", []):
             form = result.get("form") or GROUNDING_FORM_QUOTE
             lines.append(f"  - {result.get('source_id')} [{form}]: {result.get('result')} - {result.get('claim')}")
+    if "claim_checks" in report:
+        lines += ["", *load_sibling_module("_claim_findings").text_lines(report["claim_checks"])]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -809,6 +839,7 @@ def run_verify(
     *,
     write: bool = False,
     verified_by: str | None = None,
+    verified_model: str | None = None,
 ) -> dict[str, Any]:
     """Return exactly the grounding report ``main`` prints under ``--format json``.
 
@@ -831,9 +862,9 @@ def run_verify(
     """
     root = resolved_project_root(project_root)
     try:
-        report = build_grounding_report(root, slugs)
+        report = build_grounding_report(root, slugs, claim_checks=True)
         if write:
-            write_verification_metadata(root, verified_by, report)
+            write_verification_metadata(root, verified_by, report, verified_model)
     except (Exception, SystemExit) as exc:
         if is_refusal(exc):
             # Already the shared refusal — VerifyQuotesError is one, and a sibling
@@ -864,6 +895,7 @@ def main(argv: list[str] | None = None) -> int:
             args.slug,
             write=args.write,
             verified_by=args.verified_by,
+            verified_model=args.verified_model,
         )
     except ScriptRefusal as refusal:
         return emit_refusal(refusal, json_mode=json_mode)

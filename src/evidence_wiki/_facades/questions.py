@@ -113,6 +113,7 @@ class QuestionsNamespace(Namespace):
         require_grounding: bool = False,
         coverage_manifest: str | None = None,
         grounding_file: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Resolve a question as answered."""
         return self._call(
@@ -131,6 +132,7 @@ class QuestionsNamespace(Namespace):
             require_grounding=require_grounding,
             coverage_manifest=coverage_manifest,
             grounding_file=grounding_file,
+            model=model,
         )
 
     def block(
@@ -226,6 +228,7 @@ class QuestionsNamespace(Namespace):
         reviewed_by: str,
         review_ref: str | None = None,
         note: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Record one per-policy human review, collected inside or outside the workspace."""
         return self._call(
@@ -238,6 +241,7 @@ class QuestionsNamespace(Namespace):
             reviewed_by=reviewed_by,
             review_ref=review_ref,
             note=note,
+            model=model,
         )
 
     # -- grounding ------------------------------------------------------

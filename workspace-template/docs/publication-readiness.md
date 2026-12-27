@@ -9,7 +9,7 @@ The command performs no network work and reports `network_io_executed: false`.
 It reads existing artifacts only: workspace status, lint results, coverage
 manifests, answer export records, discovery candidates, optional citation
 verification JSON, and workspace files scanned for high-risk secret patterns.
-The JSON report's current `schema_version` is `"1.0"`.
+The JSON report's current `schema_version` is `"1.1"`.
 
 The report also embeds the shared `workspace_health` document used by doctor,
 smoke, status, and lint. `invalid` health exits `2` with a machine-readable
@@ -50,6 +50,31 @@ These conditions make an answered question `no_ship`:
 - **`corroborated` with one source** (`source_quality`). The answer must cite at
   least two different source ids. Nothing checks that they are independent of each
   other; see [source-delivery.md](source-delivery.md).
+
+### Findings On Claims Do Not Block
+
+The plain report (`publication_readiness.py --format json`, or `evidence-wiki
+publication` without `--question`) carries `claim_checks`: what the checks on
+claims find in the grounding of the exported questions, such as a quote cut
+inside a number or a number that no quote holds. It is information only.
+`verdict`, `reasons`, `verdict_reasons` and the exit code do not depend on it, so
+**`ship` does not mean that nothing was found**. Read `claim_checks.counts`, and
+compare each `problem` and `unclear` with the source before you rely on an
+answer. The fields are described under
+[question-api.md](question-api.md#findings-of-the-checks-on-claims).
+
+A publication of selected questions (`--question`), the evaluation bundle and
+the checks of run completion and orchestration do not carry the block: their
+report goes into records that are signed, hashed, compared or bounded in size.
+
+The report lists rows only up to a size bound and counts the rest in
+`omitted_claims`; `verify_quotes.py` lists them all. `claim_checks` is `null`
+when the workspace is materially invalid.
+
+In a strict workspace the block describes the claims of the strict claims file.
+It stands beside `strict_evidence`, never inside it, and holds claim ids, codes
+and offsets but no text of a claim or a source. It is left out if the report
+would exceed its size bound.
 
 ### Human Review
 

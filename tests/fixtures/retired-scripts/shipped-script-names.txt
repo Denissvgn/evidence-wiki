@@ -8,6 +8,7 @@ _assessment_refresh.py
 _caller_context.py
 _capture_bridge.py
 _claim_diagnostics.py
+_claim_findings.py
 _computation_cli.py
 _computation_contract.py
 _computation_effects.py

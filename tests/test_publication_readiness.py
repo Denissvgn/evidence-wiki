@@ -522,8 +522,12 @@ class PublicationReadinessTests(unittest.TestCase):
                 "ops-principal",
                 "--review-ref",
                 "approval-queue-42",
+                "--model",
+                "model-a",
             )
             self.assertEqual(0, code)
+            page = (target / "wiki" / "questions" / "vendor-product-spec.md").read_text(encoding="utf-8")
+            self.assertEqual(["model-a"], [entry.get("model") for entry in yaml.safe_load(page.split("---")[1])["human_reviews"]])
 
             code, partial = self.run_readiness(target)
             self.assertEqual(1, code, "one accepted policy must not clear a second pending policy")

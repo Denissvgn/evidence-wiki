@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The answer export is now schema version 1.1. Each question carries
+  `self_reported_authors` and `self_reported_reviewers`, listing `{agent, model}`
+  as each agent reported itself; nothing verifies these names, and `null` or an
+  empty list means not recorded. Agents report a model with the optional
+  `question_resolve.py answer --model`, `review --model`, and
+  `verify_quotes.py --write --verified-model` (library keywords `model` and
+  `verified_model`). Version 1.0 fields are unchanged. Library API 71.
+
 ### Removed
 
 - **Breaking:** native Windows is no longer supported. The package and every
@@ -36,6 +46,23 @@
   another alphabet is no longer reported as empty.
 
 ### Added
+
+- `verify_quotes.py` and `publication_readiness.py` report what the checks on
+  claims find, in `claim_checks`: for example a number that no quote of the claim
+  holds, a quote cut inside a number or a word, or a quote that leaves out the
+  negation in front of it. Each finding has a code, a level (`problem`, `unclear`
+  or `note`), its place, what is wrong and the next step, and each claim and the
+  whole report say what was not checked. **Findings do not block:** no result,
+  verdict, reason, exit code or lint result changes, so `verified` and `ship` do
+  not mean that nothing was found. Entries of a question with the same claim text
+  are checked as one claim. Claims that cannot be checked, such as those resting
+  on an anchor, are listed with the reason. The block is in the grounding
+  verification report and the plain publication readiness report only, never in a
+  selected publication, an assessment or an evaluation bundle. A strict workspace
+  shows it in the readiness report, without any text of claims or sources. The
+  publication readiness report is now schema version 1.1; the grounding
+  verification report gains the key and stays 1.0. A run that is under way during
+  the upgrade has to make its verification bundle again.
 
 - Add `verification_core.source_digest` to `evidence_wiki.contract()`: the digest
   of the script source that the `evidence-wiki-core` distribution is generated
@@ -371,6 +398,13 @@
   40 % less time.
 
 ### Fixed
+
+- Fewer sessions with calibrated judges drop a good review on slow computers. A review
+  is stored only while the observed configuration of its judge is at most 30 seconds
+  old. When the checks before that took longer, the session ended as `abstained` with
+  `unsupported_claim`. EvidenceWiki now asks the host once more and repeats the checks,
+  so `qualification_configuration` can be called twice for each judge and review. The
+  limit is unchanged. A session still stops when the second observation runs out too.
 
 - Fewer readability reviews stop on slow computers. Before EvidenceWiki stores a review
   step or its result, it asks the host for the selected configuration, and that observation

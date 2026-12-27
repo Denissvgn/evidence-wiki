@@ -550,9 +550,9 @@ def test_a_number_word_of_the_quote_counts_like_the_number():
 @pytest.mark.parametrize(
     "text, quoted, expected",
     [
-        ("It took 20 seconds.", "It took twenty-four seconds.", ["number_not_found"]),
+        ("It took 20 seconds.", "It took twenty-four seconds.", ["number_may_be_a_word"]),
         ("2 customers left.", "two million customers left it", ["number_may_be_a_word"]),
-        ("100 customers left.", "three hundred customers left", ["number_not_found"]),
+        ("100 customers left.", "three hundred customers left", ["number_may_be_a_word"]),
         ("It rose by 50%.", "fifty customers left the shop", ["number_not_found"]),
         ("1 customer complained.", "No one complained about it", ["number_may_be_a_word"]),
         ("It took 20 seconds.", "It took twenty whole seconds.", []),
@@ -575,6 +575,95 @@ def test_a_number_word_of_the_quote_counts_like_the_number():
 )
 def test_only_the_same_number_confirms_one(text, quoted, expected):
     assert one(quoted, text, quoted) == expected
+
+
+# Correct claims whose number the evidence has in a way that is not read, each with a wrong one beside the same kind of evidence.
+@pytest.mark.parametrize(
+    "text, quoted, expected",
+    [
+        ("200 were left.", "There were two hundred left.", ["number_may_be_a_word"]),
+        ("2,500 of them left.", "Two thousand five hundred of them left.", ["number_may_be_a_word"]),
+        ("1,000 people came.", "A thousand people came to it.", ["number_may_be_a_word"]),
+        ("36 plants closed.", "Three dozen plants closed in it.", ["number_may_be_a_word"]),
+        ("It cost 2.5 million.", "It cost two and a half million euros.", ["number_may_be_a_word"]),
+        ("50% of the plants closed.", "Half of the plants closed in it.", ["number_may_be_a_word"]),
+        ("67% agreed.", "Two thirds of them agreed to it.", ["number_may_be_a_word"]),
+        ("23 people came.", "Es waren dreiundzwanzig Personen da.", ["number_may_be_a_word"]),
+        ("200 people came.", "Es waren zweihundert Personen da.", ["number_may_be_a_word"]),
+        ("23 people came.", "Пришло двадцать три человека тогда.", ["number_may_be_a_word"]),
+        ("200 people came.", "Их было двести в тот день.", ["number_may_be_a_word"]),
+        ("23 people came.", "Ils étaient vingt-trois à venir.", ["number_may_be_a_word"]),
+        ("23 people came.", "Eran veintitrés en la sala aquel día.", ["number_may_be_a_word"]),
+        ("23 people came.", "大会には二十三人が参加したという。", ["number_may_be_a_word"]),
+        ("35 were left.", "There were 24 left in the third quarter.", ["number_not_found"]),
+        ("It rose by 35 per cent.", "It rose by 12 per cent in all.", ["number_not_found"]),
+        ("Es waren 35.", "Im 19. Jahrhundert waren es 24.", ["number_not_found"]),
+        ("It rose to 35 million.", "It rose to 24 million in all.", ["number_not_found"]),
+        ("35 stayed.", "Some of them, one or two, left; 24 stayed.", ["number_not_found"]),
+        ("50% were women.", "About half were women in it.", ["number_may_be_a_word"]),
+        ("33% said yes.", "One third said yes, one-fifth said no.", ["number_may_be_a_word"]),
+        ("25% agreed.", "Twenty-five percent agreed to it.", ["number_may_be_a_word"]),
+        ("20 % stimmten zu.", "Zwanzig Prozent stimmten zu am Ende.", ["number_may_be_a_word"]),
+        ("50 % согласились.", "Пятьдесят процентов согласились с этим.", ["number_may_be_a_word"]),
+        ("He waited 2.5 years.", "Er wartete zweieinhalb Jahre darauf.", ["number_may_be_a_word"]),
+        ("30年前に始まった。", "それは三十年前に始まったという。", ["number_may_be_a_word"]),
+        ("It enrolled 35 patients.", "A two-year study enrolled 24 patients.", ["number_not_found"]),
+        ("They had 35.", "They had two six-month courses for 24.", ["number_not_found"]),
+        ("35 % entfielen darauf.", "In der ersten Hälfte 2023 waren es 12 %.", ["number_not_found"]),
+        ("35 % entfielen darauf.", "Vor einem halben Jahr waren es 12 %.", ["number_not_found"]),
+        ("Рост 35 %.", "В первой половине года рост был 12 %.", ["number_not_found"]),
+        ("Revenue rose by 35%.", "Revenue rose by 12% in the first half of 2023.", ["number_not_found"]),
+        ("35% improved.", "In a double-blind trial, 12% improved.", ["number_not_found"]),
+        ("Es besserten sich 35 %.", "In einer Doppelblindstudie besserten sich 12 %.", ["number_not_found"]),
+        ("35人が参加した。", "十一月に24人が参加したという。", ["number_not_found"]),
+        ("It was in May 2021.", "There were two hundred left in it.", ["number_not_found"]),
+        # The two digits behind a year are a year.
+        ("It grew in 2020-24.", "It grew in 2020–2024 by a lot.", []),
+        ("It grew in 2020-25.", "It grew in 2020–2024 by a lot.", ["number_not_found"]),
+        ("It grew in 2021.", "It grew in 2020/21 by a lot.", ["number_unclear"]),
+        ("It grew in 2022.", "It grew in 2020/21 by a lot.", ["number_not_found"]),
+        ("It grew in 2019–2020.", "It grew in 2019/20 by a lot.", []),
+        ("It ran in 2010–2011.", "It began on 2010-11-05 with 24 people.", ["number_not_found"]),
+        ("In 2020 it grew.", "二〇二〇年に大きく増えたという。", ["number_unclear"]),
+        # A year is not rounded, a count is.
+        ("It grew in 2020.", "It grew in 2019 by a lot.", ["number_unclear"]),
+        ("It grew in 2000.", "It grew from 1998 on by a lot.", ["number_unclear"]),
+        ("About 2,000 people came.", "In all 1,998 people came to it.", ["number_rounded"]),
+        ("About 2000 people came.", "In all 1,998 people came to it.", ["number_rounded"]),
+        ("It grew in 2020.", "It grew in May 2019 by a lot.", ["number_not_found"]),
+        # A table can say in its head that its numbers are thousands or millions.
+        ("It earned $1.2 million.", "Revenue | 1,234 | 2,345 |", ["number_unclear"]),
+        ("It earned $1.23 billion.", "Revenue | 1,234 | 2,345 |", ["number_unclear"]),
+        ("It earned $1.2M.", "Revenue | 1,234 | 2,345 |", ["number_unclear"]),
+        ("It earned $1.3 million.", "Revenue | 1,234 | 2,345 |", ["number_not_found"]),
+        ("It sold 2 million units.", "It sold 5 million units in 2019.", ["number_not_found"]),
+        ("It has 1 million readers.", "It has 1,024 pages and 5 million readers.", ["number_not_found"]),
+        ("It earned $1.2 million.", "Revenue (in thousands) 1,234 Costs 987", ["number_unclear"]),
+        # Scale words of other languages.
+        ("It was 3 million euros.", "Es waren 3 Millionen Euro im Jahr.", []),
+        ("It was 3 billion euros.", "C'était 3 milliards d'euros en tout.", []),
+        ("It was 3 billion euros.", "Fueron 3 mil millones de euros en total.", []),
+        ("It was 3 billion euros.", "Es waren 3 Millionen Euro im Jahr.", ["number_unclear"]),
+        ("It raised $3,000.", "It raised $3 mil in May of it.", ["number_unclear"]),
+    ],
+)  # fmt: skip
+def test_what_is_not_read_is_a_doubt_and_no_mistake(text, quoted, expected):
+    assert one(quoted, text, quoted) == expected
+
+
+def test_the_mark_of_a_footnote_cuts_nothing():
+    for text, quoted, expected in (
+        ("We saw this in the US¹ and more.", "We saw this in the US", []), ("We found that it fell in May² and more.", "We found that it fell in May", []),
+        ("It covers all of 12 metres² of land.", "It covers all of 12 metres", ["quote_cuts_word"]), ("It has about 5 cm³ of it in all.", "It has about 5 cm", ["quote_cuts_word"]),
+        ("The value of R² was high in it.", "The value of R", ["quote_cuts_word"]), ("The mass is about 5 GeV² in all.", "The mass is about 5 GeV", ["quote_cuts_word"]), ("Sales rose a lot in Q1¹ and later.", "Sales rose a lot in Q1", ["quote_may_cut_number"]), ("Оно занимает всего 12 метров² земли.", "Оно занимает всего 12 метров", ["quote_cuts_word"]),
+    ):  # fmt: skip
+        assert one(text, "It was so.", quoted) == expected, quoted
+    text = "Revenue grew strongly¹ and by 12 percent in 2023². It covers 12 km² and 10³ units, and 3² of them."
+    for quoted, expected in (
+        ("Revenue grew strongly", []), ("and by 12 percent in 2023", ["quote_may_cut_number"]), ("It covers 12 km", ["quote_cuts_word"]),
+        ("It covers 12 km² and 10", ["quote_cuts_number"]), ("km² and 10³ units, and 3", ["quote_cuts_number"]), ("² and 10³ units", ["quote_cuts_word"]),
+    ):  # fmt: skip
+        assert one(text, "It was so.", quoted) == expected, quoted
 
 
 def test_digits_in_a_name_elsewhere_in_the_source_are_unclear():

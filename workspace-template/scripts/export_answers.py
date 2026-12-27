@@ -26,6 +26,9 @@ Per-question record fields:
   ``additional_provenance[]`` when the record delivered more than one capture:
   one entry per further capture carrying its ``path``, ``origin_url``,
   ``retrieved_at``, ``license``, ``checksum``, and ``checksum_verified``
+- ``self_reported_authors[]`` and ``self_reported_reviewers[]``: ``agent`` and
+  ``model`` exactly as each reported itself (nothing verifies these names),
+  ordered by agent then model; ``null`` or an empty list means not recorded
 - ``blocked_reason`` for blocked questions
 - ``grounding_required: true`` only when the question page carries it
 - ``confidence`` and ``evidence_strength`` only when the question page carries
@@ -80,10 +83,10 @@ except ImportError as exc:  # pragma: no cover - environment guard
     raise SystemExit("PyYAML is required to export question answers") from exc
 
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 EXIT_OK = 0
 EXIT_UNREADABLE = 2
-HUMAN_REVIEW_ENTRY_FIELDS = ("policy", "verdict", "reviewed_by", "review_ref", "note", "reviewed_at")
+HUMAN_REVIEW_ENTRY_FIELDS = ("policy", "verdict", "reviewed_by", "review_ref", "note", "reviewed_at", "model")
 
 _SIBLING_CACHE: dict[str, ModuleType] = {}
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -656,6 +659,25 @@ def recorded_human_reviews(frontmatter: dict[str, Any]) -> list[dict[str, Any]]:
     return entries
 
 
+def reported_identities(pairs: list[tuple[str, str]]) -> list[dict[str, str | None]]:
+    """Distinct (agent, model) reports, ordered by agent then model; None is a part nobody recorded."""
+    return [
+        {"agent": agent or None, "model": model or None}
+        for agent, model in sorted(set(pairs))
+        if agent or model
+    ]
+
+
+def self_reported_reviewers(frontmatter: dict[str, Any], reviews: list[dict[str, Any]]) -> list[dict[str, str | None]]:
+    """The verifier of the current grounding and every recorded reviewer of the current answer, as each named itself."""
+    pairs = [(entry["reviewed_by"] or "", entry.get("model") or "") for entry in reviews]
+    pairs.append((text_field(frontmatter, "verified_by"), text_field(frontmatter, "verified_model")))
+    approver = text_field(frontmatter, "approved_by")
+    if approver not in {agent for agent, _ in pairs}:
+        pairs.append((approver, ""))
+    return reported_identities(pairs)
+
+
 def human_review_state(frontmatter: dict[str, Any], policy_results: list[dict[str, Any]]) -> dict[str, Any]:
     manual_policies = sorted(
         {
@@ -819,6 +841,10 @@ def build_question_record(
     record["currentness"] = currentness_results(policy_results)
     record["human_review"] = human_review_state(frontmatter, policy_results)
     record["human_reviews"] = recorded_human_reviews(frontmatter)
+    record["self_reported_authors"] = reported_identities(
+        [(text_field(frontmatter, "answered_by"), text_field(frontmatter, "answered_model"))]
+    )
+    record["self_reported_reviewers"] = self_reported_reviewers(frontmatter, record["human_reviews"])
     record["candidate_trace"] = candidate_trace_for_sources(combined_ids, candidates)
     record["citation_verification"] = citation_verification_for_sources(combined_ids, citation_verification_by_source)
     if frontmatter.get("grounding_required") is True:

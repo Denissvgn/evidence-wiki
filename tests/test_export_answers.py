@@ -280,6 +280,86 @@ optional_facets:
                 return record
         raise AssertionError(f"Question not exported: {slug}")
 
+    def exported_identities(self, *fields: str) -> tuple[list[dict], list[dict]]:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.seed_answered_workspace(Path(tmpdir))
+            if fields:
+                self.set_question_grounding(target, "\n".join(fields))
+            code, document = self.export_json(target)
+            self.assertEqual(0, code)
+            record = self.question_by_slug(document, "benchmarks")
+            return record["self_reported_authors"], record["self_reported_reviewers"]
+
+    def test_identities_name_author_and_reviewer_as_reported(self):
+        self.assertEqual(
+            ([{"agent": "writer", "model": "model-a"}], [{"agent": "checker", "model": "model-b"}]),
+            self.exported_identities(
+                "answered_by: writer", "answered_model: model-a", "verified_by: checker", "verified_model: model-b"
+            ),
+        )
+
+    def test_identities_leave_unrecorded_parts_null_or_empty(self):
+        self.assertEqual(([], []), self.exported_identities())
+        self.assertEqual(
+            ([{"agent": "writer", "model": None}], []), self.exported_identities("answered_by: writer")
+        )
+        self.assertEqual(
+            ([{"agent": None, "model": "model-a"}], [{"agent": "owner", "model": None}]),
+            self.exported_identities("answered_model: model-a", "approved_by: owner"),
+        )
+
+    def test_identities_name_every_reviewer_and_model_in_fixed_order(self):
+        review = "  - {{policy: {0}, verdict: accepted, reviewed_by: {1}, model: {2}}}"
+        _, reviewers = self.exported_identities(
+            "approved_by: zed",
+            "verified_by: checker",
+            "human_reviews:",
+            review.format("p1", "zed", "model-b"),
+            review.format("p2", "checker", "model-b"),
+            review.format("p3", "checker", "model-a"),
+        )
+        self.assertEqual(
+            [
+                {"agent": "checker", "model": None},
+                {"agent": "checker", "model": "model-a"},
+                {"agent": "checker", "model": "model-b"},
+                {"agent": "zed", "model": "model-b"},
+            ],
+            reviewers,
+        )
+
+    def test_reported_models_are_written_and_dropped_with_the_report_they_describe(self):
+        resolve = load_script_module("identity_question_resolve", SCRIPTS / "question_resolve.py")
+        verify = load_script_module("identity_verify_quotes", SCRIPTS / "verify_quotes.py")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = self.seed_answered_workspace(Path(tmpdir))
+            page = target / "wiki" / "questions" / "benchmarks.md"
+
+            def answer(**extra):
+                page.write_text(page.read_text().replace("status: answered", "status: open"))
+                resolve.run_answer(
+                    target, slug="benchmarks", agent_id="writer",
+                    answer_page="wiki/synthesis/reasoning-benchmarks.md",
+                    source_id=["raw:bench-survey-2026"], allow_unclaimed=True, **extra,
+                )
+                return yaml.safe_load(page.read_text().split("---")[1])
+
+            self.assertEqual("model-a", answer(model="model-a")["answered_model"])
+            self.assertNotIn("answered_model", answer())
+
+            config = verify.load_config(target)
+            text = page.read_text().replace(
+                "status: answered",
+                'status: answered\ngrounding:\n  - claim: "x"\n    source_id: raw:bench-survey-2026\n'
+                '    quote: "Benchmark Survey"',
+            )
+            page.write_text(text)
+            with mock.patch.object(verify, "verify_question", return_value={"all_verified": True}):
+                verify.stamp_question_verification(target, config, "benchmarks", "checker", "model-b")
+                self.assertIn('verified_model: "model-b"', page.read_text())
+                verify.stamp_question_verification(target, config, "benchmarks", "checker")
+            self.assertNotIn("verified_model", page.read_text())
+
     def test_answered_question_record_carries_answer_and_citations(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             target = self.seed_answered_workspace(Path(tmpdir), handoff={"task_id": "chain-task-0042"})
@@ -287,7 +367,7 @@ optional_facets:
             code, document = self.export_json(target)
 
             self.assertEqual(0, code)
-            self.assertEqual("1.0", document["schema_version"])
+            self.assertEqual("1.1", document["schema_version"])
             self.assertEqual({"task_id": "chain-task-0042"}, document["project"]["handoff"])
             self.assertEqual(3, document["counts"]["total"])
             self.assertEqual({"blocked": 1, "answered": 1, "open": 1}, dict(document["counts"]["by_status"]))
@@ -418,6 +498,7 @@ optional_facets:
                         "reviewed_by": "ops-principal",
                         "review_ref": "approval-queue-42",
                         "note": None,
+                        "model": None,
                         "reviewed_at": "2026-06-14T11:00:00Z",
                     },
                     {
@@ -426,6 +507,7 @@ optional_facets:
                         "reviewed_by": "reviewer-b",
                         "review_ref": None,
                         "note": None,
+                        "model": None,
                         "reviewed_at": "2026-06-14T12:00:00Z",
                     },
                 ],
@@ -1360,7 +1442,7 @@ optional_facets:
             lines = [json.loads(line) for line in stdout.strip().splitlines()]
             self.assertEqual(4, len(lines))
             self.assertEqual("envelope", lines[0]["record_type"])
-            self.assertEqual("1.0", lines[0]["schema_version"])
+            self.assertEqual("1.1", lines[0]["schema_version"])
             self.assertNotIn("questions", lines[0])
             for record in lines[1:]:
                 self.assertEqual("question", record["record_type"])
