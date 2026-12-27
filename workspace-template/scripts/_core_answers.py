@@ -574,9 +574,12 @@ def _units(bare: str, blocks: list[list[Any]], citations: list[_Citation]) -> tu
                 ),
                 part,
             )
+            # The sentence ends behind such words, with the sign that stood in front of them.
             part = _REFERS_BEHIND.sub(
                 lambda match, at=start: (
-                    ".".rjust(len(match.group())) if cites(at + match.start(), at + match.end()) else match.group()
+                    match.group()[0].rjust(len(match.group()))
+                    if cites(at + match.start(), at + match.end())
+                    else match.group()
                 ),
                 part,
             )

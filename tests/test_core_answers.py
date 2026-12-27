@@ -344,6 +344,8 @@ def lead_in(text, *cites):
         ("A leads. Ver [1] y [2].", [sentence("A leads. Ver [1] y [2].", 1, 2)]),
         ("A leads. **Source:** [1]", [sentence("A leads. **Source:** [1]", 1)]),
         *((f"北が勝った。{source}", [sentence(f"北が勝った。{source}", 1)]) for source in ("（[1]参照）", "（[1]を参照）", "（出典：[1]）")),
+        ("北が勝った。（[1]参照）南が続く[2]。", [sentence("北が勝った。（[1]参照）", 1), sentence("南が続く[2]。", 2)]),
+        ("A leads! (see [1]) B trails [2].", [sentence("A leads! (see [1])", 1), sentence("B trails [2].", 2)]),
         ("A leads. Facts:\n- B trails [1].", [sentence("A leads."), lead_in("Facts:"), sentence("B trails [1].", 1)]),
         ("A leads. (see below) B trails [1].", [sentence("A leads."), sentence("(see below) B trails [1].", 1)]),
         ("A leads. (B trails [1])", [sentence("A leads."), sentence("(B trails [1])", 1)]),
