@@ -36,7 +36,7 @@ SCALE_WORDS = {
     "tausend": 3, "millionen": 6, "milliarde": 9, "milliarden": 9, "billionen": 12,
     "mille": 3, "millions": 6, "milliard": 9, "milliards": 9,
     "millón": 6, "millones": 6, "mil millones": 9, "billón": 12, "billones": 12,
-    "tsd": 3, "teur": 3, "tchf": 3, "mio": 6, "mln": 6, "mrd": 9, "bn": 9, "bln": 9,
+    "tsd": 3, "mio": 6, "mln": 6, "mrd": 9, "bn": 9, "bln": 9,
 }  # fmt: skip
 # What can be a scale and can be something else, as "m" for metres. A German "Billion" is read as the English one, and
 # "3 mil", which is 3000 in Spanish and 3 million in English, is left open.
@@ -1767,20 +1767,28 @@ def _numbers_of(match: re.Match[str], decimal: str | None, row: bool, *, money: 
 def rounds_to(exact: Decimal, short: Decimal, places: int, *, whole_zeros: bool = True) -> bool:
     """Whether ``short``, written with ``places`` decimals, is another number than ``exact`` but ``exact`` rounded.
 
-    Half up and half even both count. ``places`` is negative for a number of millions. A whole number from 100 that
-    ends in zeros also counts when it is ``exact`` rounded to those zeros and at most 5 % away, unless
-    ``whole_zeros`` is false.
+    Half up and half even both count. ``places`` is negative for a number of millions. A number that is written as a
+    whole one from 100 and ends in zeros, as "850" and "850 million", also counts when it is ``exact`` rounded to those
+    zeros and at most 5 % away, unless ``whole_zeros`` is false.
     """
     if exact == short or not exact or (short and abs(exact.adjusted() - short.adjusted()) > 1):
         return False
     if _rounded(exact, short, places):
         return True
-    if not whole_zeros or places != 0 or short.copy_abs() < 100:
+    if not whole_zeros or (whole := _written_whole(short, places)) < 100:
         return False
-    digits = str(int(short.copy_abs()))
+    digits = str(whole)
     zeros = len(digits) - len(digits.rstrip("0"))
     away = _ARITHMETIC.multiply(_ARITHMETIC.subtract(exact, short).copy_abs(), 20)
-    return zeros > 0 and away <= exact.copy_abs() and _rounded(exact, short, -zeros)
+    return zeros > 0 and away <= exact.copy_abs() and _rounded(exact, short, places - zeros)
+
+
+def _written_whole(number: Decimal, places: int) -> int:
+    """The whole number that a number is written with: 850 for 850 million, which has -6 ``places``.
+
+    It is 0 for one with decimals, as 2.50 million, which has -4.
+    """
+    return 0 if places > 0 or places % 3 else int(number.copy_abs().scaleb(places, _ARITHMETIC))
 
 
 def _rounded(exact: Decimal, short: Decimal, places: int) -> bool:
@@ -2053,8 +2061,9 @@ def _rounding_range(short: Decimal, places: int) -> tuple[Decimal, Decimal]:
     size, do = short.copy_abs(), _ARITHMETIC
     half = Decimal((0, (5,), -places - 1))
     low, high = do.subtract(size, half), do.add(size, half)
-    if places == 0 and size >= 100 and (zeros := len(str(int(size))) - len(str(int(size)).rstrip("0"))):
-        half = Decimal((0, (5,), zeros - 1))
+    whole = str(_written_whole(size, places))
+    if len(whole) > 2 and (zeros := len(whole) - len(whole.rstrip("0"))):
+        half = Decimal((0, (5,), zeros - places - 1))
         low = do.max(do.subtract(size, half), do.divide(do.multiply(size, 20), Decimal(21)))
         high = do.min(do.add(size, half), do.divide(do.multiply(size, 20), Decimal(19)))
     return (high.copy_negate(), low.copy_negate()) if short.is_signed() and size else (low, high)
