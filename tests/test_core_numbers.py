@@ -105,7 +105,7 @@ def test_a_date_is_read_in_every_form(text, value):
         ("Stand: 8. April 2024", (2024, 4, 8), (), True), ("stieg auf 8. September 2024", (2024, 9, 8), (), True), ("am 08. Mai", (None, 5, 8), (), True),
         # An English sentence can end in front of a name that German has too.
         ("fell to 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True), ("Scores were 12, 10, 8. April 2024", (2024, 4, 8), ((2024, 4, None),), True),
-        ("Score 8. April 2024 had the best", (2024, 4, 8), ((2024, 4, None),), True), ("Score 8. April 2024 " + "x " * 30 + "the best", (2024, 4, 8), (), True), ("Sizes: 7, 8. November 2024", (2024, 11, 8), ((2024, 11, None),), True), ("Am 7., 8. November 2024", (2024, 11, 8), (), True), ("7, 8. Mai 2024", (2024, 5, 8), (), True),
+        ("Score 8. April 2024 had the best", (2024, 4, 8), ((2024, 4, None),), True), ("Score 8. April 2024 " + "x " * 30 + "the best", (2024, 4, 8), (), True), ("Sizes: 7, 8. November 2024", (2024, 11, 8), ((2024, 11, None),), True), ("Am 7., 8. November 2024", (2024, 11, 8), (), True), ("7, 8. Mai 2024", (2024, 5, 8), (), True), ("Bonn 53113, 8. April 2024", (2024, 4, 8), (), True), ("Bonn 113, 8. April 2024", (2024, 4, 8), (), True), ("Sizes: 17, 8. November 2024", (2024, 11, 8), ((2024, 11, None),), True),
         ("fell to 8. Mai 2024", (2024, 5, 8), (), True), ("the case. " + "x " * 60 + "8. April 2024", (2024, 4, 8), (), True),
         ("am 8. Jan. 2024", (2024, 1, 8), (), True), ("am 8. Sept 2024", (2024, 9, 8), (), True), ("8. Dez. 2024", (2024, 12, 8), (), True), ("am 8. Okt.", (None, 10, 8), (), True),
         ("am 8. Mai. Es", (None, 5, 8), (), True), ("am 8. Mai.", (None, 5, 8), (), True),
@@ -133,7 +133,9 @@ def test_the_items_of_a_list_stand_within_two_thousand_characters():
 
 def test_a_german_day_can_be_an_item_of_a_list():
     # The first one, one behind further points, and one before another item.
-    for text, days in (("1. Januar 2024: A\n- a\n2. Februar 2024: B\n  goes on\n3. x\n\n9. Mai 2024", 2), ("4. Mai 2024: A\n3. Mai 2024: B", 0), ("8. Mai 2024: A\n9. x\n8. Juni 2024", 1)):
+    for text, days in (("1. Januar 2024: A\n- a\n2. Februar 2024: B\n  goes on\n3. x\n\n9. Mai 2024", 2), ("4. Mai 2024: A\n3. Mai 2024: B", 0), ("8. Mai 2024: A\n9. x\n8. Juni 2024", 1),
+                       # Items further in belong to the item before them.
+                       ("1. Januar 2024: A\n   1. a\n   2. b\n   3. c\n2. Februar 2024: B", 2), ("## 1. Januar 2024\n### 5. a\n## 2. Februar 2024", 2), ("1. Januar 2024: A\n5. b\n2. Februar 2024: B", 0), ("  1. a\n2. Februar 2024", 0), (" 8. a\n 9. b\n10. Mai 2024", 1), (" 1. Januar 2024: A\n2. Februar 2024: B", 2), ("1. a\n\t3. b\n2. Februar 2024", 1), ("# 1. a\n## 3. b\n# 2. Februar 2024", 1), ("1. a\n  2. Februar 2024", 1)):
         assert sum(bool(date.others) for date in N.read_numbers(text)) == days, text
     text = "1. Januar 2024: A\n\n2. Februar 2024: B\n7. Mai: C"
     assert [(date.others, date.firm) for date in N.read_numbers(text)] == [(((2024, 1, None),), True), (((2024, 2, None),), True), ((), True)]

@@ -229,8 +229,9 @@ _YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)(\d{4})(?!\d)")
 # The point of a German day can be that of a list, if the item before or behind has the same number or the next one, and
 # in front of a name that English has too it can end a sentence: "It fell to 8. April 2024 was better."
 _LINE_START = re.compile(r"(?m)^[ \t#]*\Z")
-_ITEM = re.compile(r"(?m)^[ \t#]*(\d{1,3})[.)][ \t]")
-_ENGLISH_WORD = re.compile(r"\b(?:the|of|and|were|is|are|it|to|by|at|for|from|than|with|on)\b|\d,\s{1,2}\Z")
+_ITEM = re.compile(r"(?m)^([ \t#]*)(\d{1,3})[.)][ \t]")
+_INSET = {ord("\t"): "    ", ord("#"): "    "}
+_ENGLISH_WORD = re.compile(r"\b(?:the|of|and|were|is|are|it|to|by|at|for|from|than|with|on)\b|(?<!\d)\d{1,2},\s{1,2}\Z")
 # "2025年8月5日", "2025年8月" and "8月5日"; "8月" alone is no date.
 _CJK_DATE = re.compile(r"(?<!\d)(?:(\d{4})年\s?)?(\d{1,2})月(?:\s?(\d{1,2})日)?")
 # Each month of "1-6月" and "1、2月" too.
@@ -403,7 +404,7 @@ def _moments_of(text: str, written: str) -> list[Number]:
 
 def _with_open_days(moments: list[Number], text: str) -> list[Number]:
     """The dates and times, those German days that may be none with what is left of the date without them."""
-    items: list[tuple[int, int]] | None = None  # where the items of lists start, and their numbers
+    items: list[tuple[int, int, int]] | None = None  # where the items of lists start, how far in, and their numbers
     for place, date in enumerate(moments):
         if date.kind != "date" or (german := _A_GERMAN_DAY.match(text, date.start)) is None:
             continue
@@ -411,12 +412,15 @@ def _with_open_days(moments: list[Number], text: str) -> list[Number]:
         listed = False
         if _LINE_START.search(text, max(0, start - 8), start) is not None:
             if items is None:
-                items = [(item.start(), int(item[1])) for item in _ITEM.finditer(text)]
-            own = bisect.bisect_right(items, (start, 999)) - 1
-            for step in (-1, 1):  # the item before this line, and the one behind
-                if 0 <= own + step < len(items):
-                    at, number = items[own + step]
-                    listed |= 0 <= step * (number - day) <= 1 and abs(at - start) <= 2000
+                items = [(item.start(), len(item[1].translate(_INSET)), int(item[2])) for item in _ITEM.finditer(text)]
+            own = bisect.bisect_right(items, (start, len(text))) - 1
+            for step in (-1, 1):  # the item before this line, and the one behind, without those further in
+                other = own + step
+                while 0 <= other < len(items) and abs(items[other][0] - start) <= 2000:
+                    if items[other][1] <= items[own][1] + 1:  # " 9." stands above "10."
+                        listed |= 0 <= step * (items[other][2] - day) <= 1
+                        break
+                    other += step
         around = (max(0, start - 100), start), (end, end + 60)
         if listed or (german[1] and any(_ENGLISH_WORD.search(text, *part) is not None for part in around)):
             others = () if year is None else ((year, month, None),)

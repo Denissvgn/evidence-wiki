@@ -950,6 +950,7 @@ def _same_number_otherwise(mine: str, other: str) -> bool:
 
 _TOKEN = re.compile(r"\s*(?:([-+*/])|(\()|(\))|([A-Za-z][A-Za-z0-9_]*|\d+(?![A-Za-z_\d])))")
 _HUNDRED = re.compile(r"(?<!\w)100(?!\d)")
+_THOUSAND = re.compile(r"(?<!\w)1000(?!\d)")
 _SCALES = {*OPEN_SCALES, *(scale.upper() for scale in OPEN_SCALES)}
 _TIMES_A_HUNDRED = re.compile(r"\*[\s(]*100(?!\d)|(?<!\w)100[\s)]*[*/]")
 
@@ -1044,7 +1045,6 @@ def _calculation(
     ):
         return "calculation_not_allowed", None, False
     inputs: dict[str, tuple[Number, Any]] = {}
-    left_out: set[str] = set()  # the letters behind numbers that the calculation gives without them
     for name, plain in neutral.items():
         source = given["inputs"][name]
         number, shown = _one_number(source["number"]), evidence.get(source[key])
@@ -1054,20 +1054,15 @@ def _calculation(
         if meant is None:
             return "calculation_input_not_found", None, False
         inputs[plain] = meant, shown
-        left_out |= {meant.mark} - {number.mark}
-    marks = {number.mark for number, _ in inputs.values()}
-    if not all(_mark_fits(mark, marks) for mark in left_out):
-        return "calculation_input_not_found", None, False
     named = number_meant(stated, numbers)
     standing: str | None = SAME
     if named is not None and compare_numbers(stated, named) != SAME:
         standing = _may_stand_for(named, [number for number, _ in inputs.values()], expression)
+        named = None if standing is None else named
     try:
-        if named is not None and standing is None and _gives_by_scale(expression, inputs, named):
-            standing = UNCLEAR
-        elif standing is None:
-            named = None
         relation = _gives_with_letters(expression, inputs, stated if named is None else named)
+        if relation is None and named is not None and compare_numbers(stated, named) != SAME:
+            named, relation = None, _gives_with_letters(expression, inputs, stated)
     except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
         return "calculation_not_allowed", None, False
     if relation is None:
@@ -1081,7 +1076,8 @@ def _may_stand_for(named: Number, inputs: list[Number], expression: str) -> str 
     """Whether the digits of a result can stand for a number of the text that goes on with a sign or a word.
 
     A sum of counts is no percentage, whatever the text says. Between two percentages lie percentage points, but what is
-    left of them can be a percentage ("the other 10%"), so that is ``unclear``.
+    left of them can be a percentage ("the other 10%"), so that is ``unclear``. Whether a scale fits, the calculation
+    itself shows.
     """
     if named.kind in ("percent", "points"):
         if _TIMES_A_HUNDRED.search(expression):
@@ -1090,15 +1086,7 @@ def _may_stand_for(named: Number, inputs: list[Number], expression: str) -> str 
             return None
         left = named.kind == "percent" and "-" in expression and _HUNDRED.search(expression) is None
         return UNCLEAR if left else SAME
-    return SAME if _mark_fits(named.mark, {number.mark for number in inputs}) else None
-
-
-def _mark_fits(mark: str, marks: set[str]) -> bool:
-    """Whether what stands behind a number, such as the M of "$50M", fits ``marks``, that of all inputs of a calculation.
-
-    It does if every input has the same. The letters m and t can also be units, of which the other numbers show nothing.
-    """
-    return marks == {mark} or any({mark, *marks} <= {"", unit} for unit in ("m", "t"))
+    return SAME
 
 
 def _gives(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> str | None:
@@ -1137,28 +1125,34 @@ def _gives_with_letters(expression: str, inputs: dict[str, tuple[Number, Any]], 
     """Whether an expression gives a number as all are written and with letters such as B and M read as scales.
 
     What fits only one way is not certain. $150M and $200M differ by $50 only as they are written, and $1.2B and $300M
-    are $1.5B only as scales. As they are written, numbers with two such letters are not computed. The letters m and t
-    can also be units, which are left out, and one of which can be divided by the other.
+    are $1.5B only as scales. As they are written, numbers of two scales give nothing, unless a factor of 1000 turns one
+    into the other. The letters m and t can also be units: €30k for 150 m are €0.2k each.
     """
     letters = {number.mark for number in (stated, *(number for number, _ in inputs.values()))} & _SCALES
-    units, sums = letters <= {"m", "t"}, not {"*", "/"} & set(expression)
-    found = _gives(expression, inputs, stated) if len(letters) < 2 or (units and not sums) else None
-    if not letters or (found is not None and units and len(letters) == 1):
-        return found
-    if _gives_by_scale(expression, inputs, stated):
-        return found or UNCLEAR
-    return found and UNCLEAR
+    if not letters:
+        return _gives(expression, inputs, stated)
+    scales, sums = letters - {"m", "t"}, not {"*", "/"} & set(expression)
+    written = None
+    if len(letters if sums else scales) < 2 or _THOUSAND.search(expression) is not None:
+        written = _gives(expression, inputs, stated)
+    if written is not None and letters in ({"m"}, {"t"}):
+        return written
+    if any(_gives_by_scale(expression, inputs, stated, read) for read in (letters, scales) if read):
+        return written or UNCLEAR
+    return written and UNCLEAR
 
 
-def _gives_by_scale(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> bool:
-    """Whether an expression gives a number if letters are read as scales, as in $1.2B and $300M, which are $1.5B."""
-    scaled = {name: (by_scale(number), held) for name, (number, held) in inputs.items()}
-    if by_scale(stated) == stated and scaled == inputs:
-        return False
+def _gives_by_scale(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number, letters: set[str]) -> bool:
+    """Whether an expression gives a number if some letters are read as scales."""
+    scaled = {name: (_scaled(number, letters), held) for name, (number, held) in inputs.items()}
     try:
-        return _gives(expression, scaled, by_scale(stated)) is not None
+        return _gives(expression, scaled, _scaled(stated, letters)) is not None
     except _computation_expression.ComputationInvalid:  # too large only with its scales
         return False
+
+
+def _scaled(number: Number, letters: set[str]) -> Number:
+    return by_scale(number) if number.mark in letters else number
 
 
 def _read(number: Number, sign: str | None) -> tuple[Decimal, int]:
@@ -1609,8 +1603,7 @@ def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
         number=described(
             text(128),
             "The number as it is written where it is taken from, with its percent sign or scale word: 25% counts as "
-            "25 and 150 million as 150000000. Without them, it stands for the only number there that has these digits; a "
-            "letter such as the M of $50M has to stand behind all inputs then.",
+            "25 and 150 million as 150000000. Without them, it stands for the only number there that has these digits.",
         ),
     )
     return described(

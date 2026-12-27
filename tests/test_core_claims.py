@@ -700,10 +700,8 @@ def test_a_calculation_takes_a_number_as_the_text_means_it(text, claimed, given)
         ("There were 61 samples, then 31.", "Together 1092% samples.", calculation("1092", "1000 + a + b", a="61", b="31"), "calculation_unused"),
         ("There were 61 samples.", "That is 61000% of it.", calculation("61000", "a * 1000", a="61"), "calculation_unused"),
         ("There were 61 samples, then 31.", "Together 92 percentage points.", calculation("92", "a + b", a="61", b="31"), "calculation_unused"),
-        ("It was $150 and then $200.", "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "calculation_unused"),
-        ("It was $150M and then $200B.", "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "calculation_input_not_found"),
-        ("It was 12M of 1000.", "That is 1.2%.", calculation("1.2%", "a / b * 100", a="12", b="1000"), "calculation_input_not_found"),
-        ("It was 12M of 15B.", "That is 80%.", calculation("80%", "a / b * 100", a="12", b="15"), "calculation_input_not_found"),
+        ("It was $150M and then $200B.", "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "calculation_wrong"),
+        ("It was 12M of 15B.", "That is 80%.", calculation("80%", "a / b * 100", a="12", b="15"), "calculation_wrong"),
         ("It was 150 k and then 200 k.", "Up by 50 m.", calculation("50", "b - a", a="150", b="200"), "calculation_unused"),
         ("The dose was 1.250 mg, then 1.500 mg, placebo 0.5 mg.", "Together 2750 mg.", calculation("2750", "a + b", a="1.250", b="1.500"), "calculation_wrong"),
         ("There were 1.500 kg and 2 bags, 0.5 left.", "That is 750 kg each.", calculation("750", "a / b", a="1.500", b="2"), "calculation_wrong"),
@@ -723,8 +721,8 @@ def test_a_calculation_takes_a_number_as_the_text_means_it(text, claimed, given)
         ("It was $1.2B, then $300M.", "That is 5 times as much.", calculation("5", "a / b", a="1.2B", b="300M"), "calculation_wrong"),
         ("It was 1e+250T, then 1T.", "Together 3T.", calculation("3T", "a + b", a="1e+250T", b="1T"), "calculation_wrong"),
     ],
-    ids=["two scales added", "two scales added, no letter", "a scale in the claim that is not that of the numbers", "a share of two scales", "a part with another scale", "two units added", "two scales divided", "too large by scale", "wrong", "not there", "a count with a percent sign", "a hundred more", "a thousand more", "a thousand times", "points of counts", "a letter only in the claim",
-         "two letters", "a letter of one input", "letters of the inputs", "another unit", "a settled decimal sign", "a settled decimal sign in a share", "a wrong sum of thousands", "a settled decimal sign in the claim", "two meanings", "sign left out", "wrong thousands", "the plain one", "two meanings of the result"],
+    ids=["wrong", "not there", "a count with a percent sign", "a hundred more", "a thousand more", "a thousand times", "points of counts", "two letters", "letters of the inputs", "another unit", "a settled decimal sign", "a settled decimal sign in a share", "a wrong sum of thousands", "a settled decimal sign in the claim", "two meanings", "sign left out", "wrong thousands", "the plain one", "two meanings of the result",
+         "two scales added", "two scales added, no letter", "a scale in the claim that is not that of the numbers", "a share of two scales", "a part with another scale", "two units added", "two scales divided", "too large by scale"],
 )  # fmt: skip
 def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given, code):
     found = one(text, claimed, text, calculations=[given])
@@ -762,7 +760,19 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
         ("It was $150M for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150M", b="3"), "number_unclear"),
         ("It was 5 m for 2 t.", None, "That is 2.5 each.", calculation("2.5", "a / b", a="5 m", b="2 t"), "number_unclear"),
         ("It was 150 m for 3 of them.", None, "That is 50 each.", calculation("50", "a / b", a="150 m", b="3"), "number_from_calculation"),
-        ("It was $150M for 3 of them.", None, "That is $50M each.", calculation("50", "a / b", a="150M", b="3"), "number_unclear"),
+        ("It was $150M for 3 of them.", None, "That is $50M each.", calculation("50", "a / b", a="150", b="3"), "number_from_calculation"),
+        ("It was $150 and then $200.", None, "Up by $50M.", calculation("50", "b - a", a="150", b="200"), "number_unclear"),
+        ("It was 12M of 1000.", None, "That is 1.2%.", calculation("1.2%", "a / b * 100", a="12", b="1000"), "number_unclear"),
+        # Metres and tonnes beside a scale.
+        ("Laying costs €2k per metre for 150 m.", None, "That makes €300k.", calculation("300", "a * b", a="2", b="150"), "number_from_calculation"),
+        ("The pipe cost €30k for 150 m.", None, "That is €0.2k per metre.", calculation("0.2k", "a / b", a="30k", b="150 m"), "number_from_calculation"),
+        ("The pipe cost €30k for 150 m.", None, "That is €200 per metre.", calculation("200", "a / b", a="30k", b="150 m"), "number_unclear"),
+        ("5 t 共3万元。", None, "每吨0.6万元。", calculation("0.6万", "a / b", a="3万", b="5 t"), "number_from_calculation"),
+        ("It cost $30B for 150 m people.", None, "That is $200 each.", calculation("200", "a / b", a="30B", b="150 m"), "number_unclear"),
+        # The factor between two scales, written out.
+        ("It cost $30B for 150M people.", None, "That is $200 each.", calculation("200", "a * 1000 / b", a="30B", b="150M"), "number_unclear"),
+        ("It was $1.2B, then $300M.", None, "Together $1.5B.", calculation("1.5B", "a + b / 1000", a="1.2B", b="300M"), "number_unclear"),
+        ("It was $1.2B, then $300M.", None, "Together $1,500M.", calculation("1,500M", "a * 1000 + b", a="1.2B", b="300M"), "number_unclear"),
         ("It was $150M for 3M people.", None, "That is $50 each.", calculation("50", "a / b", a="150M", b="3M"), "number_from_calculation"),
         ("It sold 3 at $50M each.", None, "Together $150M.", calculation("150M", "a * b", a="3", b="50M"), "number_from_calculation"),
         # What is left of two percentages may be one, and their difference is one of points.
@@ -772,7 +782,9 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
         ("It was 60%.", None, "The other 40% stayed.", calculation("40", "100 - a", a="60"), "number_from_calculation"),
     ],
     ids=["open", "comma around", "point around", "comma around, read with a point", "comma in the claim only", "comma in both", "no letter in the claim", "no letter in the claim, given", "a letter only in the claim",
-         "a word in the claim", "a word in the claim, left out", "a letter in the claim", "a letter in the claim, left out", "a small letter and a word", "two letters", "two letters, rounded", "two letters in a ratio", "two signs", "a letter and thousands", "a letter for each of many", "a letter of one input left out", "two units in a ratio", "a unit left out", "a letter for each of three", "a ratio of letters", "a letter in a product",
+         "a word in the claim", "a word in the claim, left out", "a letter in the claim", "a letter in the claim, left out", "a small letter and a word", "two letters", "two letters, rounded", "two letters in a ratio", "two signs", "a letter and thousands", "a letter for each of many", "a letter of one input left out", "two units in a ratio", "a unit left out", "a letter for each of three", "a letter only in the claim, left out", "a letter of one input",
+         "a price per metre times metres", "a price per metre", "a price per metre without its scale", "a price per tonne", "a small letter as a scale", "a factor between two scales", "a factor in a sum", "a factor before a sum",
+         "a ratio of letters", "a letter in a product",
          "left or difference", "with its sign", "a thousand is no hundred", "rest of a hundred"],
 )  # fmt: skip
 def test_a_calculation_that_fits_only_by_an_open_reading_is_unclear(text, quoted, claimed, given, expected):
