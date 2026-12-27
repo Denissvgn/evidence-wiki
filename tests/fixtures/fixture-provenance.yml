@@ -540,3 +540,34 @@ fixtures:
     transformations: Only the paragraphs that the tests need, as plain text without tables, figures and formulas; hyphens at line ends removed.
     shipped_paths:
       - tests/fixtures/labelled-pairs/passages/climate-japan.ja.json
+  - stable_id: recorded-runs-prices
+    classification: redistributable_third_party
+    source_work: "Questions by the project and what a language model answered, with quotes from: Consumer price inflation, UK: September 2026 and October 2026. Statistical bulletins, 2026"
+    origin_url: https://www.ons.gov.uk/economy/inflationandpriceindices/bulletins/consumerpriceinflation/october2026
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Office for National Statistics"
+    license: OGL-UK-3.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Single sentences, quoted by the model beside statements of its own.
+    shipped_paths:
+      - tests/fixtures/recorded-runs/drivers.json
+      - tests/fixtures/recorded-runs/prices.json
+  - stable_id: recorded-runs-overweight
+    classification: redistributable_third_party
+    source_work: "A question by the project and what a language model answered, with quotes from: Übergewicht und Adipositas bei Erwachsenen in Deutschland – Ergebnisse der Studie GEDA 2019/2020-EHIS. Journal of Health Monitoring 7(3), Robert Koch-Institut, 2022"
+    origin_url: https://edoc.rki.de/handle/176904/10231
+    created_at: 2026-12-27
+    retrieved_at: 2026-12-27
+    copyright_holder: "Anja Schienkiewitz, Ronny Kuhnert, Miriam Blume, Gert B.M. Mensink"
+    license: CC-BY-4.0
+    license_url: tests/fixtures/labelled-pairs/SOURCES.md
+    terms_url: https://creativecommons.org/licenses/by/4.0/
+    redistribution_permission: true
+    attribution: Title, authors, source and licence are in tests/fixtures/labelled-pairs/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Single sentences, quoted by the model beside statements of its own.
+    shipped_paths:
+      - tests/fixtures/recorded-runs/overweight.json

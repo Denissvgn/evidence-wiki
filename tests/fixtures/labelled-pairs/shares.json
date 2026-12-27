@@ -8,18 +8,18 @@
  },
  "correct": {
   "note": {
-   "number_from_calculation": 66,
+   "number_from_calculation": 65,
    "number_only_in_source": 7,
    "number_rounded": 11
   },
   "pairs": {
-   "note": 81,
+   "note": 80,
    "nothing": 391,
-   "unclear": 38
+   "unclear": 39
   },
   "unclear": {
    "number_looks_computed": 1,
-   "number_unclear": 34,
+   "number_unclear": 35,
    "quote_ambiguous": 1,
    "quote_follows_negation": 2
   }
@@ -37,9 +37,9 @@
    "unclear": 26
   },
   "digit changed": {
-   "note": 58,
-   "problem": 209,
-   "unclear": 68
+   "note": 57,
+   "problem": 208,
+   "unclear": 70
   },
   "digits in the wrong order": {
    "note": 27,
@@ -53,11 +53,12 @@
   "no percent sign": {
    "note": 3,
    "nothing": 1,
-   "problem": 3,
-   "unclear": 55
+   "problem": 1,
+   "unclear": 57
   },
   "percent sign added": {
-   "problem": 19,
+   "note": 1,
+   "problem": 18,
    "unclear": 191
   },
   "quote cut in a number": {
@@ -73,9 +74,9 @@
   },
   "swap": {
    "note": 5,
-   "nothing": 122,
+   "nothing": 121,
    "problem": 4,
-   "unclear": 12
+   "unclear": 13
   },
   "unit": {
    "nothing": 15,

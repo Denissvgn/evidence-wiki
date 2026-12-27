@@ -33,8 +33,14 @@ OPEN_SCALES = {
     "百": 2, "千": 3, "万": 4, "萬": 4, "百万": 6, "百萬": 6, "千万": 7, "千萬": 7, "亿": 8, "億": 8,
 }  # fmt: skip
 PERCENT_SIGNS = "%％"
-PERCENT_WORDS = ("percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent")
-POINT_WORDS = ("percentage point", "percentage points", "pp")
+PERCENT_WORDS = (
+    "percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent", "por ciento",
+)  # fmt: skip
+POINT_WORDS = (
+    "percentage point", "percentage points", "pp", "prozentpunkt", "prozentpunkte", "prozentpunkten",
+    "point de pourcentage", "points de pourcentage", "punto porcentual", "puntos porcentuales",
+    "процентный пункт", "процентного пункта", "процентных пункта", "процентных пунктов",
+)  # fmt: skip
 # English, Russian, German, French and Spanish, each name once. One in small letters also counts with a capital ("mai" is
 # French and German), and a short one that is written here with a point only with it ("Okt. 2020"). Those that end a
 # sentence as another word are left out, such as "ago." and "mar.".
@@ -293,8 +299,9 @@ def number_meant(given: Number, numbers: Iterable[Number]) -> Number | None:
     """Which number of a text ``given`` stands for, as that text has it. ``numbers`` are those of the text.
 
     That is the same number or, where there is none, the only one that has its digits and goes on with a percent sign, a
-    scale word or a unit: ``25`` stands for ``25%`` or ``25 million``. Of several ways to write that number, the one with
-    as many decimals as ``given`` counts, then the one with the fewest.
+    scale word or a unit: ``25`` stands for ``25%`` or ``25 million``. ``3.4%`` stands for ``3.4 percentage points`` too,
+    and for ``3.4`` where the text says no more. Of several ways to write that number, the one with as many decimals as
+    ``given`` counts, then the one with the fewest.
     """
     numbers = [number for number in numbers if number.kind not in ("date", "time")]
     found = [number for number in numbers if compare_numbers(given, number) == SAME] or _going_on(given, numbers)
@@ -312,16 +319,24 @@ def by_scale(number: Number) -> Number:
 
 
 def _going_on(given: Number, numbers: Iterable[Number]) -> list[Number]:
-    """The ways to write the only number that has the digits of ``given`` and goes on with a sign or a word."""
-    if given.kind != "number" or given.mark:
+    """The ways to write the only number that has the digits of ``given`` and goes on in another way."""
+    if given.mark:
         return []
     readings, digits = {given.value, *given.others}, _digits_in(given)
     found: dict[tuple[Any, ...], list[Number]] = {}
     for number in numbers:
-        goes_on = number.kind in ("percent", "points") or number.mark.isalpha() or number.text[-1:].isalpha()
-        if goes_on and _digits_in(number) == digits and not readings.isdisjoint((number.value, *number.others)):
+        if _digits_in(number) == digits and not readings.isdisjoint((number.value, *number.others)):
             found.setdefault((number.kind, number.mark, number.value), []).append(number)
-    return next(iter(found.values())) if len(found) == 1 else []
+    if given.kind == "number":
+        ways = [
+            one
+            for one in found.values()
+            if one[0].kind != "number" or one[0].mark.isalpha() or one[0].text[-1:].isalpha()
+        ]
+    else:
+        signs = [one for one in found.values() if one[0].kind != "number"]
+        ways = signs or [one for one in found.values() if not one[0].mark]
+    return ways[0] if len(ways) == 1 else []
 
 
 def _digits_in(number: Number) -> str:

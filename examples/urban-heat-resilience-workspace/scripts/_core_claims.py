@@ -141,7 +141,10 @@ FINDINGS = {
          "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
          "The calculation cannot be read, uses more than + - * / and the numbers 100 and 1000, or does not use every input."),
-        ("calculation_unused", "problem", "exact", "record_calculation", "The text does not hold the result of the calculation."),
+        ("calculation_unused", "problem", "exact", "record_calculation",
+         "The text does not hold the result of the calculation, and has a number that the evidence does not show."),
+        ("calculation_not_needed", "note", "exact", "record_calculation",
+         "The text does not hold the result of the calculation, but the evidence shows every number of it."),
         ("answer_blank", "problem", "exact", "fix_claim", "The answer has no text."),
         ("sentence_uncited", "problem", "guess", "fix_claim", "The sentence or table row cites no fact."),
         ("citation_unknown", "problem", "exact", "fix_claim", "The citation names a number that no fact has."),
@@ -240,9 +243,11 @@ def sentences(text: str, start: int = 0, end: int | None = None) -> list[tuple[i
 
     A sentence ends at ``.``, ``!``, ``?``, ``…`` or their Chinese and Japanese forms, at an empty line, and before
     the item of a list, a heading or a table row. The point of an abbreviation, an initial, a decimal, a list number
-    or an ordinal as in "am 14. März" does not end one.
+    or an ordinal as in "am 14. März" does not end one. The two places are read like those of a slice.
     """
-    end = len(text) if end is None else end
+    start, end, _ = slice(start, end).indices(len(text))
+    if start >= end:
+        return []
     found, at = [], start
     first = _BLANKS.match(text, at, end).end()  # once for each sentence, however many points it has
     for match in _SENTENCE_END.finditer(text, start, end):
@@ -368,16 +373,34 @@ class _Part:
         """A form that shows what stands beside the part, and where the part starts and ends in it.
 
         In the form as written that is the whole text. Where normalizing joins the part to what stands beside it, the
-        sentences at its ends count as well.
+        whole word there counts as well.
         """
         if step == 0:
             return self._raw
         form, before, inside = self._whole.form(step), self._before.form(step), self._inside.form(step)
-        return (
-            form,
-            len(before) if form.startswith(before) else 0,
-            len(inside) if form.startswith(inside) else len(form),
-        )
+        start, end = _shared(form, before), _shared(form, inside)
+        raw, first, last = self._raw
+        if start < len(before) or (_in_a_word(form, start) and not _in_a_word(raw, first)):
+            start = form.rfind(" ", 0, start) + 1
+        if end < len(inside) or (_in_a_word(form, end) and not _in_a_word(raw, last)):
+            end = form.find(" ", end)
+        return form, start, end if end >= 0 else len(form)
+
+
+def _in_a_word(text: str, at: int) -> bool:
+    return 0 < at < len(text) and text[at - 1].isalnum() and text[at].isalnum()
+
+
+def _shared(one: str, other: str) -> int:
+    """How many characters two texts have in common at their start."""
+    low, high = 0, min(len(one), len(other))
+    while low < high:
+        middle = (low + high + 1) // 2
+        if one[low:middle] == other[low:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    return low
 
 
 class _Source:
@@ -436,6 +459,23 @@ def _finding(
         "place": {"path": path, "start": start, "end": end, "text": text},
         "seen": seen,
     }
+
+
+def _with_unneeded(
+    findings: list[dict[str, Any]], numbers: list[Number], rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The findings about a text, where a result that it lacks is only a note if none of its numbers needs one.
+
+    ``rows`` say where each of its ``numbers`` was found; there are none if nobody looked.
+    """
+    if len(rows) < len(numbers) or any(row["found"] not in ("evidence", "rounded", "calculation") for row in rows):
+        return findings
+    return [
+        _finding("calculation_not_needed", finding["place"]["path"])
+        if finding["code"] == "calculation_unused"
+        else finding
+        for finding in findings
+    ]
 
 
 def _rank(level: str) -> int:
@@ -695,7 +735,7 @@ class _Evidence:
             unseen = not source.complete and "hint" in location and source.lacks(location["hint"])
             self._note("anchor_not_in_given_part" if unseen else "anchor_not_found", "location")
         hit, broken = _look_up(source, self.quote, part)
-        if part is not None and hit is None and broken is None and any(_look_up(source, self.quote)):
+        if part is not None and hit is None and broken is None and _look_up(source, self.quote)[0] is not None:
             self._note("quote_not_at_anchor", "location")
             return
         self.may_stand = hit is None and not source.complete
@@ -1045,6 +1085,7 @@ def _calculation(
     ):
         return "calculation_not_allowed", None, False
     inputs: dict[str, tuple[Number, Any]] = {}
+    of_percents, certain = False, True
     for name, plain in neutral.items():
         source = given["inputs"][name]
         number, shown = _one_number(source["number"]), evidence.get(source[key])
@@ -1054,10 +1095,12 @@ def _calculation(
         if meant is None:
             return "calculation_input_not_found", None, False
         inputs[plain] = meant, shown
+        of_percents |= bool({number.kind, meant.kind} & {"percent", "points"})
+        certain &= number.kind == "number" or meant.kind != "number"  # else the evidence does not show the sign
     named = number_meant(stated, numbers)
     standing: str | None = SAME
-    if named is not None and compare_numbers(stated, named) != SAME:
-        standing = _may_stand_for(named, [number for number, _ in inputs.values()], expression)
+    if named is not None:
+        standing = _may_stand_for(stated, named, of_percents, expression)
         named = None if standing is None else named
     try:
         relation = _gives_with_letters(expression, inputs, stated if named is None else named)
@@ -1069,24 +1112,24 @@ def _calculation(
         return "calculation_wrong", None, False
     if named is None:
         return "calculation_unused", None, False
-    return None, named, standing == relation == SAME
+    return None, named, certain and standing == relation == SAME
 
 
-def _may_stand_for(named: Number, inputs: list[Number], expression: str) -> str | None:
-    """Whether the digits of a result can stand for a number of the text that goes on with a sign or a word.
+def _may_stand_for(stated: Number, named: Number, of_percents: bool, expression: str) -> str | None:
+    """Whether a result can stand for a number of the text, which may go on with another sign or word.
 
-    A sum of counts is no percentage, whatever the text says. Between two percentages lie percentage points, but what is
-    left of them can be a percentage ("the other 10%"), so that is ``unclear``. Whether a scale fits, the calculation
-    itself shows.
+    ``of_percents`` says that some input is a percentage. A sum of counts is none, whatever the text says. Between two
+    percentages lie percentage points, but what is left of them can be a percentage ("the other 10%"), so that is
+    ``unclear``. So are points as a share of something. Whether a scale fits, the calculation itself shows.
     """
-    if named.kind in ("percent", "points"):
-        if _TIMES_A_HUNDRED.search(expression):
-            return SAME
-        if not any(number.kind in ("percent", "points") for number in inputs):
-            return None
-        left = named.kind == "percent" and "-" in expression and _HUNDRED.search(expression) is None
-        return UNCLEAR if left else SAME
-    return SAME
+    if named.kind == "number" or (stated.kind == "points" and named.kind == "percent"):
+        return SAME if stated.kind == "number" else UNCLEAR
+    shares = _TIMES_A_HUNDRED.search(expression) is not None
+    if not of_percents:
+        return SAME if shares else None
+    if named.kind == "points":
+        return UNCLEAR if shares else SAME
+    return UNCLEAR if not shares and "-" in expression and _HUNDRED.search(expression) is None else SAME
 
 
 def _gives(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number) -> str | None:
@@ -1326,6 +1369,7 @@ def _check_claim(claim: dict[str, Any], path: str, sources: dict[str, _Source]) 
         named = [sources[name] for name in dict.fromkeys(names) if name in sources]
         rows, found = _Numbers([item.numbers for item in near.values()], results, named).check(text, f"{path}/text")
         findings += found
+    findings = _with_unneeded(findings, stated, rows)
     checks = {"quotes": evidence, "comparisons": compared, "numbers": rows, "calculations": claim["calculations"]}
     gaps = {
         "hedges": evidence,
@@ -2107,7 +2151,7 @@ def _over_a_limit(request: dict[str, Any]) -> dict[str, Any] | None:
     )
     for given in (*claims, *statements):
         found = len(read_numbers(given["text"]))
-        names = given.get("sources") or {
+        names = set(given.get("sources", ())) or {
             name for item in given.get("evidence", ()) for name in (item["source"], *item["absent_from"])
         }
         numbers += found

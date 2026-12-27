@@ -936,7 +936,7 @@ def check_answer(request: Any) -> dict[str, Any]:
     if not read.units:
         findings.append(_core_claims._finding("answer_blank", "/answer"))
     rows, found = _judge(request["answer"], read, facts, results)
-    findings += found
+    findings = _core_claims._with_unneeded(findings + found, read.numbers, rows)
     calculated = bool(request["calculations"])
     checks = {"citations": True, "numbers": rows, "calculations": calculated}
     return _core_requests.result(

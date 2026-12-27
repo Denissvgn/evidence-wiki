@@ -1,0 +1,348 @@
+{
+ "question": "How did consumer price inflation in the UK change from September to October 2026, and what drove the change?",
+ "language": "English",
+ "sources": {
+  "october": "prices-2026-10.en",
+  "september": "prices-2026-09.en"
+ },
+ "passages": {
+  "width": 1200,
+  "count": 16
+ },
+ "claims": 10,
+ "sentences": 5,
+ "answers": [
+  {
+   "claims": [
+    {
+     "id": "cpi-rate-up",
+     "text": "The UK CPI annual rate rose to 3.6% in October 2026 from 3.5% in September 2026.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The Consumer Prices Index (CPI) rose by 3.6% in the 12 months to October 2026, up from 3.5% the previous month.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "cpih-rate-up",
+     "text": "The UK CPIH annual rate rose to 3.7% in October 2026 from 3.6% in September 2026.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The Consumer Prices Index including owner occupiers’ housing costs (CPIH) rose by 3.7% in the 12 months to October 2026, up from 3.6% the previous month.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "transport-up",
+     "text": "The transport division's annual price rise increased to 7.5% in October 2026 from 6.6% in September, the largest upward contribution to the change.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Prices in the transport division rose overall by 7.5% in the 12 months to October 2026, up from 6.6% the previous month",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The largest upward contribution came from transport, particularly motor fuels.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "motor-fuel-up",
+     "text": "Overall motor fuel prices rose 33.2% over the 12 months to October 2026, up from 29.8% the previous month.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "These movements resulted in overall motor fuel prices rising by 33.2% in the 12 months to October 2026, compared with a rise of 29.8% the previous month.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "petrol-rise",
+     "text": "The average price of petrol rose by 5.2 pence per litre between September and October 2026, to 174.7 pence per litre.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The average price of petrol rose by 5.2 pence per litre between September and October 2026.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The average price stood at 174.7 pence per litre in October 2026.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "tobacco-up",
+     "text": "Prices in the alcohol and tobacco division rose 4.5% in the 12 months to October 2026, up from 2.5% in September, partly because of a rise in tobacco prices.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Prices in the alcohol and tobacco division rose by 4.5% in the 12 months to October 2026, up from 2.5% in the 12 months to September.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The rise in the 12-month rate reflected an upward effect from tobacco, where prices rose by 5.2% between September and October 2026",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "food-down",
+     "text": "The 12-month inflation rate for food and non-alcoholic beverages fell to 0.9% in October 2026 from 1.3% in September.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The 12-month inflation rate for food and non-alcoholic beverages was 0.9% in October 2026, down from 1.3% in September",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "restaurants-down",
+     "text": "Prices in the restaurants and hotels division rose 3.4% in the 12 months to October 2026, down from 3.8% in September, the largest offsetting downward contribution.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Prices in the restaurants and hotels division rose by 3.4% in the 12 months to October 2026, down from 3.8% in the 12 months to September 2026.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The largest offsetting downward contribution came from restaurants and hotels.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "electricity-vat",
+     "text": "Electricity prices fell 0.8% over the year to October 2026, helped by the reduction of VAT on electricity from 5% to 0% from 1 October 2026, while gas prices rose 6.3%.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The government’s announcement that Value Added Tax (VAT) on electricity would be reduced from 5% to 0% from 1 October 2026 contributed to this downward effect.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "This contributed to the 6.3% rise in gas prices, compared with a rise of 0.9% a year ago.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "core-cpi-flat",
+     "text": "Core CPI, which excludes energy, food, alcohol and tobacco, was 2.8% in the 12 months to October 2026, little changed from September.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Core CPI (CPI excluding energy, food, alcohol, and tobacco) rose by 2.8% in the 12 months to October 2026, little changed from September",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    }
+   ]
+  },
+  {
+   "claims": [
+    {
+     "id": "cpi-rate-up",
+     "text": "The UK CPI annual rate rose to 3.6% in October 2026 from 3.5% in September 2026.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The Consumer Prices Index (CPI) rose by 3.6% in the 12 months to October 2026, up from 3.5% the previous month.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "cpih-rate-up",
+     "text": "The UK CPIH annual rate rose to 3.7% in October 2026 from 3.6% in September 2026.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The Consumer Prices Index including owner occupiers’ housing costs (CPIH) rose by 3.7% in the 12 months to October 2026, up from 3.6% the previous month.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "transport-up",
+     "text": "The transport division's annual price rise increased to 7.5% in October 2026 from 6.6% in September, the largest upward contribution to the change.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Prices in the transport division rose overall by 7.5% in the 12 months to October 2026, up from 6.6% the previous month",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The largest upward contribution came from transport, particularly motor fuels.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "motor-fuel-up",
+     "text": "Overall motor fuel prices rose 33.2% over the 12 months to October 2026, up from 29.8% the previous month.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "These movements resulted in overall motor fuel prices rising by 33.2% in the 12 months to October 2026, compared with a rise of 29.8% the previous month.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "petrol-rise",
+     "text": "The average price of petrol rose by 5.2 pence per litre between September and October 2026, to 174.7 pence per litre.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The average price of petrol rose by 5.2 pence per litre between September and October 2026",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The average price stood at 174.7 pence per litre in October 2026.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "tobacco-up",
+     "text": "Prices in the alcohol and tobacco division rose 4.5% in the 12 months to October 2026, up from 2.5% in September, partly because of a rise in tobacco prices.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Prices in the alcohol and tobacco division rose by 4.5% in the 12 months to October 2026, up from 2.5% in the 12 months to September.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The rise in the 12-month rate reflected an upward effect from tobacco, where prices rose by 5.2% between September and October 2026",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "food-down",
+     "text": "The 12-month inflation rate for food and non-alcoholic beverages fell to 0.9% in October 2026 from 1.3% in September.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The 12-month inflation rate for food and non-alcoholic beverages was 0.9% in October 2026, down from 1.3% in September",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "restaurants-down",
+     "text": "Prices in the restaurants and hotels division rose 3.4% in the 12 months to October 2026, down from 3.8% in September, the largest offsetting downward contribution.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Prices in the restaurants and hotels division rose by 3.4% in the 12 months to October 2026, down from 3.8% in the 12 months to September 2026.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "The largest offsetting downward contribution came from restaurants and hotels.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "electricity-vat",
+     "text": "Electricity prices fell 0.8% over the year to October 2026, helped by the reduction of VAT on electricity from 5% to 0% from 1 October 2026, while gas prices rose 6.3%.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "The government’s announcement that Value Added Tax (VAT) on electricity would be reduced from 5% to 0% from 1 October 2026 contributed to this downward effect.",
+       "location": null,
+       "absent_from": []
+      },
+      {
+       "source": "october",
+       "quote": "This contributed to the 6.3% rise in gas prices, compared with a rise of 0.9% a year ago.",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "core-cpi-flat",
+     "text": "Core CPI, which excludes energy, food, alcohol and tobacco, was 2.8% in the 12 months to October 2026, little changed from September.",
+     "evidence": [
+      {
+       "source": "october",
+       "quote": "Core CPI (CPI excluding energy, food, alcohol, and tobacco) rose by 2.8% in the 12 months to October 2026, little changed from September",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    }
+   ]
+  },
+  {
+   "answer": "UK CPI annual inflation rose from 3.5% in September 2026 to 3.6% in October 2026, and CPIH rose from 3.6% to 3.7% [1, 2]. The main upward driver was transport, whose annual price rise increased from 6.6% to 7.5%, with overall motor fuel prices up 33.2% over the year and petrol rising 5.2 pence per litre to 174.7 pence per litre [3, 4, 5]. Alcohol and tobacco prices also pushed inflation up, rising 4.5% over the year from 2.5% in September, partly because of a rise in tobacco prices [6]. Offsetting this, food and non-alcoholic beverage inflation fell from 1.3% to 0.9%, and restaurants and hotels eased from 3.8% to 3.4%, which was the largest offsetting downward contribution [7, 8]. Electricity prices fell 0.8% over the year, helped by the cut in VAT on electricity from 5% to 0% from 1 October 2026, while core CPI was 2.8%, little changed from September [9, 10].",
+   "calculations": []
+  }
+ ]
+}

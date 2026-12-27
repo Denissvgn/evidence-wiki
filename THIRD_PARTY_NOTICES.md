@@ -55,6 +55,11 @@ International, two under the Open Government Licence v3.0 and one under the Publ
 what was changed. The statements about them in `pairs.jsonl` were written for this project; many are wrong on
 purpose and say nothing about the works or their authors.
 
+`tests/fixtures/recorded-runs/` holds what a language model answered to questions about three of these works, with
+sentences quoted from them: `recorded-runs-prices` (Open Government Licence v3.0) and `recorded-runs-overweight`
+(Creative Commons Attribution 4.0 International). The statements in the answers are the model's, not those of the
+authors.
+
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.
 

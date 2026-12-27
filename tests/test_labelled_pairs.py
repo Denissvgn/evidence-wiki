@@ -50,7 +50,7 @@ def claim(text: str, quotes: Iterable[str], of: str, calculations: Any = (), abs
 
 def checked(sources: list[dict[str, Any]], claims: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     for start in range(0, len(claims), 20):
-        block = [{"id": str(number), **given} for number, given in enumerate(claims[start:start + 20])]
+        block = [{**given, "id": str(number)} for number, given in enumerate(claims[start:start + 20])]
         result = CLAIMS.check_claims({"schema_version": "evidence-check-claims-request/v1", "sources": sources, "claims": block})
         assert result["refusal"] is None, result["refusal"]
         yield from result["claims"]

@@ -1,0 +1,142 @@
+{
+ "question": "Wie häufig sind Übergewicht und Adipositas bei Erwachsenen in Deutschland, wie viele Prozentpunkte liegen zwischen Frauen und Männern, und um wie viel haben sich die Anteile seit 2012 geändert?",
+ "language": "German",
+ "sources": {
+  "studie": "overweight.de"
+ },
+ "passages": {
+  "width": 700,
+  "count": 12
+ },
+ "claims": 8,
+ "sentences": 5,
+ "answers": [
+  {
+   "claims": [
+    {
+     "id": "uebergewicht-2012",
+     "text": "Im Jahr 2012 lag der Anteil der Erwachsenen mit Übergewicht einschließlich Adipositas bei 53,0 %.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "Sie lag 2012 bei 53,0 % (Frauen 46,3 %, Männer 59,7 %)",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "uebergewicht-aktuell",
+     "text": "Aktuell sind in Deutschland insgesamt 53,5 % der Bevölkerung von Übergewicht einschließlich Adipositas betroffen.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "In Deutschland sind insgesamt 53,5 % der Bevölkerung (46,6 % der Frauen und 60,5 % der Männer) von Übergewicht (einschließlich Adipositas) betroffen",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "adipositas-anteil",
+     "text": "Bei 19,0 % der Erwachsenen liegt eine Adipositas vor.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "Bei 19,0 % der Erwachsenen liegt eine Adipositas vor",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "geschlechterunterschied-uebergewicht",
+     "text": "Bei Übergewicht einschließlich Adipositas liegen Männer 13,9 Prozentpunkte über den Frauen.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "In Deutschland sind insgesamt 53,5 % der Bevölkerung (46,6 % der Frauen und 60,5 % der Männer) von Übergewicht (einschließlich Adipositas) betroffen",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": [
+      {
+       "result": "13,9 %",
+       "expression": "men - women",
+       "inputs": {
+        "men": {
+         "evidence_index": 0,
+         "number": "60,5 %"
+        },
+        "women": {
+         "evidence_index": 0,
+         "number": "46,6 %"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "adipositas-frauen-anstieg",
+     "text": "Die Adipositasprävalenz bei Frauen ist seit GEDA 2012 um 2,5 Prozentpunkte gestiegen.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "die Adipositasprävalenz seit GEDA 2012 sowohl bei Frauen (+ 2,5 Prozentpunkte)",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "adipositas-maenner-anstieg",
+     "text": "Die Adipositasprävalenz bei Männern ist seit GEDA 2012 um 2,1 Prozentpunkte gestiegen.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "als auch bei Männern (+ 2,1 Prozentpunkte) weiter angestiegen",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "uebergewicht-unveraendert",
+     "text": "Die Prävalenz von Übergewicht einschließlich Adipositas ist im Vergleich zu GEDA 2012 unverändert.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "Im Vergleich zu GEDA 2012 ist die Prävalenz von Übergewicht unverändert",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    },
+    {
+     "id": "adipositas-knapp-13-millionen",
+     "text": "Derzeit haben knapp 13 Millionen Erwachsene in Deutschland eine Adipositas.",
+     "evidence": [
+      {
+       "source": "studie",
+       "quote": "Demnach haben derzeit knapp 13 Millionen Erwachsene in Deutschland eine Adipositas",
+       "location": null,
+       "absent_from": []
+      }
+     ],
+     "calculations": []
+    }
+   ]
+  },
+  {
+   "answer": "Im Jahr 2012 lag der Anteil der Erwachsenen mit Übergewicht einschließlich Adipositas bei 53,0 %, aktuell sind es 53,5 % [1, 2]. Adipositas haben aktuell 19,0 % der Erwachsenen, das sind knapp 13 Millionen Menschen [3, 8]. Männer liegen beim Übergewicht einschließlich Adipositas 13,9 Prozentpunkte über den Frauen [4]. Seit GEDA 2012 ist die Adipositasprävalenz bei Frauen um 2,5 Prozentpunkte und bei Männern um 2,1 Prozentpunkte gestiegen [5, 6]. Die Prävalenz von Übergewicht einschließlich Adipositas ist im Vergleich zu GEDA 2012 unverändert [7].",
+   "calculations": []
+  }
+ ]
+}

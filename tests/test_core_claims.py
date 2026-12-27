@@ -254,6 +254,31 @@ def test_a_passage_that_ends_inside_a_number_or_word_does_not_make_it_whole(quot
     assert codes(check([source("s", text)], claim("x", quote("s", "SAID THAT IT WAS", location)))[0]) == []
 
 
+def test_a_quote_that_stands_only_inside_a_longer_word_elsewhere_is_not_found():
+    text = "# One\nA new pump.\n# Two\nAn inefficient pump."
+    for location, expected in (({"hint": "One"}, "quote_not_found"), ({"hint": "Two"}, "quote_cuts_word"), (None, "quote_cuts_word")):
+        assert codes(check([source("s", text)], claim("x", quote("s", "efficient pump", location)))[0]) == [expected]
+    given = [source("s", text, complete=False)]
+    assert codes(check(given, claim("x", quote("s", "efficient pump", {"hint": "One"})))[0]) == ["quote_not_in_given_part"]
+
+
+@pytest.mark.parametrize(
+    "text, first, last, inside, outside",
+    [
+        # Normalizing joins what stands on both sides of the edge; the word there belongs to the location, no more.
+        ("Costs rose for the equip-\nment in May.", "\nment", None, "equipment in May", "Costs rose for"),
+        ("Costs rose for the equip-\nment in May.", "Costs", "ment", "rose for the equipment", "in May"),
+        ("Pumps were tested in the cafe\u0301 on Monday.", "\u0301", None, "CAFÉ ON MONDAY", "PUMPS WERE TESTED"),
+        ("Pumps were tested in the cafe\u0301 on Monday.", "Pumps", "\u0301", "IN THE CAFÉ", "ON MONDAY"),
+        ("Costs rose for equip-\nment", "Costs", "ment", "rose for equipment", "never"),
+    ],
+)  # fmt: skip
+def test_the_word_at_the_edge_of_a_location_belongs_to_it(text, first, last, inside, outside):
+    location = {"text_index": 0, "start": text.index(first), "end": text.index(last) if last else len(text)}
+    assert codes(check([source("s", text)], claim("x", quote("s", inside, location)))[0]) in ([], ["quote_short"])
+    assert codes(check([source("s", text)], claim("x", quote("s", outside, location)))[0])[0] in ("quote_not_at_anchor", "quote_not_found")
+
+
 def test_a_position_in_a_named_part_counts_from_the_start_of_the_text():
     texts = "The rate is 12 here.", "# One\nother\n# Two\nThe rate is 12 here."
     for location in ({"hint": "Two"}, {"text_index": 1, "start": 12, "end": 38}):
@@ -439,6 +464,10 @@ def test_quotes_agree_with_the_verdict_on_one_quote():
             continue
         verdict = C._core_quotes.verify_quote({}, body, quoted, hint)["result"]
         found = codes(check([source("s", body)], claim("x", quote("s", quoted, hint and {"hint": hint})))[0])
+        if verdict == "quote_not_at_anchor" and "quote_not_found" in found:
+            # Elsewhere it stands only inside a longer word or number.
+            assert {"quote_cuts_word", "quote_cuts_number"} & set(codes(check([source("s", body)], claim("x", quote("s", quoted)))[0]))
+            continue
         assert [code for code in found if code in same] == ([verdict] if verdict in same else []), (body, quoted, hint)
         seen.add(verdict)
     assert seen == same | {"verified", "quote_ambiguous"}
@@ -603,7 +632,12 @@ def test_the_first_source_and_text_with_a_number_is_shown():
             calculation("2.4", "a - b", a="81.5", b="79"),
             ["calculation_input_not_found", "number_looks_computed"],
         ),
-        ("North is ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused"]),
+        # A result that the text lacks matters only where a number of it has no support.
+        ("North is ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
+        ("North has 81.4, South 79.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed"]),
+        ("North has about 81.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_not_needed", "number_rounded"]),
+        ("North has 81.4 %.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused", "number_unclear"]),
+        ("North is 98 ahead.", calculation("2.4", "a - b", a="81.4", b="79"), ["calculation_unused", "number_not_found"]),
         (
             "Together about 100.",
             calculation("100", "a + 1000 / a", a="81.4"),
@@ -777,7 +811,18 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
         ("It sold 3 at $50M each.", None, "Together $150M.", calculation("150M", "a * b", a="3", b="50M"), "number_from_calculation"),
         # What is left of two percentages may be one, and their difference is one of points.
         ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10", "a - b", a="60", b="50"), "number_unclear"),
-        ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10%", "a - b", a="60", b="50"), "number_from_calculation"),
+        ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10%", "a - b", a="60", b="50"), "number_unclear"),
+        ("It was 33.2%, up from 29.8%.", None, "It rose by 3.4 percentage points.", calculation("3.4%", "a - b", a="33.2%", b="29.8%"), "number_from_calculation"),
+        ("Es waren 60,5 % und 46,6 %.", None, "Der Abstand beträgt 13,9 Prozentpunkte.", calculation("13,9 %", "a - b", a="60,5 %", b="46,6 %"), "number_from_calculation"),
+        ("Было 60,5 % и 46,6 %.", None, "Разница — 13,9 процентных пункта.", calculation("13,9 %", "a - b", a="60,5 %", b="46,6 %"), "number_from_calculation"),
+        ("It was 33.2%, up from 29.8%.", None, "It rose by 3.4 points.", calculation("3.4%", "a - b", a="33.2%", b="29.8%"), "number_unclear"),
+        ("It was 33.2%, up from 29.8%.", None, "It rose by 3.4%.", calculation("3.4 pp", "a - b", a="33.2%", b="29.8%"), "number_unclear"),
+        # A relative change is no difference in points, and the reverse.
+        ("It was 3.6%, up from 3.5%.", None, "It rose by 2.9 percentage points.", calculation("2.9", "(a - b) / b * 100", a="3.6%", b="3.5%"), "number_unclear"),
+        ("It was 3.6%, up from 3.5%.", None, "It rose by 2.9%.", calculation("2.9%", "(a - b) / b * 100", a="3.6%", b="3.5%"), "number_from_calculation"),
+        ("It was 9 of 50, then 12 of 50.", None, "It rose by 6 percentage points.", calculation("6", "(a - b) / n * 100", a="12", b="9", n="50"), "number_from_calculation"),
+        # A table leaves the percent signs out.
+        ("CPI 3.6 3.5", None, "It rose by 0.1 percentage points.", calculation("0.1", "a - b", a="3.6%", b="3.5%"), "number_unclear"),
         ("It was 60% and 50%.", None, "The other 10% stayed.", calculation("10", "(a - b) * 1000 / 1000", a="60", b="50"), "number_unclear"),
         ("It was 60%.", None, "The other 40% stayed.", calculation("40", "100 - a", a="60"), "number_from_calculation"),
     ],
@@ -785,7 +830,8 @@ def test_a_calculation_is_not_made_right_by_another_reading(text, claimed, given
          "a word in the claim", "a word in the claim, left out", "a letter in the claim", "a letter in the claim, left out", "a small letter and a word", "two letters", "two letters, rounded", "two letters in a ratio", "two signs", "a letter and thousands", "a letter for each of many", "a letter of one input left out", "two units in a ratio", "a unit left out", "a letter for each of three", "a letter only in the claim, left out", "a letter of one input",
          "a price per metre times metres", "a price per metre", "a price per metre without its scale", "a price per tonne", "a small letter as a scale", "a factor between two scales", "a factor in a sum", "a factor before a sum",
          "a ratio of letters", "a letter in a product",
-         "left or difference", "with its sign", "a thousand is no hundred", "rest of a hundred"],
+         "left or difference", "with its sign", "a difference of percentages", "a difference in German", "a difference in Russian", "points without a word", "a percentage for points", "a relative change as points", "a relative change",
+         "points of counts", "percentages of a table", "a thousand is no hundred", "rest of a hundred"],
 )  # fmt: skip
 def test_a_calculation_that_fits_only_by_an_open_reading_is_unclear(text, quoted, claimed, given, expected):
     assert one(text, claimed, quoted or text, calculations=[given]) == [expected]
@@ -1435,7 +1481,8 @@ CASES = {
     "number_not_in_given_part": ([source("t", TASK, complete=False)], claim("98 seconds", quote("t", SEARCH))),
     "number_not_found": ([T], claim("98 seconds", quote("t", SEARCH))),
     "calculation_not_allowed": ([T], claim("x", quote("t", SEARCH), calculations=[calculation("1", "a / a", a="2.4")])),
-    "calculation_unused": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
+    "calculation_unused": ([source("t", SCORES)], claim("98 ahead", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
+    "calculation_not_needed": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("2.4", "a - b", a="81.4", b="79")])),
     "calculation_input_not_found": ([T], claim("x", quote("t", SEARCH), calculations=[calculation("3.4", "a + b", a="2.4", b="1")])),
     "calculation_wrong": ([source("t", SCORES)], claim("x", quote("t", SCORES), calculations=[calculation("3", "a - b", a="81.4", b="79")])),
     "claim_blank": ([T], claim(" ", quote("t", SEARCH))),
@@ -1550,6 +1597,13 @@ def test_the_work_of_a_request_is_counted_for_every_text_and_quote():
         given = claim("7 " * count, quote("0", "x", None, map(str, range(1, 17))))
         refused = C._over_a_limit(request("check_claims", sources, claims=[given]))
         assert (refused and refused["code"]) == expected
+
+
+def test_a_source_named_twice_by_a_statement_is_searched_once():
+    sources = [source("s", *["x"] * 64)]
+    for names in (["s"], ["s"] * 64):
+        given = request("check_numbers", sources, statements=[{"id": "a", "text": "1 2 3 4 5 6 7 8 9", "sources": names}])
+        assert answer("check_numbers", given)["refusal"] is None, len(names)
 
 
 def test_a_statement_may_name_only_given_sources():
@@ -1818,6 +1872,12 @@ def test_dates_of_many_years_are_not_compared_with_each_other():
         "nowhere"
     }
     assert time.process_time() - started < 5
+
+
+def test_the_places_between_which_sentences_are_looked_for_are_those_of_a_slice():
+    text = "One. Two. Three"
+    for start, end, expected in ((0, None, ["One.", "Two.", "Three"]), (5, 9, ["Two."]), (6, 3, []), (0, 100, ["One.", "Two.", "Three"]), (-5, None, ["Three"]), (99, None, []), (4, 5, [])):
+        assert [text[first:last] for first, last in C.sentences(text, start, end)] == expected, (start, end)
 
 
 def test_blanks_in_front_of_a_sentence_are_gone_through_once():
