@@ -26,13 +26,13 @@ output.write_text(normalize_sources.render_markdown(source, metadata), encoding=
 """
 
 
-def write_ship_ready_vendor_fixture(target: Path) -> None:
+def write_ship_ready_vendor_fixture(target: Path, *, more_text: str = "") -> None:
     source_id = "web:vendor-official-product-spec"
     raw_path = target / "raw" / "web" / "vendor-product.html"
     raw_path.parent.mkdir(parents=True, exist_ok=True)
     raw_path.write_text(
         "<html><head><title>Official product spec</title></head>"
-        "<body>Vendor-controlled product specification.</body></html>\n",
+        f"<body>{' '.join(filter(None, ['Vendor-controlled product specification.', more_text]))}</body></html>\n",
         encoding="utf-8",
     )
     (target / "sources" / "manifest.jsonl").write_text(

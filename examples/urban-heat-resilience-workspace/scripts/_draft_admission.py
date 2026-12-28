@@ -260,7 +260,7 @@ def original_source_paths(root, capture, record, scopes, fingerprint_paths):
         require(relative in capture.files or any(name.startswith(relative + "/") for name in capture.files), "source_original_missing")
 
 
-def _check_evidence(root, config, policy, capture, observed_at, scopes, records, captured, mapped, frozen, normalized_relative, claim, evidence):
+def _check_evidence(root, config, policy, capture, observed_at, scopes, records, captured, mapped, frozen, normalized_relative, claim, evidence, cache):
     normalized, verifier, inventory = sibling("_normalized_contract"), sibling("verify_quotes"), sibling("source_inventory")
     identifier = evidence["source_id"]
     require(identifier in records, "source_not_inventoried")
@@ -297,7 +297,7 @@ def _check_evidence(root, config, policy, capture, observed_at, scopes, records,
     entry = sibling("_strict_evidence").grounding_entry(claim, evidence)
     parsed = verifier.grounding_entries({"grounding": [entry]}, claim["question_slug"])
     require(len(parsed) == 1, "mechanical_grounding_unmatched")
-    mechanical = verifier.verify_entry(captured, mapped, parsed[0])
+    mechanical = verifier.verify_entry(captured, mapped, parsed[0], cache)
     return {"result":"verified" if mechanical["result"] == "verified" else "failed",
         "reason":None if mechanical["result"] == "verified" else "mechanical_grounding_unmatched",
         "record_sha256":evidence["record_sha256"], "usage":decision, "mechanical":mechanical}
@@ -328,6 +328,7 @@ def iter_source_diagnostics(root, config, policy, capture, proposal, observed_at
         frozen = view if _live_view is not None else usage.UsageView(view.state, view.trust, observed_at) if view is not None else None
         mapped, captured_inputs = sibling("coverage_manifest").recovery_materialized_inputs(root, config, capture)
         with captured_inputs.materialize() as captured, publication.authorized_capture(captured, mapped, frozen):
+            cache = sibling("verify_quotes").EvidenceCache()  # the captured records do not change, so each is read once
             for claim in proposal["inventory"]["claims"]:
                 for index, evidence in enumerate(claim["evidence"]):
                     row = {"claim_id":claim["id"], "evidence_index":index, "source_id":evidence["source_id"],
@@ -338,7 +339,7 @@ def iter_source_diagnostics(root, config, policy, capture, proposal, observed_at
                         "semantic_approval":"not_evaluated", "accepted":False}
                     try:
                         checked = _check_evidence(root, config, policy, capture, observed_at, scopes, records,
-                            captured, mapped, frozen, normalized_relative, claim, evidence)
+                            captured, mapped, frozen, normalized_relative, claim, evidence, cache)
                         if fail_fast:
                             require(checked["result"] == "verified", "mechanical_grounding_unmatched")
                         row.update(checked)

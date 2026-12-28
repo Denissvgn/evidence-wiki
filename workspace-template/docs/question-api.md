@@ -432,9 +432,29 @@ still holds from a previous cycle. Both write paths report `grounding_count` and
 Verification is offline and deterministic (`scripts/verify_quotes.py`); it
 performs no network I/O.
 
-Quote form is unchanged: verification normalizes whitespace and case, then checks
-containment against the cited normalized record body, scoped to the
-`location_hint` anchor when one is declared.
+Quote form: verification normalizes whitespace and case, then checks containment
+against the cited normalized record body, scoped to the `location_hint` anchor
+when one is declared. The quote must also stand there whole. A quote that starts
+or ends inside a number or a word is `quote_cut`, as "4 degrees" from "2.4
+degrees" or "effective" from "ineffective". A sign, percent sign or scale word
+that the quote leaves out cuts the number, too.
+
+- A quote that stands whole somewhere in the place it names is not cut, also if
+  it stands cut elsewhere.
+- The entry carries `cut`: `number` or `word`, with a `message` and a
+  `remediation` that hold no text of the source.
+- Only the retained text counts. Where it starts and where it ends cuts nothing.
+  In a record that says it is incomplete, a quote that stands only cut in the
+  retained text is `quote_cut` all the same, and its message says that it may
+  stand whole in the missing part. `claim_checks` calls the same quote
+  `quote_not_in_given_part`: it says what the whole source may hold, the quote
+  check what the retained text shows.
+- The check has limits: a quote of at most 4,096 characters, a record of at most
+  4 MiB with its title, a `location_hint` of at most 512 characters. Over a
+  limit the result stays `verified`, and `claim_checks` says why the claim was
+  not checked. So `verified` does not show that such a quote stands whole.
+- A quote can also change its meaning without cutting anything, for example by
+  leaving out a "not". That does not fail the entry.
 
 Anchor form resolves against `sources/normalized/<safe_source_id>.structured.json`,
 the sidecar the record binds through its `structured_view: {path, content_hash}`
@@ -492,6 +512,7 @@ Per-entry `result` values in the verification report:
 | `quote_ambiguous` | Quote form: the quote occurs more than once within the selected scope. |
 | `anchor_not_found` | Quote form: the declared `location_hint` did not uniquely resolve to a page or section anchor. |
 | `quote_not_at_anchor` | Quote form: the quote is in the record but not at the declared anchor. |
+| `quote_cut` | Quote form: the quote stands there only inside a longer number or word. |
 | `structured_view_missing` | Anchor form: the record declares no structured-view sidecar, or the sidecar file is absent. Includes every text record. |
 | `structured_view_corrupt` | Anchor form: the sidecar fails its hash binding, is unreadable, or is not one JSON object. |
 | `anchor_pointer_not_found` | Anchor form: the pointer resolves to no value in the structured view. |
@@ -527,23 +548,26 @@ entry.
 
 #### Findings of the checks on claims
 
-`verified` says that a quote stands somewhere in the retained text. It does not
-say that the quote stands there whole, or that it holds what the claim states.
+`verified` says that a quote stands whole in the retained text. It does not say
+that it holds what the claim states.
 Beside its results, the report of `verify_quotes.py` therefore carries
 `claim_checks`: what further checks on each claim find, for example a claim that
 says "24 degrees" from a quote that says "2.4 degrees", a quote "4 degrees" cut
 from "2.4 degrees", or a quote that leaves out the "not" in front of it.
 
-**A finding does not block.** `result`, `all_verified`, `overall_result`, the
-exit code, `--write`, answer resolution, lint and publication verdicts are the
-same with and without findings. Do not read `verified` or `ship` as "nothing
-found". No finding does not mean that a claim is true: whether it means the same
-as its quote, and whether a source is right, are not checked.
+**Only one kind of finding blocks: a quote that cuts a number or a word**
+(`quote_cuts_number`, `quote_cuts_word`, named in `blocking`). It blocks through
+the quote check, which gives the entry `quote_cut`. No other finding blocks:
+`result`, `all_verified`, `overall_result`, the exit code, `--write`, answer
+resolution, lint and publication verdicts do not depend on it. A number that no
+quote holds is information. Do not read `verified` or `ship` as "nothing found".
+No finding does not mean that a claim is true: whether it means the same as its
+quote, and whether a source is right, are not checked.
 
 ```json
 "claim_checks": {
-  "blocking": false,
-  "notice": "Findings are information and do not block: ...",
+  "blocking": ["quote_cuts_number", "quote_cuts_word"],
+  "notice": "A quote that cuts a number or a word blocks ...",
   "counts": {"claims": 2, "checked": 1, "partly_checked": 0, "not_checked": 1,
              "problem": 1, "unclear": 0, "note": 0, "questions_not_checked": 0},
   "not_checked_counts": {"hedges": 1, "meaning": 1,
@@ -874,7 +898,7 @@ Per-question record:
 | `answer_summary` | `summary` frontmatter of the answer page, or its first body paragraph. |
 | `source_ids` | Sorted union of question-page and answer-page `source_ids`. |
 | `grounding` | Question-frontmatter claim anchors, passed through as the verifier validated them and tagged with `form`. A quote entry is flat (`claim`, `source_id`, `quote`, optional `location_hint`); an anchor entry nests `anchor: {pointer, expected}`. |
-| `grounding_verification` | Per-claim results from `scripts/verify_quotes.py` — `verified`, `quote_not_found`, `quote_ambiguous`, `anchor_not_found`, `quote_not_at_anchor`, `source_not_normalized`, `structured_view_missing`, `structured_view_corrupt`, `anchor_pointer_not_found`, `anchor_target_not_scalar`, or `anchor_value_mismatch`, each with `form` and `policy` — plus `grounding_count`, `by_form: {quote, anchor}`, and `all_verified`. A question whose grounding is malformed carries the same envelope with a stable `error_code` and `message` instead of taking the export down. |
+| `grounding_verification` | Per-claim results from `scripts/verify_quotes.py` — `verified`, `quote_not_found`, `quote_ambiguous`, `anchor_not_found`, `quote_not_at_anchor`, `quote_cut`, `source_not_normalized`, `structured_view_missing`, `structured_view_corrupt`, `anchor_pointer_not_found`, `anchor_target_not_scalar`, or `anchor_value_mismatch`, each with `form` and `policy` — plus `grounding_count`, `by_form: {quote, anchor}`, and `all_verified`. A question whose grounding is malformed carries the same envelope with a stable `error_code` and `message` instead of taking the export down. |
 | `citations[]` | One entry per source id (below). |
 | `blocked_reason` | Reason for `blocked` questions, else `null`. |
 | `blocking_request_ids` | Question-frontmatter request IDs that explain why the blocked question cannot be answered yet. |

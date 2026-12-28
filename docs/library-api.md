@@ -541,9 +541,12 @@ verdict and `updated_at` are written back to `sources/coverage/<slug>.yml`,
 exactly as the CLI leaves them. `normalize.verify(None)` means `--all`.
 
 The `grounding.verify` report carries `claim_checks`: what further checks on
-claims find, such as a number cut in a quote. It is information. It changes no
-`result`, `all_verified` or `overall_result` and refuses no `write`, so a
-verified report can have findings. `publish_selected` does not carry it.
+claims find, such as a number that no quote holds. One kind blocks, through the
+quote check: a quote that cuts a number or a word gives its entry the `result`
+`quote_cut`, so the report is not verified and `write` is refused. All other
+findings are information. They change no `result`, `all_verified` or
+`overall_result` and refuse no `write`, so a verified report can have findings.
+`publish_selected` does not carry `claim_checks`.
 
 **Local source intake and coverage authoring:**
 
@@ -1800,7 +1803,8 @@ hand. What each does not decide:
   `occurrence_count` (inside the part), `global_occurrence_count` (in the whole
   body), and `message` and `remediation` sentences whose wording may change. The
   quote is taken as given: an empty quote is not refused, and verifies only when the
-  selected part is empty. It does not read the record, which the workspace splits
+  selected part is empty. It finds a quote also inside a longer number or word:
+  `quote_cut` is a result of the workspace check, not of this function. It does not read the record, which the workspace splits
   with its own splitter, and it never answers `source_not_normalized`.
 - `verify_anchor` decides whether a pointer reaches a scalar in a parsed structured
   view that equals an expected value: `resolve_pointer` walks the pointer and

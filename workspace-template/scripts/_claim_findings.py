@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""What the checks on claims find in grounded claims, reported as information.
+"""What the checks on claims find in grounded claims.
 
 ``verify_quotes`` asks whether a quote stands in its record. ``_core_claims.check_claims`` also asks whether it stands
 there whole, what stands in front of it and whether the numbers of the claim are in the evidence. This module hands
-grounded claims to that check and words the answer. No result, verdict, reason or exit code depends on a finding, and
-what cannot be checked is reported with its reason; nothing here ends a command.
+grounded claims to that check and words the answer. One kind of finding also blocks, and it does so through the quote
+check, which asks ``QuoteCuts`` here: a quote that cuts a number or a word. No result, verdict, reason or exit code
+depends on any other finding, and what cannot be checked is reported with its reason; nothing here ends a command.
 
 A quote is looked for as the quote check looks for it: in the body of its record, and in the title only for a location
 hint that means the title. The title is given beside the body all the same, so that a number that stands in it is found.
@@ -17,6 +18,7 @@ import re
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -25,8 +27,11 @@ import _core_claims
 import _core_numbers
 import _core_quotes
 
+# The findings on which something depends: the quote check does not verify a quote that has one.
+BLOCKING = ("quote_cuts_number", "quote_cuts_word")
 NOTICE = (
-    "Findings are information and do not block: no result, verdict, reason or exit code depends on them. "
+    "One kind of finding blocks, through the quote check: a quote that cuts a number or a word does not verify. All "
+    "other findings are information: no result, verdict, reason or exit code depends on them. "
     "verified and ship do not mean that nothing was found, and no finding does not mean that a claim is true: "
     "whether a claim means the same as its quote, and whether a source is right, are not checked."
 )
@@ -145,6 +150,12 @@ class _Record:
         return [self.body] if self.title is None else [self.body, self.title]
 
 
+def _as_record(frontmatter: dict[str, Any], body: str, complete: bool) -> _Record:
+    title = frontmatter.get("title")
+    named = title if isinstance(title, str) and title.strip() else None
+    return _Record(body, named, complete, frontmatter)
+
+
 class _Records:
     """The records of one run, each asked for once."""
 
@@ -163,9 +174,7 @@ class _Records:
                     self._records[source_id] = None, "source_not_normalized"
                 else:
                     frontmatter, body = record
-                    title = frontmatter.get("title")
-                    named = title if isinstance(title, str) and title.strip() else None
-                    self._records[source_id] = _Record(body, named, _complete(frontmatter, body), frontmatter), None
+                    self._records[source_id] = _as_record(frontmatter, body, _complete(frontmatter, body)), None
             except (Exception, SystemExit):
                 self._records[source_id] = None, "record_unreadable"
         return self._records[source_id]
@@ -227,6 +236,44 @@ def _request(batch: list[dict[str, Any]], records: _Records) -> dict[str, Any]:
             for index, claim in enumerate(batch)
         ],
     }
+
+
+class QuoteCuts:
+    """Whether quotes of one record cut a number or a word. What is made of the record serves every quote asked about.
+
+    The record is taken as all there is, also where it says that text is missing from it: a quote verifies against the
+    text that is retained, so what that text cuts is cut, whatever the whole source may hold elsewhere.
+    """
+
+    def __init__(self, frontmatter: dict[str, Any], body: str) -> None:
+        self._record = _as_record(frontmatter, body, True)
+        self._source: _core_claims._Source | None = None
+
+    @cached_property
+    def incomplete(self) -> bool:
+        """Whether the record says that text of its source is missing from it."""
+        return not _complete(self._record.frontmatter, self._record.body)
+
+    def of(self, entry: dict[str, Any]) -> str | None:
+        """``number`` or ``word`` for a quote of this record that stands nowhere whole, else ``None``.
+
+        ``None`` also if the check cannot run, for a limit of the check or a text it cannot read. ``claim_checks``
+        then says why.
+        """
+        source_id = entry["source_id"]
+        try:
+            # The quote alone: the claim beside it and its numbers say nothing about where the quote ends.
+            request = _request([{"text": "", "quotes": [(0, entry)]}], {source_id: (self._record, None)})
+            refused, sources = _core_claims._prepared("check_claims", request)
+            if refused is not None:
+                return None
+            self._source = self._source or sources[source_id]
+            given = request["claims"][0]["evidence"][0]
+            found = _core_claims._Evidence(given, "", {source_id: self._source}).findings
+        except Exception:
+            return None
+        cuts = [finding["code"] for finding in found if finding["code"] in BLOCKING]
+        return cuts[0].removeprefix("quote_cuts_") if cuts else None
 
 
 def _check(batch: list[dict[str, Any]], records: _Records) -> None:
@@ -451,7 +498,7 @@ def _block(questions: Iterable[dict[str, Any]], budget: int | None) -> dict[str,
         if shown or "reason" in question:
             listed.append({**question, "claims": shown})
     return {
-        "blocking": False,
+        "blocking": list(BLOCKING),
         "notice": NOTICE,
         "counts": counts,
         "not_checked_counts": dict(sorted(gaps.items())),
@@ -589,7 +636,7 @@ def text_lines(block: dict[str, Any]) -> list[str]:
     """The block as lines of a text report."""
     counts = block["counts"]
     lines = [
-        "Claim findings (information only; they do not block)",
+        "Claim findings (only a cut number or word blocks, through the quote check)",
         ", ".join(f"{name}={counts[name]}" for name in counts),
     ]
     if block["not_checked_counts"]:

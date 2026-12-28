@@ -51,14 +51,18 @@ These conditions make an answered question `no_ship`:
   least two different source ids. Nothing checks that they are independent of each
   other; see [source-delivery.md](source-delivery.md).
 
-### Findings On Claims Do Not Block
+### Findings On Claims
 
 The plain report (`publication_readiness.py --format json`, or `evidence-wiki
 publication` without `--question`) carries `claim_checks`: what the checks on
-claims find in the grounding of the exported questions, such as a quote cut
-inside a number or a number that no quote holds. It is information only.
-`verdict`, `reasons`, `verdict_reasons` and the exit code do not depend on it, so
-**`ship` does not mean that nothing was found**. Read `claim_checks.counts`, and
+claims find in the grounding of the exported questions, such as a number that no
+quote holds or a quote that leaves out a "not".
+
+**Only a quote that cuts a number or a word blocks**, and it does so through the
+quote check: the entry is `quote_cut`, which is a `grounding` reason like any
+other entry that does not verify. All other findings are information.
+`verdict`, `reasons`, `verdict_reasons` and the exit code do not depend on them,
+so **`ship` does not mean that nothing was found**. Read `claim_checks.counts`, and
 compare each `problem` and `unclear` with the source before you rely on an
 answer. The fields are described under
 [question-api.md](question-api.md#findings-of-the-checks-on-claims).
