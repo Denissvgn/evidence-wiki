@@ -1161,19 +1161,27 @@ step asks a repair worker to draft again. Each redraft is a repair cycle and cos
 as any other model call. It is admitted and reviewed like any other draft. The run
 ends as `abstained` with `unsupported_claim` where `revise` is not permitted or
 granted, no repair cycle is left, a profile with role scopes has no repair role, or
-the worker could be given none of the failing sources. Every other refusal of a
-draft ends the run as before.
+no claim that could be repeated has a failing quote. It ends so as well, without a
+redraft, where a source of the workspace may no longer be used: strict evidence
+then approves no claim. Every other refusal of a draft ends the run as before.
 
-The repair input holds `defects` with code `strict_grounding_failed` and, under
-`refused_claims`, what the refused draft claimed for the questions of its
-original. A claim is repeated only if every source that it and its premises name
-is permitted for that attempt, so a withdrawn source takes its claims with it.
-Above 49,152 bytes only the claims that the defects name are repeated, and if
-those do not fit either, none. With a `DisagreementPlan` a refused first draft is
-drafted again without a target claim, before any reviewer. Such a redraft needs
-no protected input handoff, which is for targeted repairs. A refused targeted
-repair takes the next repair cycle with the same target, and its refused quotes
-are under `repair_scope.defect_evidence.refused_draft`.
+The repair input holds under `defects` what the refused draft was asked to repair,
+and last a defect with code `strict_grounding_failed` that names the refused quotes.
+Under `refused_claims` it holds what the refused draft claimed for the questions of
+its original. A claim is left out whole, with its failing quotes, if it or a premise
+names a source that the new attempt is not given, also where it cites another source
+that the attempt is given. If no other quote failed, the run ends. If a source that
+the refused attempt read is no longer given as it was, no claim and no quote is
+repeated: the defects then name only claim, evidence index, source and result. That
+happens when a source is withdrawn while a failed redraft waits for its retry. Above
+49,152 bytes only the claims that the defects name are repeated, and if those do not
+fit either, none.
+
+With a `DisagreementPlan` a refused first draft is drafted again without a target
+claim, before any reviewer. Such a redraft needs no protected input handoff, which is
+for targeted repairs. A refused targeted repair takes the next repair cycle with the
+same target, up to the two that each claim has. Its refused quotes are also under
+`repair_scope.defect_evidence.refused_draft`.
 
 A claim that is already in the claims file and has the native reason
 `strict_grounding_failed`, for example one admitted by an earlier release, is not

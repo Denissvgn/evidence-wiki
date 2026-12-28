@@ -473,9 +473,7 @@ def _observe_current_owned(session):
             selected = [row["data"] for row in records if row["kind"] == "execution_attempt"
                 and (row["data"].get("retry_purpose", row["data"].get("purpose")) if scoped_cycles
                      else row["data"].get("purpose")) in ({"adjudicate", "semantic_adjudicate"} if purpose == "adjudicate" else {purpose})]
-            usage[field] = len({item.get("disagreement", {}).get("cycle_ref", item.get("refused_attempt_id", item["attempt"]["attempt_id"])) if scoped_cycles
-                else item["attempt"]["attempt_id"]
-                for item in selected})
+            usage[field] = len({_cycle(item) if scoped_cycles else item["attempt"]["attempt_id"] for item in selected})
     view.update(schema_version=CURRENT_V2, qualification=qualification, usage=usage,
         execution={"profile_id": "sha256:" + session.execution.profile.sha256,
             "scope_id": SCOPE, "source_bindings": bindings,
@@ -645,13 +643,44 @@ def _draft_repair(session, view, records, original_id):
     attempt_id = _refused_draft(records, original_id)
     if attempt_id is None or not _repair_permitted(session, view):
         return None
-    _claims, defect = refused_draft(session, records, view, attempt_id, _sources(session)[0])
+    rows = _attempt_rows(records)
+    target = rows[attempt_id].get("target_claim_id")
+    if target is not None:
+        # One claim has as many repairs as where disagreement chooses them, the refused ones among them.
+        cycles = {_cycle(row) for row in rows.values() if row.get("disagreement", {}).get("claim_id") == target
+            and row["disagreement"]["action"] == "repair"}
+        if len(cycles) >= min(2, session.policy.to_dict()["continuation_limits"]["repair_cycles"]):
+            return None
+    if not _sources_approved(session):
+        return None
+    from .execution_retractions import unflagged
+    _claims, defect = refused_draft(session, records, view, attempt_id, unflagged(session, _sources(session)[0]))
     if not defect["failed_evidence"]:
         return None
-    target = _attempt_rows(records)[attempt_id].get("target_claim_id")
     return {"operation": "repair", "purpose": "repair", "original_id": original_id, "defects": [defect],
         "refused_attempt_id": attempt_id, "reason": "bounded_claim_repair",
         **({} if target is None else {"target_claim_id": target, "claim_id": target})}
+
+
+def _cycle(row):
+    """The repair cycle of an attempt. A retry belongs to the cycle of the attempt that it repeats."""
+    return row.get("disagreement", {}).get("cycle_ref", row.get("refused_attempt_id", row["attempt"]["attempt_id"]))
+
+
+def _sources_approved(session):
+    """Whether strict evidence can still judge a draft. It approves every source of the workspace or no claim."""
+    usage, strict = owner("_evidence_usage"), owner("_strict_evidence")
+    config = strict.configuration(session.root)
+    if not usage.configured(config):
+        return True
+    publication = owner("_publication_usage")
+    capture = owner("_evidence_revision").capture_workspace(session.root)
+    with usage.current_view(session.root, config) as live:
+        try:
+            publication.qualify_capture(capture.files, config, live, purpose="qa-export", consumer="evidence-wiki")
+        except publication.EvidenceInvalid:
+            return False
+    return True
 
 
 def _attempt_rows(records):
@@ -1196,10 +1225,12 @@ QUOTE_WHOLE = (" Quote whole words and whole numbers, with their sign, percent s
     " source has them.")
 
 
-DRAFT_REFUSED = (" Your last draft was refused as a whole, because the quotes that the defects name did not verify."
-    " refused_claims holds what it claimed for these questions. Return a whole new proposal, and keep what was right.")
-REPAIR_REFUSED = (" Your last repair was refused, because the quotes that repair_scope.defect_evidence.refused_draft names"
-    " did not verify.")
+DRAFT_REFUSED = (" Your last draft was refused as a whole, because the quotes that the last defect names did not"
+    " verify. Any defects before it are those that the draft was to repair, and still apply. refused_claims holds what"
+    " it claimed for these questions, as far as that may be repeated. Return a whole new proposal, and keep what was"
+    " right.")
+REPAIR_REFUSED = (" Your last repair was refused, because the quotes that repair_scope.defect_evidence.refused_draft"
+    " names did not verify. What it was to repair still applies.")
 
 
 def reserve(session, request_id, action, view):
@@ -1458,12 +1489,13 @@ def reserve(session, request_id, action, view):
         targeted = "repair_scope" in input_document
         points, again = {}, []
         if "refused_attempt_id" in action:
-            from .execution_continuations import claims_shown_again, refused_draft
+            from .execution_continuations import add_refusal, claims_shown_again, earlier_defects, refused_draft
+            refused_id, earlier = action["refused_attempt_id"], retained(session)
             # Asked again here, with the sources of this attempt: permissions may have changed since the refusal.
-            again, defect = refused_draft(session, retained(session), view, action["refused_attempt_id"], input_document["sources"])
-            input_document["defects"] = [defect]
+            again, defect = refused_draft(session, earlier, view, refused_id, input_document["sources"])
+            input_document["defects"] = [*earlier_defects(earlier, refused_id, input_document["sources"]), defect]
             if targeted:
-                input_document["repair_scope"]["defect_evidence"]["refused_draft"] = defect
+                add_refusal(input_document["repair_scope"]["defect_evidence"], earlier, refused_id, defect)
                 input_document["instructions"] += REPAIR_REFUSED
             else:
                 input_document["refused_claims"] = claims_shown_again(again, defect)

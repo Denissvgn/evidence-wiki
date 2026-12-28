@@ -95,8 +95,10 @@
   was admitted, reviewed and could be accepted. Where the policy permits a repair,
   the session no longer ends there: a repair worker is told which quotes failed
   and drafts again, and the redraft is admitted and reviewed like any other. Each
-  redraft is a repair cycle and costs as one. Without a permitted repair the run
-  ends as `abstained`, as before. Workers are now told to quote whole words and
+  redraft is a repair cycle and costs as one, and the refused repair of a claim
+  counts toward that claim's two repairs. Without a permitted repair, or where a
+  source of the workspace may no longer be used, the run ends as `abstained`, as
+  before. Workers are now told to quote whole words and
   whole numbers. A claim that is already in the claims file and does not verify is
   no longer sent to a reviewer: it gets a permitted repair, which is told the quote
   and why it failed, or stays unanswered. No repair is paid for where the worker
@@ -117,7 +119,10 @@
 - An agent can no longer accept its own answer under its name in another case:
   `question_resolve.py approve` and `review` compare the reviewer with
   `answered_by` without case, letter width and number of blanks.
-
+- A managed research session with a planner ended as `abstained` where its next
+  step was a repair without a target claim, such as after a failed review or for
+  missing coverage: no planner answer can name such a repair. The session now asks
+  for that repair without planning it.
 - Search finds documents for questions in any alphabet, not only for the letters
   a to z and digits, and finds "Straße" for "STRASSE". A source written wholly in
   another alphabet is no longer reported as empty.
