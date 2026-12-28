@@ -7,9 +7,11 @@ import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -36,7 +38,6 @@ def synthetic_candidate():
 def synthetic_verify(dist, evidence, **options):
     """Exercise report-shape checks with command replay explicitly stubbed in this test module."""
     import hashlib
-    from pathlib import Path
     from unittest.mock import patch
 
     originals=[hashlib.sha256(path.read_bytes()).hexdigest() for path in Path(evidence).rglob('summary.json')]
@@ -548,7 +549,7 @@ def html_observations():
                          "duplicate_coverage": "passed", "incomplete_eof": "passed", "acquisition_currentness": "passed", "originals_preserved": True}}
 
 
-def installation_reports(tmp_path):
+def build_installation_reports(tmp_path):
     dist = tmp_path / "dist"
     dist.mkdir()
     wheel = make_wheel(dist / "evidence_wiki-1.0.0-py3-none-any.whl", sorted(set(artifacts.REQUIRED_WHEEL_MEMBERS)))
@@ -596,7 +597,6 @@ def installation_reports(tmp_path):
                         'requires_dist':sorted(item.requires or []),'entry_points':{e.name:e.value for e in item.entry_points if e.group=='console_scripts'}}
     import hashlib
     import importlib
-    from pathlib import Path
     modules={'llm-wiki-engine':'llm_wiki_engine','pypdf':'pypdf','pyyaml':'yaml','ruamel-yaml':'ruamel.yaml','tzdata':'tzdata'}
     origins={}
     for name,module_name in modules.items():
@@ -639,6 +639,24 @@ def installation_reports(tmp_path):
                     "planned_trials": [{"case_id": row["case_id"], "trial": 1} for row in trials], "trials": copy.deepcopy(trials)}}}}
         reports[kind] = report
     return dist, reports
+
+
+@lru_cache(maxsize=1)
+def synthetic_installation():
+    """One build for the whole process: compressing the source archive dominates a report-shape case."""
+    with tempfile.TemporaryDirectory() as scratch:
+        dist, reports = build_installation_reports(Path(scratch))
+        return {path.name: path.read_bytes() for path in dist.iterdir()}, reports
+
+
+def installation_reports(tmp_path):
+    """Give the caller private copies of that build, so that no case sees another's changes."""
+    archives, reports = synthetic_installation()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    for name, content in archives.items():
+        (dist / name).write_bytes(content)
+    return dist, copy.deepcopy(reports)
 
 
 def test_html_qualification_inputs_are_bound_and_copied(tmp_path):

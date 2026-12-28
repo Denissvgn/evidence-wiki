@@ -11,6 +11,21 @@ from tools import probe_installed_cli as installed_cli
 from tools import verify_installed_artifacts as verification
 
 
+def test_each_caller_gets_private_distributions_and_reports(tmp_path):
+    """A change made for one case must not reach another through the shared build."""
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+    dist, reports = installation_reports(tmp_path / "first")
+    original = {path.name: path.read_bytes() for path in dist.iterdir()}
+    for path in dist.iterdir():
+        path.write_bytes(b"changed")
+    reports["wheel"]["candidate_source"].clear()
+    del reports["sdist"]
+    dist, reports = installation_reports(tmp_path / "second")
+    assert {path.name: path.read_bytes() for path in dist.iterdir()} == original
+    assert set(reports) == {"wheel", "sdist"} and reports["wheel"]["candidate_source"]
+
+
 @pytest.mark.parametrize("kind", ["wheel", "sdist"])
 @pytest.mark.parametrize("defect", ["missing", "failed", "missing_case", "duplicate_case", "acceptance", "semantic",
                                    "no_refresh", "no_replay", "no_future_refusal", "originals_changed"])
