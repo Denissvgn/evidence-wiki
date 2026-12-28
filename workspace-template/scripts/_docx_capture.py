@@ -9,7 +9,10 @@ import struct
 import xml.etree.ElementTree as ET
 import xml.parsers.expat
 import zipfile
+from itertools import groupby
 from pathlib import PurePosixPath
+
+from _raised_digits import join_fraction, set_off
 
 VERSION = "1"
 MAX_BYTES = 16_777_216
@@ -103,16 +106,23 @@ def _parts(raw):
         raise DocxInvalid("docx_container_invalid") from error
 
 
+def _shift(run):
+    """``sup`` or ``sub`` for a run that is set so itself. A style that would set it so is not read."""
+    setting = run.find("{" + WORD + "}rPr/{" + WORD + "}vertAlign")
+    return None if setting is None else {"superscript": "sup", "subscript": "sub"}.get(setting.get("{" + WORD + "}val"))
+
+
 def _paragraph(node):
-    text = []
-    def visit(parent):
+    text, shifts = [], []
+    def visit(parent, shift=None):
         for child in parent:
             name = child.tag.removeprefix("{" + WORD + "}")
             if name in {"pPr", "rPr", "bookmarkStart", "bookmarkEnd", "proofErr"}:
                 continue
             if name in {"r", "hyperlink"}:
-                visit(child)
-            elif name == "t":
+                visit(child, _shift(child))  # a run sets one for the texts in it; a hyperlink has none
+                continue
+            if name == "t":
                 text.append(child.text or "")
             elif name == "tab":
                 text.append("\t")
@@ -122,7 +132,18 @@ def _paragraph(node):
                 text.append("\u00ad" if name == "softHyphen" else "\u2011")
             else:
                 raise DocxInvalid("docx_inline_element_unsupported")
+            shifts.append(shift)
     visit(node)
+    # Word splits one number over several runs, so neighbours of one kind are taken together.
+    as_read, above, first = {}, None, 0
+    for shift, group in groupby(shifts):
+        span = first, first + len(list(group))
+        first = span[1]
+        if shift and set_off(text, *span, shift, as_read):
+            if shift == "sup":
+                above = span
+            elif above is not None:
+                join_fraction(text, above, span)
     return "".join(text)
 
 

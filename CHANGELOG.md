@@ -59,6 +59,28 @@
   for example "200" from "1 200"; `docs/question-api.md` lists what is not. No
   other finding on claims blocks, and `evidence_wiki.verification` and
   `evidence_wiki_core.quotes` answer as before.
+- **Sources keep raised and lowered digits, and formulas keep their parts.**
+  `10<sup>6</sup> cells` was stored as "106 cells", a fraction of a web page as
+  "12" and `\frac{1}{2}` as "\frac12". Web pages (`<sup>`, `<sub>`, `<math>`),
+  Word documents (superscript and subscript runs) and LaTeX
+  (`\textsuperscript`, `\textsubscript`, fractions of two numbers) now give 10⁶,
+  CO₂, m s⁻¹ and 1/2. The TeX notation that arXiv and Wikipedia pages repeat
+  inside a formula is no longer part of the text, and neither is the visible copy
+  that KaTeX and MathJax set beside the MathML.
+- **A quote with a digit beside a number raised or lowered where the record has it
+  plain, or plain where it has it raised or lowered, is `quote_cut`:** "106" for
+  10⁶, 10⁶ for "106", "112" for ¹12, "log102" for log₁₀2. This also shows on
+  records that hold plain digits where the source prints raised ones, as records
+  of PDF files do: the record is what is checked, and a worker must not repair it
+  silently in a quote.
+- Records that were normalized before keep their text until their source changes
+  or is normalized again with `--force`. The new rule of the quote check applies
+  to them at once: a record that already holds 10⁶, as a text file may, no longer
+  verifies "106", and one that holds "106" no longer verifies 10⁶. To find such
+  quotes, and after normalizing again, run `scripts/verify_quotes.py --slug SLUG`
+  for the answered questions that cite the source, and look for `quote_cut` and
+  `quote_not_found`. Not covered are PDF files, powers in LaTeX formulas such as
+  `10^6` and raised text that comes from a style.
 - The checks on claims (`check_claims`, `claim_checks`, `find_contradictions.py`
   and the search for passages) read cuts differently in these cases. Digits glued
   behind a word of four or more letters, or one to three digits behind a year and
@@ -79,6 +101,15 @@
   as one an earlier release admitted; that claim stays unaccepted.
 
 ### Fixed
+
+- Words and numbers ran together in the text of web pages where only blanks stood
+  between two elements: `<b>10</b> <b>20</b>` was stored as "1020" and two links
+  "Smith" and "Jones" as "SmithJones". One blank is kept there. Text beside a
+  heading (`<h1>` to `<h3>`) ran together too, `<h2>Section 1</h2>2019` as
+  "Section 12019"; a heading now stands on lines of its own. This changes the
+  text of a page only at such places, when it is normalized again; a quote of the
+  run-together text is then `quote_not_found`. What the classification of a page
+  reads is unchanged.
 
 - Search finds documents for questions in any alphabet, not only for the letters
   a to z and digits, and finds "Straße" for "STRASSE". A source written wholly in

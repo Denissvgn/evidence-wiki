@@ -441,6 +441,15 @@ that the quote leaves out cuts the number, too.
 
 - A quote that stands whole somewhere in the place it names is not cut, also if
   it stands cut elsewhere.
+- A raised digit directly beside a digit makes another number, and so does a
+  lowered one, in both directions: "106 cells" from "10⁶ cells", "10⁶ cells"
+  from "106 cells", "112" from "¹12", "log102" from "log₁₀2" and "10−6" from
+  "10⁻⁶" are `quote_cut` (`number`). Beside letters or a full stop only, it
+  changes nothing: "CO2" and "CO₂".
+- This shows on records of PDF files, which hold "106" where the paper prints
+  10⁶. The record is what is checked, and a quote must not repair it silently:
+  quote what the record says. Where the record is wrong, a person corrects the
+  record.
 - Web pages and PDFs often leave the number of a note or a source glued to what
   it belongs to, as in "insects12" or "since 2019.13 However". Digits behind a
   word of four or more letters that is no unit, and one to three digits behind a
