@@ -13,7 +13,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 from . import execution_accounting as accounting
@@ -381,9 +381,24 @@ def _basis_of(captured):
     """The identity of the captured research inputs, without orchestration artifacts and look-up records."""
     revision = owner("_evidence_revision")
     files = {name: "sha256:" + hashlib.sha256(raw).hexdigest() for name, raw in captured.files.items()
-        if name != "log.md" and name not in revision.LOOKUPS
+        if name != "log.md" and name not in revision._LOOKUPS
         and not name.startswith(("runs/", ".locks/", "raw/.locks/"))}
     return revision.content_id("research-session-input-basis/v1", files)
+
+
+def same_material(first, second):
+    """Whether two captures differ in nothing but what a look-up writes: its records, its locks and the log."""
+    if first.revision_id == second.revision_id:
+        return True
+    records = owner("_evidence_revision")._LOOKUPS
+    folders = {".locks", *(parent.as_posix() for name in records for parent in PurePosixPath(name).parents)}
+
+    def material(capture):
+        files = {name: raw for name, raw in capture.files.items()
+            if name not in records and name != "log.md" and not name.startswith(".locks/")}
+        return files, set(capture.directories) - folders
+
+    return material(first) == material(second)
 
 
 def input_basis(observed):

@@ -19,7 +19,7 @@ from collections import OrderedDict
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -39,7 +39,7 @@ EXCLUDED_ROOTS = frozenset({".git", ".venv", ".pytest_cache", ".ruff_cache", ".m
 #: Files that record what was looked up elsewhere, or which searches were proposed and decided. They are no evidence:
 #: no review, draft or session rests on them, so a new line makes none of those stale. Whoever uses a record reads it
 #: where it is used.
-LOOKUPS = frozenset({"sources/retractions.jsonl", "sources/discovery/search-proposals.jsonl"})
+_LOOKUPS = frozenset({"sources/retractions.jsonl", "sources/discovery/search-proposals.jsonl"})
 _UNPORTABLE_NAME = re.compile(r'[\\:<>"|?*\x00-\x1f]|[. ]\Z')
 
 # The canonical JSON profile lives in _core_canonical. Callers keep importing it from here; the names are
@@ -354,20 +354,6 @@ class WorkspaceRevision:
                 root.chmod(0o700)
                 for directory in sorted(paths, key=lambda path: len(path.parts)):
                     directory.chmod(0o700)
-
-
-def same_material(first: WorkspaceRevision, second: WorkspaceRevision) -> bool:
-    """Whether two captures differ in nothing but what a look-up writes: its records, its locks and the log."""
-    if first.revision_id == second.revision_id:
-        return True
-    written = {".locks", *(parent.as_posix() for name in LOOKUPS for parent in PurePosixPath(name).parents)}
-
-    def material(capture: WorkspaceRevision) -> tuple[dict[str, bytes], set[str]]:
-        files = {name: raw for name, raw in capture.files.items()
-                 if name not in LOOKUPS and name != "log.md" and not name.startswith(".locks/")}
-        return files, set(capture.directories) - written
-
-    return material(first) == material(second)
 
 
 def capture_workspace(root: str | Path, *, max_attempts: int = MAX_ATTEMPTS) -> WorkspaceRevision:

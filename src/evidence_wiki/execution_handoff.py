@@ -132,13 +132,14 @@ class NativeHandoffLease:
         self._clock = now
 
     def checkpoint(self):
+        from . import execution_session as native
         self._time_check()
         if self._view is None or self._thread != threading.get_ident():
             refused("custody_thread_changed")
         self.session._check("advance", write=True)
         self._view.revalidate(self.session.root, self._config)
-        revisions = owner("_evidence_revision")
-        if self._capture is not None and not revisions.same_material(self._capture, revisions.capture_workspace(self.session.root)):
+        if self._capture is not None and not native.same_material(
+                self._capture, owner("_evidence_revision").capture_workspace(self.session.root)):
             refused("material_changed")
         self._time_check()
 

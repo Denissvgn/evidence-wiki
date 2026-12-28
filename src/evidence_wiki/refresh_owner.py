@@ -32,7 +32,7 @@ def _host(root):
 
 def _material(files, excluded=()):
     return {name: sha(raw) for name, raw in files.items()
-        if name not in {*excluded, "log.md", *owner("_evidence_revision").LOOKUPS}
+        if name not in {*excluded, "log.md", *owner("_evidence_revision")._LOOKUPS}
         and not name.startswith(("runs/", ".locks/", "raw/.locks/"))}
 
 

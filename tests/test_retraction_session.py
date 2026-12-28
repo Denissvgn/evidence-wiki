@@ -412,7 +412,7 @@ def test_a_look_up_is_no_other_material_but_everything_else_is(tmp_path):
     (tmp_path / "sources").mkdir()
     (tmp_path / "sources/manifest.jsonl").write_text("{}\n", encoding="utf-8")
     before = revision.capture_workspace(tmp_path)
-    assert revision.same_material(before, revision.capture_workspace(tmp_path))
+    assert native.same_material(before, revision.capture_workspace(tmp_path))
 
     # What check_retractions.py and propose_searches.py write, with the folders they may have to make.
     for name in ("sources/retractions.jsonl", "sources/discovery/search-proposals.jsonl", ".locks/retractions.lock", "log.md"):
@@ -420,13 +420,13 @@ def test_a_look_up_is_no_other_material_but_everything_else_is(tmp_path):
         (tmp_path / name).write_text("looked up\n", encoding="utf-8")
     looked_up = revision.capture_workspace(tmp_path)
     assert looked_up.revision_id != before.revision_id
-    assert revision.same_material(before, looked_up)
+    assert native.same_material(before, looked_up)
 
     (tmp_path / "wiki").mkdir()
-    assert not revision.same_material(before, revision.capture_workspace(tmp_path))
+    assert not native.same_material(before, revision.capture_workspace(tmp_path))
     (tmp_path / "wiki").rmdir()
     (tmp_path / "sources/discovery/candidates.jsonl").write_text("{}\n", encoding="utf-8")
-    assert not revision.same_material(before, revision.capture_workspace(tmp_path))
+    assert not native.same_material(before, revision.capture_workspace(tmp_path))
 
 
 @pytest.mark.parametrize("name", ["execution_handoff.NativeHandoffLease", "readability_handoff.ReadabilityHandoffLease"])
