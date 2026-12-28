@@ -29,7 +29,7 @@ READINESS = load_isolated_module("cut_quotes_readiness", SCRIPTS / "publication_
 
 RISE = "The mean rose by 2.4 degrees in May."
 CUT = "4 degrees in May"
-NUMBER_MESSAGE, NUMBER_REMEDIATION = VERIFY.QUOTE_CUT_ADVICE["number"]
+NUMBER_MESSAGE, NUMBER_REMEDIATION = VERIFY._QUOTE_CUT_ADVICE["number"]
 
 
 class Records:
@@ -73,7 +73,7 @@ def test_a_cut_quote_does_not_verify_and_says_what_it_cuts(records, body, quote,
     result = records.check(quote)
 
     assert (result["result"], result["cut"]) == ("quote_cut", cut)
-    assert (result["message"], result["remediation"]) == VERIFY.QUOTE_CUT_ADVICE[cut]
+    assert (result["message"], result["remediation"]) == VERIFY._QUOTE_CUT_ADVICE[cut]
     # The words about the fault hold no text of the source.
     assert quote not in result["message"] + result["remediation"]
     assert "degrees" not in result["message"] + result["remediation"]
@@ -91,6 +91,45 @@ def test_a_whole_quote_verifies_as_before(records, body, quote):
 
     assert result["result"] == "verified"
     assert "cut" not in result
+
+
+# Where a text has the number of a note, the sign of a range or a decimal point, as web pages and PDFs leave them.
+NOTES_AND_SIGNS = [
+    ("We found a decline in insects12 in all regions.", "a decline in insects", None),
+    ("Numbers were lower in cities1,2.", "lower in cities", None),
+    ("Fewer насекомых12 were seen.", "Fewer насекомых", None),
+    ("The area has declined since 2019.13 However, more is known.", "declined since 2019.", None),
+    ("The area has declined since 2019.13 However, more is known.", "declined since 2019", None),
+    ("Models give a warming of 5°–10°C by then.", "10°C by then", None),
+    ('In all "5"-10 people came.', "10 people", None),
+    ("In all **5**–10 people came.", "10 people", None),
+    # A short name, a unit with a power, an amount and an opening mark are cut as before.
+    ("The CO2 level rose.", "The CO", "word"),
+    ("Low vitamin B12 levels.", "Low vitamin B", "word"),
+    ("An area of 3 metres2 was used.", "An area of 3 metres", "word"),
+    ("It costs 1999.95 euros in all.", "It costs 1999", "number"),
+    ("It costs $2019.13 in all.", "It costs $2019", "number"),
+    ('He wrote "-5 degrees" down.', "5 degrees", "number"),
+    ("It rose by 2000 millones de euros.", "It rose by 2000", "number"),
+    # What did not show before.
+    ("The rate rose .5 percent in May.", "5 percent in May", "number"),
+    ("The drug was in\u00adeffective in mice.", "effective in mice", "word"),
+    ("The drug was in\u00adeffective in mice.", "The drug was in", "word"),
+]
+
+
+@pytest.mark.parametrize(("body", "quote", "cut"), NOTES_AND_SIGNS)
+def test_notes_signs_and_points_are_told_from_cuts(records, body, quote, cut):
+    records.record(body)
+
+    result = records.check(quote)
+
+    assert (result["result"], result.get("cut")) == (("verified", None) if cut is None else ("quote_cut", cut))
+    # A long text is searched for whole places with a pattern, which has to say the same.
+    core = VERIFY.load_sibling_module("_claim_findings")._core_claims
+    at = body.find(quote)
+    found = core._whole_place(quote, body.isascii()).match(body, at)
+    assert (found is None) == (core._cut(body, at, at + len(quote)) is not None)
 
 
 def test_a_quote_that_stands_whole_elsewhere_in_the_place_it_names_is_not_cut(records):
@@ -136,7 +175,7 @@ def test_a_quote_that_stands_only_cut_in_an_incomplete_record_is_cut_and_says_wh
 
     result = records.check(CUT)
 
-    missing, remedy = VERIFY.QUOTE_CUT_IN_PART
+    missing, remedy = VERIFY._QUOTE_CUT_IN_PART
     assert (result["result"], result["cut"]) == ("quote_cut", "number")
     assert result["message"] == f"{NUMBER_MESSAGE} {missing}"
     assert result["remediation"] == remedy.format(cut="number")

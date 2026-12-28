@@ -273,8 +273,22 @@ _SENTENCE_END = re.compile(
 _QUOTATION_MARK = re.compile("[\"'”’»“‘«]")
 _NEXT = re.compile(r"\s*+(\S?)")
 _DECIMAL = re.compile(r"\d[.,]\d")
-# A minus sign in front of a number, not the dash of a range or a name.
-_MINUS = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰])[-−–－]")
+# A minus sign in front of a number, not the dash of a range or a name. A range's first number may end in a sign, as in
+# "5°–10°C", or in a quotation mark or an asterisk behind its last digit; the same mark in front of the dash of "-5 is the
+# one that opens.
+_MINUS = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰°℃℉′″])(?<!\d[\"”»*])(?<!\d\*\*)[-−–－]")
+# A decimal point with nothing in front of it, as in ".5 percent".
+_LEADING_POINT = re.compile(r"(?<![\w.])\.")
+# It shows where a word may be broken, and is no end of one.
+_SOFT_HYPHEN = "\u00ad"
+# A note or a source that HTML writes with <sup> stands glued behind what it belongs to once the tags are gone:
+# "insects12", "cities1,2.", "since 2019.13 However". A year without its full stop counts only if no small letter
+# follows, as one does behind an amount such as 1999.95.
+_NOTE_NUMBERS = r"\d{1,3}(?:[,–-]\d{1,3})*"
+_NOTE_BEHIND_WORD = re.compile(rf"{_NOTE_NUMBERS}(?!\w|[.,]\d)")
+_NOTE_BEHIND_YEAR = re.compile(rf"\.{_NOTE_NUMBERS}(?=\s+(?![a-zß-öø-ÿа-џα-ω])[^\W\d_]|\Z)")
+_NOTE_BEHIND_STOP = re.compile(rf"{_NOTE_NUMBERS}(?=\s|\Z)")
+_YEAR_AT_END = re.compile(rf"(?<![\d.,{CURRENCIES}])(?<![{CURRENCIES}] )(?:1[89]|20)\d\d(?P<stop>\.?)\Z")
 _AMOUNT, _CURRENCY_BEFORE = (re.compile(BEFORE_AMOUNT + end, re.IGNORECASE) for end in (r"\d", r"\Z"))
 _LETTERS_OF_CURRENCY = re.compile(r"(?:US|[ACS]|NZ|HK)\Z", re.IGNORECASE)
 # The same for a pattern that looks back, where each has its own length.
@@ -649,10 +663,34 @@ def _splits(text: str, place: int) -> str | None:
     return "word" if _joined(left, right) else None
 
 
+def _note_behind(passage: str) -> re.Pattern[str] | None:
+    """What may stand behind a passage as the number of a note, which cuts nothing. ``None`` if nothing may.
+
+    Only the passage is asked, so that the search for whole places can ask the same.
+    """
+    word = _LAST_LETTERS.search(passage, max(0, len(passage) - 20))
+    if word is not None:
+        # "CO2" and "B12" name one thing, and "metres2" is a unit with a power.
+        return _NOTE_BEHIND_WORD if len(word[0]) >= 4 and not _UNITS_WITH_POWERS.fullmatch(word[0]) else None
+    year = _YEAR_AT_END.search(passage, max(0, len(passage) - 6))
+    if year is None:
+        return None
+    return _NOTE_BEHIND_STOP if year["stop"] else _NOTE_BEHIND_YEAR
+
+
 def _cut(text: str, start: int, end: int) -> str | None:
     """What a passage of a text cuts at one of its ends: ``number``, ``word`` or nothing."""
     marked = text[end : end + 1] in tuple(_RAISED_DIGITS) and _takes_a_mark(text, start, end)
+    note = _note_behind(text[max(start, end - 21) : end])
+    marked = marked or (note is not None and note.match(text, end) is not None)
     wounds = {_splits(text, start), None if marked else _splits(text, end)}
+    if start and text[start].isdecimal() and _LEADING_POINT.match(text, start - 1):
+        wounds.add("number")
+    # A soft hyphen with a letter or digit on each side of it stands inside a word.
+    for hyphen, left, right in ((start - 1, start - 2, start), (end, end - 1, end + 1)):
+        if 0 <= left and right < len(text) and text[hyphen] == _SOFT_HYPHEN:
+            if _is_word_character(text[left]) and _is_word_character(text[right]):
+                wounds.add("word")
     if start and (text[start].isdecimal() or _AMOUNT.match(text, start, end)):
         front = _CURRENCY_BEFORE if text[start].isdecimal() else _LETTERS_OF_CURRENCY
         before = front.search(text, max(0, start - 4), start)
@@ -765,11 +803,18 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
         word, after = rf"(?:[^\W_{SPACELESS}]|(?![{SPACELESS}])[{marks}])", [rf"(?![{marks}])"]
     if needle in (".", ","):
         return re.compile(rf"{passage}{''.join(after)}(?:(?<!\d{back})|(?!\d))")
+    note = _note_behind(needle)
+
+    def unless_note(barred: str) -> str:
+        return barred if note is None else f"(?:(?={note.pattern})|{barred})"
+
     if unicodedata.category(needle[0])[0] == "M":
         before.append(rf"(?<![\s\S]{back})")
     elif _is_word_character(needle[0]):
         before.append(rf"(?<!{word}{back})")
+        before.append(rf"(?<!{word}{_SOFT_HYPHEN}{back})")
     if needle[0].isdecimal():
+        before.append(rf"(?<!{_LEADING_POINT.pattern}{back})")
         before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})", rf"(?<!{_MINUS.pattern}{back})"]
         before += [rf"(?<!{_MINUS.pattern}{sign}{back})" for sign in _CURRENCIES_IN_FRONT]
         before.append(rf"(?<!\d[{_LARGE_SIGNS}]{back})")
@@ -782,11 +827,11 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
         before.append(rf"(?<!\d{back})")
     if _is_word_character(needle[-1]):
         mark = f"(?![{_RAISED_DIGITS}])" if _takes_a_mark(needle, 0, len(needle)) else ""
-        after.append(f"(?!{mark}{word})")
+        after += [unless_note(f"(?!{mark}{word})"), f"(?!{_SOFT_HYPHEN}{word})"]
     if needle[-1].isdecimal():
-        after += [r"(?!\d)", r"(?![.,]\d)", f"(?!{_BELONGS_TO_NUMBER.pattern})"]
+        after += [r"(?!\d)", unless_note(r"(?![.,]\d)"), f"(?!{_BELONGS_TO_NUMBER.pattern})"]
     if needle[-1] in f".,{_LARGE_SIGNS}" and needle[-2:-1].isdecimal():
-        after.append(r"(?!\d)")
+        after.append(unless_note(r"(?!\d)"))
     if needle in tuple(_LARGE_SIGNS):
         after.append(rf"(?:(?<!\d{back})|(?!\d))")
     if needle[-1].isalpha():

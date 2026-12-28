@@ -59,9 +59,9 @@ EXIT_OK = 0
 EXIT_NOT_VERIFIED = 1
 EXIT_INVALID = 2
 RESULT_SOURCE_NOT_NORMALIZED = "source_not_normalized"
-RESULT_QUOTE_CUT = "quote_cut"
+_RESULT_QUOTE_CUT = "quote_cut"
 # Message and remediation for each thing a quote can cut. Neither holds text of the source.
-QUOTE_CUT_ADVICE = {
+_QUOTE_CUT_ADVICE = {
     "number": (
         "The quote starts or ends inside a number, or leaves out its sign, percent sign or scale word.",
         "Quote the whole number with its sign, percent sign and scale word, then rerun quote verification.",
@@ -72,7 +72,7 @@ QUOTE_CUT_ADVICE = {
     ),
 }
 # The same for a record that misses text of its source, where a whole place may be in the missing part.
-QUOTE_CUT_IN_PART = (
+_QUOTE_CUT_IN_PART = (
     "The record is incomplete: the quote may stand whole in the part of the source that is missing.",
     "Normalize the missing part of the source, or quote the whole {cut}, then rerun quote verification.",
 )
@@ -536,7 +536,7 @@ class EvidenceCache:
             self._records[path] = normalized_record_content(path)
         return self._records[path]
 
-    def quote_cuts(self, path: Path) -> Any:
+    def _quote_cuts(self, path: Path) -> Any:
         """The check for cut quotes of the record at ``path``, which prepares the record once."""
         if path not in self._cuts:
             self._cuts[path] = load_sibling_module("_claim_findings").QuoteCuts(*self.record(path))
@@ -651,14 +651,14 @@ def verify_entry(
     # The core finds a quote by its characters alone, also inside a longer number or word.
     if result["result"] != RESULT_VERIFIED:
         return result
-    cuts = cache.quote_cuts(record_path)
+    cuts = cache._quote_cuts(record_path)
     cut = cuts.of(entry)
     if cut is not None:
-        result["result"] = RESULT_QUOTE_CUT
+        result["result"] = _RESULT_QUOTE_CUT
         result["cut"] = cut
-        result["message"], result["remediation"] = QUOTE_CUT_ADVICE[cut]
+        result["message"], result["remediation"] = _QUOTE_CUT_ADVICE[cut]
         if cuts.incomplete:
-            missing, remedy = QUOTE_CUT_IN_PART
+            missing, remedy = _QUOTE_CUT_IN_PART
             result["message"] = f"{result['message']} {missing}"
             result["remediation"] = remedy.format(cut=cut)
     return result

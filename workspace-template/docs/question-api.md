@@ -441,6 +441,10 @@ that the quote leaves out cuts the number, too.
 
 - A quote that stands whole somewhere in the place it names is not cut, also if
   it stands cut elsewhere.
+- Web pages and PDFs often leave the number of a note or a source glued to what
+  it belongs to, as in "insects12" or "since 2019.13 However". Digits behind a
+  word of four or more letters that is no unit, and one to three digits behind a
+  year and its full stop, cut nothing.
 - The entry carries `cut`: `number` or `word`, with a `message` and a
   `remediation` that hold no text of the source.
 - Only the retained text counts. Where it starts and where it ends cuts nothing.
@@ -453,6 +457,21 @@ that the quote leaves out cuts the number, too.
   4 MiB with its title, a `location_hint` of at most 512 characters. Over a
   limit the result stays `verified`, and `claim_checks` says why the claim was
   not checked. So `verified` does not show that such a quote stands whole.
+- `verified` means that the quote is not seen to cut a number or a word. Not
+  seen are:
+  - a blank as a thousands separator: "200" from "1 200" (`claim_checks` says
+    `quote_may_cut_number`);
+  - a number in words with a hyphen: "four" from "Twenty-four";
+  - a sign written as a word or apart: "4 degrees" from "minus 4 degrees";
+  - a fraction: "2" from "1/2";
+  - a word broken by a hyphen at the end of a line: "effective" from "in-" and
+    "effective" on the next line;
+  - digits that belong to a longer name: "COVID" from "COVID19".
+- Some right quotes are `quote_cut`: a number with a letter or a unit glued to
+  it ("12" from a table footnote "12a", "5" from "5mg"), a year in front of a
+  word such as "millions" or "Percent" ("In 2020" from "In 2020 millions of
+  people fled"), and, in Korean, Arabic and Hebrew, a noun without its particle
+  or without the "and" in front of it. Quote more of the text.
 - A quote can also change its meaning without cutting anything, for example by
   leaving out a "not". That does not fail the entry.
 
@@ -548,8 +567,9 @@ entry.
 
 #### Findings of the checks on claims
 
-`verified` says that a quote stands whole in the retained text. It does not say
-that it holds what the claim states.
+`verified` says that a quote stands in the retained text and is not seen to cut
+a number or a word (see the list above). It does not say that it holds what the
+claim states.
 Beside its results, the report of `verify_quotes.py` therefore carries
 `claim_checks`: what further checks on each claim find, for example a claim that
 says "24 degrees" from a quote that says "2.4 degrees", a quote "4 degrees" cut

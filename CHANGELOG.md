@@ -51,10 +51,21 @@
   and anchors are unaffected. To find such quotes in an existing workspace, run
   `scripts/verify_quotes.py --slug SLUG` for each answered question (repeat
   `--slug` for several) and look for `quote_cut`; quote the whole number or word
-  from the record. In a strict workspace correct the quote in the claims file and
-  have the claim reviewed again. A quote or record over a limit of the check stays
-  `verified`, and `claim_checks` says so. No other finding on claims blocks, and
-  `evidence_wiki.verification` and `evidence_wiki_core.quotes` answer as before.
+  from the record. In a strict workspace `publication_readiness.py --format json`
+  names such quotes in `claim_checks` (`quote_cuts_number`, `quote_cuts_word`, or
+  `quote_not_in_given_part` for an incomplete record); correct the quote in the
+  claims file and have the claim reviewed again. A quote or record over a limit of
+  the check stays `verified`, and `claim_checks` says so. Not every cut is seen,
+  for example "200" from "1 200"; `docs/question-api.md` lists what is not. No
+  other finding on claims blocks, and `evidence_wiki.verification` and
+  `evidence_wiki_core.quotes` answer as before.
+- The checks on claims (`check_claims`, `claim_checks`, `find_contradictions.py`
+  and the search for passages) read cuts differently in these cases. Digits glued
+  behind a word of four or more letters, or one to three digits behind a year and
+  its full stop, are the number of a note and cut nothing: "insects12". The dash
+  of a range behind a sign is no minus sign: "10°C" from "5°–10°C". A decimal
+  point in front of a quote cuts its number ("5 percent" from ".5 percent"), and a
+  soft hyphen inside a word cuts it.
 - A managed research session refuses a worker's draft with a quote that does not
   verify and ends as `abstained` after that one draft, without a repair. That was
   so for a quote that was not found or ambiguous. It is new for a cut quote: such a
