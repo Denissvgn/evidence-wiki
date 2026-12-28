@@ -93,7 +93,7 @@ _LINK = (
 )
 _CITATION = re.compile(rf"\[({_NUMBERS})\](?i:{_LINK})|({_NUMBERS})(?i:{_LINK})?")
 # What may stand between two citations at one place: "[1], [2] and [3]".
-_JOINT = re.compile(rf"{_BLANK}(?:(?:[,;、，；&+\-–]|and|und|et|и|と){_BLANK})?")
+_JOINT = re.compile(rf"{_BLANK}(?:(?:[,;、，；&+\-–]|and|und|et|y|и|と){_BLANK})?")
 # Brackets and signs for raised text around nothing but citations.
 _AROUND = re.compile(
     "|".join(
@@ -128,7 +128,19 @@ _SENTENCE_ENDS = (".", "!", "?", "…", "。", "！", "？")
 _CLOSERS = " \t\u00a0\u202f*_~`\"'”’»“‘«)]」』”）"
 # Emphasis behind the end of a sentence, as in "**Done.** Next", closes it like a bracket.
 _CLOSED = re.compile(r"[.!?…。！？][\"'”’»“‘«)\]」』）*_~`]*+")
-_AS_BRACKETS = str.maketrans("*_~`", "))))")
+_AS_BRACKETS, _AS_WIDE_BRACKETS = str.maketrans("*_~`", "))))"), str.maketrans("*_~`", "））））")
+# A sentence that is only emphasized words, as "**Speed.**" and "**Speed**." are.
+_EMPHASIZED = re.compile(
+    rf"(\*{{1,3}}|_{{1,3}})(?=[^\W_])((?:(?!\1)[^\d{_BREAKS}]){{1,60}})(?:(?<=[.!?…。！？])\1|\1[.!?…。！？])\s*+"
+)
+_SPACELESS_WORDS = re.compile(f"[{SPACELESS}]{{5}}|[{_CHINESE}百千万億兆]")
+# Words that only introduce a citation, in brackets behind a sentence, "North leads. (see [1])", or without: "See [1]."
+_REFERS = (
+    r"(?:[\s,;:：.*_]*+(?i:see|also|cf|compare|e\.g|sources?|refs?|references?|facts?|for\s(?:more\s)?(?:details|information)|for\smore"
+    r"|siehe|auch|vgl|quellen?|voir|aussi|véase|ver|también|fuentes?|см|также|источники?|出典|参考|を?参照)(?![^\W\d_]))++[\s,;:：.*_]*+"
+)
+_ONLY_REFERS = re.compile(rf"[*_]*+[(（]?{_REFERS}[)）]?[*_\s.]*+")
+_REFERS_BEHIND = re.compile(rf"[.!?…。！？][\"'”’»“‘«)\]」』）]*+\s*+[*_]*+[(（]{_REFERS}[)）][*_]*+\.?+")
 
 
 # --------------------------------------------------------------------------- facts
@@ -383,6 +395,15 @@ def _ends_a_sentence(words: str) -> bool:
     return words[:end].endswith(_SENTENCE_ENDS)
 
 
+def _is_label(words: str) -> bool:
+    """Whether a sentence is a label such as "**Speed.**": emphasized, without a digit, and three words at most.
+
+    In a script without blanks it has four characters at most, and none of a number.
+    """
+    match = _EMPHASIZED.fullmatch(words)
+    return match is not None and len(match[2].split()) <= 3 and _SPACELESS_WORDS.search(match[2]) is None
+
+
 def _is_bold_line(words: str) -> bool:
     match = _BOLD.fullmatch(words)
     return match is not None and not _ends_a_sentence(match[2] + match[3])
@@ -526,37 +547,71 @@ def _blocks(answer: str, bare: str) -> tuple[list[list[Any]], list[tuple[int, in
     return blocks, hidden
 
 
-def _units(bare: str, blocks: list[list[Any]]) -> tuple[list[_Unit], list[tuple[int, int]]]:
-    """The units of the blocks in order, and for each block where its units start and end in that list."""
+def _units(bare: str, blocks: list[list[Any]], citations: list[_Citation]) -> tuple[list[_Unit], list[tuple[int, int]]]:
+    """The units of the blocks in order, and for each block where its units start and end in that list.
+
+    A label such as "**Speed.**" is a unit together with the sentence behind it, whose citations are then those of both.
+    """
+    starts = [citation.start for citation in citations]
+
+    def cites(start: int, end: int) -> bool:
+        return bisect.bisect_left(starts, start) < bisect.bisect_left(starts, end)
+
     units: list[_Unit] = []
     ranges = []
     head = None
     for kind, start, end, _ in blocks:
         first = len(units)
+        labeled = False
         if kind == "text":
             # A line break inside a paragraph ends no sentence, even where a citation was all that the line had.
             part = bare[start:end].translate(_ONE_LINE)
             if not part.isascii():
                 part = "".join(" " if _is_sign(sign) or sign in "†‡" else sign for sign in part)
-            part = _CLOSED.sub(lambda match: match.group().translate(_AS_BRACKETS), part)
+            part = _CLOSED.sub(
+                lambda match: match.group().translate(
+                    _AS_BRACKETS if match.group()[0] in ".!?…" else _AS_WIDE_BRACKETS
+                ),
+                part,
+            )
+            # The sentence ends behind such words, with the sign that stood in front of them.
+            part = _REFERS_BEHIND.sub(
+                lambda match, at=start: (
+                    match.group()[0].rjust(len(match.group()))
+                    if cites(at + match.start(), at + match.end())
+                    else match.group()
+                ),
+                part,
+            )
             spans = [(start + left, start + right) for left, right in _core_claims.sentences(part)]
         else:
             spans = [(start, end)]
-        for left, right in spans:
-            if kind == "head" or _has_text(bare[left:right]):
-                units.append(_Unit("heading" if kind == "head" else kind.removesuffix(" without head"), left, right))
-            elif len(units) > first:  # a full stop behind a citation, for example
+        for (left, right), behind in zip(spans, [*(left for left, _ in spans[1:]), end], strict=False):
+            words = bare[left:right]
+            goes_on, named = len(units) > first, _has_text(words)
+            if goes_on and named and _ONLY_REFERS.fullmatch(words) and cites(left, behind):  # "See [1]."
                 units[-1].end = right
+                continue
+            if goes_on and (not named or (labeled and not cites(units[-1].start, left))):
+                units[-1].end = right  # a full stop behind a citation, for example, or what a label is about
+            elif kind == "head" or named:
+                units.append(_Unit("heading" if kind == "head" else kind.removesuffix(" without head"), left, right))
+            else:
+                continue
+            if kind == "text":
+                labeled = (labeled and not named) or _is_label(words)
+                units[-1].kind = _kind_of(bare[units[-1].start : right])
         if kind == "head":
             head = units[-1]
         elif kind == "row":
             units[-1].head = head
         ranges.append((first, len(units)))
-    for unit in units:
-        if unit.kind == "text":
-            words = bare[unit.start : unit.end].replace("*", " ").replace("_", " ").rstrip()
-            unit.kind = "lead_in" if words.endswith((":", "：")) else "sentence"
     return units, ranges
+
+
+def _kind_of(words: str) -> str:
+    ended = words.replace("*", " ").replace("_", " ").rstrip().endswith((":", "："))
+    return "lead_in" if ended else "sentence"
 
 
 def _give_out(
@@ -607,7 +662,7 @@ def _read(answer: str, facts: int) -> tuple[dict[str, Any] | None, _Answer | Non
     bare, citations = _joined(text, bare, citations)
     blocks, hidden = _blocks(text, bare)
     bare = _blanked(bare, hidden)
-    units, ranges = _units(bare, blocks)
+    units, ranges = _units(bare, blocks, citations)
     if len(units) > LIMITS["answer_units"]:
         return _core_requests.refusal("too_many_units", "/answer", LIMITS["answer_units"]), None
     bare = _apart(bare, blocks, citations)
