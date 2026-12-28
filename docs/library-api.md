@@ -1145,6 +1145,25 @@ any first pass, and the run ends without a review when no repair is left. The ac
 and unaccepted sources are then under `repair_scope.defect_evidence.coverage`. Scoped
 repair cannot change coverage, so it can only stop quoting the source.
 
+A session admits a worker's draft only if every quote and anchor in it verifies. A
+draft with a quote that is cut inside a number or a word, is not found or is
+ambiguous is refused whole. The run then ends as `abstained` with
+`unsupported_claim`, after that one draft and without a repair. A repair draft is
+refused the same way. For a cut quote this is new: before, such a claim was
+admitted, reviewed and could be accepted. Workers that draft or repair are told to
+quote whole words and whole numbers as the source has them.
+
+A claim that is already in the claims file and has the native reason
+`strict_grounding_failed`, for example one admitted by an earlier release, is not
+sent to a reviewer either. It takes the same path as a claim that coverage rules
+out: a partial result where the policy allows one, else a repair, else
+`abstained`. The repair input names the reason and lists under `failed_evidence`
+each failing piece of evidence with its claim, index, source, `result`, `cut` and
+quote. Evidence of a source that the worker was not given is left out, and quotes
+beyond 16,384 characters in all are not repeated. No repair is tried for a claim
+that is `contested` or `insufficient_evidence`. With a `DisagreementPlan` the same
+entries are under `repair_scope.defect_evidence.grounding`.
+
 The integrating host supplies an immutable `ExecutionProfile`, an executor,
 `QualifiedEvaluators`, `HostReviewSigner` and a stable protected observer key.
 The library has no mandatory model SDK and discovers no credentials or provider.

@@ -12,10 +12,11 @@ from tests import test_execution_session as reference
 COVERAGE_GRANTS = {"coverage_session.examine", "coverage_observation.observe", "retrieval_operations.search"}
 
 
-def drive(tmp_path, monkeypatch, changes, *, until=None, **options):
+def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **options):
     """Run one session whose workers' output ``changes`` edits, and return what it retained.
 
-    It runs to its end, or until it has dispatched work with the purpose ``until``.
+    It runs to its end, or until it has dispatched work with the purpose ``until``. ``admitted`` is called with the
+    workspace once the first draft is admitted, before anything else happens to it.
     """
     root, policy, execution, context = reference.fixture.__wrapped__(tmp_path, monkeypatch, SimpleNamespace(param=options))
     for config_ref in {"researcher", "repairer"} & set(execution.executor._commands):
@@ -31,6 +32,12 @@ def drive(tmp_path, monkeypatch, changes, *, until=None, **options):
 
     with context.activate(), Workspace.open(root) as workspace:
         with workspace.research.session(policy, run_id="linking", execution=execution) as session:
+            for index in range(16 if admitted else 0):
+                final = session.advance(request_id=f"draft-{index}", expected_basis_id=session.current()["basis_id"])
+                assert not final["terminal"], final
+                if any(row["kind"] == "execution_applied" for row in native.retained(session)):
+                    admitted(root)
+                    break
             if until is None:
                 final = session.run_until_terminal(request_id="drive", expected_basis_id=session.current()["basis_id"], max_steps=64)
             for index in range(16 if until else 0):

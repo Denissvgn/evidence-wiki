@@ -55,6 +55,13 @@
   have the claim reviewed again. A quote or record over a limit of the check stays
   `verified`, and `claim_checks` says so. No other finding on claims blocks, and
   `evidence_wiki.verification` and `evidence_wiki_core.quotes` answer as before.
+- A managed research session refuses a worker's draft with a quote that does not
+  verify and ends as `abstained` after that one draft, without a repair. That was
+  so for a quote that was not found or ambiguous. It is new for a cut quote: such a
+  draft was admitted, reviewed and could be accepted. Workers are now told to quote
+  whole words and whole numbers. A claim that is already in the claims file and
+  does not verify is no longer sent to a reviewer: it gets a permitted repair,
+  which is told the quote and why it failed, or stays unanswered.
 
 ### Fixed
 

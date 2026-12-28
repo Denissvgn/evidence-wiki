@@ -38,6 +38,7 @@ COMBINED_MODULES = (
 ISOLATED_MODULES = frozenset({
     "tests/test_coverage_session_drive.py",
     "tests/test_current_host_observation_changes.py",
+    "tests/test_misquoted_claim_review.py",
     "tests/test_refresh_changed_source_cycles.py",
     "tests/test_repair_continuations_exhaustion_reference.py",
     "tests/test_repair_continuations_reference.py",

@@ -859,19 +859,20 @@ def _owner_action(session, view, records, *, resuming=False):
                 return {"operation":"generate", "original_id":original["original_id"], "purpose":"generate", "reason":"quantitative_inference_required"}
         if not rows:
             return {"operation": "generate", "original_id": original["original_id"], "purpose": "generate", "reason": "draft_required"}
-        from .execution_continuations import COVERAGE_REASON
-        ruled_out = [row for row in rows if COVERAGE_REASON in row["reasons"]]
+        from .execution_continuations import COVERAGE_REASON, GROUNDING_REASON
+        ruled_out = [row for row in rows if {COVERAGE_REASON, GROUNDING_REASON} & set(row["reasons"])]
         if ruled_out:
-            # Any later change of the coverage changes the basis, so a review now is paid for in vain.
-            from .coverage_gate import next_examination
-            linking = next_examination(session, view, records, original_ids=[original["original_id"]], kinds=("coverage",))
-            if linking is not None:
-                return linking
+            # Any later change of coverage or evidence changes the basis, so a review now is paid for in vain.
+            if any(COVERAGE_REASON in row["reasons"] for row in ruled_out):
+                from .coverage_gate import next_examination
+                linking = next_examination(session, view, records, original_ids=[original["original_id"]], kinds=("coverage",))
+                if linking is not None:
+                    return linking
             if getattr(profile, "disagreement", None) is None:
                 unanswered = {row["claim"]["question_slug"] for row in ruled_out}
                 others = [row for row in rows if row["claim"]["question_slug"] not in unanswered]
                 if not others or frozen["source_rules"]["allow_partial"] is not True:
-                    defects = _coverage_defects(session, view, [row["claim"] for row in ruled_out], packets)
+                    defects = _repair_defects(session, view, ruled_out, packets)
                     if defects:
                         return {"operation": "repair", "purpose": "repair", "original_id": original["original_id"],
                             "defects": defects, "reason": "bounded_claim_repair"}
@@ -962,21 +963,38 @@ def _owner_action(session, view, records, *, resuming=False):
     return _terminal_action(session, view, "abstained", "current_outcomes")
 
 
-def _coverage_defects(session, view, claims, packets):
+def _repair_defects(session, view, rows, packets):
     """What a worker should link or quote instead, or nothing when no permitted repair can help."""
-    from .execution_continuations import coverage_defect, coverage_state, worker_can_fix
+    from .execution_continuations import (
+        COVERAGE_REASON,
+        GROUNDING_REASON,
+        UNRESOLVED,
+        coverage_defect,
+        coverage_state,
+        grounding_defect,
+        worker_can_fix,
+    )
     frozen, registry = session.policy.to_dict(), session.execution.profile.role_scopes
     if (view["usage"]["repair_cycles"] >= frozen["continuation_limits"]["repair_cycles"]
             or "revise" not in frozen["allowed_effects"] or frozen["host_capability_refs"]["revise"] is None
             or registry is not None and not any(scope.task_role == "repair" for scope in registry.scopes)):
         return []
-    defects = []
-    for slug in dict.fromkeys(claim["question_slug"] for claim in claims):
-        coverage = coverage_state(session, slug)
-        fixable = [claim for claim in claims if claim["question_slug"] == slug and worker_can_fix(coverage, claim)]
+    source_ids = [packet["source_id"] for packet in packets]
+    defects, misquoted = [], []
+    for slug in dict.fromkeys(row["claim"]["question_slug"] for row in rows):
+        own = [row for row in rows if row["claim"]["question_slug"] == slug]
+        uncovered = [row["claim"] for row in own if COVERAGE_REASON in row["reasons"]]
+        coverage = coverage_state(session, slug) if uncovered else None
+        fixable = [claim for claim in uncovered if worker_can_fix(coverage, claim)]
         if fixable:
-            defects.append({**coverage_defect(coverage, fixable, [packet["source_id"] for packet in packets]),
+            defects.append({**coverage_defect(coverage, fixable, source_ids),
                 "coverage_verdict": coverage["coverage_verdict"], "failed_facets": coverage["failed_facets"]})
+        # Another quote helps no claim that stays unresolved, or that coverage rules out for good.
+        misquoted += [row["claim"] for row in own if GROUNDING_REASON in row["reasons"]
+            and (row["claim"] in fixable if COVERAGE_REASON in row["reasons"]
+                else row["claim"]["qualification"] not in UNRESOLVED)]
+    if misquoted:
+        defects.append(grounding_defect(session, misquoted, source_ids))
     return defects
 
 
@@ -1086,6 +1104,11 @@ def _current_disagreement_basis(session, prepared, packets):
     context_material = _complete_context_kwargs(session, prepared)
     sources = claim_sources(prepared, packets, complete_material=_context_material(context_material))
     return material_basis(prepared["snapshot"], prepared["rubric"], sources, **context_material)
+
+
+# A draft whose quote cuts a number or a word is refused whole, so a worker is told beforehand.
+QUOTE_WHOLE = (" Quote whole words and whole numbers, with their sign, percent sign and scale word, exactly as the"
+    " source has them.")
 
 
 def reserve(session, request_id, action, view):
@@ -1231,6 +1254,7 @@ def reserve(session, request_id, action, view):
     else:
         from .draft_contracts import PROPOSAL, schema_document
 
+        input_document["instructions"] += QUOTE_WHOLE
         input_document["proposal_schema"] = json.dumps(schema_document(PROPOSAL), sort_keys=True, separators=(",", ":"))
         declared = (observed.requirements or {}).get("request", {}).get("payload", {})
         texts = {item["id"]: item["text"] for item in [*declared.get("questions", []), *declared.get("derived_questions", [])]}

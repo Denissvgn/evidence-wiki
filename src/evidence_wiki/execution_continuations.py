@@ -54,6 +54,11 @@ def review_fits(session, prepared, sources, question, *, findings=None):
 
 
 COVERAGE_REASON = "strict_coverage_required"
+GROUNDING_REASON = "strict_grounding_failed"
+# A worker that marks a claim so says itself that no link and no quote settles it.
+UNRESOLVED = frozenset({"contested", "insufficient_evidence"})
+# So many characters of failing quotes are repeated to a worker. Its whole attempt is one journal record.
+NAMED_QUOTE_CHARACTERS = 16_384
 
 
 def current_gates(session, view, prepared, sources):
@@ -165,7 +170,7 @@ def worker_can_fix(coverage, claim):
     """
     failed = [facet for facet in coverage["coverage_facets"] if facet["required"] and facet["facet_verdict"] != "pass"]
     blocks = owner("coverage_manifest").policy_results_block_required_facet
-    return (claim["qualification"] not in {"contested", "insufficient_evidence"} and bool(coverage["coverage_facets"])
+    return (claim["qualification"] not in UNRESOLVED and bool(coverage["coverage_facets"])
         and not any(facet["blocking_request_ids"] or blocks(facet["policy_results"]) for facet in failed))
 
 
@@ -178,6 +183,35 @@ def coverage_defect(coverage, claims, source_ids):
     accepted = owner("coverage_manifest").accepted_source_ids(coverage["coverage_facets"])
     return {"code": COVERAGE_REASON, "claim_ids": [claim["id"] for claim in claims],
         "accepted_source_ids": sorted(given & accepted), "unaccepted_source_ids": sorted(given - accepted)}
+
+
+def grounding_defect(session, claims, source_ids):
+    """Which quotes and anchors of these claims the quote check refuses, and how.
+
+    Evidence of a source that the worker was not given is left out: it stays with its owner.
+    """
+    strict, verifier = owner("_strict_evidence"), owner("verify_quotes")
+    config, cache = strict.configuration(session.root), verifier.EvidenceCache()
+    given, room, failed = set(source_ids), NAMED_QUOTE_CHARACTERS, []
+    for claim in claims:
+        for index, evidence in enumerate(claim["evidence"]):
+            if evidence["source_id"] not in given:
+                continue
+            try:
+                entries = verifier.grounding_entries(
+                    {"grounding": [strict.grounding_entry(claim, evidence)]}, claim["question_slug"])
+                check = verifier.verify_entry(session.root, config, entries[0], cache)
+            except (ValueError, OSError, verifier.VerifyQuotesError):
+                check = {"result": "grounding_invalid"}
+            if check["result"] == verifier.RESULT_VERIFIED:
+                continue
+            row = {"claim_id": claim["id"], "evidence_index": index, "source_id": evidence["source_id"],
+                "result": check["result"], **({"cut": check["cut"]} if "cut" in check else {})}
+            quote = evidence["quote"]
+            if quote is not None and len(quote) <= room:
+                row["quote"], room = quote, room - len(quote)
+            failed.append(row)
+    return {"code": GROUNDING_REASON, "claim_ids": [claim["id"] for claim in claims], "failed_evidence": failed}
 
 
 def repair_points(action, claims, records):
@@ -235,9 +269,12 @@ def repair_evidence(session, claim_id, prepared, sources):
     native_failures = next(item["observation"]["reasons"] for item in prepared["result"]["claims"]
         if item["claim"]["id"] == claim_id)
     claim = prepared["snapshot"]["claim"]
+    source_ids = [source["source_id"] for source in sources]
     coverage = {} if COVERAGE_REASON not in native_failures else {"coverage": coverage_defect(
-        coverage_state(session, claim["question_slug"]), [claim], [source["source_id"] for source in sources])}
+        coverage_state(session, claim["question_slug"]), [claim], source_ids)}
+    grounding = {} if GROUNDING_REASON not in native_failures else {
+        "grounding": grounding_defect(session, [claim], source_ids)}
     return {"first_pass_criteria": [{"verdicts": detached(row["verdicts"])} for row in projection["reviews"]],
         "historical_prose": "withheld_current_closure_not_established",
         "investigation_count": len(investigations),
-        "native_failures": native_failures, **coverage, "authorized": False, "evidence_accepted": False}
+        "native_failures": native_failures, **coverage, **grounding, "authorized": False, "evidence_accepted": False}
