@@ -159,7 +159,9 @@ _WORD = _word_pattern()
 
 
 # Signs without a picture that Unicode does not count as format characters: fillers, variation selectors and blanks.
-_NO_PICTURE = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\U0001d159") | {
+_NO_PICTURE = frozenset(
+    "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufffc\U00013441\U00013442\U00016fe4\U0001d159"
+) | {
     chr(place)
     for places in ((0x180B, 0x1810), (0xFE00, 0xFE10), (0xE0100, 0xE01F0))
     for place in range(*places)
@@ -212,9 +214,12 @@ def _no_operator(word: str) -> str:
 
 
 def words_of(text: str) -> list[str]:
-    """The words of a text, in order and with repeats, as they are written. Only an operator is written small."""
+    """The words of a text, in order and with repeats, as they are written. Only an operator is written small.
+
+    A word that is far too long is none, except in a script without blanks, where it is a whole sentence.
+    """
     found = (match.group() for match in _WORD.finditer(_visible(text[:_MOST_READ])))
-    return [_no_operator(word) for word in found if len(word) <= _LONGEST_WORD]
+    return [_no_operator(word) for word in found if len(word) <= _LONGEST_WORD or _SPACELESS_RUN.search(word)]
 
 
 def languages_of(words: Iterable[str]) -> list[str]:

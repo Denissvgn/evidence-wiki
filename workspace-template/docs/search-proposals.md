@@ -40,10 +40,12 @@ languages, only names and words with a digit come from the question.
 
 A proposal holds only words that you can see. Signs without a picture, such as
 zero-width signs, soft hyphens and marks for the writing direction, are left out,
-and so is a word of more than 100 characters. **Persian and Indic words lose their
-joiners that way**, which can change how a word looks and what it finds. Signs that
-a search service reads as operators are left out too, such as quotation marks,
-colons and brackets, and AND, OR and NOT in capitals are written small.
+and so is a word of more than 100 characters, except in a script without blanks.
+**Persian and Indic words lose their joiners that way**, which can change how a word
+looks and what it finds. Signs that a search service reads as operators are left out
+too, such as quotation marks, colons and brackets, and AND, OR and NOT in capitals
+are written small. **Letters that look alike are not told apart**: "fee" with a
+Cyrillic "е" looks the same and finds something else.
 
 | Service | Proposed for | Text |
 | --- | --- | --- |
@@ -134,7 +136,9 @@ used-up budget, leaves the approval.
 
 `search` does not tell its backend the limit of results; it keeps the first ones
 that the ranking of candidates leaves. With `provider: command`, the words are one
-argument of your command. No shell reads them, unless your command starts one.
+argument of your command. No shell reads them, unless your command starts one. Give
+the full path of your program: a relative one depends on the folder that `run` is
+called from. The approval compares the command line, not what the program does.
 
 ## The store
 
@@ -156,9 +160,9 @@ session open.
 **What a search brings in does count.** A source request, a candidate or a new
 source is part of what reviews and sessions rest on, whoever adds it. Claims need a
 new review then, and an open research session finds its material changed and can end
-without an answer, after it paid for a draft. So let a session end before you run a search or add
-sources, and start a new one with them. Where a host manages the use of evidence,
-`run` is refused, as all discovery is.
+without an answer, after it paid for a draft. So let a session end before you run a
+search or add sources, and start a new one with them. Where a host manages the use
+of evidence, `run` is refused, as all discovery is.
 
 The file holds the words of your questions and the names of reviewers. Of a
 configured address it holds host and path, so **a key that is part of the path is

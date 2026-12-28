@@ -217,7 +217,13 @@ def allowed_services(config: dict[str, Any]) -> tuple[list[dict[str, Any]], list
         else:
             digest = None
             if name == "search":
-                digest = searches.content_id("settings-", {key: settings.get(key) for key in _SEARCH_SETTINGS})
+                try:
+                    digest = searches.content_id("settings-", {key: settings.get(key) for key in _SEARCH_SETTINGS})
+                except (TypeError, ValueError) as exc:
+                    raise _refusal(
+                        "CONFIG_INVALID", "integrations.discovery.search holds a value that is no text, number or list of "
+                        "them, such as a date. Put it in quotation marks.",
+                    ) from exc
             found.append({"provider": name, "service": addresses[name], "service_digest": digest})
     return found, unused
 
@@ -387,9 +393,14 @@ def run_list(
             question_slugs is None or {target["question_slug"] for target in row["targets"]} & set(question_slugs)
         )
     ]
+    try:
+        selected = _with_command(config, selected)
+    except (Exception, SystemExit) as exc:  # a fault in the settings hides the command, not what is stored
+        if not isinstance(getattr(exc, "error_code", None), str):
+            raise
     return {
         "schema_version": REPORT_VERSION, "action": "list", "counts": counts,
-        "proposals": _with_command(config, selected),
+        "proposals": selected,
         "store": STORE, "notice": NOTICE,
     }
 
@@ -487,6 +498,7 @@ def run_approve(
     if query is not None:
         query = _checked_query(query)
     _refuse_in_session(root)
+    allowed_services(config)  # a fault in the settings refuses before the approval is stored
     with _locked(root):
         rows = read_store(root)
         row = _stored(rows, proposal_id)

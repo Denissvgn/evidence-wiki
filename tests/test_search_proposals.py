@@ -6,6 +6,7 @@ import io
 import json
 import subprocess
 import sys
+from datetime import date
 from email.message import Message
 from http.client import IncompleteRead
 from pathlib import Path
@@ -150,7 +151,7 @@ def test_a_question_and_a_facet_in_two_languages_are_not_mixed():
 HIDDEN = [f"fee{sign}Madrid" for sign in (
     "\u200b", "\u200c", "\u200d", "\u00ad", "\u200f", "\u2060", "\u00a0", "\u3000", "\u2800", "\u3164", "\uffa0", "\ufe0f",
     "\U000e0170", "\U000e0041", "\ue000", "\u061c", "\ufeff", "\u034f", "\t", "\u0378", "e\u0301\u0301\u0301\u0301\u0301",
-    " \u0301", "5\u20e3",
+    " \u0301", "5\u20e3", "\U00013441", "\U00013442", "\U00016fe4",
 )]
 
 
@@ -180,6 +181,14 @@ def test_no_operator_in_capitals_is_proposed_in_any_language(question):
     found = texts(target(question)) + texts(target("Is it?", question)) + texts(target(question), [])
     said = {word for _name, query in found for word in query.split(" ")}
     assert found and not said & {"AND", "OR", "NOT", "NEAR", "XOR", "ADJ"}
+
+
+def test_a_long_question_in_a_script_without_blanks_keeps_its_words():
+    thai = "ค่าธรรมเนียมการเดินทางด้วยรถไฟฟ้า" * 4 + " ในปี 2026"
+    chinese = "农村地区基层医疗卫生机构的医生数量发生了怎样的变化" * 5
+
+    assert texts(target(thai))[0] == ("search", thai)
+    assert texts(target(chinese))[0] == ("search", chinese)
 
 
 def test_a_very_long_word_is_no_word_and_a_query_keeps_its_limit():
@@ -601,6 +610,25 @@ def test_a_store_that_cannot_be_written_stays_as_it_was(tmp_path, sent, monkeypa
     refused("SEARCH_STORE_NOT_WRITTEN", PROPOSE.run_send, root, proposal_id=row["proposal_id"])
 
     assert (sent, (root / PROPOSE.STORE).read_bytes()) == ([], before)
+
+
+def test_a_fault_in_the_settings_stores_no_approval_and_hides_nothing(tmp_path):
+    root = workspace(tmp_path, {"fee": "How high is the fee in Madrid?"})
+    row = one_search(root)
+    path = root / "research.yml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config["integrations"]["discovery"]["providers"].append("nobody")
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    before = stored(root)
+
+    refused("PROVIDER_NOT_REGISTERED", approve, root, row)
+    assert stored(root) == before
+    assert row["proposal_id"] in {one["proposal_id"] for one in PROPOSE.run_list(root)["proposals"]}
+
+    config["integrations"]["discovery"]["providers"].pop()
+    config["integrations"]["discovery"]["search"]["params"] = {"from": date(2026, 1, 1)}
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    refused("CONFIG_INVALID", PROPOSE.run_propose, root)
 
 
 def test_a_search_for_a_person_has_nothing_to_approve(tmp_path):
