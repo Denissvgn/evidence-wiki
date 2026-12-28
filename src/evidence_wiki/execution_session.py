@@ -678,7 +678,7 @@ def _sources_approved(session):
     with usage.current_view(session.root, config) as live:
         try:
             publication.qualify_capture(capture.files, config, live, purpose="qa-export", consumer="evidence-wiki")
-        except publication.EvidenceInvalid:
+        except (Exception, SystemExit):  # strict evidence approves nothing either where a record is damaged
             return False
     return True
 

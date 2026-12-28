@@ -1,6 +1,7 @@
 """A draft that admission refuses for a quote is repaired where the policy permits it."""
 
 import json
+from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -276,6 +277,29 @@ def test_one_claim_has_two_repairs_and_none_where_no_claim_can_be_approved(monke
 
     assert (action is not None) is repaired
     assert action is None or (action["claim_id"], action["target_claim_id"]) == ("c", "c")
+
+
+@pytest.mark.parametrize(("fault", "approved"), [
+    (None, True),
+    (ValueError("source_not_permitted"), False),
+    # A damaged record must end the run, too, and not stop it for good.
+    (yaml.YAMLError("front matter"), False),
+    (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), False),
+])
+def test_no_claim_can_be_approved_where_a_source_is_withdrawn_or_its_record_damaged(monkeypatch, fault, approved):
+    def qualify(*_args, **_options):
+        if fault is not None:
+            raise fault
+
+    scripts = {
+        "_evidence_usage": SimpleNamespace(configured=lambda config: True, current_view=lambda root, config: nullcontext()),
+        "_strict_evidence": SimpleNamespace(configuration=lambda root: {}),
+        "_publication_usage": SimpleNamespace(qualify_capture=qualify, EvidenceInvalid=ValueError),
+        "_evidence_revision": SimpleNamespace(capture_workspace=lambda root: SimpleNamespace(files={})),
+    }
+    monkeypatch.setattr(native, "owner", scripts.__getitem__)
+
+    assert native._sources_approved(SimpleNamespace(root=".")) is approved
 
 
 def test_the_retry_of_a_redraft_is_no_second_repair_cycle():
