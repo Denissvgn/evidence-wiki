@@ -738,6 +738,18 @@ _REMEDIATIONS = {
         "scripts/question_status.py --format json lists each question's human_review_pending_policies."
     ),
     "REVIEW_VERDICT_INVALID": "Pass --verdict accepted or --verdict rejected.",
+    "REVIEW_NOTICES_MISMATCH": (
+        "Read the notices that the refusal shows, then pass --notices with the id of each to "
+        "scripts/question_resolve.py review. Only that command accepts a retraction."
+    ),
+    "RETRACTION_LOOKUP_DISABLED": (
+        "A person turns on integrations.retractions.enabled and .allow_network in research.yml; "
+        "without --live, scripts/check_retractions.py reports what is stored."
+    ),
+    "RETRACTION_STORE_INVALID": (
+        "Repair sources/retractions.jsonl or restore it from a copy, then look up again; a retraction may be "
+        "hidden in what cannot be read."
+    ),
     "REVIEW_ALREADY_RECORDED": (
         "Reviews are append-only, so the accepted entry stands: review one of the question's still-pending "
         "policies instead. To overturn the acceptance, record --verdict rejected for the policy named in "

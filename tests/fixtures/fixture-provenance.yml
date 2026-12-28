@@ -602,3 +602,19 @@ fixtures:
     transformations: Single sentences, quoted by the model beside statements of its own.
     shipped_paths:
       - tests/fixtures/recorded-runs/overweight.json
+  - stable_id: crossref-work-notices
+    classification: redistributable_third_party
+    source_work: Notices about 30 published works, as the Crossref REST API listed them
+    origin_url: https://api.crossref.org/works/
+    created_at: 2026-12-28
+    retrieved_at: 2026-12-28
+    copyright_holder: "None claimed: Crossref metadata (facts)"
+    license: LicenseRef-Crossref-metadata
+    license_url: tests/fixtures/retractions/SOURCES.md
+    terms_url: https://www.crossref.org/documentation/retrieve-metadata/rest-api/
+    redistribution_permission: true
+    attribution: Source and terms are in tests/fixtures/retractions/SOURCES.md; see THIRD_PARTY_NOTICES.md.
+    transformations: Cut to the DOI of each work and the DOI, type, source and date of each notice.
+    shipped_paths:
+      - tests/fixtures/retractions/crossref-works.jsonl
+      - tests/fixtures/retractions/SOURCES.md

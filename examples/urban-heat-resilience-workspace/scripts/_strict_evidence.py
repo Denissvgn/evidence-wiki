@@ -160,10 +160,10 @@ def selection_inputs(root, config, policy, *, view=None, computation=None):
     for relative, expected in policy["instructions"].items():
         require(relative in capture.files and sibling("_requirements_bridge").instruction_matches(root, relative, capture.files[relative], expected),
                 "strict_instructions_changed")
-    # Exclude lifecycle ledgers and question pages; render reviewed question text.
+    # Skip ledgers and look-ups; render questions.
     question_dir = sibling("question_status").questions_directory(root, config).relative_to(root).as_posix() + "/"
     evidence = {name: hashlib.sha256(data).hexdigest() for name, data in capture.files.items()
-                if not name.startswith(("runs/", ".locks/", question_dir + ".locks/")) and name not in {"log.md", "index.md"}
+                if not name.startswith(("runs/", ".locks/", question_dir + ".locks/")) and name not in {"log.md", "index.md", "sources/retractions.jsonl"}
                 and not (name.startswith(question_dir) and name.endswith(".md"))}
     originals = {}
     for name, data in capture.files.items():

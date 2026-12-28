@@ -292,11 +292,12 @@ evidence.
 
 | Error code | Cause |
 |------------|-------|
-| `STATUS_NOT_REVIEWABLE` | `review` targeted a question that is not in `human_review`. |
+| `STATUS_NOT_REVIEWABLE` | `review` targeted a question that is not in `human_review` (for `retracted_source`: nor `answered` with a flagged source). |
 | `STATUS_NOT_APPROVABLE` | `approve` targeted a question that is not in `human_review`. |
 | `REVIEW_POLICY_UNKNOWN` | `--policy` is not one of the question's `human_review_policies`. |
 | `REVIEW_VERDICT_INVALID` | `--verdict` is outside `accepted`, `rejected`. |
 | `REVIEW_ALREADY_RECORDED` | The policy already has an accepted review in this cycle. |
+| `REVIEW_NOTICES_MISMATCH` | An acceptance of `retracted_source` without `--notices`, or with an id that is not current. See [retraction-checks.md](retraction-checks.md). |
 | `REVIEWER_INVALID` | `--reviewed-by` or `--reviewer` is empty, or an accepting review names the agent recorded in `answered_by`. |
 
 ### Grounding
@@ -946,7 +947,7 @@ Per-question record:
 | `unconfirmed_claims` | Flattened `claim_probe` records for bounded arXiv/OpenAlex method or artifact existence probes that remain unconfirmed. These records do not add citations or source IDs. |
 | `policy_results` | Flattened coverage policy checks for the question, preserving evidence-path, source-policy, freshness-policy, and identity-policy verdicts. |
 | `human_review` | Aggregate review state: `required`, `status` (`not_required`, `pending`, `approved`), `pending`, `reviewer`, `approved_at`, and the manual-review `policies`. This is what publication readiness gates on. |
-| `human_reviews` | Per-policy review entries recorded by `question_resolve.py review` or `approve`: `policy`, `verdict`, `reviewed_by`, `review_ref`, `note`, `reviewed_at`, `model`, with `null` for absent optional fields. Empty for workspaces that never recorded one. Audit visibility only — the gate reads `human_review`. |
+| `human_reviews` | Per-policy review entries recorded by `question_resolve.py review` or `approve`: `policy`, `verdict`, `reviewed_by`, `review_ref`, `note`, `reviewed_at`, `model`, with `null` for absent optional fields. An acceptance of retraction notices also has `accepted_notices`. Empty for workspaces that never recorded one. Audit visibility only — the gate reads `human_review`. |
 | `self_reported_authors` | The author of the recorded answer as `{agent, model}`, taken from `answered_by` and `answered_model`. These are names the agent gave for itself; nothing verifies them. `null` means that part is not recorded, and an empty list means neither is. |
 | `self_reported_reviewers` | The verifier of the current grounding and every reviewer of the current answer as `{agent, model}`, from `verified_by`/`verified_model`, `human_reviews[].reviewed_by`/`model`, and `approved_by` (no model). Same rules and same lack of verification; distinct pairs, ordered by agent then model. |
 | `currentness` | Freshness/currentness policy checks, including legal-current-figure and product-spec currentness outcomes. |

@@ -117,6 +117,15 @@
 
 ### Added
 
+- A workspace can look up whether the papers it cites were retracted, with
+  `scripts/check_retractions.py --live`. It asks Crossref and sends the DOI and
+  nothing else. It is off until `integrations.retractions` in `research.yml` is
+  switched on. Then lint and `publication_readiness.py` name a retracted source
+  that an answered question cites and the answer is `no_ship`; a notice of
+  concern gives `attention_required`. A person can accept such an answer with
+  `question_resolve.py review --policy retracted_source --notices ID`, for the
+  notices that were read. A source without a recorded notice is not thereby
+  sound. See `workspace-template/docs/retraction-checks.md`.
 - `scripts/find_contradictions.py` finds claims that may contradict each other:
   grounded claims of answered questions and structured claims of wiki pages that
   state different values or deny one another in much the same words, or answer one

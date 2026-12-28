@@ -3681,6 +3681,47 @@ def check_codebase_execution_scope(config: dict[str, Any], results: dict[str, An
         )
 
 
+def check_retractions(
+    project_root: Path, wiki_files: list[Path], config: dict[str, Any], results: dict[str, Any]
+) -> None:
+    """Name the retracted sources that answered questions rest on, where the workspace switched the check on."""
+    retractions = load_workspace_module(_SCRIPT_DIR, "_retractions", cache=_CHECK_MODULES)
+    try:
+        retractions.settings(config)
+    except ValueError as exc:
+        issue(results, "HIGH", "retraction_config_invalid", f"The retraction check is not readable: {exc}.",
+              ["research.yml"], f"Correct {retractions.SWITCH}, or remove it to switch the check off.")
+        return
+    _records, problems = retractions.load_store(project_root)
+    if problems:
+        issue(results, "HIGH", "retraction_store_invalid",
+              f"A retraction may be hidden in what cannot be read: {'; '.join(problems[:5])}.",
+              [retractions.STORE_PATH], "Repair the file, or restore it from a copy, and look up again.")
+    for row in retractions.cited_findings(project_root, config, wiki_files):
+        source_id, status = row["source_id"], row["status"]
+        if status == "unknown":
+            if row["reason"] != "no_doi":
+                issue(results, "LOW", "source_retraction_unknown",
+                      f"Whether {source_id} was retracted is unknown: {row['reason']}.", [retractions.STORE_PATH],
+                      "Run check_retractions.py --live. Unknown is not a sign that the source is sound.",
+                      source_id=source_id)
+            continue
+        if status not in retractions.FLAGGED:
+            continue
+        category = "source_retracted" if status == "retracted" else "source_retraction_concern"
+        open_items = [question for question in row["questions"] if not question["accepted"]]
+        named = open_items or row["questions"]
+        message = retractions.describe(row, [question["slug"] for question in named])
+        severity = ("HIGH" if status == "retracted" else "MEDIUM") if open_items else "LOW"
+        if not open_items:
+            message = f"{message} A person accepted this ({retractions.REVIEW_POLICY})."
+        issue(results, severity, category, message,
+              [project_relative(project_root, question["page"]) for question in named] + [retractions.STORE_PATH],
+              "Answer without this source, or have a person who did not write the answer accept it with "
+              f"question_resolve.py review --policy {retractions.REVIEW_POLICY} --notices ID --verdict accepted.",
+              source_id=source_id)
+
+
 def severity_order(config: dict[str, Any]) -> list[str]:
     lint_config = config_mapping(config, "lint")
     levels = config_list(lint_config.get("severity_levels"), "lint.severity_levels")
@@ -3798,6 +3839,16 @@ def generate_recommendations(results: dict[str, Any]) -> None:
             "Reconcile request scope with coverage manifests: link each scoped request to the "
             "facet it names via coverage_manifest.py set-facet, or correct the request's scope."
         )
+    if categories.intersection({"source_retracted", "source_retraction_concern"}):
+        recommendations.append(
+            "Read the retraction notices and either answer without the source or have a person accept it."
+        )
+    if "retraction_store_invalid" in categories:
+        recommendations.append("Repair sources/retractions.jsonl or restore it from a copy; it may hide a retraction.")
+    if "retraction_config_invalid" in categories:
+        recommendations.append("Correct integrations.retractions in research.yml, so that the check is read again.")
+    if "source_retraction_unknown" in categories:
+        recommendations.append("Look up the sources whose retraction state is unknown with check_retractions.py --live.")
     if not recommendations:
         recommendations.append("Wiki health checks passed for the enabled lint rules.")
     results["recommendations"] = recommendations
@@ -4002,6 +4053,10 @@ def run_checks(
     if lint_config.get("validate_questions", True):
         selected_files = wiki_files if question_paths is None else [path for path in wiki_files if path in question_paths]
         check_questions(project_root, selected_files, claim_staleness_window_hours(config), results, config)
+    # Not under validate_questions: only integrations.retractions switches this check.
+    if load_workspace_module(_SCRIPT_DIR, "_retractions", cache=_CHECK_MODULES).is_enabled(config):
+        selected_files = wiki_files if question_paths is None else [path for path in wiki_files if path in question_paths]
+        check_retractions(project_root, selected_files, config, results)
     if config.get("computation") is not None:
         computation = load_workspace_module(_SCRIPT_DIR, "_computation_service", cache=_CHECK_MODULES).status(project_root, config)
         results["computation"] = computation

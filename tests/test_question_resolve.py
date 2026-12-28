@@ -1873,6 +1873,8 @@ class QuestionResolveTests(unittest.TestCase):
             # approve/review record a reviewer principal rather than an agent id.
             ("questions.approve", "agent_id"),
             ("questions.review", "agent_id"),
+            # A retraction is accepted only on the command line, by a person who read the notices.
+            ("questions.review", "notices"),
             # `run_doctor(env=...)` injects a DoctorEnvironment to stub interpreter version
             # and optional imports. It is a test seam with no CLI flag behind it, so there
             # is no door to mirror; publishing it would put a test hook on the host API.

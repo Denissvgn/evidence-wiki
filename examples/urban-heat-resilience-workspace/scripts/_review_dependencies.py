@@ -620,7 +620,7 @@ def project(root, claim_id, *, config, policy, capture, manifest, view):
         add("computation", "computation", {"definition": _typed(computation["definition"]), "result": _typed(computation), "inputs": computation_bytes})
     for path, raw in capture.files.items():
         selected = (not path.startswith(("runs/", ".locks/", question_dir + ".locks/"))
-                    and path not in {"log.md", "index.md"} and path not in projected_question_paths)
+                    and path not in {"log.md", "index.md", "sources/retractions.jsonl"} and path not in projected_question_paths)
         if selected and path != policy["claims_path"] and path not in source_bytes and path not in instruction_paths and path not in computation_paths:
             add("workspace_material", path, _commit(path, raw, workspace=True))
     dependencies.sort(key=lambda row: (row["kind"].encode("utf-8"), row["coordinate"].encode("utf-8")))

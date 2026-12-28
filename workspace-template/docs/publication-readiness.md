@@ -80,6 +80,13 @@ It stands beside `strict_evidence`, never inside it, and holds claim ids, codes
 and offsets but no text of a claim or a source. It is left out if the report
 would exceed its size bound.
 
+### Retracted Sources
+
+Only while `integrations.retractions.enabled` is true: a retracted source that an answer cites gives `no_ship`, and a
+source with a notice of concern gives `attention_required`, both under `source_quality`. A source whose state is
+unknown changes no verdict. A report without such a reason does not show that the sources are sound. See
+[retraction-checks.md](retraction-checks.md), also for how a person accepts an answer about a retraction.
+
 ### Human Review
 
 A question whose answer requires manual review is a `safety` no-ship reason

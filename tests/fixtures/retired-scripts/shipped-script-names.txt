@@ -105,6 +105,7 @@ _request_scope.py
 _requirements_bridge.py
 _retained_review_eligibility.py
 _retired_scripts.py
+_retractions.py
 _review_config.py
 _review_dependencies.py
 _review_dependency_contract.py
@@ -129,6 +130,7 @@ _workspace_locks.py
 _workspace_module_loader.py
 _yaml_safe.py
 aggregate_records.py
+check_retractions.py
 coverage_manifest.py
 discover_sources.py
 doctor.py

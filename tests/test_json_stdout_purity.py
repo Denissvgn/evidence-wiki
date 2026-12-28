@@ -107,6 +107,7 @@ WORKSPACE_CASES: dict[str, tuple[Case, ...]] = {
     ),
     "fleet_status.py": (Case(("--target", "{ws}", "--format", "json"), DOCUMENT),),
     "intake_questions.py": (Case((*ROOT, "--from-file", "{batch}", "--format", "json"), DOCUMENT),),
+    "check_retractions.py": (Case((*ROOT, "--format", "json"), DOCUMENT),),
     "find_contradictions.py": (Case((*ROOT, "pairs", "--format", "json"), DOCUMENT),),
     "lint.py": (Case((*ROOT, "--format", "json"), DOCUMENT),),
     "normalize_sources.py": (

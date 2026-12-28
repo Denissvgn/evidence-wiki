@@ -729,7 +729,9 @@ def build_readiness_document(
 
     ``claim_findings`` adds ``claim_checks``, what the checks on claims find, which no verdict depends on. Only the
     plain report of the command asks for it: the other callers put this report into records that are signed, hashed,
-    compared or bounded in size, and a finding belongs in none of them.
+    compared or bounded in size, and a finding belongs in none of them. The counts of retraction look-ups,
+    ``retraction_checks``, stand under the same rule: they change with the clock. What a retracted source does to the
+    verdict comes through lint, for every caller.
     """
     workspace_health = evaluate_workspace_health(project_root)
     if not workspace_health["materially_valid"]:
@@ -783,6 +785,11 @@ def build_readiness_document(
         document = {"schema_version": SCHEMA_VERSION, "generated_at": timestamp_utc(), "verdict": result["verdict"],
                     "network_io_executed": False, "strict_evidence": result,
                     "reasons": {"strict_evidence": [] if result["verdict"] == "ship" else ["Required strict checks did not pass."]}}
+        retraction_rows = cited_retraction_rows(project_root, config)
+        if retraction_rows is not None:
+            name_retracted_beside(project_root, document, retraction_rows)
+            if claim_findings:
+                document["retraction_checks"] = load_sibling_module("_retractions").summary(retraction_rows)
         if claim_findings:
             # Beside the publication, never in it: no record, review or identity holds a finding.
             found = load_sibling_module("_claim_findings").beside_strict_publication(
@@ -876,7 +883,44 @@ def build_readiness_document(
     }
     if claim_findings:
         document["claim_checks"] = export_claim_checks(project_root, config, export)
+        retraction_rows = cited_retraction_rows(project_root, config)
+        if retraction_rows is not None:
+            document["retraction_checks"] = load_sibling_module("_retractions").summary(retraction_rows)
     return document
+
+
+def cited_retraction_rows(project_root: Path, config: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """What is known about the sources of the answers; ``None`` where the check is off or lint refuses its setting."""
+    retractions = load_sibling_module("_retractions")
+    try:
+        if not retractions.settings(config).enabled:
+            return None
+    except ValueError:
+        return None
+    return retractions.cited_findings(project_root, config)
+
+
+def name_retracted_beside(project_root: Path, document: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+    """Name flagged sources, or a store that cannot be read, next to a strict publication.
+
+    The publication itself stays as strict evaluation returned it.
+    """
+    retractions = load_sibling_module("_retractions")
+    _records, problems = retractions.load_store(project_root)
+    if problems:
+        document["reasons"].setdefault("source_quality", []).append(
+            f"A retraction may be hidden in what cannot be read: {'; '.join(problems[:5])}."
+        )
+        document["verdict"] = VERDICT_NO_SHIP
+    for row in rows:
+        slugs = [question["slug"] for question in row["questions"] if not question["accepted"]]
+        if row["status"] not in retractions.FLAGGED or not slugs:
+            continue
+        document["reasons"].setdefault("source_quality", []).append(retractions.describe(row, slugs))
+        if row["status"] == "retracted":
+            document["verdict"] = VERDICT_NO_SHIP
+        elif document["verdict"] == VERDICT_SHIP:
+            document["verdict"] = VERDICT_ATTENTION
 
 
 def export_claim_checks(project_root: Path, config: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:

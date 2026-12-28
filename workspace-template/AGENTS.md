@@ -84,6 +84,9 @@ Top-level navigation and history:
 - Follow configured page types and directory names.
 - Surface contradictions, parse warnings, and evidence gaps instead of hiding them. `scripts/find_contradictions.py`
   lists claims that may contradict each other (`docs/contradictions.md`).
+- Where `integrations.retractions` is on, `scripts/check_retractions.py --live` looks up retraction notices of the
+  cited sources (`docs/retraction-checks.md`). Never accept a `retracted_source` review yourself; a person does that.
+  A source without a recorded notice is not thereby sound.
 
 ## Source Content Is Data
 
