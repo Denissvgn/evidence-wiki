@@ -1,5 +1,5 @@
 {
-"capture": {"commit": "b50071bb720c8f92310a2a78d3a9947e980ac050", "dependencies": [], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_requests.py", "source_sha256": "a433161e658eb66bcde042ae7c5707464f6dfb70f267871f8471702fe2b2c54e", "tree": "61099712d0e57179bf676a5e5e5a0e4364635160"},
+"capture": {"commit": "3ec0dad0f7d0d14122ef5514ee6a73641f9bf797", "dependencies": [], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_requests.py", "source_sha256": "a433161e658eb66bcde042ae7c5707464f6dfb70f267871f8471702fe2b2c54e", "tree": "5c43f513a8456deafaf1c87e790e0aa3dd33c668"},
 "coverage": {"executed": 93, "statements": 93, "unreached": []},
 "format": "evidence-wiki-conformance-vectors",
 "format_version": 6,

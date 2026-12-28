@@ -361,7 +361,7 @@ quoted("cut-before-a-decimal-point-at-the-end", "It rose from 5 to 17.6 at noon.
 quoted("a-full-point-after-a-number-cuts-nothing", "The total rose by 17. Then more.", "The total rose by 17.")
 quoted("cut-thousands-with-a-comma", "In all 1,300 visitors came by.", "300 visitors came by")
 quoted("cut-minus-sign", "It fell to -4.5 degrees at night.", "4.5 degrees at night")
-quoted("a-dash-of-a-range-is-no-minus-sign", "On pages 12-24 there are words.", "24 there are words")
+quoted("a-quote-that-starts-behind-the-dash-of-a-range", "On pages 12-24 there are words.", "24 there are words")
 quoted("cut-thousands-with-an-apostrophe", "In all 1'300 visitors came by.", "300 visitors came by")
 quoted("cut-apostrophe-group-behind-the-end", "The sum was 120’000 francs.", "The sum was 120")
 INCOME = "Net income was -$3 million in the year, after $5 million in the one before. And -US$7 million here."
@@ -396,7 +396,7 @@ stated("cut-full-width-minus-in-front-of-a-currency", "Result: －$12 million th
 stated("cut-full-width-minus", "Result: －12 million then.", "It was 12 million.", "12 million then")
 quoted("currency-letters-without-a-minus-cut-nothing", "It cost US$7 million then.", "$7 million then")
 quoted("cut-minus-in-front-of-a-euro-sign", "The result was -€12 million then.", "€12 million then")
-quoted("a-dash-behind-a-per-mille-sign-is-no-minus", "Shares of 5‰-12‰ were found.", "12‰ were found")
+quoted("a-range-of-per-mille-values-may-be-cut", "Shares of 5‰-12‰ were found.", "12‰ were found")
 quoted("cut-percent-sign", "The share was 12% in the first group.", "The share was 12")
 quoted("cut-percent-word", "It rose by 5 pct in May.", "It rose by 5")
 quoted("cut-scale-word", "The firm earned 3.5 million in May.", "The firm earned 3.5")
@@ -408,7 +408,15 @@ quoted("a-footnote-mark-behind-a-year-may-belong-to-it", "Sales grew by a lot in
 quoted("a-power-behind-one-digit-is-cut", "The area is the side, 3² of them.", "the side, 3")
 quoted("a-power-behind-a-unit-word-cuts-the-word", "It covers all of 12 metres² of land.", "It covers all of 12 metres")
 quoted("a-power-behind-a-single-letter-cuts-it", "The value of R² was high in it.", "The value of R")
-quoted("a-footnote-mark-is-a-cut-after-normalizing", "We saw this in the US¹ and more.", "WE SAW this in the US")
+quoted("a-footnote-mark-is-no-cut-after-normalizing", "We saw this in the US¹ and more.", "WE SAW this in the US")
+quoted("a-footnote-mark-is-no-cut-behind-a-line-break-in-the-quote", "We found that it fell in May² and more.",
+       "We found that it fell\nin May")
+quoted("a-footnote-mark-is-no-cut-in-a-named-section", "# One\nWe saw this in the US¹ and more.\n# Two\nNothing.",
+       "WE SAW this in the US", {"hint": "One"})
+quoted("a-word-is-still-cut-in-front-of-a-footnote-mark", "We saw this in the US¹ and more.", "WE SAW this in the U")
+quoted("a-power-is-still-a-cut-after-normalizing", "It covers all of 12 metres² of land.", "IT COVERS all of 12 metres")
+quoted("a-power-of-ten-is-still-a-cut-after-normalizing", "It fell by a factor of 10³ in all.",
+       "IT FELL by a factor of 10")
 SALES_JA = "売上高は1兆2,300億円、来場者は3万5000人だった。"
 quoted("a-japanese-number-of-two-units-kept-whole", SALES_JA, "来場者は3万5000人")
 quoted("cut-behind-a-japanese-large-sign", SALES_JA, "売上高は1兆")
@@ -437,7 +445,33 @@ quoted("cut-short-scale-word", "The sum was 3.5 bn in May.", "The sum was 3.5")
 quoted("may-cut-an-open-scale", "The sum was 3.5 tn in May.", "The sum was 3.5")
 quoted("may-cut-a-unit-letter", "The wall is 2.4 m high.", "The wall is 2.4")
 quoted("may-have-hidden-a-power-after-normalizing", "It fell by a factor of 10⁻³ in all.", "IT fell by a factor of 10")
-quoted("no-power-hidden-without-a-raised-one", "It stands on the pages 10-30 there.", "It STANDS on the pages 10")
+quoted("no-power-hidden-without-a-raised-one", "It stands on page 10 there.", "It STANDS on page 10")
+quoted("a-quote-that-ends-inside-a-range-after-normalizing", "It stands on the pages 10-30 there.",
+       "It STANDS on the pages 10")
+
+# A quote that ends inside a range, or starts inside one, may cut a number. With a word between the two numbers both have
+# the same unit, or only the second one has any.
+ROSE = "Sales rose by 5–10% in the whole year."
+for slug, text, words in (
+    ("may-cut-a-range-in-front", ROSE, "10% in the whole year"),
+    ("may-cut-a-range-behind", ROSE, "Sales rose by 5"),
+    ("may-cut-a-range-with-a-blank-around-the-dash", "Sales rose by 5 - 10% in the year.", "10% in the year"),
+    ("may-cut-a-range-with-a-minus-sign-as-dash", "The range was 5−10 in all.", "10 in all"),
+    ("may-cut-a-range-with-a-word-and-the-same-unit", "Sales rose by 5% to 10% in the year.", "10% in the year"),
+    ("may-cut-a-range-of-money", "It grew from $5 million–$10 million then.", "It grew from $5 million"),
+    ("may-cut-a-range-whose-second-number-has-the-unit", "It rose 5 to 10% in all.", "10% in all"),
+    ("two-units-across-a-word-are-no-range", "Sales rose by 5% to 412 million.", "Sales rose by 5%"),
+    ("may-cut-between-two-numbers", "It was between 5 and 10% of all.", "10% of all"),
+    ("and-without-between-is-no-range", "It had 5 and 10% of all.", "10% of all"),
+    ("may-cut-a-range-of-another-language", "Subieron de 5 a 10 puntos en todo.", "10 puntos en todo"),
+    ("an-article-in-front-of-a-number-with-a-hyphen-is-no-range", "In 2005 a 42-percent cut was made.",
+     "a 42-percent cut was made"),
+    ("an-article-behind-a-year-is-no-range", "In 2005 a 42 percent cut was made.", "42 percent cut was made"),
+    ("may-cut-a-range-of-two-years", "Subió de 2005 a 2010 en total.", "2010 en total"),
+    ("may-cut-a-japanese-range", "参加者は5〜10人だったという。", "10人だったという"),
+    ("may-cut-a-japanese-range-with-a-word", "気温は5から10度だったという。", "10度だったという"),
+):
+    quoted(slug, text, words)
 
 # Quotes of too few words.
 quoted("short", TEAM, "Two teams")
@@ -547,6 +581,23 @@ for slug, cut, words in (
 ):
     quoted(slug, cut * 6, words)
 
+
+# "no" as the very next word denies, unless it counts or compares.
+for slug, text, words in (
+    ("stops-before-no", "The vaccine causes no harm at all.", "The vaccine causes"),
+    ("no-more-than-denies-nothing", "The vaccine causes no more than mild pain.", "The vaccine causes"),
+    ("a-number-sign-behind-a-quote-denies-nothing", "See the pump in room No. 5 today.", "See the pump in room"),
+    ("a-no-that-ends-the-sentence-denies-nothing", "The answer of the jury was no.", "The answer of the jury was"),
+    ("stops-before-a-spanish-no", "Los precios no subieron este año.", "Los precios"),
+    ("a-spanish-contrast-behind-a-comma-denies-nothing", "La reforma sube las pensiones, no los sueldos.",
+     "La reforma sube las pensiones"),
+    ("stops-before-a-spanish-no-without-a-comma", "Que la reforma suba las pensiones según ellos no es cierto.",
+     "Que la reforma suba las pensiones"),
+    ("a-portuguese-in-the-is-no-denial", "A taxa subiu 5% no ano passado.", "A taxa subiu 5%"),
+    ("stops-before-a-spanish-no-further-behind", "Que la vacuna causa autismo según ellos no está demostrado.",
+     "Que la vacuna causa autismo"),
+):
+    quoted(slug, text, words)
 
 # ----------------------------------------------------------------------------- locations
 
@@ -811,6 +862,13 @@ COST = "In all it cost 5 million."
 number("a-scale-word-that-was-read-is-no-number-in-words", "It cost 5 million.", COST, COST)
 number("a-number-in-words-is-not-read", "It cost five million.", COST, COST)
 number("a-number-in-words-beside-one-that-was-read", "Two of 5 million.", COST, COST)
+for slug, claimed in (("german-number-word", "Drei Menschen starben."),
+                      ("german-number-word-in-one-word", "Zweihundert Personen kamen."),
+                      ("french-number-word", "Trois personnes sont venues."),
+                      ("russian-number-word", "Пришли три человека."),
+                      ("spanish-number-word", "Vinieron tres personas."),
+                      ("german-word-for-one-is-not-listed", "Ein Mensch starb.")):
+    number(f"a-claim-with-a-{slug}", claimed, COST, COST)
 number("word-number-of-the-quote", "2 teams want it.", "Two teams asked for another.")
 number("date-in-the-quote", "It opened on 3 May 2024.", "The hall opened on 3 May 2024.",
        "The hall opened on 3 May 2024.")
@@ -977,7 +1035,7 @@ for slug, claimed, quotes_of_it in (
 ):
     checked(slug, [source("s", *GROUPS)], claim(claimed, *(quote("s", part) for part in quotes_of_it)))
 
-# A number with a unit of time may be how far two times of one quote are apart, which no calculation gets.
+# A number with a unit of time may be how far two times of the quotes are apart, which no calculation gets.
 RACE = "Lind won in 1:58.42, ahead of Roth (1:58.97)."
 TRIP = "The trip takes 1 h 52 min instead of 2 h 15 min."
 for slug, claimed, words in (
@@ -993,11 +1051,16 @@ for slug, claimed, words in (
 ):
     said(slug, claimed, words)
 BOTH_TIMES = "It opens at 8:00. It closes at 22:00."
-checked(
-    "times-of-two-quotes-are-not-compared",
-    [source("s", BOTH_TIMES)],
-    claim("It is open for 14 hours.", quote("s", "It opens at 8:00."), quote("s", "It closes at 22:00.")),
-)
+for slug, claimed in (("times-of-two-quotes-are-compared", "It is open for 14 hours."),
+                      ("a-number-that-two-times-of-two-quotes-are-not-apart", "It is open for 15 hours.")):
+    checked(
+        slug,
+        [source("s", BOTH_TIMES)],
+        claim(claimed, quote("s", "It opens at 8:00."), quote("s", "It closes at 22:00.")),
+    )
+RESULTS = ["Lind took 1:58.42 in all.", "Roth took 1:58.97 in all."]
+checked("seconds-between-the-results-of-two-texts", [source("s", *RESULTS)],
+        claim("Lind won by 0.55 seconds.", *(quote("s", part) for part in RESULTS)))
 
 # A finding about a number points to its place in the source, where the quote stands there as written.
 checked(
@@ -1037,8 +1100,14 @@ for slug, claimed in (
 ):
     stated(slug, SCORES, claimed)
 stated("zero-is-not-computed", SCORES, "It is 0 then.")
+# Two places with the same number add up; one place is not added to itself.
 stated("zero-and-twice-the-same-number-in-the-quote", "It was 0 here, 58 there and 58.0 elsewhere.",
        "It is 116 then, not 58.5.")
+stated("one-number-is-not-added-to-itself", "It was 58 here.", "It is 116 then.")
+checked("the-same-quote-twice-is-one-place", [source("s", "It was 58 here.")],
+        claim("It is 116 then.", quote("s", "It was 58 here."), quote("s", "It was 58 here.")))
+checked("two-quotes-with-the-same-number-are-two-places", [source("s", "It was 58 here. And 58 there.")],
+        claim("It is 116 then.", quote("s", "It was 58 here."), quote("s", "And 58 there.")))
 SIXTEEN = "It was " + "; ".join(str(5000 + 2**power) for power in range(17)) + " in all."
 stated("computed-with-the-sixteenth-number", SIXTEEN, f"It was {5001 + 5000 + 2**15}.")
 stated("not-computed-with-the-seventeenth-number", SIXTEEN, f"It was {5001 + 5000 + 2**16}.")
@@ -1048,6 +1117,73 @@ checked(
     claim("It is 65 then.", quote("s", SCORES), quote("s", "Also 7 more.")),
 )
 
+
+# Right claims that are doubts, and wrong ones that must not pass, through the whole check.
+for slug, claimed, words in (
+    ("rounded-with-another-sign", "Sales fell by 2.4%.", "Sales changed by -2.41%."),
+    ("not-rounded-with-another-sign", "Sales fell by 2.4%.", "Sales changed by -2.51%."),
+    ("rounded-against-a-number-with-blanks", "About 1200 people came.", "In all 1 249 people came."),
+    ("too-far-from-a-number-with-blanks", "About 1100 people came.", "In all 1 249 people came."),
+    ("a-share-as-a-rounded-percentage", "The share was 88.2%.", "The share was 0.8823 in all."),
+    ("a-wrong-percentage-for-a-share", "The share was 87.2%.", "The share was 0.8823 in all."),
+    ("a-year-that-the-quote-has-with-two-digits", "It was in 2026.", "It was on 25.12.26 then."),
+    ("a-wrong-year-for-two-digits", "It was in 2027.", "It was on 25.12.26 then."),
+    ("a-trillion-against-the-german-billion", "It is 1 trillion.", "Es ist 1 Billion in all."),
+    ("an-amount-behind-a-hyphen", "It is a $5-billion plan.", "It is a $5-million plan."),
+    ("an-amount-behind-a-hyphen-written-apart", "It is a $5-million plan.", "It is a $5 million plan."),
+    ("a-currency-code-glued-to-the-digits", "It costs €5 million.", "It costs EUR5 million."),
+    ("a-wrong-amount-behind-a-glued-code", "It costs EUR7 million.", "It costs EUR5 million."),
+    ("a-wrong-year-behind-a-prefix", "It began in mid-2020.", "It began in mid-2021."),
+    ("a-fraction-found-as-written", "⅓ of users left.", "1/3 of users left."),
+    ("a-fraction-that-may-be-said-in-words", "⅓ of users left.", "A third of users left."),
+    ("another-fraction", "⅓ of users left.", "⅔ of users left."),
+    ("a-rounding-of-letters-behind-money", "It raised $4.9 million.", "It raised $4.91m in all."),
+    ("a-wrong-amount-beside-letters-behind-money", "It raised $5.9 million.", "It raised $4.9m in all."),
+    ("a-letter-behind-money-that-is-a-unit-with-a-power", "It covers 5 million.", "It covers €5 m² of it."),
+    # A date that the evidence lacks can be a month and a count.
+    ("a-count-behind-a-month-that-the-quote-has-in-words", "In March 12 patients were enrolled.",
+     "Twelve patients were enrolled in March."),
+    ("a-count-behind-a-month-that-the-quote-has-in-digits", "In March 12 patients were enrolled.",
+     "12 patients were enrolled in March."),
+    ("another-word-than-the-count-behind-a-month", "In March 12 patients were enrolled.",
+     "Nine patients were enrolled in March."),
+    ("a-count-behind-a-month-of-them", "In March 12 of them left.", "Twelve of them left in March."),
+    ("the-word-for-the-day-behind-a-month", "On June 7 voters chose him.",
+     "On June 9 voters chose him over seven rivals."),
+    ("another-word-than-the-day-behind-a-month", "On June 7 voters chose him.",
+     "On June 9 voters chose him over two rivals."),
+):
+    said(slug, claimed, words)
+
+# A letter whose currency only one of the two texts has is read both ways, so a rounding is a doubt.
+for slug, claimed, words in (
+    ("a-letter-whose-currency-only-the-claim-has", "It raised $4.9m in all.", "Sales in $ were 4.91m in all."),
+    ("a-wrong-amount-beside-a-letter-without-a-currency", "It raised $4.9m in all.", "Sales in $ were 5.02m in all."),
+    ("a-scale-that-the-head-of-a-table-has", "It raised $412m in all.", "Revenue ($m) | 412.3 |"),
+    ("another-amount-than-the-table-has", "It raised $412m in all.", "Revenue ($m) | 413.3 |"),
+    ("a-scale-word-against-a-letter", "It raised 4.9 million.", "It raised 4.91M in all."),
+    ("a-scale-word-against-another-letter", "It raised 4.9 million.", "It raised 4.91B in all."),
+    ("thousands-written-as-t-and-euro", "It cost €850,000.", "It cost 850 T€ in all."),
+    ("another-amount-than-thousands-of-euro", "It cost €851,000.", "It cost 850 T€ in all."),
+    # The zeros at the end of a number count as rounded, with a scale as without one.
+    ("about-an-amount-rounded-to-tens", "It raised about $850m.", "It raised $848m in all."),
+    ("an-amount-too-far-to-be-rounded-to-tens", "It raised about $850m.", "It raised $806m in all."),
+    ("an-amount-with-three-decimals-is-exact", "It sold $2.500 billion.", "It sold $2.475 billion at 4.5%."),
+    ("an-amount-rounded-to-three-decimals", "It sold $2.500 billion.", "It sold $2.4996 billion at 4.5%."),
+    ("decimals-of-a-scale-count-as-written", "It raised 2.50 million.", "It raised 2.48 million in all."),
+    # Decades.
+    ("a-year-of-a-decade-named-short", "It began in 1990.", "It began in the mid-90s."),
+    ("a-year-outside-a-decade-named-short", "It began in 1980.", "It began in the mid-90s."),
+    ("a-decade-named-with-two-digits", "It grew in the 90s.", "It grew in the 1990s."),
+    ("a-year-of-a-date-with-points", "It began in 1998.", "It began on 3.5.98 there."),
+    ("another-year-than-that-of-a-date-with-points", "It began in 1999.", "It began on 3.5.98 there."),
+    ("a-count-of-a-people-behind-a-month", "In March 12 Americans left.", "Twelve Americans left in March."),
+    ("another-count-of-a-people-behind-a-month", "In March 12 Americans left.", "Nine Americans left in March."),
+    ("a-year-behind-a-prefix-in-capitals", "It began in MID-2020.", "It began in MID-2021."),
+    ("the-second-amount-behind-two-hyphens", "It was 9 million.", "It was a 5-million-to-9-million plan."),
+    ("another-amount-than-behind-two-hyphens", "It was 8 million.", "It was a 5-million-to-9-million plan."),
+):
+    said(slug, claimed, words)
 
 # ----------------------------------------------------------------------------- numbers of statements
 
@@ -1126,7 +1262,7 @@ summed_up("calculation-not-needed-where-the-quote-shows-every-number", "North ha
 summed_up("calculation-not-needed-beside-one-that-is-used", "North is 14.5 ahead.",
           calculation("130.5", "a + b", a="72.5", b="58"), DIFF)
 summed_up("calculation-unused-beside-a-number-that-is-not-found", "North is 98 ahead.", DIFF)
-summed_up("calculation-unused-beside-a-rounded-number", "North has about 73.", DIFF)
+summed_up("calculation-not-needed-beside-a-rounded-number", "North has about 73.", DIFF)
 summed_up("calculation-unused-beside-a-number-only-in-the-source", "North had 7.", DIFF,
           text=SCORES + " Of 7 halls, one is new.", words=SCORES)
 summed_up("calculation-input-not-in-the-quote", "North is 14.5 points ahead.", calculation("14.5", "a - b", a="72.6", b="58"))
@@ -1142,7 +1278,8 @@ summed_up("first-fault-goes-by-the-names-in-order", "x", {
     "inputs": {"b": {"evidence_index": 0, "number": "about"}, "a": {"evidence_index": 1, "number": "1"}},
 })
 for slug, result in (("result-that-is-a-word", "about"), ("result-that-is-empty", ""),
-                     ("result-of-two-numbers", "14.5 and 5"), ("result-that-is-a-time", "14:30")):
+                     ("result-of-two-numbers", "14.5 and 5"), ("result-that-is-a-time", "14:30"),
+                     ("result-that-is-a-range", "5 to 7")):
     summed_up(f"calculation-{slug}", "x", calculation(result, "a", a="72.5"))
 summed_up("calculation-input-name-that-is-none", "x", calculation("14.5", "a", **{"a b": "72.5"}))
 summed_up("calculation-input-number-that-is-none", "x", calculation("14.5", "a", a="about"))
@@ -1180,6 +1317,8 @@ for slug, expression in (
 ):
     summed_up(f"calculation-with-{slug}", "North is 14.5 points ahead.",
               calculation("14.5", expression, a="72.5", b="58"))
+summed_up("calculation-with-a-line-break-inside-a-number", "North is 14.5 points ahead.",
+          calculation("14.5", "a - b * 10\n0 / 100", a="72.5", b="58"))
 summed_up("calculation-input-named-like-a-word-of-the-language", "North is 14.5 points ahead.",
           calculation("14.5", "from - b", **{"from": "72.5", "b": "58"}))
 for slug, operations in (("sixteen-operations", 16), ("seventeen-operations", 17)):
@@ -1187,9 +1326,21 @@ for slug, operations in (("sixteen-operations", 16), ("seventeen-operations", 17
               calculation(str(72.5 + 58 * operations), "a" + " + b" * operations, a="72.5", b="58"))
 summed_up("calculation-that-divides-by-zero", "It is 7.", calculation("7", "a / b", a="5", b="0"),
           text="It was 5 and then 0 again.")
-summed_up("a-certain-calculation-beside-an-uncertain-one", "It rose by $50.",
+summed_up("a-certain-calculation-beside-a-wrong-one", "It rose by $50.",
           calculation("50", "b - a", a="150", b="200"), calculation("50", "c - d", c="70", d="20"),
           text="It was $150M and then $200M. Of 70 seats 20 are free.")
+summed_up("a-certain-calculation-beside-an-uncertain-one", "It rose by 50.",
+          calculation("50", "b - a", a="150", b="200"), calculation("50", "c - d", c="70", d="20"),
+          text="It was 150M and then 200M. Of 70 seats 20 are free.")
+TABLE = "| | Revenue ($m) | | North | 4.91 | | South | 2.31 |"
+summed_up("a-sum-from-a-table-whose-head-has-the-scale", "Together $7.22m.",
+          calculation("$7.22m", "a + b", a="4.91", b="2.31"), text=TABLE)
+summed_up("a-wrong-sum-from-a-table-whose-head-has-the-scale", "Together $7.32m.",
+          calculation("$7.32m", "a + b", a="4.91", b="2.31"), text=TABLE)
+summed_up("letters-without-money-may-be-scales", "Together 1.5B.", calculation("1.5B", "a + b", a="1.2B", b="300M"),
+          text="It was 1.2B, then 300M.")
+summed_up("letters-behind-money-are-scales", "It rose by $50M.", calculation("50M", "b - a", a="150M", b="200M"),
+          text="It was $150M and then $200M.")
 
 SALES = "Sales were 150 million and then 200 million, a margin of 25%."
 MORE = calculation("50 million", "b - a", a="150 million", b="200 million")
@@ -1306,7 +1457,7 @@ summed_up("the-reading-as-written-divides-by-zero", "It is 5.",
 summed_up("thousands-of-a-quote-that-may-be-in-a-missing-part", "Es fehlen 60.", MISSING,
           text="Another part.", words=GERMAN, complete=False)
 
-# Letters such as B and M are read as written and as scales.
+# Letters such as B and M are read as written and as scales; behind money they are scales where that gives the result.
 for slug, claimed, given, text in (
     ("two-letters-as-scales", "Together $1.5B.", calculation("1.5B", "a + b", a="1.2B", b="300M"),
      "It was $1.2B, then $300M."),

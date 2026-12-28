@@ -23,7 +23,7 @@ def D(value):
 # ----------------------------------------------------------------------------- constants
 for name in ("SAME", "ROUNDED", "UNCLEAR", "NAMED", "SCALE_WORDS", "OPEN_SCALES", "PERCENT_SIGNS", "PERCENT_WORDS",
              "POINT_WORDS", "MONTHS", "NUMBER_WORDS", "SPACELESS", "RAISED", "OPEN_SCALE", "CURRENCIES", "CURRENCY_CODES", "BEFORE_AMOUNT",
-             "BASIS_POINTS"):
+             "BASIS_POINTS", "THOUSANDS"):
     CASES.constant(name)
 
 # ----------------------------------------------------------------------------- Number
@@ -58,7 +58,7 @@ read("sign-before-a-dollar-of-a-country", "-US$3 million, \u2212A$3, -C$4, -S$5,
 read("sign-before-a-currency-and-a-point", "-$.5")
 read("currency-without-a-sign-is-not-part-of-the-number", "US$3 and US$-3")
 read("dash-between-two-amounts-is-no-sign", "$5-$10, a-$10, 5%-$10 and - $10")
-# One blank may stand behind the currency, and a currency given by its letter code needs one.
+# One blank may stand behind the currency. A letter code needs it or stands right in front of the digits.
 read("sign-before-a-currency-and-a-blank", "-\u20ac 5, -$\u00a03, -US$\u202f4, -\u00a3\u2009.5 and -USD\u00a06")
 read("sign-before-every-currency-code", ", ".join(f"-{code} 2" for code in (
     "USD EUR GBP CHF JPY CNY RMB RUB INR AUD CAD NZD HKD SGD SEK NOK DKK PLN CZK HUF BRL MXN ZAR KRW").split()))
@@ -69,7 +69,7 @@ read("sign-before-an-amount-with-a-scale", "-CHF 2.5 million and -\u20ac 5 000")
 read("sign-apart-from-the-currency-is-lost", "- $3 and - USD 4")
 read("sign-two-blanks-or-a-line-break-from-its-amount-is-lost", "-\u20ac  5 and -$\n3")
 read("sign-before-what-is-no-currency-code-is-lost", "-usd 3, -ABC 4 and -US $5")
-read("currency-code-without-a-blank-makes-a-name", "-USD5")
+read("a-currency-code-may-touch-the-digits-behind-a-sign", "-USD5")
 read("negative-zero", "-0 and -0.0%")
 
 # Grouping and decimal signs.
@@ -127,7 +127,7 @@ read("point-word-must-end", "3 Prozentpunktes and 3 points")
 # "pp" is also how pages are written.
 read("pages-read-as-points", "see 12 pp.")
 read("percent-word-must-end", "12 percentage of them")
-read("unit-behind-a-hyphen-is-not-read", "a 5-percent and 5-million plan")
+read("unit-behind-a-hyphen-is-read", "a 5-percent and 5-million plan")
 read("unit-on-the-next-line-is-read", "up 5\npercent")
 read("unit-two-blanks-away-is-not-read", "5  %")
 
@@ -146,7 +146,7 @@ read("mil-alone-is-no-scale", "3 mil")
 read("billion-and-its-german-plural", "1 Billion and 2 Billionen")
 read("scale-word-negative-thousand-or-decimal", "-1.234 million")
 read("scale-word-comma-reading", "1,234 million")
-read("scale-letters-stay-open", "$50M, 3 k, 4 K, 2.4 m, 7 b, 1 t, 2 tn, 6 mn")
+read("scale-letters-stay-open-but-behind-money", "$50M, 3 k, 4 K, 2.4 m, 7 b, 1 t, 2 tn, 6 mn")
 read("scale-abbreviations-are-scale-words", "3 Tsd, 9 Mio, 4 mln, 5 MRD, 8 bn, 6 bln")
 read("scale-letter-must-end", "5 km and 5 m3 and 5 m²")
 read("digits-beside-half-width-katakana", "\uff715\uff72")
@@ -215,8 +215,8 @@ read("decimals-before-a-comma-and-a-blank-group-thousands", "5,120.5, that is")
 # Names, addresses, markers.
 read("digits-in-names", "GPT-4, H2O, dom1, v1.2.3, 4f3a, PO-2101, model‐7 and x‑9")
 read("digits-after-an-en-dash-are-read", "GPT–4")
-read("year-behind-a-hyphenated-prefix-is-no-number", "in mid-2020 and the post-2008 years")
-read("digits-glued-to-an-abbreviation-are-no-number", "ca.500, Rs.500, No.5, EUR5 million")
+read("year-behind-a-hyphenated-prefix-is-a-number", "in mid-2020 and the post-2008 years")
+read("digits-glued-to-an-abbreviation-are-no-number", "ca.500, Rs.500, No.5")
 read("digits-after-two-points-are-read", "wait..5")
 read("point-digits-inside-a-name-are-no-number", "a.5 and a-.5")
 read("digits-beside-spaceless-letters-are-read", "共5人と合計24")
@@ -280,7 +280,7 @@ read("date-with-slashes-month-first", "12/25/2026")
 read("date-with-slashes-that-continue", "5/12/2026/1 and 1/5/12/2026")
 read("date-with-hyphens-day-first-is-no-date", "25-12-2026")
 read("date-two-digit-year", "25.12.26 and 01.12.26.")
-# Two digits from 69 on are of the last century.
+# Two digits from 69 on are of the last century, those from 30 to 68 can be too.
 read("date-two-digit-year-of-the-last-century", "24.12.85")
 read("date-two-digit-year-at-the-turn-of-the-century", "24.12.68, 24.12.69 and 01.01.00")
 read("date-two-digit-year-needs-two-digits-each", "1.12.26")
@@ -454,14 +454,14 @@ read("every-size-of-energy-units", "1 kWh, 2 MWh, 3 GWh, 4 TWh")
 read("every-size-of-frequency-units", "1 kHz, 2 MHz, 3 GHz")
 read('unit-shared-by-a-range', '90–120 minutes')
 read('unit-that-belongs-to-something-else', '5 km·h, 5 kmh, 5 m^2 and 5 minus 3')
-read('a-letter-behind-an-amount-of-money-is-no-unit', '$5 m and 5 m euros')
+read('a-letter-behind-an-amount-of-money-is-its-scale', '$5 m and 5 m euros')
 # Numbers that several signs make up, and fractions.
 read('composed-japanese-numbers', '1兆2,300億 and 3万5000人')
 read('composed-number-negative', 'は -3万5000')
 read('parts-that-make-no-composed-number', '2万5, 3万20000, 3万2024年')
 read('whole-number-and-fraction-with-a-blank', '3 ½ and 1 1/2 cups')
 read('fraction-alone', 'add ½ cup, -¾')
-read('fraction-alone-that-no-decimal-is', '⅓ of it')
+read('endless-fraction-alone', '⅓ of it')
 read('basis-points', '25 basis points')
 read('basis-points-german', '25 Basispunkte')
 read('open-scales-of-a-trillion', '1.2兆 and 3万亿')
@@ -511,6 +511,78 @@ read('time-with-a-fraction-out-of-range', '61:00.5 and 1:60.5')
 read('minutes-written-in-two-ways-are-no-number', '8.30h15')
 read('first-of-two-shared-times-past-24-is-none', '30 bis 18 Uhr')
 read('a-date-is-read-before-the-time-word-behind-it', "2026-1-2 o'clock")
+
+# A scale word or a percent word may stand behind a hyphen, a single letter may not.
+read('hyphen-before-a-scale-word', 'the $5-million plan')
+read('hyphen-before-a-scale-word-behind-decimals', 'a $1.9-trillion package')
+read('hyphen-before-a-german-scale-word', '5-Millionen-Programm')
+read('hyphen-before-a-scale-abbreviation', 'das 3-Mio.-Euro-Projekt')
+read('hyphen-before-a-scale-word-and-an-age', 'a 5-million-year-old rock')
+read('hyphen-before-a-percent-word', '5-Prozent-Anteil')
+read('no-break-hyphen-before-a-scale-word', '5‑million')
+read('dash-before-a-scale-word-is-no-hyphen', '5–million')
+read('hyphen-before-a-single-letter', 'a 5-m boat and a 5-k run')
+read('hyphen-before-a-longer-word', 'a 5-millionth part')
+read('range-joined-by-hyphens', 'the 5-to-7-million plan')
+read('word-joined-by-hyphens-to-digits', 'a-to-7 guide')
+
+# A currency code right in front of the digits, but not one that mostly makes a name with them.
+read('currency-code-that-touches-its-amount', 'EUR5 million')
+read('currency-code-on-either-side-of-the-digits', 'USD100 and 100USD')
+read('currency-code-behind-a-minus-sign', '−EUR5.5 million')
+read('currency-code-before-groups-and-in-brackets', 'CHF1,200 (GBP7)')
+read('every-currency-code-that-may-touch-digits', 'USD2 EUR2 GBP2 CHF2 JPY2 CNY2 RMB2 RUB2 INR2 AUD2 NZD2 HKD2 SGD2 SEK2 NOK2 PLN2 CZK2 HUF2 MXN2 KRW2')
+read('currency-codes-that-make-names', 'CAD2024, DKK1, ZAR1 and BRL49653')
+read('letters-that-are-no-currency-code', 'eur5, XEUR5, EURO5, IUSD100 and USDA100')
+read('amount-behind-a-code-is-no-time', 'EUR8.30')
+
+# A year from 1800 to 2099 may stand behind a prefix and a hyphen.
+read('year-behind-every-prefix', 'mid-2021, Mid-2022, early-2023, late-1999, pre-1800, post-2008 and mi-2024')
+read('hyphen-behind-a-name-with-digits', 'COVID-19, Expo-2020 and Boeing-747')
+read('word-that-ends-like-a-prefix', 'amid-2021')
+read('prefix-before-what-is-no-year', 'mid-20, mid-20210, mid-3021, pre-1700 and mid-2021.5')
+
+# Behind an amount of money the letters k, m, mn, b, bn, t and tn are scales.
+read('letter-scale-behind-a-currency-sign', '$4.9m')
+read('letter-scale-behind-a-code-and-a-blank', 'EUR 1.2 bn')
+read('letter-scale-behind-a-signed-sign', '-£2.4tn')
+read('letter-scale-of-thousands-behind-a-code', 'USD100K')
+read('letter-scale-before-a-currency', '45 M€ and 5 m euros')
+read('letter-scale-before-a-slash', '€5m/year')
+read('letter-before-a-power-is-a-unit', '€5 m²')
+read('letter-before-a-blank-and-a-slash', '€5 m / year')
+read('letter-before-per', '€30 t per hour')
+read('letter-that-starts-a-word', 'a $20 T-shirt and $20 B&B')
+read('two-letters-that-are-no-scale', '$4.9mm')
+read('letter-before-a-code-with-its-own-amount', '100 m CHF 5')
+
+read('fraction-without-an-end-with-a-sign', '-⅔')
+read('fraction-without-an-end-behind-a-number', '2 ⅓')
+read('fraction-without-an-end-with-a-scale', '⅓ million')
+read('composed-numbers-that-overlap', '２ 1/3 ½3')
+read('date-two-digit-year-from-30-on-can-be-either', '01.01.29 and 01.01.30')
+read('date-two-digit-year-of-no-day', '31.13.58')
+read('billion-in-small-letters-is-one-size', '1 billion')
+
+read('currency-code-before-the-sign', 'USD-5')
+read('every-letter-that-is-a-scale-behind-money', '$2k, $3m, $4mn, $5b, $6t and $7tn')
+read('every-word-that-keeps-a-letter-a-unit', '$2 m per, $3 m pro, $4 m par, $5 m por, $6 m je, $7 m за')
+read('every-sign-that-keeps-a-letter-a-unit', '$2 m-s, $3 m&m, $4 m.p.h., $5 m ·s, $6 m ³')
+read('letter-on-the-next-line-is-no-scale', '$5\nm')
+
+read('every-fraction-without-an-end', '⅐ ⅑ ⅓ ⅔ ⅙ ⅚')
+
+read('year-behind-a-prefix-in-capitals', 'MID-2021 and Early-1999')
+read('longer-word-in-capitals-is-no-prefix', 'AMID-2021')
+read('second-amount-behind-to', 'the 5-million-to-9-million plan')
+read('number-behind-a-scale-word-and-to', 'a million-to-1 chance')
+# A capital T in front of a currency is mostly a thousand, behind one a trillion.
+read('thousands-before-a-euro-sign', '850 T\u20ac')
+read('thousands-before-a-currency-code', '850 T EUR and 1.2 T CHF')
+read('capital-t-before-a-dollar-sign', '850 T $')
+read('capital-t-behind-a-currency', '\u20ac850 T')
+read('small-t-before-a-euro-sign', '850 t \u20ac')
+read('thousands-joined-to-a-code-are-no-scale', '850 TEUR and 850 TCHF')
 
 # ----------------------------------------------------------------------------- Numbers for the functions that take them
 def n(text, value, *, kind="number", others=(), places=0, firm=True, mark="", swapped=None, fields=(), bare=(),
@@ -640,6 +712,15 @@ unread("chinese-year-in-numerals", "二〇二〇年")
 unread("both-kinds-of-year", "2019/20 and 二〇二一年")
 unread("lone-surrogate", "\ud800 half of \udc00")
 
+# A German article before a scale word, and a share in one word.
+unread('whole-german-article-before-a-million', 'von einer Million Euro')
+unread('german-article-before-no-scale-word', 'eine Person')
+unread('part-german-percent-in-one-word', 'der fünfprozentige Anteil')
+unread('percent-word-behind-digits-is-not-in-words', '5-prozentig')
+
+unread('time-in-capitals', 'UM ACHT UHR')
+unread('part-words-in-capitals', 'HALF OF THEM')
+
 # ----------------------------------------------------------------------------- NotRead
 WORDS = frozenset({(2020, 2021), (None, 2019)})
 
@@ -741,6 +822,33 @@ apart('the-sixteenth-pair-of-hours-is-compared', n('19', '19', unit=('time', '36
 apart('the-seventeenth-pair-of-hours-is-not', n('19', '19', unit=('time', '3600'), times=((19, 0, None),)),
       '19 hours', '1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 1 h à 2 h; 3 h à 8 h')
 
+def count(slug, number, **said):
+    CASES.value("NotRead.has_count_in_words", slug, args=[number], receiver=words(**said))
+
+
+# A count up to twelve needs its own word, a larger one any words for a whole number.
+count('the-word-for-the-count', n('12', '12'), text='Twelve patients')
+count('the-word-for-another-count', n('7', '7'), text='Two patients')
+count('a-numeral-before-a-counter', n('3', '3'), text='三人')
+count('a-longer-numeral-has-no-such-count', n('3', '3'), text='二十三人')
+count('above-twelve-any-whole-words', n('30', '30'), text='Thirty patients', whole=True)
+count('above-twelve-without-whole-words', n('30', '30'), text='Thirty patients')
+
+
+def apart_of(slug, *texts):
+    given = [obj("NotRead", whole=False, part=False, time=False, text=text, years=frozenset()) for text in texts]
+    CASES.value("times_apart", slug, args=[given])
+
+
+apart_of("times-of-two-texts", "It opens at 8:00.", "It closes at 22:00.")
+apart_of("one-time-alone", "It opens at 8:00.")
+apart_of("the-same-time-in-two-texts", "at 8:00", "at 8:00")
+apart_of("lengths-of-time-of-two-texts", "9.58 s", "10.13 s")
+apart_of("texts-without-times", "no time", "24 boxes")
+# Only the first sixteen times of all texts are compared.
+apart_of("the-sixteenth-time-of-two-texts-counts", '0:00, 1:00, 2:00, 3:00, 4:00, 5:00, 6:00, 7:00, 8:00, 9:00, 10:00, 11:00, 12:00, 13:00, 14:00', "at 23:30")
+apart_of("the-seventeenth-time-of-two-texts-does-not", '0:00, 1:00, 2:00, 3:00, 4:00, 5:00, 6:00, 7:00, 8:00, 9:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00', "at 23:30")
+
 # ----------------------------------------------------------------------------- full_year and two_years
 def full(slug, number, text):
     CASES.value("full_year", slug, args=[number, text])
@@ -773,6 +881,199 @@ years("no-year-in-front", n("2020", "2020"), "2020")
 years("not-written-as-a-year", n('2,020', '2020', others=('2.020',), swapped=('2.020', 3), start=5), "2019-2,020")
 turn("readings-without-the-scale-word-turn-too", n('1,234 million', '1.234E+9', others=('1.234E+6', '1.234', '1234'), places=-6, swapped=('1.234E+6', -3), bare=('1.234', '1234')))
 turn("fields-of-a-list-turn-too", n('8,6', '8.6', others=('8', '6'), places=1, fields=('8', '6'), decimal=','))
+
+# ----------------------------------------------------------------------------- with_letter
+def lettered(slug, number):
+    CASES.value("with_letter", slug, args=[number])
+
+
+lettered('millions-of-money-as-written', n('4.9m', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.', start=1))
+lettered('capital-letter-of-money', n('50M', '5.0E+7', others=('50',), places=-6, bare=('50',), start=1))
+lettered('capital-k-is-kept-small', n('4K', '4E+3', others=('4',), places=-3, bare=('4',), start=1))
+lettered('two-letters-of-money', n('2.4tn', '2.4E+12', others=('2.4',), places=-11, bare=('2.4',), decimal='.', start=1))
+lettered('letter-without-a-currency-stays', n('50', '50', others=('5.0E+7',), mark='M'))
+lettered('scale-word-is-no-letter', n('5 million', '5E+6', others=('5',), places=-6, bare=('5',)))
+lettered('amount-without-a-scale', n('50', '50', start=1))
+
+
+# ----------------------------------------------------------------------------- is_endless_fraction
+def endless(slug, number):
+    CASES.value("is_endless_fraction", slug, args=[number])
+
+
+endless('a-third', n('⅓', '0.3333333333333333333333333333', places=28))
+endless('two-thirds-with-a-sign', n('-⅔', '-0.6666666666666666666666666667', places=28))
+endless('a-half-is-a-decimal', n('½', '0.5', places=1))
+endless('a-third-behind-a-number', n('3⅓', '3', others=('3.3333333333333333333333333333',), mark='⅓'))
+
+
+# ----------------------------------------------------------------------------- count_behind_month
+def behind_month(slug, date, text):
+    CASES.value("count_behind_month", slug, args=[date, text])
+
+
+behind_month('a-word-that-can-be-counted', n('March 12', (None, 3, 12), kind='date', start=3), 'In March 12 patients were enrolled')
+behind_month('of-them-behind-the-day', n('March 12', (None, 3, 12), kind='date', start=3), 'In March 12 of them left')
+behind_month('a-date-that-goes-on', n('March 12', (None, 3, 12), kind='date', start=3), 'on March 12 it was')
+behind_month('a-comma-behind-the-day', n('March 12', (None, 3, 12), kind='date', start=3), 'on March 12, patients')
+behind_month('a-day-with-an-ending', n('March 12th', (None, 3, 12), kind='date'), 'March 12th patients')
+behind_month('a-day-before-its-month', n('12 March', (None, 3, 12), kind='date'), '12 March patients')
+behind_month('a-date-with-a-year', n('March 12 2020', (2020, 3, 12), kind='date'), 'March 12 2020 patients')
+behind_month('a-month-with-a-year', n('May 2020', (2020, 5, None), kind='date', start=3), 'In May 2020 patients')
+behind_month('no-date', n('12', '12'), '12 patients')
+
+
+# ----------------------------------------------------------------------------- number words
+def small(slug, text):
+    CASES.value("has_small_number_words", slug, args=[text])
+
+
+def large(slug, text):
+    CASES.value("has_number_words", slug, args=[text])
+
+
+# Each word from two to twelve, so that none can drop out of a list unnoticed.
+small('two-in-latin-letters-1', 'two')
+small('two-in-latin-letters-2', 'zwei')
+small('two-in-latin-letters-3', 'deux')
+small('two-in-latin-letters-4', 'dos')
+small('two-in-russian-letters-5', 'два')
+small('two-in-russian-letters-6', 'две')
+small('two-in-russian-letters-7', 'двое')
+small('three-in-latin-letters-1', 'three')
+small('three-in-latin-letters-2', 'drei')
+small('three-in-latin-letters-3', 'trois')
+small('three-in-latin-letters-4', 'tres')
+small('three-in-russian-letters-5', 'три')
+small('three-in-russian-letters-6', 'трое')
+small('four-in-latin-letters-1', 'four')
+small('four-in-latin-letters-2', 'vier')
+small('four-in-latin-letters-3', 'quatre')
+small('four-in-latin-letters-4', 'cuatro')
+small('four-in-russian-letters-5', 'четыре')
+small('five-in-latin-letters-1', 'five')
+small('five-in-latin-letters-2', 'fünf')
+small('five-in-latin-letters-3', 'cinq')
+small('five-in-latin-letters-4', 'cinco')
+small('five-in-russian-letters-5', 'пять')
+small('six-in-latin-letters-1', 'six')
+small('six-in-latin-letters-2', 'sechs')
+small('six-in-latin-letters-3', 'seis')
+small('six-in-russian-letters-4', 'шесть')
+small('seven-in-latin-letters-1', 'seven')
+small('seven-in-latin-letters-2', 'sieben')
+small('seven-in-latin-letters-3', 'sept')
+small('seven-in-latin-letters-4', 'siete')
+small('seven-in-russian-letters-5', 'семь')
+small('eight-in-latin-letters-1', 'eight')
+small('eight-in-latin-letters-2', 'acht')
+small('eight-in-latin-letters-3', 'huit')
+small('eight-in-latin-letters-4', 'ocho')
+small('eight-in-russian-letters-5', 'восемь')
+small('nine-in-latin-letters-1', 'nine')
+small('nine-in-latin-letters-2', 'neun')
+small('nine-in-latin-letters-3', 'neuf')
+small('nine-in-latin-letters-4', 'nueve')
+small('nine-in-russian-letters-5', 'девять')
+small('ten-in-latin-letters-1', 'ten')
+small('ten-in-latin-letters-2', 'zehn')
+small('ten-in-latin-letters-3', 'dix')
+small('ten-in-latin-letters-4', 'diez')
+small('ten-in-russian-letters-5', 'десять')
+small('eleven-in-latin-letters-1', 'eleven')
+small('eleven-in-latin-letters-2', 'elf')
+small('eleven-in-latin-letters-3', 'onze')
+small('eleven-in-russian-letters-4', 'одиннадцать')
+small('twelve-in-latin-letters-1', 'twelve')
+small('twelve-in-latin-letters-2', 'zwölf')
+small('twelve-in-latin-letters-3', 'douze')
+small('twelve-in-latin-letters-4', 'doce')
+small('twelve-in-russian-letters-5', 'двенадцать')
+small('two-as-a-chinese-numeral', '二人')
+small('three-as-a-chinese-numeral', '三人')
+small('four-as-a-chinese-numeral', '四人')
+small('five-as-a-chinese-numeral', '五人')
+small('six-as-a-chinese-numeral', '六人')
+small('seven-as-a-chinese-numeral', '七人')
+small('eight-as-a-chinese-numeral', '八人')
+small('nine-as-a-chinese-numeral', '九人')
+small('ten-as-a-chinese-numeral', '十人')
+small('eleven-as-a-chinese-numeral', '十一人')
+small('twelve-as-a-chinese-numeral', '十二人')
+small("one-and-an-article-are-none", "eine Person, one of them")
+small("spanish-eleven-is-left-out", "once again")
+small("french-seven-with-a-capital-is-a-month", "Sept 5")
+small("part-of-a-longer-word", "often")
+small("a-longer-chinese-numeral", "二十三人")
+small("a-chinese-numeral-before-no-counter", "三角")
+
+large("hundreds-in-one-german-word", "zweihundert Personen")
+large("capitals-are-read-too", "DREITAUSEND")
+large("tens-in-one-german-word", "dreiundzwanzig")
+large("a-german-teen", "fünfzehn")
+large("french-hundreds", "deux cents")
+large("a-russian-hundred", "двести")
+large("a-century-is-no-number", "ein Jahrhundert")
+large("a-decade-is-no-number", "die Zwanziger")
+large("a-small-number-alone", "zwei Personen")
+
+# A word that goes on with a date is not counted.
+behind_month('a-date-before-the-word-and', n('May 2', (None, 5, 2), kind='date'), 'May 2 and')
+behind_month('a-date-before-the-word-after', n('May 2', (None, 5, 2), kind='date'), 'May 2 after')
+behind_month('a-date-before-the-word-because', n('May 2', (None, 5, 2), kind='date'), 'May 2 because')
+behind_month('a-date-before-the-word-before', n('May 2', (None, 5, 2), kind='date'), 'May 2 before')
+behind_month('a-date-before-the-word-but', n('May 2', (None, 5, 2), kind='date'), 'May 2 but')
+behind_month('a-date-before-the-word-for', n('May 2', (None, 5, 2), kind='date'), 'May 2 for')
+behind_month('a-date-before-the-word-from', n('May 2', (None, 5, 2), kind='date'), 'May 2 from')
+behind_month('a-date-before-the-word-into', n('May 2', (None, 5, 2), kind='date'), 'May 2 into')
+behind_month('a-date-before-the-word-over', n('May 2', (None, 5, 2), kind='date'), 'May 2 over')
+behind_month('a-date-before-the-word-since', n('May 2', (None, 5, 2), kind='date'), 'May 2 since')
+behind_month('a-date-before-the-word-than', n('May 2', (None, 5, 2), kind='date'), 'May 2 than')
+behind_month('a-date-before-the-word-that', n('May 2', (None, 5, 2), kind='date'), 'May 2 that')
+behind_month('a-date-before-the-word-the', n('May 2', (None, 5, 2), kind='date'), 'May 2 the')
+behind_month('a-date-before-the-word-then', n('May 2', (None, 5, 2), kind='date'), 'May 2 then')
+behind_month('a-date-before-the-word-this', n('May 2', (None, 5, 2), kind='date'), 'May 2 this')
+behind_month('a-date-before-the-word-until', n('May 2', (None, 5, 2), kind='date'), 'May 2 until')
+behind_month('a-date-before-the-word-was', n('May 2', (None, 5, 2), kind='date'), 'May 2 was')
+behind_month('a-date-before-the-word-were', n('May 2', (None, 5, 2), kind='date'), 'May 2 were')
+behind_month('a-date-before-the-word-when', n('May 2', (None, 5, 2), kind='date'), 'May 2 when')
+behind_month('a-date-before-the-word-where', n('May 2', (None, 5, 2), kind='date'), 'May 2 where')
+behind_month('a-date-before-the-word-which', n('May 2', (None, 5, 2), kind='date'), 'May 2 which')
+behind_month('a-date-before-the-word-while', n('May 2', (None, 5, 2), kind='date'), 'May 2 while')
+behind_month('a-date-before-the-word-who', n('May 2', (None, 5, 2), kind='date'), 'May 2 who')
+behind_month('a-date-before-the-word-will', n('May 2', (None, 5, 2), kind='date'), 'May 2 will')
+behind_month('a-date-before-the-word-with', n('May 2', (None, 5, 2), kind='date'), 'May 2 with')
+behind_month('a-date-before-the-word-she', n('May 2', (None, 5, 2), kind='date'), 'May 2 she')
+behind_month('a-date-before-the-word-they', n('May 2', (None, 5, 2), kind='date'), 'May 2 they')
+behind_month('a-date-before-the-word-has', n('May 2', (None, 5, 2), kind='date'), 'May 2 has')
+behind_month('a-date-before-the-word-had', n('May 2', (None, 5, 2), kind='date'), 'May 2 had')
+# Each counter behind a Chinese or Japanese numeral.
+small('numeral-before-counter-1', '三人')
+small('numeral-before-counter-2', '三件')
+small('numeral-before-counter-3', '三つ')
+small('numeral-before-counter-4', '三名')
+small('numeral-before-counter-5', '三个')
+small('numeral-before-counter-6', '三個')
+small('numeral-before-counter-7', '三年')
+small('numeral-before-counter-8', '三月')
+small('numeral-before-counter-9', '三日')
+small('numeral-before-counter-10', '三倍')
+small('numeral-before-counter-11', '三回')
+small('numeral-before-counter-12', '三次')
+small('numeral-before-counter-13', '三歳')
+small('numeral-before-counter-14', '三岁')
+small('numeral-before-counter-15', '三台')
+small('numeral-before-counter-16', '三本')
+small('numeral-before-counter-17', '三匹')
+small('numeral-before-counter-18', '三枚')
+small('numeral-before-counter-19', '三社')
+small('numeral-before-counter-20', '三国')
+
+scaled('thousands-in-front-of-a-currency', n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'))
+lettered('thousands-mark-stays', n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'))
+apart_of('no-texts')
+behind_month('a-capitalised-plural', n('March 12', (None, 3, 12), kind='date', start=3), 'In March 12 Americans died')
+behind_month('a-capitalised-singular', n('March 12', (None, 3, 12), kind='date', start=3), 'In March 12 America voted')
 
 # ----------------------------------------------------------------------------- parts_of_list
 def parts(slug, number):
@@ -894,6 +1195,12 @@ rounds("short-with-a-fraction-and-no-places", "1200.4", "1200.5", 0)
 rounds("longer-than-the-usual-precision", "1234567890123456789012345678.45", "1234567890123456789012345678.5", 1)
 rounds("longer-than-the-stems-precision", "1" * 101 + ".4", "1" * 101, 0)
 
+
+# Zeros at the end of a number with a scale count as they do without one.
+rounds('millions-ending-in-a-zero', '8.48E+8', '8.50E+8', -6)
+rounds('millions-ending-in-a-zero-too-far', '7.9E+8', '8.50E+8', -6)
+rounds('millions-with-a-zero-behind-the-point', '2.48E+6', '2.50E+6', -4)
+rounds('thousands-ending-in-a-zero', '848000', '8.50E+5', -3)
 
 # ----------------------------------------------------------------------------- compare_numbers
 def compare(slug, wanted, seen):
@@ -1096,6 +1403,51 @@ compare('a-scaled-decimal-and-the-decimal-without-its-scale', n('1,3 Millionen',
         n('1,25', '1.25', others=('1', '25'), places=2, fields=('1', '25'), decimal=',', start=9))
 compare('a-scaled-decimal-that-is-too-far-without-its-scale', n('1,4 Millionen', '1.4E+6', others=('1', '4', '1.4'), places=-5, fields=('1', '4'), bare=('1', '4', '1.4'), decimal=','),
         n('1,25', '1.25', others=('1', '25'), places=2, fields=('1', '25'), decimal=',', start=9))
+# Rounded and with another sign, or as a share.
+compare('rounded-with-the-other-sign', n('2.4%', '2.4', kind='percent', places=1, decimal='.'),
+        n('-2.41%', '-2.41', kind='percent', places=2, decimal='.'))
+compare('other-sign-and-no-rounding', n('2.5%', '2.5', kind='percent', places=1, decimal='.'),
+        n('-2.41%', '-2.41', kind='percent', places=2, decimal='.'))
+compare('share-rounded-as-a-percentage', n('88.2%', '88.2', kind='percent', places=1, decimal='.'),
+        n('0.8823', '0.8823', places=4, decimal='.'))
+compare('share-that-rounds-otherwise', n('88.3%', '88.3', kind='percent', places=1, decimal='.'),
+        n('0.8823', '0.8823', places=4, decimal='.'))
+compare('year-of-two-digits', n('2026', '2026'),
+        n('25.12.26', (2026, 12, 25), kind='date'))
+compare('year-of-two-digits-in-the-last-century', n('1958', '1958'),
+        n('12.03.58', (2058, 3, 12), kind='date', others=((1958, 3, 12),)))
+compare('another-year-than-the-two-digits', n('1959', '1959'),
+        n('12.03.58', (2058, 3, 12), kind='date', others=((1958, 3, 12),)))
+compare('trillion-and-a-german-billion', n('1 trillion', '1E+12', others=('1',), places=-12, bare=('1',)),
+        n('1 Billion', '1E+9', others=('1E+12', '1'), places=-9, bare=('1',)))
+compare('trillion-and-a-billion-in-small-letters', n('1 trillion', '1E+12', others=('1',), places=-12, bare=('1',)),
+        n('1 billion', '1E+9', others=('1',), places=-9, bare=('1',)))
+compare('money-with-a-letter-and-without-a-currency', n('50M', '5.0E+7', others=('50',), places=-6, bare=('50',), start=1),
+        n('50', '50', others=('5.0E+7',), mark='M'))
+compare('signed-amount-in-a-sign-and-a-code', n('-$5', '-5'),
+        n('-EUR5', '-5'))
+
+compare('blank-group-spelled-alike-with-and-without-a-currency', n('-$5 000', '-5000', others=('-5', '-0'), firm=False),
+        n('-5 000', '-5000', others=('-5', '-0'), firm=False))
+compare('blank-group-spelled-otherwise-with-a-currency', n('-$5 000', '-5000', others=('-5', '-0'), firm=False),
+        n('-5,000', '-5000', others=('-5.000',), swapped=('-5.000', 3)))
+
+# Letters beside a currency in one of two numbers only, and thousands in front of one.
+compare('letter-with-a-currency-in-one-number-only', n('4.9m', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.', start=1),
+        n('4.91', '4.91', others=('4.91E+6',), places=2, mark='m', unit=('length', '1'), decimal='.'))
+compare('letter-of-money-and-a-number-without-a-scale', n('412m', '4.12E+8', others=('412',), places=-6, bare=('412',), start=1),
+        n('412.3', '412.3', places=1, decimal='.'))
+compare('letter-of-money-and-a-number-that-rounds-otherwise', n('412m', '4.12E+8', others=('412',), places=-6, bare=('412',), start=1),
+        n('413.3', '413.3', places=1, decimal='.'))
+compare('scale-word-and-a-letter-without-a-currency', n('4.9 million', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.'),
+        n('4.91', '4.91', others=('4.91E+6',), places=2, mark='M', decimal='.'))
+compare('scale-word-and-a-letter-that-rounds-otherwise', n('4.9 million', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.'),
+        n('4.96', '4.96', others=('4.96E+6',), places=2, mark='M', decimal='.'))
+compare('thousands-mark-and-the-number-in-full', n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'),
+        n('850,000', '850000', others=('850.000',), swapped=('850.000', 3)))
+compare('thousands-mark-and-another-number', n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'),
+        n('860,000', '860000', others=('860.000',), swapped=('860.000', 3)))
+
 # ----------------------------------------------------------------------------- digits_of
 for slug, body in (("separators-and-outer-zeros", "0,001.200"), ("blanks-of-every-kind", "1\u00a0200\u202f000\u2009000\u066c000 0\u201900'1"),
                    ("arabic-separator", "٣٫٥"), ("own-mark", "1\ufdd050"), ("only-zeros", "0.00"), ("empty", ""),
@@ -1106,6 +1458,7 @@ for slug, body in (("separators-and-outer-zeros", "0,001.200"), ("blanks-of-ever
 
 
 CASES.value("digits_of", "a-fraction", args=["½"])
+CASES.value("digits_of", "a-fraction-without-an-end", args=["⅓"])
 
 # ----------------------------------------------------------------------------- has_names_with_digits
 def names(slug, text):
@@ -1130,6 +1483,9 @@ names("superscript-in-a-unit", "an area in m²")
 names("number-too-long", "1" * 29)
 names("lone-surrogate-beside-a-name", "\ud800 H2O")
 
+names("currency-code-that-touches-its-amount", "EUR5 million")
+names("code-that-makes-a-name", "CAD2024")
+
 # ----------------------------------------------------------------------------- helpers that only NumberIndex calls
 CASES.value("_fields", "each-field-with-its-first-place", args=["5,120,5"])
 CASES.value("_fields", "empty-fields-are-skipped", args=[",-5,,7,"])
@@ -1152,6 +1508,9 @@ span("thousand-bounded-by-five-percent", "1000", 0)
 span("zeros-narrower-than-five-percent", "1230", 0)
 span("negative-with-zeros", "-1200", 0)
 span("zeros-with-decimals", "1000", 1)
+
+span('millions-ending-in-a-zero', '8.50E+8', -6)
+span('millions-with-a-zero-behind-the-point', '2.50E+6', -4)
 
 # ----------------------------------------------------------------------------- helpers that only the loading calls
 CASES.value("_any_of", "longest-first-and-ties-as-given", args=[["b", "aa", "a", "ccc", "bb"]])
@@ -1229,13 +1588,13 @@ look("rounded-percentage", '99.4%',
      n('99%', '99', kind='percent'))
 look("rounded-first-in-the-text", '12.3 then 11.8',
      n('12', '12'))
-look("rounded-but-for-a-mark-beside-a-negative", '-2.9 and 3.2 m and 3.1%',
+look("rounded-with-the-other-sign-before-a-mark", '-2.9 and 3.2 m and 3.1%',
      n('3', '3'))
 look("rounded-beside-a-name-with-a-sign", '-3.14.7 and 1199.6',
      n('1200', '1200'))
-look("rounded-not-in-a-blank-group", '1 249',
+look("rounded-in-a-blank-group", '1 249',
      n('1200', '1200'))
-look("rounded-not-wanted-from-a-blank-group", '1049',
+look("rounded-wanted-from-a-blank-group", '1049',
      n('1 000', '1000', others=('1', '0',), firm=False))
 look("rounded-in-a-row", 'INV,5,999,USD',
      n('1000', '1000'))
@@ -1467,6 +1826,11 @@ look("day-in-chinese-range", '2025年8月5日至8日',
      n('8 August 2025', (2025, 8, 8), kind='date'))
 look("day-another", 'Vom 5. bis 8. Mai 2020',
      n('6 May 2020', (2020, 5, 6), kind='date'))
+look("day-beside-a-time-and-a-date", 'At 14:30 on 5 and 8 May 2020',
+     n('5 May 2020', (2020, 5, 5), kind='date'))
+# Days count up to 100 characters behind a date. Here these end inside 12.5, which is no day.
+look("day-cut-from-a-decimal-is-none", '8 May 2020 ' + 'x' * 96 + ' 12.5 kg',
+     n('12 May 2020', (2020, 5, 12), kind='date'))
 look("day-of-a-month-without-a-year", 'Vom 5. bis 8. Mai',
      n('5 May', (None, 5, 5), kind='date'))
 look("day-close-enough", '5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 8 May 2020',
@@ -1828,6 +2192,159 @@ CASES.value("NumberIndex.decimal_sign", "comma", receiver=new('1.234 and 0,5'))
 CASES.value("NumberIndex.decimal_sign", "not-shown-by-a-list", receiver=new("1.500 and [12,15]"))
 CASES.value("NumberIndex.decimal_sign", "both", receiver=new('0.5 and 0,5'))
 CASES.value("NumberIndex.decimal_sign", "not-shown-by-a-date-or-marker", receiver=new('1. a on 05.05.2026'))
+
+
+# Rounded and with another sign, with blanks between the digits, or as a share.
+look('rounded-percentage-with-the-other-sign', '-2.41%',
+     n('2.4%', '2.4', kind='percent', places=1, decimal='.'))
+look('rounded-percentage-with-its-own-sign', '-2.41%',
+     n('-2.4%', '-2.4', kind='percent', places=1, decimal='.'))
+look('other-sign-and-another-rounding', '-2.41%',
+     n('2.5%', '2.5', kind='percent', places=1, decimal='.'))
+look('rounded-not-in-a-blank-group-too-far', '1 251',
+     n('1200', '1200'))
+look('rounded-from-a-fraction-behind-a-number', '3 ½',
+     n('4', '4'))
+look('share-as-a-percentage', '0.8823',
+     n('88.2%', '88.2', kind='percent', places=1, decimal='.'))
+look('share-as-a-negative-percentage', '-0.8823',
+     n('88.2%', '88.2', kind='percent', places=1, decimal='.'))
+look('share-that-rounds-to-something-else', '0.8823',
+     n('88.3%', '88.3', kind='percent', places=1, decimal='.'))
+look('percentage-as-a-share', '88.23%',
+     n('0.88', '0.88', places=2, decimal='.'))
+look('length-is-no-share', '88.23%',
+     n('0.88', '0.88', others=('8.8E+5',), places=2, mark='m', unit=('length', '1'), decimal='.'))
+# A date whose year has two digits.
+look('year-of-a-date-with-two-digits', 'Signed 25.12.26.',
+     n('2026', '2026'))
+look('another-year-than-the-date-has', 'Signed 25.12.26.',
+     n('2025', '2025'))
+look('year-of-a-date-with-slashes', 'Signed 25/12/26.',
+     n('2026', '2026'))
+look('day-of-a-date-with-hyphens', 'Signed 25-12-26.',
+     n('25 December 2026', (2026, 12, 25), kind='date'))
+look('another-day-than-the-date-with-hyphens', 'Signed 25-12-26.',
+     n('24 December 2026', (2026, 12, 24), kind='date'))
+look('date-with-two-different-signs', 'Signed 25/12-26.',
+     n('2026', '2026'))
+look('digits-that-are-no-day-and-month', 'Signed 13/13/26.',
+     n('2026', '2026'))
+look('year-of-the-last-century-in-two-digits', 'Born 12.03.58.',
+     n('1958', '1958'))
+look('german-billion-for-a-trillion', '1 Billion',
+     n('1 trillion', '1E+12', others=('1',), places=-12, bare=('1',)))
+look('german-billion-for-another-trillion', '1 Billion',
+     n('2 trillion', '2E+12', others=('2',), places=-12, bare=('2',)))
+# A fraction without an end, written in digits.
+look('third-written-in-digits', '1/3 of them',
+     n('⅓', '0.3333333333333333333333333333', places=28))
+look('third-inside-other-digits', '11/3, 1/30 and 1/3/4',
+     n('⅓', '0.3333333333333333333333333333', places=28))
+look('third-is-not-two-thirds', '⅔ of them',
+     n('⅓', '0.3333333333333333333333333333', places=28))
+# Letters as scales of money, currency codes and hyphens.
+look('letter-of-money-rounds-a-scale-word', '$4.91 million',
+     n('4.9m', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.', start=1))
+look('letter-of-money-and-another-amount', '$5.1 million',
+     n('4.9m', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.', start=1))
+look('amount-with-a-letter-behind-a-code-and-a-blank', 'EUR 1.2 bn in all',
+     n('1,200,000,000', '1200000000', others=('1', '200', '0', '0'), fields=('1', '200', '0', '0'), decimal='.'))
+look('amount-with-a-letter-before-its-currency', 'a 45 M€ fund',
+     n('45,000,000', '45000000', others=('45', '0', '0'), fields=('45', '0', '0'), decimal='.'))
+look('letter-far-from-any-currency', 'a 5 m pole',
+     n('5,000,000', '5000000', others=('5', '0', '0'), fields=('5', '0', '0'), decimal='.'))
+look('letter-scale-in-the-claim-without-a-currency-there', '$50M',
+     n('50', '50', others=('5.0E+7',), mark='M'))
+look('sign-and-code-give-the-same-amount', 'EUR5 million',
+     n('5 million', '5E+6', others=('5',), places=-6, bare=('5',), start=1))
+look('signed-code-gives-the-same-amount', '-EUR5',
+     n('-$5', '-5'))
+look('scale-word-behind-a-hyphen', 'a $5-million plan',
+     n('5 million', '5E+6', others=('5',), places=-6, bare=('5',), start=1))
+look('another-scale-behind-a-hyphen', 'a $5-billion plan',
+     n('5 million', '5E+6', others=('5',), places=-6, bare=('5',), start=1))
+look('year-behind-a-prefix-that-differs', 'since mid-2020',
+     n('2021', '2021'))
+# A point in front of three digits against a blank, and other kinds that round alike.
+look('rounded-blank-group-against-a-point', '12.345',
+     n('12 000', '12000', others=('12', '0'), firm=False))
+look('rounded-point-group-against-a-blank', '134 957',
+     n('135.000', '135.000', others=('135000',), places=3, swapped=('135000', 0)))
+look('rounded-blank-group-and-another-thousand', '13.456',
+     n('12 000', '12000', others=('12', '0'), firm=False))
+look('rounded-percentage-in-a-blank-group', '1 249 %',
+     n('1200 %', '1200', kind='percent'))
+look('rounded-percentage-in-thousands', '1.498 %',
+     n('1.500 %', '1.500', kind='percent', others=('1500',), places=3, swapped=('1500', 0)))
+look('negative-rounded-from-a-positive', '2.41%',
+     n('-2.4%', '-2.4', kind='percent', places=1, decimal='.'))
+look('rounded-amount-with-the-other-sign', 'a loss of -$1.23 million',
+     n('1.2 million', '1.2E+6', others=('1.2',), places=-5, bare=('1.2',), decimal='.', start=1))
+# A letter is a scale beside a currency, and is open where one text leaves the currency out.
+look('letter-of-money-against-one-without-a-currency', '4.91m',
+     n('4.9m', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.', start=1))
+look('letter-without-a-currency-against-money', '$4.91m',
+     n('4.9', '4.9', others=('4.9E+6',), places=1, mark='m', unit=('length', '1'), decimal='.'))
+look('letter-of-money-against-a-number-without-a-scale', '412.3',
+     n('412m', '4.12E+8', others=('412',), places=-6, bare=('412',), start=1))
+look('number-without-a-scale-against-money-with-a-letter', '$4.91m',
+     n('4.9', '4.9', places=1, decimal='.'))
+look('number-without-a-scale-against-money-that-rounds-otherwise', '$4.96m',
+     n('4.9', '4.9', places=1, decimal='.'))
+look('scale-word-against-a-letter', '4.91M',
+     n('4.9 million', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.'))
+look('scale-word-against-a-letter-that-rounds-otherwise', '4.96M',
+     n('4.9 million', '4.9E+6', others=('4.9',), places=-5, bare=('4.9',), decimal='.'))
+look('number-in-full-against-a-letter', '412.3M',
+     n('412,000,000', '412000000', others=('412', '0', '0'), fields=('412', '0', '0'), decimal='.'))
+look('letter-that-is-also-a-unit-against-a-scale-word', '4.91 million',
+     n('4.9', '4.9', others=('4.9E+6',), places=1, mark='m', unit=('length', '1'), decimal='.'))
+look('letter-that-is-also-a-unit-and-rounds-otherwise', '4.96 million',
+     n('4.9', '4.9', others=('4.9E+6',), places=1, mark='m', unit=('length', '1'), decimal='.'))
+# Amounts with a scale word rounded to tens.
+look('millions-rounded-to-tens', '848 million',
+     n('850 million', '8.50E+8', others=('850',), places=-6, bare=('850',)))
+look('millions-rounded-to-tens-too-far', '790 million',
+     n('850 million', '8.50E+8', others=('850',), places=-6, bare=('850',)))
+look('millions-with-decimals-are-not-rounded-to-tens', '2.48 million',
+     n('2.50 million', '2.50E+6', others=('2.50',), places=-4, bare=('2.50',), decimal='.'))
+# Thousands in front of a currency.
+look('thousands-mark-for-the-number-in-full', '850,000',
+     n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'))
+look('thousands-mark-rounded-from-a-number-in-full', '848,000',
+     n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'))
+look('thousands-mark-and-a-number-too-far', '860,000',
+     n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'))
+look('scale-word-for-a-thousands-mark', '850 T€',
+     n('850 thousand', '8.50E+5', others=('850',), places=-3, bare=('850',)))
+look('thousands-mark-written-alike', '850 T€',
+     n('850', '850', others=('8.50E+5', '8.50E+14'), mark='T€'))
+# A decade, and a date with points and a year of two digits.
+look('year-of-a-decade', 'in the mid-90s',
+     n('1990', '1990'))
+look('year-of-a-german-decade', 'die 90er Jahre',
+     n('1990', '1990'))
+look('year-of-a-french-decade', 'les années 90',
+     n('1990', '1990'))
+look('year-of-a-spanish-decade', 'los años 90',
+     n('1990', '1990'))
+look('two-digits-of-a-decade-with-its-century', 'in the 1990s',
+     n('90', '90'))
+look('year-of-another-decade', 'in the 90s',
+     n('1980', '1980'))
+look('year-inside-a-decade', 'in the 90s',
+     n('1995', '1995'))
+look('year-of-a-decade-of-another-century', 'in the 1990s',
+     n('1890', '1890'))
+look('digits-that-name-no-decade', '90 seconds',
+     n('1990', '1990'))
+look('year-of-a-date-with-points-and-two-digits', 'Born 3.5.98.',
+     n('1998', '1998'))
+look('day-of-a-date-with-points-and-two-digits', 'Born 3.5.98.',
+     n('3 May 1998', (1998, 5, 3), kind='date'))
+look('points-inside-a-longer-row-are-no-date', 'version 2.3.5.98',
+     n('1998', '1998'))
 
 CASES.exclude("NumberIndex", "covered-through: NumberIndex.relation builds one for every vector")
 CASES.unreached("key=lambda way: (-len(way), way)",

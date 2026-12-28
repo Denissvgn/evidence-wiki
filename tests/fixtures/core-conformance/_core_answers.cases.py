@@ -281,7 +281,16 @@ checked("end-inside-emphasis-or-code", "~~A leads.~~ `B leads.` **“C leads.”
 checked("abbreviations-and-german-dates",
         "Dr. North saw 2.4 m, e.g. in May.\n\nVom 14. März 2025 bis zum 30. Juni [1]. Gut.")
 checked("line-breaks-end-no-sentence", "One line\nof one sentence\nthat wraps [1].\nWe use\n**North** as base.")
-checked("speed-label-in-bold", "**Speed.** North leads [1].")
+# A short label in bold or italics is one part with the sentence behind it, whose citations count for both.
+checked("label-in-front-of-its-sentence", "**Speed.** North leads [1]. **Cost**. South trails [2].\n*Runs!* __Why?__ Both [3].")
+checked("label-of-three-words-and-of-four", "**Cost and speed.** North [1].\n\n**North leads the South.** Both [3].")
+checked("label-with-a-digit-is-a-sentence", "**In 2020.** North leads [1].")
+checked("label-in-a-script-without-blanks",
+        "**速度。**北が勝った[1]。\n\n**北が勝った。** 南は [2]。\n\n**三人死亡。** 南は [2]。")
+checked("label-with-a-citation-of-its-own", "**Speed.** [1] North leads.")
+checked("label-without-a-sentence-behind-it", "**Speed.**\n\nNorth leads [1].")
+checked("label-in-front-of-a-lead-in", "**Speed.** North leads:\n- by far [1]")
+checked("label-ends-a-wrapped-sentence", "The best team is\n**North.** [1]")
 checked("signs-without-words-before-a-sentence", "Alpha [1].\n\n?! Beta [2].")
 checked("picture-signs-and-daggers", "Alpha leads.🎉 Beta trails [2].† Gamma leads.‡")
 checked("crlf-and-line-separators", "Alpha\r\nbeta\rgamma\u2028\u2028Delta")
@@ -372,6 +381,13 @@ checked("join-of-17-characters", "Alpha leads. [1]        and      [2]")
 checked("brackets-around-citations",
         "Alpha leads. ([1]) Beta trails.^[2]^ Cup.（[3]） Delta.【[1]】 Eta.([1], [2]) Iota.<sup>[1](#a)</sup>")
 checked("brackets-around-words-and-citations", "Alpha leads. (see [1]) Beta () [ ] rests ([ ]).")
+# Words that only introduce a citation belong to the sentence before them; without a citation they do not.
+checked("words-that-introduce-a-citation",
+        "Alpha. See [1]. Beta. *(cf. [2])* Gamma. **Source:** [3]\n\nDelta. See also [1] for details. Eta. (vgl. auch [2])")
+checked("words-that-introduce-a-citation-in-other-languages",
+        "Alpha. (voir [1]) Beta. Ver [1] y [2]. Gamma. (см. также [3]) 北。（出典：[1]）南。（[2]を参照）")
+checked("words-that-introduce-no-citation", "Alpha leads. Facts:\n- Beta [1].\n\nGamma leads. (see below) Delta [2].")
+checked("words-that-introduce-a-citation-on-their-own", "See [1].\n\nAlpha leads.\n\nSource: [2]")
 
 # ----------------------------------------------------------------------------- check_answer: kinds of numbers
 checked("dates-and-times", "It began 3 May 2026 at 14:30 [1]. It ended 4 May 2026 at 15:30 [1].",
@@ -455,7 +471,7 @@ checked("calculation-not-needed-where-facts-show-the-numbers", "From 81.4 to 79 
 checked("calculation-not-needed-beside-a-calculated-number", "Gap 2.4 [1, 2].", FACTS,
         [GAP, calculation("160.4", "a + b", a=(1, "81.4"), b=(2, "79"))])
 checked("calculation-unused", "Gap 98 [1, 2].", FACTS, [GAP])
-checked("calculation-unused-beside-a-rounded-number", "North scored about 81 [1].", FACTS, [GAP])
+checked("calculation-not-needed-beside-a-rounded-number", "North scored about 81 [1].", FACTS, [GAP])
 checked("input-not-in-the-fact-it-names", "Gap 2.4 [1, 2].", FACTS,
         [calculation("2.4", "a - b", a=(2, "81.4"), b=(1, "79"))])
 checked("input-names-no-fact", "Gap 2.4 [1, 2].", FACTS, [calculation("2.4", "a - b", a=(1, "81.4"), b=(4, "79"))])
@@ -494,7 +510,7 @@ checked("percentage-from-counts-without-100", "Share 25 % [1, 2].", ["50", "2"],
         [calculation("25", "a / b", a=(1, "50"), b=(2, "2"))])
 checked("percentage-from-counts-times-100", "Share 25 % [1, 2].", ["5", "20"],
         [calculation("25 %", "a / b * 100", a=(1, "5"), b=(2, "20"))])
-checked("sum-that-holds-only-with-scales", "Total $1.5B [1, 2].", ["$1.2B", "$300M"],
+checked("sum-of-amounts-with-letters-as-scales", "Total $1.5B [1, 2].", ["$1.2B", "$300M"],
         [calculation("$1.5B", "a + b", a=(1, "$1.2B"), b=(2, "$300M"))])
 
 # A result of another kind than the number of the answer is unclear, also where the fact has that number.
