@@ -554,7 +554,7 @@ as its quote, and whether a source is right, are not checked.
     {"claim": "The rise was 24 degrees.", "grounding": [0], "status": "checked",
      "reasons": [],
      "findings": [{"code": "number_not_found", "level": "problem", "rule": "guess",
-       "message": "The number is neither in the evidence nor in a calculation.",
+       "message": "The number was looked for in digits and is neither in the evidence nor in a calculation. The source may still write it in words.",
        "next_step": "fix_claim",
        "place": {"path": "/claim", "start": 13, "end": 15, "text": "24"},
        "seen": null}],

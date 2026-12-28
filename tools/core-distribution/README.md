@@ -407,11 +407,6 @@ checked only as far as the recorded outcomes of other parts happen to reach it.
 
 | Private module | What rests on it |
 | --- | --- |
-| `_core_answers` | `answers` |
-| `_core_claims` | `claims`, and the checks of `answers` |
-| `_core_numbers` | `claims`, `answers` and `passages` |
-| `_core_passages` | `passages` |
-| `_core_requests` | the refusals and hashes of `claims`, `answers` and `passages` |
 | `_html_usability_profile` | the check of the usability revision of a captured HTML page in `records.validate_normalized_record` |
 | `_market_simulation` | `snapshots.verify_snapshot`, for a bundle that declares a simulated market result |
 | `_review_dependency_contract` | nothing public: `computation` loads it and calls none of it |

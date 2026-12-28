@@ -1720,6 +1720,54 @@ def test_a_non_dataclass_receiver_gives_a_clean_error():
         run("Plain.run", receiver={"args": [], "kwargs": []}, kind="method")
 
 
+HANDING_OUT_STEM = '''from dataclasses import dataclass
+
+
+class Plain:
+    def run(self):
+        return 1
+
+
+@dataclass
+class Data:
+    def __new__(cls):
+        return Plain()
+
+    def run(self):
+        return 1
+'''
+
+
+def test_a_dataclass_that_hands_out_another_object_is_no_receiver(tmp_path):
+    (tmp_path / "_handing_out_stem.py").write_text(HANDING_OUT_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("handing_out", tmp_path).load("_handing_out_stem")
+    with pytest.raises(conformance.Unencodable):
+        run("Data.run", receiver={"args": [], "kwargs": []}, kind="method", module=module)
+
+
+TALLY_STEM = '''class Tally:
+    def __init__(self, count):
+        self.count = count
+
+    def bump(self):
+        self.count += 1
+        return self.count
+'''
+
+
+def test_a_listed_class_that_is_no_dataclass_is_a_receiver_whose_result_alone_is_recorded(tmp_path, monkeypatch):
+    (tmp_path / "_tally_stem.py").write_text(TALLY_STEM, encoding="utf-8")
+    module = conformance.ScriptTree("tally", tmp_path).load("_tally_stem")
+    receiver = {"args": [2], "kwargs": []}
+    monkeypatch.setattr(conformance, "UNRECORDED_RECEIVERS", frozenset({("_tally_stem", "Tally")}))
+    # The call changes the receiver, and nothing of that is in the outcome.
+    assert run("Tally.bump", receiver=receiver, kind="method", module=module) == {"value": 3}
+    # A class is listed for one stem: the same name in another stem is refused.
+    monkeypatch.setattr(conformance, "UNRECORDED_RECEIVERS", frozenset({("_other_stem", "Tally")}))
+    with pytest.raises(conformance.VectorFormatError, match="not a dataclass"):
+        run("Tally.bump", receiver=receiver, kind="method", module=module)
+
+
 def test_exception_chaining_is_recorded():
     refusal = run("explain", "b")["refusal"]
     assert (refusal["cause"], refusal["context"], refusal["suppress_context"]) == (None, "builtins.KeyError", True)

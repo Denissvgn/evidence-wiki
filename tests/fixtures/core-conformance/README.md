@@ -51,6 +51,13 @@ conformance.define_tests(__file__, globals())
    - `obj("Class", **fields)` for a stem dataclass argument; `new(*args, **kwargs)` for a
      method's receiver, or `ON_CLASS` to call on the class. Paths, dates and built-in
      exception instances are written as themselves (`Path("a/b")`, `ValueError("x")`).
+   - A receiver is an instance of a dataclass of the stem, or of a class that is no
+     dataclass and that `UNRECORDED_RECEIVERS` in `tests/_conformance.py` lists by stem
+     and class name (today `NumberIndex` of `_core_numbers` alone). Of a receiver of a
+     listed class no state is recorded: only the result of the call, or its refusal, is
+     frozen. List a class only when it is built from values alone and what a call changes
+     in it is a cache of its answers. Any other class that is no dataclass is refused as
+     a receiver.
    - `function("name")` for a module-level function of the stem passed as an argument,
      `function("name", script="_sibling")` for one of a script beside it, and
      `stub(returns(value))`, `stub(raises("builtins.ValueError", "text"))` or
@@ -835,7 +842,8 @@ and the arguments, all by value. It does not see:
   sibling is loaded on its own, with its own copies of the scripts it imports, so an
   exception class it takes from a third script is not the class object the stem
   holds, and an `except` in the stem that names that class does not catch it;
-- the receiver's non-field attributes (such as `Evaluator.context`);
+- the receiver's non-field attributes (such as `Evaluator.context`), and any state of a
+  receiver that is no dataclass (`UNRECORDED_RECEIVERS`);
 - the exception a refusal was raised from or replaced: `cause` and `context` are
   recorded by class only, so its message, arguments and attributes, and anything
   further down the chain, can change unseen;
