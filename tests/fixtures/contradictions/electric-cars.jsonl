@@ -1,0 +1,48 @@
+{"question": "battery-ageing", "source": "ageing-1", "claim": "Batteries of electric cars lose on average 1.8% of their capacity per year.", "conflict": "C1"}
+{"question": "battery-ageing", "source": "ageing-2", "claim": "Fleet data show a mean yearly capacity loss of 2.3% for electric vehicle batteries.", "conflict": "C1"}
+{"question": "battery-ageing", "source": "ageing-2", "claim": "Frequent fast charging clearly speeds up the ageing of the battery.", "conflict": "C2"}
+{"question": "battery-ageing", "source": "ageing-3", "claim": "Cars charged mostly at fast chargers lost no more range than cars charged at home.", "conflict": "C2"}
+{"question": "battery-ageing", "source": "ageing-1", "claim": "High temperatures accelerate the ageing of the cells.", "conflict": null}
+{"question": "battery-ageing", "source": "ageing-3", "claim": "Most packs still hold more than 80% of their original capacity after 200,000 km.", "conflict": null}
+{"question": "life-cycle", "source": "cycle-1", "claim": "Over its whole life a medium-size electric car in Europe causes 63% less greenhouse gas than a petrol car.", "conflict": null}
+{"question": "life-cycle", "source": "cycle-2", "claim": "A battery car in Germany emits about 28% less CO2 over its life cycle than a comparable diesel.", "conflict": null}
+{"question": "life-cycle", "source": "cycle-1", "claim": "Making the battery adds roughly 4 tonnes of CO2 before the first kilometre.", "conflict": "C3"}
+{"question": "life-cycle", "source": "cycle-3", "claim": "Die Herstellung des Akkus verursacht etwa 7 Tonnen CO2 pro Fahrzeug.", "conflict": "C3"}
+{"question": "life-cycle", "source": "cycle-1", "claim": "An electric car makes up for the emissions of its production after about 17,000 km.", "conflict": "C4"}
+{"question": "life-cycle", "source": "cycle-3", "claim": "Erst nach rund 90.000 Kilometern hat ein Elektroauto den Nachteil aus der Produktion ausgeglichen.", "conflict": "C4"}
+{"question": "life-cycle", "source": "cycle-2", "claim": "The advantage grows as the share of renewable power rises.", "conflict": null}
+{"question": "grid", "source": "grid-1", "claim": "Electrifying all cars would raise German electricity demand by about 15 to 20%.", "conflict": null}
+{"question": "grid", "source": "grid-1", "claim": "Local distribution grids will be overloaded unless charging is controlled.", "conflict": "C5"}
+{"question": "grid", "source": "grid-2", "claim": "Distribution networks have enough spare capacity even for uncontrolled charging in the evening.", "conflict": "C5"}
+{"question": "grid", "source": "grid-2", "claim": "Ten million electric cars would need about 25 TWh of electricity a year.", "conflict": null}
+{"question": "grid", "source": "grid-1", "claim": "Controlled charging can save half of the investment in the grid.", "conflict": null}
+{"question": "winter-range", "source": "winter-1", "claim": "At -7 °C the range of the tested cars dropped by 41% with the heater on.", "conflict": null}
+{"question": "winter-range", "source": "winter-2", "claim": "In Norwegian winter tests the cars reached on average 18.5% less range than stated.", "conflict": null}
+{"question": "winter-range", "source": "winter-1", "claim": "A heat pump cuts the winter loss of range by about half.", "conflict": "C6"}
+{"question": "winter-range", "source": "winter-2", "claim": "Cars with a heat pump did hardly better in the cold than cars without one.", "conflict": "C6"}
+{"question": "winter-range", "source": "winter-2", "claim": "Fast charging took much longer in the cold.", "conflict": null}
+{"question": "cobalt", "source": "cobalt-1", "claim": "About 70% of the world's cobalt comes from the Democratic Republic of the Congo.", "conflict": null}
+{"question": "cobalt", "source": "cobalt-1", "claim": "LFP cells contain no cobalt.", "conflict": null}
+{"question": "cobalt", "source": "cobalt-2", "claim": "Zwischen 15 und 30 Prozent des kongolesischen Kobalts stammen aus dem Kleinbergbau.", "conflict": null}
+{"question": "cobalt", "source": "cobalt-2", "claim": "Der Kobaltanteil in den Zellen ist seit 2015 stark gesunken.", "conflict": null}
+{"question": "recycling", "source": "recycling-1", "claim": "Less than 5% of lithium-ion batteries are recycled worldwide.", "conflict": "C7"}
+{"question": "recycling", "source": "recycling-2", "claim": "Worldwide, 59% of spent lithium-ion batteries went into recycling in 2019.", "conflict": "C7"}
+{"question": "recycling", "source": "recycling-1", "claim": "Recycling cells without cobalt does not pay.", "conflict": "C8"}
+{"question": "recycling", "source": "recycling-2", "claim": "Recyclers in China already make a profit with LFP batteries.", "conflict": "C8"}
+{"question": "recycling", "source": "recycling-2", "claim": "Hydrometallurgical plants recover more than 95% of the nickel and cobalt.", "conflict": null}
+{"question": "fires", "source": "fires-1", "claim": "Per 100,000 cars, 4 electric cars and 68 petrol or diesel cars caught fire in Sweden in 2022.", "conflict": null}
+{"question": "fires", "source": "fires-2", "claim": "There is no evidence that electric cars burn more often than other cars.", "conflict": null}
+{"question": "fires", "source": "fires-2", "claim": "Putting out a burning battery can take more than 10,000 litres of water.", "conflict": null}
+{"question": "costs", "source": "costs-1", "claim": "The maintenance of electric cars costs about 40% less than that of petrol cars.", "conflict": null}
+{"question": "costs", "source": "costs-2", "claim": "Wartung und Reparatur von Elektroautos kosten rund 35 Prozent weniger als bei Verbrennern.", "conflict": null}
+{"question": "costs", "source": "costs-3", "claim": "Battery packs cost 115 dollars per kWh on average in 2024.", "conflict": null}
+{"question": "costs", "source": "costs-3", "claim": "Prices of battery packs fell by 20% within one year.", "conflict": null}
+{"question": "costs", "source": "costs-2", "claim": "Elektroautos verlieren in drei Jahren mehr Wert als Benziner.", "conflict": null}
+{"question": "sales", "source": "sales-1", "claim": "In 2023, 18% of all new cars sold worldwide were electric.", "conflict": null}
+{"question": "sales", "source": "sales-1", "claim": "Nearly 14 million electric cars were registered in 2023.", "conflict": null}
+{"question": "sales", "source": "sales-2", "claim": "Die Zulassungen von Elektroautos gingen 2024 um 27 Prozent zurück.", "conflict": null}
+{"question": "sales", "source": "sales-1", "claim": "China accounted for almost 60% of the registrations.", "conflict": null}
+{"question": "particles", "source": "particles-1", "claim": "Because of their weight, electric cars wear down their tyres about 20% faster.", "conflict": "C9"}
+{"question": "particles", "source": "particles-2", "claim": "The tyres of electric cars last as long as those of comparable petrol cars.", "conflict": "C9"}
+{"question": "particles", "source": "particles-3", "claim": "Regenerative braking reduces brake dust by 60 to 95%.", "conflict": null}
+{"question": "particles", "source": "particles-3", "claim": "Electric cars emit slightly less PM10 in total than petrol cars.", "conflict": null}

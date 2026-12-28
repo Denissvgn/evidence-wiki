@@ -554,16 +554,20 @@ def test_forked_child_keeps_default_termination(tmp_path):
     (root / "tests/test_forked.py").write_text(
         "import os, signal, time\n"
         "def test_forked():\n"
-        "    reader, writer = os.pipe()\n"
-        "    pid = os.fork()\n"
-        "    if pid == 0:\n"
-        "        os.write(writer, b'ready')\n"
-        "        time.sleep(60)\n"
-        "        os._exit(0)\n"
-        "    os.read(reader, 5)\n"
-        "    os.kill(pid, signal.SIGTERM)\n"
-        "    status = os.waitpid(pid, 0)[1]\n"
-        "    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGTERM\n", encoding="utf-8")
+        "    # The signal comes right before the sleep in many of these children, and none may miss it.\n"
+        "    for _ in range(200):\n"
+        "        reader, writer = os.pipe()\n"
+        "        pid = os.fork()\n"
+        "        if pid == 0:\n"
+        "            os.write(writer, b'ready')\n"
+        "            time.sleep(60)\n"
+        "            os._exit(0)\n"
+        "        os.read(reader, 5)\n"
+        "        os.kill(pid, signal.SIGTERM)\n"
+        "        status = os.waitpid(pid, 0)[1]\n"
+        "        assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGTERM\n"
+        "        os.close(reader)\n"
+        "        os.close(writer)\n", encoding="utf-8")
     row = GROUPS.run(root, output, "forked", ["tests"], timeout=60)
     assert row["exit_code"] == 0, Path(row["log"]).read_text()
     assert row["result"]["executed"] == ["tests/test_forked.py::test_forked"]

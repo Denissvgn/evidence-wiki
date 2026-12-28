@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 
 from ._ordered_clock import ordered
 from ._review_dependency_json import detached, digest
-from .agent_execution import _utc
+from .agent_execution import ExecutionError, _utc
 from .errors import EvidenceWikiError
 from .execution_disagreement import driver_action, project_claim
+from .execution_evidence import JOB_BYTES, RECORD_BYTES, size_of
 from .pack_discovery import owner
 from .review_context import create_review_context
 
@@ -19,6 +20,37 @@ def claim_sources(prepared, packets, *, complete_material=None):
     if snapshot.get("computation") is not None:
         identifiers.update(row["source_id"] for row in snapshot["computation"]["sources"])
     return [item for item in packets if item["source_id"] in identifiers]
+
+
+def original_text(view, original_id):
+    return next(row["original_text"] for row in view["accounting"]["original_outcomes"] if row["original_id"] == original_id)
+
+
+def review_fits(session, prepared, sources, question, *, findings=None):
+    """Whether the attempt of a reviewer of this claim fits into its journal record, measured on the packet itself.
+
+    ``findings`` are the first passes that an investigation repeats, and with them its second copy of the packet. Every
+    other role gets the same packet. Assembled review packets and semantic judging check their own limits.
+    """
+    profile = session.execution.profile
+    if getattr(profile, "review_delivery", None) is not None or getattr(profile, "semantic_judging", None) is not None:
+        return True
+    from .execution_session import _review_basis
+    copies = 1 if findings is None else 2
+    if copies * sum(size_of(source["content"]) for source in sources) > RECORD_BYTES:
+        return False
+    inputs = [prepared["snapshot"], prepared["rubric"], question, *sources]
+    if copies * sum(map(size_of, inputs)) + size_of(findings) <= RECORD_BYTES // 2:
+        return True
+    try:
+        context = create_review_context(context_id="context-" + "0" * 32, task_role="adjudicator", basis_id=_review_basis(prepared),
+            owner_snapshot=prepared["snapshot"], rubric=prepared["rubric"], sources=sources, order_seed=bytes(32))
+    except ExecutionError as error:
+        # Any other defect of the packet is for the owner that builds it.
+        return str(error) != "review_context_bound_invalid"
+    packet = context.document()
+    return (not packet["manifest"]["truncated"] and copies * (size_of(packet) + size_of(context.binding()))
+        + size_of(question) + size_of(findings) + JOB_BYTES <= RECORD_BYTES)
 
 
 COVERAGE_REASON = "strict_coverage_required"
@@ -74,9 +106,14 @@ def claim_action(session, view, claim_id, original_id, packets):
     from .execution_session import _complete_context_kwargs, _context_material
     sources = claim_sources(prepared, packets,
         complete_material=_context_material(_complete_context_kwargs(session, prepared)))
+    question = original_text(view, original_id)
+    if not review_fits(session, prepared, sources, question):
+        raise ExecutionError("disagreement_material_unreviewable")
     projection = project_claim(session, claim_id=claim_id, prepared=prepared, sources=sources)
     gates = current_gates(session, view, prepared, sources)
     gates = authenticated_gates(session, projection, gates, prepared=prepared)
+    gates["adjudicator_available"] = gates["adjudicator_available"] and review_fits(session, prepared, sources, question,
+        findings=projection["first_pass_findings"])
     action = driver_action(session, projection, gates=gates,
         original_id=original_id)
     if action["operation"] == "adjudicate":
@@ -141,6 +178,43 @@ def coverage_defect(coverage, claims, source_ids):
     accepted = owner("coverage_manifest").accepted_source_ids(coverage["coverage_facets"])
     return {"code": COVERAGE_REASON, "claim_ids": [claim["id"] for claim in claims],
         "accepted_source_ids": sorted(given & accepted), "unaccepted_source_ids": sorted(given - accepted)}
+
+
+def repair_points(action, claims, records):
+    """The quotes and the words that a repair is about, for ``proposal_sources`` to find in the sources.
+
+    The words are those of the reviews and investigations that found the defect, of the claim, and of the facets that
+    coverage misses. They only decide which exact passages of permitted sources a worker sees. The worker does not see
+    them, as they may stem from sources it may no longer read.
+    """
+    defects = action.get("defects") or []
+    targets = {action.get("target_claim_id"), action.get("claim_id"),
+        *(value for defect in defects for value in [defect.get("claim_id"), *defect.get("claim_ids", [])])} - {None}
+    attempts, reviews = ({defect[key] for defect in defects if key in defect} for key in ("attempt_id", "review_ref"))
+    outputs = {item["data"]["attempt_id"]: item["data"]["observation"]["output"] for item in records
+        if item["kind"] == "execution_observation"}
+    quotes, words = [], []
+    for claim in claims:
+        if claim["id"] in targets:
+            for item in claim["evidence"]:
+                quoted = item["quote"] or (item["anchor"] or {}).get("expected", "")
+                quotes.append((item["source_id"], quoted, item["location_hint"]))
+    for item in records:
+        data = item["data"]
+        if item["kind"] != "execution_application" or data.get("claim_id") not in targets:
+            continue
+        if data["operation"] == "adjudicate":
+            words.append(data["findings"]["rationale"])
+        elif data["operation"] == "evaluate":
+            review = data["envelope"]["payload"]["body"]["review"]
+            if (data["attempt_id"] in attempts or digest(review) in reviews) and set(review["verdicts"].values()) != {"pass"}:
+                output = outputs.get(data["attempt_id"])
+                objections = output.get("objections", []) if type(output) is dict else []
+                words.extend(objection["rationale"] for objection in objections)
+                words.append(review["rationale"])
+    words.extend(claim["text"] for claim in claims if claim["id"] in targets)
+    words.extend(" ".join(defect["failed_facets"]) for defect in defects if defect.get("failed_facets"))
+    return {"quotes": list(dict.fromkeys(quotes)), "words": list(dict.fromkeys(words))}
 
 
 def repair_evidence(session, claim_id, prepared, sources):

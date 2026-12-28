@@ -47,6 +47,17 @@
 
 ### Added
 
+- `scripts/find_contradictions.py` finds claims that may contradict each other:
+  grounded claims of answered questions and structured claims of wiki pages that
+  state different values or deny one another in much the same words, or answer one
+  question from different sources. `pairs` lists them (`--question` for one
+  question), `request` prints the question about a pair to a model, and `check`
+  checks the answer's shape, quotes and values. It is read-only, calls no model and
+  confirms nothing: for a proposed contradiction it returns a claim page that a
+  person can file, which `lint.py` then reports as `claim_conflict`. It misses
+  contradictions that share no words. No text of a claim or source with usage
+  restrictions is shown. Command only; see `docs/contradictions.md`.
+
 - `verify_quotes.py` and `publication_readiness.py` report what the checks on
   claims find, in `claim_checks`: for example a number that no quote of the claim
   holds, a quote cut inside a number or a word, or a quote that leaves out the
@@ -398,6 +409,25 @@
   40 % less time.
 
 ### Fixed
+
+- Show the drafting and repair workers of a research session more of long sources, and
+  read sources over 64 KiB. A worker saw one excerpt of at most 4,096 characters per
+  source, a repair showed the same excerpt again, and a normalized source over 65,536
+  bytes ended the session with `RESEARCH_SOURCE_LIMIT`. A worker now gets all sources
+  whole when they fit into 196,608 bytes. Otherwise short sources stay whole and the
+  others share the rest equally, each with several exact passages and their offsets. A
+  repair also shows the place of the quote and what the failed review is about. For 62
+  questions about this repository's own documents, a source alone or among five holds
+  the answer in view 62 times, and among 32 long ones 52 times, instead of 42.
+  Worker sources are now `research-worker-source/v2`: `further_passages`,
+  `body_characters` and `schema_version` are new, and `excerpt.text`, which repeated
+  `content`, is gone. One source may have up to 229,376 bytes, which is what a review
+  attempt has room for; reviewers get a body over 65,536 characters in the parts of
+  `research-review-context/v5`. A session ends as `unsupported_claim`
+  when the sources and quotes of a claim do not fit into one review together. Profiles
+  with review delivery, semantic judging, readability review or coverage examination
+  keep the earlier source limits. A session started before the upgrade is refused with
+  `RESEARCH_BINDING_CHANGED`; start a new run. Library API 72.
 
 - Fewer sessions with calibrated judges drop a good review on slow computers. A review
   is stored only while the observed configuration of its judge is at most 30 seconds

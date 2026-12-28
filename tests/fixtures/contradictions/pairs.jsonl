@@ -1,0 +1,44 @@
+{"name": "q33", "pair": "p-6ee941391f64-e6ee3d0ddaf3", "expected": ["updated", "contradiction"], "claims": [{"statement": "climate-2023.en-14"}, {"statement": "climate-2024.en-14"}]}
+{"name": "q34", "pair": "p-4df6804a2a4d-c2bdc94ab92e", "expected": ["updated", "contradiction"], "claims": [{"statement": "climate-2023.en-09"}, {"statement": "climate-2024.en-07"}]}
+{"name": "q35", "pair": "p-260d47de6a8e-ef8cb05f4bdd", "expected": ["contradiction", "updated", "other_scope"], "claims": [{"text": "insects-2017.en", "claim": "Insect biomass was positively related to temperature and negatively to precipitation.", "quotes": [[13, 0, 84]]}, {"statement": "insects-2024.en-20"}]}
+{"name": "q36", "pair": "p-d290f3454b04-d9cdd00680e3", "expected": ["contradiction", "updated"], "claims": [{"text": "insects-2017.en", "claim": "Each sample was poured onto a stainless steel sieve with a mesh width of 0.8 mm.", "quotes": [[7, 666, 767]]}, {"text": "insects-2024.en", "claim": "The catch was poured over a fine stainless-steel sieve with a mesh size under 0.5 mm.", "quotes": [[3, 465, 525]]}]}
+{"name": "s00", "pair": "p-93145ca5352d-e4a2ee56a6ee", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "climate-2023.en-32"}, {"statement": "climate-2024.en-22"}]}
+{"name": "s01", "pair": "p-8317cde0a076-c2bdc94ab92e", "expected": ["updated"], "claims": [{"statement": "climate-2023.en-09"}, {"statement": "climate-2024.en-08"}]}
+{"name": "s02", "pair": "p-2d61916905ff-5211ded8fae9", "expected": ["other_scope"], "claims": [{"statement": "overweight.de-34"}, {"statement": "overweight.en-16"}]}
+{"name": "s03", "pair": "p-99844da2009c-e404ca731c44", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-10.en-21"}, {"statement": "prices-2026-10.en-27"}]}
+{"name": "s04", "pair": "p-51adfdc706be-fb9ca7bce3e7", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-10"}, {"statement": "prices-2026-10.en-32"}]}
+{"name": "s05", "pair": "p-99f45cf86183-ce139f312373", "expected": ["other_scope", "agree", "unrelated"], "claims": [{"statement": "lyme.en-08"}, {"statement": "lyme.fr-21"}]}
+{"name": "s06", "pair": "p-de13904862b8-f846da04ba0d", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-15"}, {"statement": "prices-2026-10.en-13"}]}
+{"name": "s07", "pair": "p-5f55e81610c7-99844da2009c", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-21"}, {"statement": "prices-2026-10.en-21"}]}
+{"name": "s08", "pair": "p-50f302695c98-df2247b59451", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-02"}, {"statement": "prices-2026-09.en-19"}]}
+{"name": "s09", "pair": "p-abe6caa48e10-d121dc26223d", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-10.en-15"}, {"statement": "prices-2026-10.en-33"}]}
+{"name": "s10", "pair": "p-06fab9f8dd17-b0acb6e2db69", "expected": ["agree", "other_scope"], "claims": [{"statement": "lyme.en-03"}, {"statement": "lyme.fr-02"}]}
+{"name": "s11", "pair": "p-0f969fd468bf-4715e2ee2e23", "expected": ["agree", "other_scope", "unrelated"], "claims": [{"statement": "lyme.en-10"}, {"statement": "lyme.fr-25"}]}
+{"name": "s12", "pair": "p-50f302695c98-c98c126a0cb6", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-02"}, {"statement": "prices-2026-10.en-02"}]}
+{"name": "s13", "pair": "p-9840ff8c3623-f7b2c0d5a44e", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-29"}, {"statement": "prices-2026-10.en-31"}]}
+{"name": "s14", "pair": "p-50f302695c98-abe6caa48e10", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-02"}, {"statement": "prices-2026-10.en-15"}]}
+{"name": "s15", "pair": "p-1d7af65a3b36-a958ac5b544b", "expected": ["other_scope"], "claims": [{"statement": "climate-2023.en-30"}, {"statement": "climate-2024.en-02"}]}
+{"name": "s16", "pair": "p-1d7af65a3b36-4ae6976035b2", "expected": ["other_scope"], "claims": [{"statement": "climate-2023.en-30"}, {"statement": "climate-2024.en-03"}]}
+{"name": "s17", "pair": "p-2d61916905ff-e7f3a667d188", "expected": ["other_scope"], "claims": [{"statement": "overweight.de-34"}, {"statement": "overweight.en-17"}]}
+{"name": "s18", "pair": "p-02981906ce59-c02fa2cfc3f2", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "anaemia-criteria.es-11"}, {"statement": "iron.es-16"}]}
+{"name": "s19", "pair": "p-2d3487cdbf20-fb9ca7bce3e7", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-26"}, {"statement": "prices-2026-10.en-32"}]}
+{"name": "s20", "pair": "p-d8a31bc02e8c-fb6ec513d400", "expected": ["unrelated"], "claims": [{"statement": "lyme.en-09"}, {"statement": "overweight.de-33"}]}
+{"name": "s21", "pair": "p-9da2c43c82cf-fb6ec513d400", "expected": ["unrelated"], "claims": [{"statement": "lyme.en-09"}, {"statement": "overweight.en-13"}]}
+{"name": "s22", "pair": "p-7fae60038bad-d121dc26223d", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-05"}, {"statement": "prices-2026-10.en-33"}]}
+{"name": "s23", "pair": "p-224b1b37bc12-7e255d63ba29", "expected": ["unrelated"], "claims": [{"statement": "lyme.en-11"}, {"statement": "overweight.en-15"}]}
+{"name": "s24", "pair": "p-99844da2009c-df2247b59451", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-19"}, {"statement": "prices-2026-10.en-21"}]}
+{"name": "s25", "pair": "p-df2247b59451-fb9ca7bce3e7", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-19"}, {"statement": "prices-2026-10.en-32"}]}
+{"name": "s26", "pair": "p-5c45b85757a6-7debef09b430", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-24"}, {"statement": "prices-2026-10.en-19"}]}
+{"name": "s27", "pair": "p-7170b2c2a37b-f3702f159834", "expected": ["other_scope", "agree"], "claims": [{"statement": "anaemia-criteria.es-01"}, {"statement": "iron.es-22"}]}
+{"name": "s28", "pair": "p-d979befc1076-e1e7c181ed24", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-06"}, {"statement": "prices-2026-10.en-01"}]}
+{"name": "s29", "pair": "p-01d4a2d6d629-077a59e38e33", "expected": ["other_scope"], "claims": [{"statement": "prices-2026-09.en-04"}, {"statement": "prices-2026-10.en-06"}]}
+{"name": "s30", "pair": "p-2d3487cdbf20-c98c126a0cb6", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-26"}, {"statement": "prices-2026-10.en-02"}]}
+{"name": "s31", "pair": "p-536eaccf7193-c605977c84c2", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-07"}, {"statement": "prices-2026-10.en-28"}]}
+{"name": "s32", "pair": "p-2d61916905ff-730d4c2fcd95", "expected": ["other_scope"], "claims": [{"statement": "overweight.de-34"}, {"statement": "overweight.en-08"}]}
+{"name": "s33", "pair": "p-bd00a630914c-de13904862b8", "expected": ["other_scope", "unrelated"], "claims": [{"statement": "prices-2026-09.en-15"}, {"statement": "prices-2026-10.en-20"}]}
+{"name": "s34", "pair": "p-2aefb25d4c02-342d898bbda5", "expected": ["other_scope", "updated"], "claims": [{"statement": "climate-2023.en-25"}, {"statement": "climate-2024.en-21"}]}
+{"name": "s35", "pair": "p-e39093debc46-f61aa09e1f8e", "expected": ["other_scope"], "claims": [{"statement": "climate-2024.en-36"}, {"statement": "climate-2024.en-37"}]}
+{"name": "s36", "pair": "p-30cdc1e5e352-dbe874f303b7", "expected": ["other_scope"], "claims": [{"statement": "climate-2023.en-17"}, {"statement": "climate-2024.en-12"}]}
+{"name": "s37", "pair": "p-78f2e5e228fd-a958ac5b544b", "expected": ["other_scope"], "claims": [{"statement": "climate-2023.en-03"}, {"statement": "climate-2024.en-02"}]}
+{"name": "s38", "pair": "p-4ae6976035b2-78f2e5e228fd", "expected": ["other_scope"], "claims": [{"statement": "climate-2023.en-03"}, {"statement": "climate-2024.en-03"}]}
+{"name": "s39", "pair": "p-4f7d0cc9a0a5-8317cde0a076", "expected": ["other_scope"], "claims": [{"statement": "climate-2023.en-08"}, {"statement": "climate-2024.en-08"}]}

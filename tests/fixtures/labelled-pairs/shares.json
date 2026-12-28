@@ -3,7 +3,7 @@
   "pairs": 510,
   "quotes": 593,
   "quotes with a number at an end": 188,
-  "numbers": 1122,
+  "numbers": 1123,
   "calculations": 68
  },
  "correct": {
@@ -39,8 +39,8 @@
   },
   "digit changed": {
    "note": 56,
-   "problem": 229,
-   "unclear": 50
+   "problem": 228,
+   "unclear": 51
   },
   "digits in the wrong order": {
    "note": 27,

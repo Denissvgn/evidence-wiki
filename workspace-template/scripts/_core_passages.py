@@ -562,7 +562,7 @@ def find_passages(request: Any) -> dict[str, Any]:
     not_checked = [
         "relevance",
         *(["words_in_scripts_without_spaces"] if spaceless else []),
-        *(["whole_words"] if by_parts else []),
+        *(["whole_words"] if by_parts and passages else []),
     ]
     return _core_requests.result(
         "find_passages",

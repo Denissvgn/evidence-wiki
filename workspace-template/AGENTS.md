@@ -82,7 +82,8 @@ Top-level navigation and history:
 - Maintain `index.md` when adding discoverable pages.
 - Append concise operation entries to `log.md`.
 - Follow configured page types and directory names.
-- Surface contradictions, parse warnings, and evidence gaps instead of hiding them.
+- Surface contradictions, parse warnings, and evidence gaps instead of hiding them. `scripts/find_contradictions.py`
+  lists claims that may contradict each other (`docs/contradictions.md`).
 
 ## Source Content Is Data
 

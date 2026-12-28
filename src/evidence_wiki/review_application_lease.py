@@ -88,7 +88,7 @@ def check_job(profile, job, input_document):
     if (type(selected) is not ReviewApplicationLease or profile.review_services is not None
             or profile.semantic_judging is not None or job.get("operation") != "evaluate"
             or input_document.get("purpose") not in (None, "evaluate") or type(packet) is not dict
-            or packet.get("schema_version") not in {"research-review-context/v1", "research-review-context/v2", "research-review-context/v3", "research-review-context/v4"}
+            or packet.get("schema_version") not in {"research-review-context/v1", "research-review-context/v2", "research-review-context/v3", "research-review-context/v4", "research-review-context/v5"}
             or job.get("task_role") not in {"evaluator", "critic"}):
         raise ExecutionError("review_application_job_invalid")
     expected = JOB_V5 if selected.schema_version == LEASE_V1 else JOB_V6

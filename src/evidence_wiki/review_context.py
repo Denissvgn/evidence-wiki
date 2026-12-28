@@ -29,8 +29,13 @@ REVIEW_CONTEXT_V3 = "research-review-context/v3"
 CONTEXT_BINDING_V3 = "research-review-context-binding/v3"
 REVIEW_CONTEXT_V4 = "research-review-context/v4"
 CONTEXT_BINDING_V4 = "research-review-context-binding/v4"
+# Versions 1 and 2 for a source that is longer than one text of a retained document may be: every source has its body in
+# ``content_parts``, which joined in order are the exact body.
+REVIEW_CONTEXT_V5 = "research-review-context/v5"
+CONTEXT_BINDING_V5 = "research-review-context-binding/v5"
 COMPLETE_REVIEW_MATERIAL = "research-complete-review-material/v1"
 MAX_CONTEXT_BYTES = 262144
+MAX_TEXT = 65536
 _HASH = re.compile(r"^sha256:[a-f0-9]{64}$")
 _CLAIM_FIELDS = ("text", "scope", "time", "units", "derivation", "limitations")
 _EVIDENCE_FIELDS = ("record_sha256", "observed_at", "capture", "quote", "location_hint", "anchor")
@@ -183,7 +188,8 @@ def _projection(packet: dict[str, Any]) -> None:
     if type(packet["premises"]) is not list or len(packet["premises"]) > 32 or (packet["schema_version"] == REVIEW_CONTEXT and packet["computation"] is not None):
         raise ExecutionError("review_context_inputs_invalid")
     complete = packet["schema_version"] == REVIEW_CONTEXT_V3
-    computed = packet["schema_version"] == REVIEW_CONTEXT_V2 or (complete and packet["computation"] is not None)
+    parts = packet["schema_version"] == REVIEW_CONTEXT_V5
+    computed = packet["schema_version"] == REVIEW_CONTEXT_V2 or ((complete or parts) and packet["computation"] is not None)
     if computed:
         from .calculation_context import validate_context
         validate_context(packet["computation"])
@@ -234,13 +240,17 @@ def _projection(packet: dict[str, Any]) -> None:
     if type(packet["sources"]) is not list or len(packet["sources"]) > 64:
         raise ExecutionError("review_context_source_scope_invalid")
     for source in packet["sources"]:
-        if (type(source) is not dict or set(source) != {"source_id", "source_revision", "record_sha256", "metadata", "content"}
+        if (type(source) is not dict or set(source) != {"source_id", "source_revision", "record_sha256", "metadata",
+                    "content_parts" if parts else "content"}
                 or type(source["metadata"]) is not dict or not set(source["metadata"]) <= _METADATA_FIELDS):
             raise ExecutionError("review_context_source_scope_invalid")
         _hash(source["source_revision"])
         _hash(source["record_sha256"])
         _metadata(source["metadata"])
-        _text(source["content"])
+        if parts and (type(source["content_parts"]) is not list or not 1 <= len(source["content_parts"]) <= 64):
+            raise ExecutionError("review_context_text_invalid")
+        for text in source["content_parts"] if parts else [source["content"]]:
+            _text(text)
 
 
 def _hash(value: Any) -> str:
@@ -255,6 +265,11 @@ def _text(value: Any, maximum: int = 65536, *, nullable: bool = False) -> Any:
     if type(value) is not str or not 1 <= len(value) <= maximum:
         raise ExecutionError("review_context_text_invalid")
     return value
+
+
+def text_parts(text: str) -> list[str]:
+    """A text in the longest parts that a retained document may hold."""
+    return [text[start:start + MAX_TEXT] for start in range(0, len(text), MAX_TEXT)]
 
 
 def _metadata(supplied: Any) -> dict[str, Any]:
@@ -346,9 +361,10 @@ class ReviewContext:
             return
         complete = type(packet) is dict and packet.get("schema_version") == REVIEW_CONTEXT_V3
         if (type(packet) is not dict or set(packet) != _PACKET_FIELDS | ({"questions"} if complete else set())
-                or packet["schema_version"] not in {REVIEW_CONTEXT, REVIEW_CONTEXT_V2, REVIEW_CONTEXT_V3} or _json(packet) != self._packet_bytes
+                or packet["schema_version"] not in {REVIEW_CONTEXT, REVIEW_CONTEXT_V2, REVIEW_CONTEXT_V3, REVIEW_CONTEXT_V5} or _json(packet) != self._packet_bytes
                 or type(binding) is not dict or set(binding) != _BINDING_FIELDS | ({"complete_material_sha256"} if complete else set())
-                or binding["schema_version"] != (CONTEXT_BINDING_V3 if complete else CONTEXT_BINDING_V2 if packet["schema_version"] == REVIEW_CONTEXT_V2 else CONTEXT_BINDING) or _json(binding) != self._binding_bytes
+                or binding["schema_version"] != (CONTEXT_BINDING_V3 if complete else CONTEXT_BINDING_V5 if packet["schema_version"] == REVIEW_CONTEXT_V5
+                    else CONTEXT_BINDING_V2 if packet["schema_version"] == REVIEW_CONTEXT_V2 else CONTEXT_BINDING) or _json(binding) != self._binding_bytes
                 or len(self._packet_bytes) > MAX_CONTEXT_BYTES):
             raise ExecutionError("review_context_invalid")
         _ref(packet["context_id"])
@@ -565,6 +581,7 @@ def create_review_context(*, context_id: str, task_role: str, basis_id: str, own
             from .calculation_context import project
             computation = project(computation, source_aliases)
         projected_sources, seen, missing = [], set(), []
+        parts = not complete and any(type(source["content"]) is str and len(source["content"]) > MAX_TEXT for source in sources)
         for source in sources:
             identifier = _ref(source["source_id"])
             if identifier not in source_ids or identifier in seen:
@@ -576,7 +593,8 @@ def create_review_context(*, context_id: str, task_role: str, basis_id: str, own
                 raise ExecutionError("review_context_source_revision_mismatch")
             projected_sources.append({"source_id": source_aliases[identifier], "source_revision": revision,
                 "record_sha256": record, "metadata": _metadata(source.get("metadata", {})),
-                "content": _text(source["content"])})
+                **({"content_parts": text_parts(_text(source["content"], MAX_CONTEXT_BYTES))} if parts
+                    else {"content": _text(source["content"])})})
         missing = sorted(source_aliases[identifier] for identifier in source_ids - seen)
         projected_sources.sort(key=lambda row: hmac.new(order_seed,
             (context_id + ":" + row["source_id"]).encode(), hashlib.sha256).digest())
@@ -589,7 +607,7 @@ def create_review_context(*, context_id: str, task_role: str, basis_id: str, own
             limitations.append("premise_question_context_missing")
         if not computed and any(claim.get("calculations") for claim in claims):
             limitations.append("computation_context_unavailable")
-        packet = {"schema_version": REVIEW_CONTEXT_V3 if complete else REVIEW_CONTEXT_V2 if computed else REVIEW_CONTEXT, "context_id": context_id, "task_role": task_role,
+        packet = {"schema_version": REVIEW_CONTEXT_V3 if complete else REVIEW_CONTEXT_V5 if parts else REVIEW_CONTEXT_V2 if computed else REVIEW_CONTEXT, "context_id": context_id, "task_role": task_role,
             "basis_id": basis_id, "rubric": projected_rubric, "claim": projected_claims[0],
             "question": {"slug": "question-1", "original_id": "original-1", "question": _text(question["question"])},
             "premises": projected_claims[1:], "sources": projected_sources, "computation": computation,
@@ -618,7 +636,7 @@ def create_review_context(*, context_id: str, task_role: str, basis_id: str, own
             next(item for item in sections if item["section_id"] == removed["source_id"])["included"] = False
         if len(_json(packet)) > max_bytes:
             raise ExecutionError("review_context_bound_invalid")
-        binding = {"schema_version": CONTEXT_BINDING_V3 if complete else CONTEXT_BINDING_V2 if computed else CONTEXT_BINDING, "context_id": context_id, "task_role": task_role,
+        binding = {"schema_version": CONTEXT_BINDING_V3 if complete else CONTEXT_BINDING_V5 if parts else CONTEXT_BINDING_V2 if computed else CONTEXT_BINDING, "context_id": context_id, "task_role": task_role,
             "basis_id": basis_id, "packet_sha256": "sha256:" + _digest(packet),
             "owner_snapshot_sha256": "sha256:" + _digest(owner_snapshot), "rubric_sha256": "sha256:" + _digest(projected_rubric),
             "source_input_sha256": "sha256:" + _digest(sources), "max_bytes": max_bytes,

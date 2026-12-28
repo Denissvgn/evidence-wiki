@@ -16,6 +16,7 @@ _computation_expression.py
 _computation_runtime.py
 _computation_schedule.py
 _computation_service.py
+_contradictions.py
 _core_answers.py
 _core_artifacts.py
 _core_bounds.py
@@ -137,6 +138,7 @@ evidence_temporal.py
 evidence_usage.py
 export_answers.py
 fetch_sources.py
+find_contradictions.py
 fleet_status.py
 init_research_workspace.py
 intake_questions.py

@@ -33,6 +33,7 @@ from tests.test_mutation_store import state
 
 GRANTS = {"workspace.open", "strict_evidence.run_admit_document", "strict_evidence.run_operation.check"} | {
     "mutation_operations." + name for name in ("revision", "prepare_request", "submit", "inspect", "reconcile")}
+CAPTURED = b"Measured solar reflectance was 0.74.\n"
 
 
 def sha(raw):
@@ -89,7 +90,7 @@ def draft_root(tmp_path, monkeypatch):
     batch = {"schema_version": "1.0", "questions": [{"id": "q", "question": text, "origin": "caller",
         "metadata": {"research_id": "q", "original_ids_json": '["q"]', "original_text": text}}]}
     owner("intake_questions").run_intake_document(root, batch, dry_run=False, from_file_label="synthetic")
-    data = b"Measured solar reflectance was 0.74.\n"
+    data = CAPTURED
     capture = profile(data, retrieved_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat())
     deposit(root, data, capture)
     owner("source_inventory").run_inventory_report(root, append_log=False)

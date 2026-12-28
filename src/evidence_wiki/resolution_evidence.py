@@ -89,7 +89,11 @@ def _local_rejection(session, current, question, facts):
         return False
     from evidence_wiki.execution_continuations import claim_action
     packets = facts.packets()
-    decisions = [claim_action(session, current, claim["id"], question["original_id"], packets) for claim in claims]
+    try:
+        decisions = [claim_action(session, current, claim["id"], question["original_id"], packets) for claim in claims]
+    except ExecutionError:
+        # A claim that no gate can judge, such as one that no review has room for, was not rejected.
+        return False
     return bool(decisions and all(row["operation"] == "reject" for row in decisions))
 
 

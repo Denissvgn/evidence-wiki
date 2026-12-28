@@ -429,7 +429,7 @@ def test_the_passages_are_those_of_the_plain_rule():
         picked, matched, by_parts = reference(texts, query, width, count)
         assert places(result) == picked, (texts, query, width, count)
         assert [passage["matched_words"] for passage in result["passages"]] == matched, (texts, query, width, count)
-        assert ("whole_words" in result["not_checked"]) is by_parts
+        assert ("whole_words" in result["not_checked"]) is (by_parts and bool(picked))
         picked_some += len(picked) > 1
         by_parts_some += by_parts and bool(picked)
     assert picked_some > 150 and by_parts_some > 20
