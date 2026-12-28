@@ -564,6 +564,7 @@ findings are information. They change no `result`, `all_verified` or
 | `normalize.sources` | `ws.normalize.sources(source_ids=None, *, all_sources=False, dry_run=False, force=False, append_log=False, pdf_extractor=None, max_sources=128, allow_external=False, max_manifest_bytes=1048576, max_manifest_records=1000, max_entries=10000, max_input_bytes=16777216, operation_control=None)` |
 | `source_requests.add` | `ws.source_requests.add(*, kind, query_or_identifier, rationale, priority="medium", question_slugs=None, scope=None)` |
 | `source_requests.list` | `ws.source_requests.list(*, statuses=None, kinds=None, scope=None)` |
+| `source_requests.search_proposals` | `ws.source_requests.search_proposals(*, question_slugs=None)` |
 | `source_requests.fulfill` | `ws.source_requests.fulfill(*, request_id, source_id, match_scope=None, require_scope=False)` |
 | `source_requests.prepare_acquisition` | `ws.source_requests.prepare_acquisition(*, request_id, alternative_ids=(), run_id=None)` |
 | `source_requests.reconcile_acquisition` | `ws.source_requests.reconcile_acquisition(*, request_id, acquisition_ref)` |
@@ -1110,6 +1111,7 @@ The schema is available through `evidence_wiki.claim_diagnostics.schema_document
 | checked local publication | `session.deliver(*, request_id, proposal)` |
 | historical delivery status | `session.delivery_status(*, request_id)` |
 | receipt-only delivery reconciliation | `session.reconcile_delivery(*, request_id)` |
+| searches for missing evidence | `session.search_proposals()` |
 | session lifetime | `session.close()` or a context manager |
 
 These operations require an active `HostContext` with selected mutation control
@@ -1180,6 +1182,17 @@ source. An accepted review on an answered question counts as it does for
 publication. A look-up during a session does not end it, and the next step reads
 the new answer. A mark that is recorded after a review was paid for still stops
 the release. See `workspace-template/docs/retraction-checks.md`.
+
+When a session ends because a source is missing, `session.search_proposals()` says
+what to search for. Call it after `insufficient_evidence`, and after
+`unsupported_claim`, which is also the reason when a required facet has no source.
+It returns searches, with their exact words, for the originals that are not
+accepted, and is empty where no source is missing. It needs the grant
+`research_session.search_proposals`, stores and sends nothing, and changes no
+document of the session. To have one sent, run
+`scripts/propose_searches.py propose` for these questions and let a person approve
+it. No library call approves or sends a search. See
+[Searches For Missing Evidence](../workspace-template/docs/search-proposals.md).
 
 The integrating host supplies an immutable `ExecutionProfile`, an executor,
 `QualifiedEvaluators`, `HostReviewSigner` and a stable protected observer key.

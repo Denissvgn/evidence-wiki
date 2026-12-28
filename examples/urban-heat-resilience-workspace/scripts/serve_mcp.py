@@ -67,6 +67,7 @@ TOOL_ARGUMENT_KEYS = {
     "intake_questions": frozenset({"batch", "dry_run"}),
     "export_answers": frozenset({"status"}),
     "source_requests_list": frozenset({"status", "kind", "scope"}),
+    "search_proposals": frozenset({"question_slugs"}),
 }
 # Request-filter failures the caller can fix from the message alone, so they keep the
 # actionable text. Anything else a kind/scope helper raises (a malformed pack
@@ -571,6 +572,26 @@ class ResearchWikiMcpServer:
                     "additionalProperties": False,
                 },
             },
+            {
+                "name": "search_proposals",
+                "title": "Search Proposals",
+                "description": (
+                    "Return the searches that would be proposed for questions and required coverage facets without "
+                    "an accepted source, and those that are stored with their decisions. Nothing is stored, approved "
+                    "or sent: a person approves a search with scripts/propose_searches.py."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "question_slugs": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Only these questions. Without it, all that still wait for evidence.",
+                        },
+                    },
+                    "additionalProperties": False,
+                },
+            },
         ]
 
     def initialize_result(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -699,6 +720,18 @@ class ResearchWikiMcpServer:
                     record for record in records if request_matches_filters(record, kinds, scope)
                 ],
             }
+
+        if name == "search_proposals":
+            module = load_sibling_module("propose_searches")
+            slugs = validate_string_list(arguments.get("question_slugs"), "question_slugs")
+            try:
+                return module.run_missing_evidence(self.project_root, question_slugs=slugs)
+            except module.ScriptRefusal as exc:
+                if exc.error_code == "QUESTION_UNKNOWN":
+                    raise ToolExecutionError(exc.message, error_code=exc.error_code, details=exc.details) from exc
+                failure = SystemExit(exc.message)
+                failure.error_code = exc.error_code
+                raise failure from exc
 
         raise KeyError(name)
 

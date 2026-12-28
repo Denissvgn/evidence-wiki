@@ -440,6 +440,7 @@ errors that prevent the report from being built.
 | `verify_quotes.py` | `python3 scripts/verify_quotes.py --slug SLUG --format json`, optionally with `--write --verified-by AGENT` | `CONFIG_MISSING`, `CONFIG_INVALID`, `SLUG_INVALID`, `QUESTION_UNKNOWN`, `PAGE_INVALID`, `GROUNDING_INVALID`, `GROUNDING_VERIFIER_REQUIRED`, `GROUNDING_QUOTE_INVALID`, `GROUNDING_ANCHOR_INVALID`, `TOOLING_MISSING`, `WORKSPACE_UNREADABLE` |
 | `check_retractions.py` | `python3 scripts/check_retractions.py --format json`, optionally `--live` and `--source-id ID` | `CONFIG_INVALID`, `RETRACTION_LOOKUP_DISABLED`, `RETRACTION_STORE_INVALID`, `SOURCE_NOT_FOUND`, `LOCK_UNAVAILABLE`, `WORKSPACE_UNREADABLE` |
 | `find_contradictions.py` | `python3 scripts/find_contradictions.py pairs\|request --format json`, or `python3 scripts/find_contradictions.py check --answers FILE --format json` | `CONFIG_MISSING`, `CONFIG_INVALID`, `VALUE_INVALID`, `SLUG_INVALID`, `QUESTION_UNKNOWN`, `WORKSPACE_UNREADABLE` |
+| `propose_searches.py` | `python3 scripts/propose_searches.py propose\|list\|approve\|reject\|run --format json` | `CONFIG_MISSING`, `CONFIG_INVALID`, `VALUE_INVALID`, `QUESTION_UNKNOWN`, `REVIEWER_INVALID`, `SEARCH_PROPOSAL_UNKNOWN`, `SEARCH_HAS_NO_SERVICE`, `SEARCH_ALREADY_DECIDED`, `SEARCH_NOT_APPROVED`, `SEARCH_SERVICE_CHANGED`, `SEARCH_REQUEST_DIFFERS`, `SEARCH_SESSION_ACTIVE`, `SEARCH_STORE_INVALID`, `SEARCH_STORE_NOT_WRITTEN`, `ORCHESTRATION_STATE_UNREADABLE`, `LOCK_UNAVAILABLE`, `WORKSPACE_PATH_REFUSED`, `WORKSPACE_UNREADABLE`, and for `run` those of `discover_sources.py` |
 | `workspace_status.py` | `python3 scripts/workspace_status.py --format json`, `--check-complete --format json`, or `--run-id RUN_ID --format json` | `DEPENDENCY_MISSING`, `TOOLING_MISSING`, `CONFIG_MISSING`, `CONFIG_INVALID`, `RUN_ID_INVALID`, `RUN_UNKNOWN`, `RUN_STATE_INVALID`, `WORKSPACE_UNREADABLE` |
 
 Managed runner host failures occur before the workspace controller can accept a
@@ -645,6 +646,16 @@ Stable error codes:
 | `ACADEMIC_PROVIDER_REQUEST_LEDGER_WRITE_FAILED` | The call reservation could not be persisted before transport. | Restore workspace write access and retry; no provider call was authorized. |
 | `SEARCH_PROVIDER_DISABLED` | No search provider is configured for `discover_sources.py search`. | Configure `integrations.discovery.search` with a fixture, command, or http provider. |
 | `SEARCH_PROVIDER_FAILED` | The configured search command or fixture could not produce results. | Check the configured command/fixture path and rerun. |
+| `REVIEWER_INVALID` | The reviewer is missing, or is the agent whose answer or search is to be accepted. | Name a person who did not write it. |
+| `SEARCH_STORE_INVALID` | `sources/discovery/search-proposals.jsonl` is damaged, or holds events that no command writes in that order. | Restore it from a backup, or move it away and propose again. An approval in a restored file may have been used since: reject every approved search before you run one. |
+| `SEARCH_STORE_NOT_WRITTEN` | `sources/discovery/search-proposals.jsonl` could not be written. It is as it was before. | Restore write access or free space, look at the status with `propose_searches.py list`, then repeat the command. |
+| `SEARCH_PROPOSAL_UNKNOWN` | No stored search has this id. | Use an id that `propose_searches.py list` shows. |
+| `SEARCH_HAS_NO_SERVICE` | The proposal is for a person's own search, because no allowed service fits. | Search yourself, or allow a fitting service and propose again. |
+| `SEARCH_ALREADY_DECIDED` | The search is approved already, or it was rejected or sent. | Act on the status that `propose_searches.py list` shows. |
+| `SEARCH_NOT_APPROVED` | `propose_searches.py run` named a search without an approval that is still unused. | Ask a person to approve it. An approval counts for one sending. |
+| `SEARCH_SERVICE_CHANGED` | `research.yml` has other settings for the service than those the search was approved for. | Restore them, or propose again and have the new proposal approved. |
+| `SEARCH_REQUEST_DIFFERS` | The request that was about to be sent is not the approved one. Nothing was sent. | Report this as a defect. |
+| `SEARCH_SESSION_ACTIVE` | A managed session is active, so no search is approved or sent. | Finish the session first. |
 | `PROVIDER_FAILED` | A `discover_sources.py standards` route was run without a usable fixture snapshot. | Pass a readable local fixture path for the `discover_sources.py standards` provider; that route reads explicit fixture snapshots only and never performs live standards-registry discovery. |
 | `JURISDICTION_INVALID` | The workspace jurisdiction profile file is malformed YAML or violates the profile schema. | Fix the profile the message names in `sources/jurisdictions.yml` so it matches the profile schema in `docs/source-discovery.md`, then confirm with `discover_sources.py jurisdictions validate`. |
 | `JURISDICTION_UNKNOWN` | No configured profile matches the requested jurisdiction id. | Run `discover_sources.py jurisdictions list` and pass a `--jurisdiction` id it reports, or add that profile to `sources/jurisdictions.yml` and confirm it with `discover_sources.py jurisdictions validate`. |
@@ -1277,8 +1288,8 @@ evidence-wiki serve-mcp --target my-research-workspace
 ```
 
 The server exposes `workspace_status`, `question_status`, `query_index`,
-`intake_questions`, `export_answers`, and `source_requests_list`. It returns the
-same JSON payloads as the scripts in MCP `structuredContent`; the scripts and
+`intake_questions`, `export_answers`, `source_requests_list`, and
+`search_proposals`. It returns the same JSON payloads as the scripts in MCP `structuredContent`; the scripts and
 package CLI remain the canonical contract. Boundary and handshake details:
 [mcp-server.md](mcp-server.md).
 

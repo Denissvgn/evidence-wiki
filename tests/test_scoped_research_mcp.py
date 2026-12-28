@@ -146,8 +146,14 @@ def test_real_stdio_budget_reconnect_and_public_cli_parity(fixture, tmp_path):
         assert pending['result'] == {'pending': None}
         custody = client.tool('recovery-status', root, {'run_id': 'bounded-mcp'})
         assert custody['result']['status'] == 'terminal'
+        proposed = client.tool('search-proposals', root, {'run_id': 'bounded-mcp'})
     finally:
         client.close()
+    assert proposed['status'] == 'returned' and proposed['result']['originals'] and proposed['exit_code'] == 0
+    assert proposed == direct(root, runtime, 'search-proposals', {'run_id': 'bounded-mcp'})
+    printed = command('search-proposals', '--target', str(root), '--runtime', str(path), '--run-id', 'bounded-mcp')
+    assert (json.loads(printed.stdout), printed.stderr) == (proposed, '')
+    assert not (root / 'sources/discovery/search-proposals.jsonl').exists()
     reconnect = Client(root, path, allow=['run-cycle', 'reconcile-recovery'])
     try:
         replay = reconnect.tool('run-cycle', root, {'run_id': 'bounded-mcp', 'request_id': 'drive', 'max_steps': 1})

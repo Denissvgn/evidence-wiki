@@ -47,7 +47,8 @@ def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **option
                     break
             attempts = retained_attempts(session)
             originals = session.current()["accounting"]["original_outcomes"]
-            return SimpleNamespace(final=final, attempts=attempts, purposes=[row["purpose"] for row in attempts],
+            proposed = session.search_proposals()
+            return SimpleNamespace(final=final, attempts=attempts, proposed=proposed, purposes=[row["purpose"] for row in attempts],
                 limits=policy.to_dict()["continuation_limits"],
                 questions={question["slug"]: question["status"] for row in originals for question in row["questions"]})
 
@@ -61,6 +62,7 @@ def test_a_worker_that_forgot_its_links_repairs_them_before_the_review(tmp_path,
 
     assert run.final["outcome"] == "accepted", run.final
     assert run.purposes == ["generate", "repair", "evaluate"]
+    assert run.proposed["originals"] == run.proposed["proposals"] == []
     repair = run.attempts[1]
     assert repair["attempt"]["input"]["defects"] == [{"code": "strict_coverage_required", "claim_ids": ["observation"],
         "coverage_verdict": "blocked", "failed_facets": ["primary"], "accepted_source_ids": [],
@@ -73,6 +75,8 @@ def test_a_worker_that_never_links_its_source_costs_no_review(tmp_path, monkeypa
     assert run.final["outcome"] == "abstained", run.final
     assert run.limits["repair_cycles"] > 0
     assert run.purposes == ["generate"] + ["repair"] * run.limits["repair_cycles"]
+    # The session ends for want of a source for a required facet, so it says what to search for.
+    assert {target["facet_id"] for row in run.proposed["proposals"] for target in row["targets"]} == {None, "primary"}
 
 
 def test_a_targeted_repair_is_told_which_sources_it_may_quote(tmp_path, monkeypatch):

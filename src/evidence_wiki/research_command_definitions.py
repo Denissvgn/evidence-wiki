@@ -39,6 +39,7 @@ def definitions():
         add(name, run)
     add("brief", run, ("format",), shapes={"format": {"enum": ["structured", "markdown"]}})
     add("resolution", run)
+    add("search-proposals", run)
     page = {"type": "integer", "minimum": 1, "maximum": 64}
     add("recovery-status", run, ("after_sequence", "max_effects"), shapes={"max_effects": page})
     add("history", run, ("kind", "after_index", "max_records", "expected_history_basis_id"))

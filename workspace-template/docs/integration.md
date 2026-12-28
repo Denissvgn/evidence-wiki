@@ -1,6 +1,6 @@
 # Integration journey
 
-Library API 72; operation matrix 48. Documentation basis: `05e2cd361664c2a805e8787ac926071c49e765b07c3f17e9ac5bf127ac922954`.
+Library API 73; operation matrix 48. Documentation basis: `bc5b9e280be17cdbae8e752c7078fcbb8c0b5eb8c6c41900b693a12c6b01a647`.
 
 ## Journey
 
@@ -170,6 +170,7 @@ Transport `returned` reports domain data, including negative outcomes. `refused`
 | `next-work` | read | run_id | none | `research_next_work` |
 | `brief` | read | run_id | format | `research_brief` |
 | `resolution` | read | run_id | none | `research_resolution` |
+| `search-proposals` | read | run_id | none | `research_search_proposals` |
 | `recovery-status` | read | run_id | after_sequence, max_effects | `research_recovery_status` |
 | `history` | read | run_id | kind, after_index, max_records, expected_history_basis_id | `research_history` |
 | `changes` | read | pairs | before_requirements_revision_id | `research_changes` |

@@ -142,6 +142,20 @@
   contradictions that share no words. No text of a claim or source with usage
   restrictions is shown. Command only; see `docs/contradictions.md`.
 
+- `scripts/propose_searches.py` says what to search for when a question or a
+  required coverage facet has no accepted source. It proposes searches with their
+  exact words for the services that `integrations.discovery` allows; without one,
+  the search is left to you. A person approves a search (`approve`, with other
+  words if needed) and only then `run` sends it, once and unchanged, through
+  `discover_sources.py`. A failed or interrupted request uses the approval up. An
+  approval records a name and does not prove that a person gave it. The proposals
+  are made from words, without a model, so some will not fit.
+  `session.search_proposals()`, `ws.source_requests.search_proposals()`,
+  `evidence-wiki agent search-proposals` and the MCP tool `search_proposals` return
+  them without storing or sending any. A host context needs the grant
+  `research_session.search_proposals`. `discover_sources.py search` has `--exact`.
+  See `docs/search-proposals.md`. Library API 73.
+
 - `verify_quotes.py` and `publication_readiness.py` report what the checks on
   claims find, in `claim_checks`: for example a number that no quote of the claim
   holds, a quote cut inside a number or a word, or a quote that leaves out the

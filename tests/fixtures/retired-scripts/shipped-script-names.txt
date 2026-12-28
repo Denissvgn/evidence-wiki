@@ -111,6 +111,7 @@ _review_dependencies.py
 _review_dependency_contract.py
 _review_dependency_shapes.py
 _script_errors.py
+_search_proposals.py
 _selected_publication.py
 _snapshot_export.py
 _snapshot_qualifications.py
@@ -149,6 +150,7 @@ lint.py
 normalize_sources.py
 normalize_verify.py
 orchestration_controller.py
+propose_searches.py
 publication_readiness.py
 qualified_packet.py
 query_index.py

@@ -73,6 +73,7 @@ ISOLATED_TESTS = frozenset({
     "tests/test_review_services.py::test_actual_accepted_release_loses_only_expired_alternate_target_qualification",
     "tests/test_review_services.py::test_automatic_host_service_generation_review_and_exact_terminal_replay",
     "tests/test_review_services.py::test_predispatch_missing_runtime_service_uses_approved_actual_alternate",
+    "tests/test_search_proposals_session.py::test_a_proposal_and_a_decision_leave_an_open_session_open_through_its_draft",
     "tests/test_semantic_judging.py::test_public_finite_wrong_value_cannot_release_synthetic_model_passes",
     "tests/test_unattended_example.py::test_wheel_only_headless_repair_export_refresh_and_separate_fixture_authority",
     "tests/test_worker_passages.py::"

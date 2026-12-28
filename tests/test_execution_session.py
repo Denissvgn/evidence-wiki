@@ -64,7 +64,7 @@ from tests.test_research_session import GRANTS as SESSION_GRANTS
 from tests.test_run_policy import policy_document
 from tests.test_workflow_contracts import job as reference_job
 
-GRANTS = SESSION_GRANTS | {"research_session.intake_observation", "research_session.report", "telemetry.report",
+GRANTS = SESSION_GRANTS | {"research_session.search_proposals", "research_session.intake_observation", "research_session.report", "telemetry.report",
     "question_claim.run_claim", "question_resolve.run_answer", "strict_evidence.run_admit_document",
     "strict_evidence.run_operation.review", "source_inventory.run_inventory_report", "normalize_sources.run_normalization_report",
     "coverage_manifest.run_link", "coverage_manifest.run_evaluate", "evidence_usage.run_transact"} | {
@@ -665,6 +665,14 @@ def test_public_empty_authorized_extent_abstains_without_dispatch(fixture):
             result = session.run_until_terminal(request_id="drive", expected_basis_id=before["basis_id"], max_steps=64)
             assert result["terminal"] and result["outcome"] == "abstained"
             assert result["reason"] == "insufficient_evidence"
+            read = session.current()["basis_id"]
+            proposed = session.search_proposals()
+            slugs = [slug for original in proposed["originals"] for slug in original["question_slugs"]]
+            assert [row["original_id"] for row in proposed["originals"]] == result["accounting"]["original_ids"]
+            assert proposed["proposals"] and {row["status"] for row in proposed["proposals"]} == {"not_stored"}
+            assert {target["question_slug"] for row in proposed["proposals"] for target in row["targets"]} == set(slugs)
+            assert not (root / "sources/discovery/search-proposals.jsonl").exists()
+            assert session.current()["basis_id"] == read
             assert not any(row["kind"] == "execution_attempt" for row in execution.records(session))
 
 

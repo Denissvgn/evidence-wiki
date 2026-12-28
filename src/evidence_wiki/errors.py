@@ -373,7 +373,7 @@ ERROR_FAMILIES: dict[str, type[EvidenceWikiError]] = {
     "SIDECAR_MISSING": SourceError,
     # Discovery candidates and the provider budgets discovery spends.
     "ACADEMIC_PROVIDER_": ProviderError,
-    "SEARCH_PROVIDER_": ProviderError,
+    "SEARCH_": ProviderError,
     "CANDIDATE_": ProviderError,
     "JURISDICTION_": ProviderError,
     # Run execution: budgets the run controller enforces, and how a runner ended.

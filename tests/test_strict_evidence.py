@@ -177,6 +177,36 @@ def test_changed_basis_or_failed_evidence_never_reuses_approval(host, mutation):
     assert result["questions"][0]["claims"] == []
 
 
+def test_a_proposed_search_leaves_every_review_current(host):
+    """The store of proposals is a ledger and no evidence. A source request changes the basis, as it always did."""
+    search = load_isolated_module("strict_evidence_searches", ROOT / "workspace-template/scripts/propose_searches.py")
+    host.config["integrations"]["discovery"] = {"enabled": True, "providers": ["openalex"]}
+    (host.root / "research.yml").write_text(yaml.safe_dump(host.config, sort_keys=False))
+    page = host.root / "wiki/questions/open-question.md"
+    page.write_text("---\ntype: question\nstatus: open\nquestion: How heavy is the product?\n---\n")
+    host.claims["questions"].append(
+        {"slug": "open-question", "original_id": "open-question", "question": "How heavy is the product?"})
+    save_claims(host)
+
+    def reasons():
+        rows = CORE.prepare_review(host.root, "product-source")["result"]["claims"]
+        return [reason for row in rows for reason in row["reasons"]]
+
+    review(host)
+    assert reasons() == []
+    report = search.run_propose(host.root, question_slugs=["open-question"])
+    # Discovery is refused where a host manages the use of evidence, so the search is left to a person.
+    assert [row["provider"] for row in report["proposals"]] == [None]
+    assert {row["reason"] for row in report["services_not_used"]} == {"sources_managed_by_host"}
+    assert reasons() == []
+    search.run_reject(host.root, proposal_id=report["proposals"][0]["proposal_id"], reviewer="Ana")
+    assert reasons() == []
+
+    search.load_sibling_module("source_requests").run_add_request(
+        host.root, kind="web", query_or_identifier="weight", rationale="missing", question_slugs=["open-question"])
+    assert reasons() == ["strict_review_missing_or_stale"]
+
+
 @pytest.mark.parametrize("host", [{"record_newline": b"\n"}, {"record_newline": b"\r\n"}],
                          ids=["lf", "crlf"], indirect=True)
 @pytest.mark.parametrize("marker", [b"", b"html_usability_version: 3"], ids=["missing", "future"])

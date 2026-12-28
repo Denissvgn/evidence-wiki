@@ -193,6 +193,7 @@ class McpServerTests(unittest.TestCase):
                     "intake_questions",
                     "export_answers",
                     "source_requests_list",
+                    "search_proposals",
                 },
                 set(tools),
             )
@@ -781,6 +782,7 @@ class McpServerTests(unittest.TestCase):
                 ("query_index", {"query": "benchmarks"}),
                 ("export_answers", {}),
                 ("source_requests_list", {}),
+                ("search_proposals", {}),
                 ("intake_questions", {"batch": batch, "dry_run": True}),
             ):
                 result = self.call_tool(server, name, arguments)
