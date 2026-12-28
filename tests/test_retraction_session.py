@@ -99,7 +99,8 @@ def test_a_look_up_leaves_an_open_session_open_and_its_retraction_is_seen_next(t
             final = session.advance(request_id="after", expected_basis_id=basis)
             done = [row["purpose"] for row in attempts(session)]
 
-    assert (final["terminal"], final["outcome"], done) == (True, "abstained", ["generate"]), final
+    assert (final["terminal"], final["outcome"], final["reason"], done) == (
+        True, "abstained", "insufficient_evidence", ["generate"]), final
 
 
 def test_look_up_records_are_no_part_of_any_basis():
@@ -174,21 +175,7 @@ def test_with_the_switch_off_nothing_is_ruled_out(answered):
     assert execution_retractions.flagged_evidence(answered.session, [answered.claim]) == []
     assert execution_retractions.unflagged(answered.session, [{"source_id": "web:a"}]) == [{"source_id": "web:a"}]
     action = {"operation": "evaluate", "claim_id": "c"}
-    assert execution_retractions.without_flagged_review(answered.session, {}, action) is action
-
-
-@pytest.mark.parametrize("operation", ["evaluate", "adjudicate"])
-def test_a_retry_that_was_chosen_before_the_mark_is_not_paid_for(answered, monkeypatch, operation):
-    real = execution_retractions.owner
-    strict = SimpleNamespace(prepare_review=lambda root, claim: {"snapshot": {"claim": answered.claim, "premises": []}})
-    monkeypatch.setattr(execution_retractions, "owner",
-        lambda name: strict if name == "strict_evidence" else real(name))
-    monkeypatch.setattr(native, "_terminal_action", lambda session, view, outcome, reason: (outcome, reason))
-
-    ended = execution_retractions.without_flagged_review(
-        answered.session, {}, {"operation": operation, "claim_id": "c"})
-
-    assert ended == ("abstained", "unsupported_claim")
+    assert execution_retractions.without_work_in_vain(answered.session, {}, action) is action
 
 
 @pytest.mark.parametrize(("others", "qualification", "codes"), [
@@ -242,3 +229,161 @@ def test_a_targeted_repair_is_told_which_notices_rule_its_source_out(answered, m
 
     assert evidence["retraction"]["code"] == "source_retracted"
     assert [row["source_id"] for row in evidence["retraction"]["failed_evidence"]] == ["web:a"]
+
+
+@pytest.fixture
+def held(answered):
+    """The same, with the claim in the claims file of a strict workspace."""
+    (answered.root / "AGENTS.md").write_text("Retain exact observations.\n", encoding="utf-8")
+    digest = "sha256:" + native.hashlib.sha256((answered.root / "AGENTS.md").read_bytes()).hexdigest()
+    checks = ("support", "source_suitability", "scope", "time", "units", "counterevidence")
+    config = {"integrations": {"retractions": {"enabled": True}}, "strict_evidence": {
+        "schema_version": "evidence-strict-policy/v1", "policy_id": "local", "revision": "1",
+        "assurance": "artifact_checked", "claims_path": "claims.json", "instructions": {"AGENTS.md": digest},
+        "rubric": {"id": "r", "revision": "1", "criteria": dict.fromkeys(checks, "Review it.")},
+        "human_review": False, "max_source_age_seconds": 3600, "max_review_age_seconds": 3600}}
+    (answered.root / "research.yml").write_text(json.dumps(config), encoding="utf-8")
+    claim = {"id": "c", "question_slug": "q", "qualification": "supported", "text": "It was 0.74.", "scope": "Study.",
+        "time": "Then.", "units": "None.", "premises": [], "derivation": None, "limitations": ["Synthetic."],
+        "evidence": [{"source_id": "web:a", "record_sha256": digest, "observed_at": "2026-12-28T00:00:00+00:00",
+            "capture": "primary", "quote": "It was 0.74.", "location_hint": None, "anchor": None}]}
+    (answered.root / "claims.json").write_text(json.dumps({"schema_version": "evidence-strict-claims/v1",
+        "questions": [{"slug": "q", "original_id": "q", "question": "What was it?"}], "claims": [claim]}),
+        encoding="utf-8")
+    answered.claim, answered.config = claim, config
+    return answered
+
+
+def sources_of(monkeypatch, *names):
+    monkeypatch.setattr(native, "_sources", lambda session: ([{"source_id": name} for name in names], []))
+
+
+EVALUATE = {"operation": "evaluate", "purpose": "evaluate", "claim_id": "c"}
+DRAFT = {"operation": "generate", "purpose": "generate"}
+
+
+@pytest.mark.parametrize("action", [
+    EVALUATE,
+    {"operation": "evaluate", "purpose": "retry", "retry_purpose": "evaluate", "claim_id": "c"},
+    {"operation": "adjudicate", "purpose": "adjudicate", "claim_id": "c"},
+    {"operation": "evaluate", "purpose": "semantic_adjudicate", "claim_id": "c"},
+    {"operation": "examine", "kind": "coverage", "question_slug": "q", "claim_id": None},
+    {"operation": "examine", "kind": "counterevidence", "question_slug": "q", "claim_id": "c"},
+    {"operation": "generate", "purpose": "coverage", "examination_instruction": {"claims": [{"id": "c"}]}},
+    {"operation": "evaluate", "purpose": "counterevidence", "claim_id": "c",
+        "examination_instruction": {"claims": [{"id": "c"}]}},
+])
+def test_no_work_on_a_marked_claim_is_paid_for(held, monkeypatch, action):
+    sources_of(monkeypatch, "web:a", "web:b")
+    assert execution_retractions.marked_claims(held.session) == {"c": "q"}
+    assert execution_retractions.paid_in_vain(held.session, action) == ("abstained", "unsupported_claim")
+
+    sources_of(monkeypatch, "web:a")
+
+    assert execution_retractions.paid_in_vain(held.session, action) == ("abstained", "insufficient_evidence")
+
+
+def test_work_that_can_lead_to_a_release_is_paid_for(held, monkeypatch):
+    sources_of(monkeypatch, "web:a", "web:b")
+
+    for action in (DRAFT, {**EVALUATE, "claim_id": "other"}, {"operation": "examine", "kind": "coverage",
+            "question_slug": "other"}, {"operation": "resolve"}, {"operation": "terminal"}):
+        assert execution_retractions.paid_in_vain(held.session, action) is None, action
+
+
+@pytest.mark.parametrize("action", [
+    DRAFT, {"operation": "repair", "purpose": "repair"},
+    {"operation": "generate", "purpose": "retry", "retry_purpose": "generate"},
+    {"operation": "prepare", "refresh_request_id": "r"},
+])
+def test_nothing_is_drafted_where_every_source_is_marked(held, monkeypatch, action):
+    sources_of(monkeypatch, "web:a")
+
+    assert execution_retractions.paid_in_vain(held.session, action) == ("abstained", "insufficient_evidence")
+
+
+@pytest.mark.parametrize("damage", ["store", "setting"])
+def test_nothing_is_paid_for_while_the_records_cannot_be_read(held, monkeypatch, damage):
+    sources_of(monkeypatch, "web:b")
+    if damage == "store":
+        (held.root / "sources/retractions.jsonl").write_text("half a line\n", encoding="utf-8")
+    else:
+        held.config["integrations"]["retractions"] = {"enable": True}
+        (held.root / "research.yml").write_text(json.dumps(held.config), encoding="utf-8")
+
+    for action in (DRAFT, EVALUATE, {"operation": "calculate"}, {"operation": "prepare", "refresh_request_id": "r"}):
+        assert execution_retractions.paid_in_vain(held.session, action) == ("abstained", "mechanical_failure")
+    assert execution_retractions.paid_in_vain(held.session, {"operation": "prepare"}) is None
+
+
+@pytest.mark.parametrize("action", [EVALUATE, DRAFT])
+def test_the_next_action_of_a_session_is_not_one_paid_for_in_vain(held, monkeypatch, action):
+    sources_of(monkeypatch, "web:a")
+    monkeypatch.setattr(native, "_owner_action", lambda *_, **__: {**action, "original_id": "q", "reason": "next"})
+    monkeypatch.setattr(native, "_terminal_action",
+        lambda session, view, outcome, reason: {"operation": "terminal", "reason": reason})
+    held.session.execution = SimpleNamespace(profile=SimpleNamespace(readability=None, artifact_delivery=None))
+
+    chosen = native._action(held.session, {"execution": {"pending": None}}, [])
+
+    assert chosen == {"operation": "terminal", "reason": "insufficient_evidence"}
+
+
+def test_no_reservation_is_made_for_a_marked_claim(held, monkeypatch):
+    sources_of(monkeypatch, "web:a", "web:b")
+    monkeypatch.setattr(native, "require_machine_compatible", lambda session: None)
+    policy = {"allowed_effects": ["model"], "host_capability_refs": {"model": "grant"}}
+    held.session.policy = SimpleNamespace(to_dict=lambda: policy)
+    held.session.context = SimpleNamespace(require_grant=lambda name: None)
+    held.session.execution = SimpleNamespace(profile=SimpleNamespace())
+
+    with pytest.raises(Exception) as refusal:
+        native.reserve(held.session, "request", EVALUATE, {})
+
+    assert refusal.value.error_code == "RESEARCH_SOURCE_SCOPE_UNSUPPORTED"
+
+
+def test_a_marked_question_is_not_examined(monkeypatch):
+    from evidence_wiki import coverage_gate
+
+    monkeypatch.setattr(execution_retractions, "marked_claims", lambda session: {"c": "marked"})
+    monkeypatch.setattr(coverage_gate, "observe", lambda root, question_slug, source_ids: {
+        "basis_id": question_slug, "claims": [{"id": "c"}]})
+    monkeypatch.setattr(coverage_gate, "current_objections", lambda *_, **__: {"state": "not_blocked"})
+    registry = SimpleNamespace(scopes=[SimpleNamespace(task_role="coverage")],
+        select=lambda role: SimpleNamespace(config_ref=role))
+    session = SimpleNamespace(root="x", execution=SimpleNamespace(profile=SimpleNamespace(role_scopes=registry)))
+    view = {"accounting": {"original_outcomes": [{"original_id": "q",
+        "questions": [{"slug": "marked"}, {"slug": "good"}]}]}, "execution": {"source_bindings": []}}
+
+    asked = coverage_gate.next_examination(session, view, [], original_ids=["q"])
+
+    assert (asked["kind"], asked["question_slug"]) == ("coverage", "good")
+
+
+def test_a_premise_that_a_calculation_keeps_is_not_repaired(held):
+    held.config["computation"] = {}
+    (held.root / "research.yml").write_text(json.dumps(held.config), encoding="utf-8")
+    premise = {**held.claim, "calculations": []}
+    derived = {**premise, "id": "derived", "premises": ["c"], "evidence": []}
+    free = {**premise, "id": "free", "calculations": [{"result_id": "r"}]}
+
+    assert execution_retractions.held_premises(held.session, [derived, premise, free], {"c", "derived", "free"}) == {
+        "c", "derived"}
+    allowed = {"continuation_limits": {"repair_cycles": 1}, "allowed_effects": ["revise"],
+        "host_capability_refs": {"revise": "grant"}}
+    session = SimpleNamespace(root=held.root, policy=SimpleNamespace(to_dict=lambda: allowed),
+        execution=SimpleNamespace(profile=SimpleNamespace(role_scopes=None)))
+    flagged = execution_retractions.flagged_evidence(session, [premise])
+    assert native._repair_defects(session, {"usage": {"repair_cycles": 0}}, [{"claim": premise, "reasons": []}],
+        [{"source_id": "web:a"}, {"source_id": "web:b"}], flagged) == []
+
+
+def test_a_look_up_changes_nothing_that_a_refresh_compares():
+    from evidence_wiki import refresh_owner
+
+    files = {"research.yml": b"a"}
+    before = refresh_owner._material(files)
+    files["sources/retractions.jsonl"] = b"looked up"
+
+    assert refresh_owner._material(files) == before

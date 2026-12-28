@@ -1195,19 +1195,25 @@ that is `contested` or `insufficient_evidence`, or where the worker was given no
 of the failing sources. With a `DisagreementPlan` the same
 entries are under `repair_scope.defect_evidence.grounding`.
 
-Where `integrations.retractions` is on, a claim on a source that is retracted or has
-a notice of concern is not sent to a reviewer either, whether it stands in the
-claims file or comes from a draft. A premise counts. It takes the same path: a
-partial result where the policy allows one, else a repair from another source,
-else `abstained`, with `insufficient_evidence` where every permitted source is
-marked. The repair input has `source_retracted`, with the claim, source, status
-and notices; with a `DisagreementPlan` it is under
+Where `integrations.retractions` is on, a claim on a source that is retracted or
+has a notice of concern is not sent to a reviewer either, whether it stands in the
+claims file or comes from a draft, and it is not examined for coverage or
+counter-evidence. A premise counts. It takes the same path: a partial result where
+the policy allows one, else a repair from another source, else `abstained`, with
+`insufficient_evidence` where every permitted source is marked. With a
+`DisagreementPlan` there is no partial result, and a claim that cannot be repaired
+ends the run as `rejected`, `mechanical_failure`. A claim that a calculation takes
+as its premise is not repaired. Where the setting or the stored records cannot be
+read, the run pays for nothing and ends as `abstained`, `mechanical_failure`. A
+direct `host_job` for work on a marked claim is refused with
+`RESEARCH_SOURCE_SCOPE_UNSUPPORTED`. The repair input has `source_retracted`, with
+the claim, source, status and notices; with a `DisagreementPlan` it is under
 `repair_scope.defect_evidence.retraction`, and only another source that the claim
 already cites can repair it. Workers that draft or repair are not shown a marked
 source. An accepted review on an answered question counts as it does for
 publication. A look-up during a session does not end it, and the next step reads
-the new answer. A mark that is recorded after a review was paid for still stops
-the release. See `workspace-template/docs/retraction-checks.md`.
+the new answer. A mark that is recorded after a review was paid for still stops the
+release. See `workspace-template/docs/retraction-checks.md`.
 
 When a session ends because a source is missing, `session.search_proposals()` says
 what to search for. Call it after `insufficient_evidence`, and after

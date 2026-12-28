@@ -103,9 +103,14 @@ names it under `reasons.source_quality`, beside `strict_evidence`, and gives `no
 
 A managed research session reads the same records at each step, while the switch is on.
 
-- It pays for no review of a claim on a retracted source or on one with a concern. A claim that rests on such a
-  premise counts too. The claim gets a repair from another source where the policy permits one. Otherwise the session
-  ends as `abstained`, or gives a partial result where the policy allows that.
+- It pays for no review and no examination of a claim on a retracted source or on one with a concern. A claim that
+  rests on such a premise counts too. The claim gets a repair from another source where the policy permits one.
+  Otherwise the session ends as `abstained`, or gives a partial result where the policy allows that.
+- Where disagreement between reviewers is resolved, such a claim without a repair ends the session as `rejected`,
+  `mechanical_failure`, and there is no partial result.
+- A claim that a calculation takes as its premise is not repaired: a repair has to keep it.
+- Where the switch is on but the setting or the stored file cannot be read, the session pays for nothing and ends as
+  `abstained`, `mechanical_failure`.
 - A worker that drafts or repairs is not shown a marked source. Where every permitted source is marked, the session
   ends as `abstained`, `insufficient_evidence`, without a paid call.
 - A look-up during a session does not end it. The next step reads the new answer.
@@ -137,8 +142,6 @@ counts it under `accepted_by_review`. The answer export carries `accepted_notice
 
 - The check covers works with a DOI that Crossref knows.
 - A research session asks Crossref nothing. It reads what is stored, so look up before a session.
-- A session does not notice an unreadable store or setting by itself: it can pay for reviews, and then releases
-  nothing. Lint and publication name the fault.
 - A notice that reaches Crossref after the last look-up is not seen until the next one.
 - A retraction that neither Crossref's notices nor the start of the title state is not seen.
 - Whoever can write to the workspace can delete or edit `sources/retractions.jsonl`, the sources and

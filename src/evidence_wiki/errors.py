@@ -290,6 +290,8 @@ ERROR_FAMILIES: dict[str, type[EvidenceWikiError]] = {
     # CLI mutation. Keep these in the existing workspace/configuration family:
     # pack refresh/adopt are intentionally not an embeddable library API.
     "DOMAIN_PACK_": ConfigError,
+    # A retraction look-up that the workspace does not permit, or a stored file that cannot be read.
+    "RETRACTION_": ConfigError,
     # Concurrency.
     "LOCK_UNAVAILABLE": LockError,
     # Claim lifecycle.

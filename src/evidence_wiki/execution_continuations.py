@@ -88,10 +88,13 @@ def current_gates(session, view, prepared, sources):
     profile, policy = session.execution.profile, session.policy.to_dict()
     scopes = profile.role_scopes
     repair = scopes is not None and any(scope.task_role == "repair" for scope in scopes.scopes)
-    from .execution_retractions import flagged_evidence, unflagged
-    if flagged_evidence(session, [claim], inventory=[claim, *prepared["snapshot"]["premises"]]):
+    from .execution_retractions import flagged_evidence, held_premises, unflagged
+    inventory = [claim, *prepared["snapshot"]["premises"]]
+    flagged = flagged_evidence(session, inventory)
+    if claim["id"] in {row["claim_id"] for row in flagged}:
         # A claim on a retracted source fails the gate, and only another source of its own could repair it.
-        mechanical, repair = "fail", repair and bool(unflagged(session, sources))
+        held = held_premises(session, inventory, {row["claim_id"] for row in flagged})
+        mechanical, repair = "fail", repair and claim["id"] not in held and bool(unflagged(session, sources))
     plan = profile.disagreement
     aux = view["qualification"].get("auxiliary_profiles", [])
     adjudicator = plan.adjudicator_config_ref if plan is not None else None

@@ -947,8 +947,6 @@ def _owner_action(session, view, records, *, resuming=False):
             except UsageError:
                 return {"operation":"generate", "original_id":original["original_id"], "purpose":"generate", "reason":"quantitative_inference_required"}
         if not rows:
-            if not unflagged(session, packets):
-                return _terminal_action(session, view, "abstained", "insufficient_evidence")
             return {"operation": "generate", "original_id": original["original_id"], "purpose": "generate", "reason": "draft_required"}
         from .execution_continuations import COVERAGE_REASON, GROUNDING_REASON
         ruled_out = [row for row in rows
@@ -1083,6 +1081,9 @@ def _repair_defects(session, view, rows, packets, flagged=()):
         if not packets:  # nothing is left to repair from
             return []
     marked = {row["claim_id"] for row in flagged}
+    if flagged:
+        from .execution_retractions import held_premises
+        marked -= held_premises(session, [row["claim"] for row in rows], marked)
     source_ids = [packet["source_id"] for packet in packets]
     defects, misquoted, retracted = [], [], []
     for slug in dict.fromkeys(row["claim"]["question_slug"] for row in rows):
@@ -1132,8 +1133,8 @@ def _action(session, view, records, *, resuming=False):
                 "claim_id": pending_row.get("claim_id"), "config_ref": pending_row["attempt"]["config_ref"],
                 "original_id": pending_row["original_id"], "examination_request_id": retained_request,
                 "reason": "retained_examination_reconciliation"}
-    from .execution_retractions import without_flagged_review
-    action = without_flagged_review(session, view, _owner_action(session, view, records, resuming=resuming))
+    from .execution_retractions import without_work_in_vain
+    action = without_work_in_vain(session, view, _owner_action(session, view, records, resuming=resuming))
     if session.execution.profile.readability is not None and action["operation"] == "terminal":
         from .readability_execution import before_soft_terminal
         action = before_soft_terminal(session, view, records, action)
@@ -1243,6 +1244,10 @@ def reserve(session, request_id, action, view):
     purpose = action.get("retry_purpose", action.get("purpose", operation))
     # The repair of a refused first draft has no target claim: it drafts the questions of its original again.
     redraft = "refused_attempt_id" in action and "target_claim_id" not in action
+    from .execution_retractions import paid_in_vain
+    if paid_in_vain(session, action):
+        # Every paid work is reserved here, also what a host asks for directly and what was chosen before a mark.
+        refuse("SOURCE_SCOPE_UNSUPPORTED")
     delivery = getattr(session.execution.profile, "review_delivery", None)
     if (getattr(delivery, "context_version", "legacy") in {"complete", "dependencies"}
             and purpose in {"adjudicate", "semantic_adjudicate", "counterevidence"}):
