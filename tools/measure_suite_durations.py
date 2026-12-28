@@ -5,6 +5,10 @@ Download the ``suite-diagnostics-*`` artifacts of several complete runs and pass
 directories. Each module keeps the median of its runs on its slowest platform, and so does each
 case that forms a group of its own. The numbers only place groups on shards and order them; an
 outdated file costs balance, never coverage.
+
+The committed file is measured from the Linux shards alone (the ``*-Linux-*`` directories). Its
+numbers place the macOS shards about as well as slower macOS times would, while macOS times
+would overstate most Linux modules.
 """
 
 from __future__ import annotations
