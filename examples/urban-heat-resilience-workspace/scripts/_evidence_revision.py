@@ -36,6 +36,9 @@ MAX_ATTEMPTS = 3
 MAX_DEPTH = 64
 MAX_PINNED_DIRECTORIES = 32
 EXCLUDED_ROOTS = frozenset({".git", ".venv", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
+#: Files that record what was looked up elsewhere. They are no evidence: no review, draft or session rests on them,
+#: so a look-up makes none of those stale. Whoever uses a record reads it where it is used.
+LOOKUPS = frozenset({"sources/retractions.jsonl"})
 _UNPORTABLE_NAME = re.compile(r'[\\:<>"|?*\x00-\x1f]|[. ]\Z')
 
 # The canonical JSON profile lives in _core_canonical. Callers keep importing it from here; the names are

@@ -99,6 +99,19 @@ def fixture(tmp_path, monkeypatch, request=None):
     if options.get("semantic_finite"):
         from tests._semantic_fixture import prepare_native
         normalized = prepare_native(root, proposal, options)
+    others = []
+    if options.get("second_source"):
+        (root / "raw/web/second.html").write_text("<html><head><title>Second study</title></head>"
+            "<body>A second study measured solar reflectance as 0.74.</body></html>\n")
+        # Retrieved when the first capture was, so that a claim can move from one to the other as observed.
+        first = json.loads((root / "sources/manifest.jsonl").read_text().splitlines()[0])["provenance"]
+        (root / "raw/web/second.html.provenance.yml").write_text(yaml.safe_dump({"origin_url": "https://example.org/second",
+            "retrieved_at": first["retrieved_at"], "license": "CC0-1.0"}))
+        owner("source_inventory").run_inventory_report(root, append_log=False)
+        rows = [json.loads(line) for line in (root / "sources/manifest.jsonl").read_text().splitlines()]
+        added = next(row["id"] for row in rows if "raw/web/second.html" in row["raw_paths"])
+        owner("normalize_sources").run_normalization_report(root, source_ids=[added], append_log=False)
+        others.append((added, root / "sources/normalized" / (owner("_normalized_contract").safe_source_id(added) + ".md")))
     (root / "workspace-system.yml").write_bytes(initialized_metadata)
     template_root = shared_assets_root() / "workspace-template"
     for path in template_root.rglob("*"):
@@ -180,18 +193,21 @@ def fixture(tmp_path, monkeypatch, request=None):
         stream.write("\n- [Original question](wiki/questions/q.md)\n- [Captured study](wiki/sources/" + normalized.name + ")\n")
         if options.get("partial"):
             stream.write("- [Unavailable observation question](wiki/questions/unavailable.md)\n")
-    body, _ = authority.source(source_id, normalized=normalized.read_bytes())
-    descriptor = {"schema_version": "evidence-source-revision/v1", "source_id": source_id, "parents": [],
-        "normalized_path": normalized.relative_to(root).as_posix(), "evidence_root": "evidence", "temporal": {}}
-    files = {"source-record.json": authenticated_bytes(descriptor), descriptor["normalized_path"]: normalized.read_bytes()}
-    files.update({"evidence/" + path.relative_to(root).as_posix(): path.read_bytes()
-        for path in (root / "raw").rglob("*") if path.is_file() and not any(part.startswith(".") for part in path.relative_to(root).parts)})
-    revision = closure(files)
-    grant, scrub = body["grant"]["payload"], body["scrub"]["payload"]
-    grant["source_revision"], scrub["sanitized_revision"] = revision, revision
-    body.update(source_revision=revision, grant=authenticate(grant, "owner", "usage"), scrub=authenticate(scrub, "runner", "scrubber"))
     authority.transact(owner("_evidence_usage"), "initialize")
-    authority.transact(owner("_evidence_usage"), "deposit", body, files)
+    for name, record in [(source_id, normalized), *others]:
+        body, _ = authority.source(name, normalized=record.read_bytes())
+        descriptor = {"schema_version": "evidence-source-revision/v1", "source_id": name, "parents": [],
+            "normalized_path": record.relative_to(root).as_posix(), "evidence_root": "evidence", "temporal": {}}
+        files = {"source-record.json": authenticated_bytes(descriptor), descriptor["normalized_path"]: record.read_bytes()}
+        files.update({"evidence/" + path.relative_to(root).as_posix(): path.read_bytes()
+            for path in (root / "raw").rglob("*")
+            if path.is_file() and not any(part.startswith(".") for part in path.relative_to(root).parts)})
+        revision = closure(files)
+        grant, scrub = body["grant"]["payload"], body["scrub"]["payload"]
+        grant["source_revision"], scrub["sanitized_revision"] = revision, revision
+        body.update(source_revision=revision, grant=authenticate(grant, "owner", "usage"),
+            scrub=authenticate(scrub, "runner", "scrubber"))
+        authority.transact(owner("_evidence_usage"), "deposit", body, files)
     template = {"required_facets": [{"facet_id": "primary", "description": "Retain the observed primary study result.",
         "evidence_path": "official_guidance", "source_policy": "primary_or_official", "freshness_policy": "no_staleness_check",
         "identity_policy": "none", "min_sources": 1}]}

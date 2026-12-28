@@ -535,6 +535,67 @@ def flagged_sources(project_root: Path, config: dict[str, Any], page: Path) -> l
     return flagged
 
 
+def flagged_states(project_root: Path, config: dict[str, Any], source_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Those of the sources that are retracted or have a notice of concern now; none while the switch is off."""
+    try:
+        switch = settings(config)
+    except ValueError:
+        return {}
+    if not switch.enabled:
+        return {}
+    records, _problems = load_store(project_root)
+    dois = _current_dois(project_root, config)
+    now = datetime.now(timezone.utc)
+    states = {
+        source_id: current_state(source_id, records, dois, switch.max_age_days, now) for source_id in set(source_ids)
+    }
+    return {source_id: found for source_id, found in states.items() if found["status"] in FLAGGED}
+
+
+def flagged_evidence(
+    project_root: Path, config: dict[str, Any], claims: list[dict[str, Any]], *, inventory: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """One row for each piece of evidence that keeps a strict claim from being released, its premises' included.
+
+    As at publication, a flagged source does not count against an answered question whose reviews accept its notices.
+    """
+    by_id = {claim["id"]: claim for claim in inventory}
+
+    def pieces(claim: dict[str, Any]) -> list[dict[str, Any]]:
+        found, waiting, seen = [], [claim], set()
+        while waiting:
+            current = waiting.pop(0)
+            if current["id"] not in seen:
+                seen.add(current["id"])
+                found += current["evidence"]
+                waiting += [by_id[name] for name in current.get("premises", []) if name in by_id]
+        return found
+
+    cited = [(claim, pieces(claim)) for claim in claims]
+    flagged = flagged_states(
+        project_root, config, [evidence["source_id"] for _claim, found in cited for evidence in found])
+    if not flagged:
+        return []
+    questions = sibling("question_status")
+    directory = questions.questions_directory(project_root, config)
+    rows = []
+    for claim, found in cited:
+        page = directory / f"{claim['question_slug']}.md"
+        frontmatter = (questions.load_frontmatter(page) if page.is_file() else None) or {}
+        reviews = frontmatter.get("human_reviews") if frontmatter.get("status") == "answered" else None
+        for index, evidence in enumerate(found):
+            state_now = flagged.get(evidence["source_id"])
+            if state_now is None or covered(reviews, seen_items(evidence["source_id"], state_now)):
+                continue
+            rows.append({
+                "claim_id": claim["id"], "evidence_index": index, "source_id": evidence["source_id"],
+                "result": state_now["status"],
+                "notices": [{key: notice[key] for key in ("type", "doi", "date")}
+                            for notice in deciding_notices(state_now["notices"])[:10]],
+            })
+    return rows
+
+
 def describe(row: dict[str, Any], slugs: list[str]) -> str:
     """The source, the notices that decide, their dates, the id to accept them by, and who cites the source."""
     notices = deciding_notices(row["notices"])

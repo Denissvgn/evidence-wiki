@@ -68,6 +68,8 @@ ISOLATED_TESTS = frozenset({
     "tests/test_readability_execution_material.py::test_native_qualified_readability_keeps_scope_and_obtains_current_brief",
     "tests/test_repair_continuations_refusal_reference.py::"
     "test_native_refuses_authenticated_wrong_source_or_computational_unit_repair",
+    "tests/test_retraction_session.py::test_a_claim_on_a_retracted_source_costs_no_review_and_is_repaired_from_another",
+    "tests/test_retraction_session.py::test_a_look_up_leaves_an_open_session_open_and_its_retraction_is_seen_next",
     "tests/test_review_services.py::test_actual_accepted_release_loses_only_expired_alternate_target_qualification",
     "tests/test_review_services.py::test_automatic_host_service_generation_review_and_exact_terminal_replay",
     "tests/test_review_services.py::test_predispatch_missing_runtime_service_uses_approved_actual_alternate",

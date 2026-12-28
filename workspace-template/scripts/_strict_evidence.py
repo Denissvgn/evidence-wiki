@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import yaml
 from _evidence_authority import load_trust, read_host_policy, timestamp, verify_attestation
-from _evidence_revision import capture_workspace, content_id, observation, read_observed_file
+from _evidence_revision import LOOKUPS, capture_workspace, content_id, observation, read_observed_file
 from _host_context import authority_path
 from _publication_context import authorized_capture, strict_host, strict_internal
 from _record_artifacts import json_document
@@ -163,7 +163,7 @@ def selection_inputs(root, config, policy, *, view=None, computation=None):
     # Skip ledgers and look-ups; render questions.
     question_dir = sibling("question_status").questions_directory(root, config).relative_to(root).as_posix() + "/"
     evidence = {name: hashlib.sha256(data).hexdigest() for name, data in capture.files.items()
-                if not name.startswith(("runs/", ".locks/", question_dir + ".locks/")) and name not in {"log.md", "index.md", "sources/retractions.jsonl"}
+                if not name.startswith(("runs/", ".locks/", question_dir + ".locks/")) and name not in {"log.md", "index.md", *LOOKUPS}
                 and not (name.startswith(question_dir) and name.endswith(".md"))}
     originals = {}
     for name, data in capture.files.items():

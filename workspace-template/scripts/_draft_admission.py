@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 import yaml
 from _draft_admission_contract import MAX_BYTES, RESULT, proposal_document, validate_document
-from _evidence_revision import canonical_bytes, capture_workspace, content_id
+from _evidence_revision import LOOKUPS, canonical_bytes, capture_workspace, content_id
 from _native_fs import os
 from _owner_paths import checked_path
 from _record_artifacts import artifact_path, json_document
@@ -376,7 +376,7 @@ def dependencies(capture, target_path, new_directories, controls, *, temporary=N
     for name in controls["files"]:
         require(name not in capture.files or capture.files[name] in {b"", b"\0"}, "claims_control_unowned")
     files = {name: file_hash(raw) for name, raw in capture.files.items()
-             if name != target_path and name != temporary and name not in controls["files"]}
+             if name not in {target_path, temporary, *LOOKUPS} and name not in controls["files"]}
     directories = [name for name in capture.directories if name not in new_directories and name not in controls["new_directories"]]
     return content_id("evidence-draft-inputs/v1", {"files": files, "directories": directories})
 

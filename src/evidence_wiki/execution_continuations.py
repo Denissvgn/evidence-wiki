@@ -86,6 +86,10 @@ def current_gates(session, view, prepared, sources):
     profile, policy = session.execution.profile, session.policy.to_dict()
     scopes = profile.role_scopes
     repair = scopes is not None and any(scope.task_role == "repair" for scope in scopes.scopes)
+    from .execution_retractions import flagged_evidence, unflagged
+    if flagged_evidence(session, [claim], inventory=[claim, *prepared["snapshot"]["premises"]]):
+        # A claim on a retracted source fails the gate, and only another source of its own could repair it.
+        mechanical, repair = "fail", repair and bool(unflagged(session, sources))
     plan = profile.disagreement
     aux = view["qualification"].get("auxiliary_profiles", [])
     adjudicator = plan.adjudicator_config_ref if plan is not None else None
@@ -275,7 +279,11 @@ def repair_evidence(session, claim_id, prepared, sources):
         coverage_state(session, claim["question_slug"]), [claim], source_ids)}
     grounding = {} if GROUNDING_REASON not in native_failures else {
         "grounding": grounding_defect(session, [claim], source_ids)}
+    from .execution_retractions import flagged_evidence, retraction_defect
+    flagged = flagged_evidence(session, [claim], inventory=[claim, *prepared["snapshot"]["premises"]])
+    retraction = {} if not flagged else {"retraction": retraction_defect(flagged)}
     return {"first_pass_criteria": [{"verdicts": detached(row["verdicts"])} for row in projection["reviews"]],
         "historical_prose": "withheld_current_closure_not_established",
         "investigation_count": len(investigations),
-        "native_failures": native_failures, **coverage, **grounding, "authorized": False, "evidence_accepted": False}
+        "native_failures": native_failures, **coverage, **grounding, **retraction,
+        "authorized": False, "evidence_accepted": False}

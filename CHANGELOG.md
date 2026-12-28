@@ -126,6 +126,11 @@
   `question_resolve.py review --policy retracted_source --notices ID`, for the
   notices that were read. A source without a recorded notice is not thereby
   sound. See `workspace-template/docs/retraction-checks.md`.
+- While that switch is on, a managed research session pays for no review of a
+  claim on a retracted source or one with a notice of concern. It asks for a
+  repair from another source, or ends without one. Drafting and repairing
+  workers are not shown such a source. A look-up during an open session does not
+  end it.
 - `scripts/find_contradictions.py` finds claims that may contradict each other:
   grounded claims of answered questions and structured claims of wiki pages that
   state different values or deny one another in much the same words, or answer one

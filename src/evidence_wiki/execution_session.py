@@ -377,11 +377,18 @@ def _qualifications(session, observed, *, originals=None, packets=None, records=
     return result
 
 
+def _basis_of(captured):
+    """The identity of the captured research inputs, without orchestration artifacts and look-up records."""
+    revision = owner("_evidence_revision")
+    files = {name: "sha256:" + hashlib.sha256(raw).hexdigest() for name, raw in captured.files.items()
+        if name != "log.md" and name not in revision.LOOKUPS
+        and not name.startswith(("runs/", ".locks/", "raw/.locks/"))}
+    return revision.content_id("research-session-input-basis/v1", files)
+
+
 def input_basis(observed):
-    """Use canonical captured research inputs, excluding orchestration artifacts."""
-    files = {name: "sha256:" + hashlib.sha256(raw).hexdigest() for name, raw in observed.capture.files.items()
-        if name != "log.md" and not name.startswith(("runs/", ".locks/", "raw/.locks/"))}
-    return owner("_evidence_revision").content_id("research-session-input-basis/v1", files)
+    """Use canonical captured research inputs."""
+    return _basis_of(observed.capture)
 
 
 def machine_compatible(session):
@@ -824,6 +831,9 @@ def _owner_action(session, view, records, *, resuming=False):
         observed.finish()
         return _terminal_action(session, view, "blocked_external", "qualification_unknown")
     questions = {row["slug"]: row for row in observed.questions}
+    from .execution_retractions import flagged_evidence, unflagged
+    flagged = flagged_evidence(session, [row["claim"] for row in strict.get("claims", [])])
+    marked = {row["claim_id"] for row in flagged}
     for original in view["accounting"]["original_outcomes"]:
         if original["accepted"] and getattr(profile, "disagreement", None) is None:
             continue
@@ -858,9 +868,12 @@ def _owner_action(session, view, records, *, resuming=False):
             except UsageError:
                 return {"operation":"generate", "original_id":original["original_id"], "purpose":"generate", "reason":"quantitative_inference_required"}
         if not rows:
+            if not unflagged(session, packets):
+                return _terminal_action(session, view, "abstained", "insufficient_evidence")
             return {"operation": "generate", "original_id": original["original_id"], "purpose": "generate", "reason": "draft_required"}
         from .execution_continuations import COVERAGE_REASON, GROUNDING_REASON
-        ruled_out = [row for row in rows if {COVERAGE_REASON, GROUNDING_REASON} & set(row["reasons"])]
+        ruled_out = [row for row in rows
+            if {COVERAGE_REASON, GROUNDING_REASON} & set(row["reasons"]) or row["claim"]["id"] in marked]
         if ruled_out:
             # Any later change of coverage or evidence changes the basis, so a review now is paid for in vain.
             if any(COVERAGE_REASON in row["reasons"] for row in ruled_out):
@@ -872,11 +885,12 @@ def _owner_action(session, view, records, *, resuming=False):
                 unanswered = {row["claim"]["question_slug"] for row in ruled_out}
                 others = [row for row in rows if row["claim"]["question_slug"] not in unanswered]
                 if not others or frozen["source_rules"]["allow_partial"] is not True:
-                    defects = _repair_defects(session, view, ruled_out, packets)
+                    defects = _repair_defects(session, view, ruled_out, packets, flagged)
                     if defects:
                         return {"operation": "repair", "purpose": "repair", "original_id": original["original_id"],
                             "defects": defects, "reason": "bounded_claim_repair"}
-                    return _terminal_action(session, view, "abstained", "unsupported_claim")
+                    return _terminal_action(session, view, "abstained",
+                        "unsupported_claim" if unflagged(session, packets) else "insufficient_evidence")
                 # The policy accepts the other answers as a partial result. A repair drafts them again
                 # as well, so it would put them at risk.
                 rows = others
@@ -963,7 +977,7 @@ def _owner_action(session, view, records, *, resuming=False):
     return _terminal_action(session, view, "abstained", "current_outcomes")
 
 
-def _repair_defects(session, view, rows, packets):
+def _repair_defects(session, view, rows, packets, flagged=()):
     """What a worker should link or quote instead, or nothing when no permitted repair can help."""
     from .execution_continuations import (
         COVERAGE_REASON,
@@ -979,8 +993,14 @@ def _repair_defects(session, view, rows, packets):
             or "revise" not in frozen["allowed_effects"] or frozen["host_capability_refs"]["revise"] is None
             or registry is not None and not any(scope.task_role == "repair" for scope in registry.scopes)):
         return []
+    if flagged:
+        from .execution_retractions import unflagged
+        packets = unflagged(session, packets)
+        if not packets:  # nothing is left to repair from
+            return []
+    marked = {row["claim_id"] for row in flagged}
     source_ids = [packet["source_id"] for packet in packets]
-    defects, misquoted = [], []
+    defects, misquoted, retracted = [], [], []
     for slug in dict.fromkeys(row["claim"]["question_slug"] for row in rows):
         own = [row for row in rows if row["claim"]["question_slug"] == slug]
         uncovered = [row["claim"] for row in own if COVERAGE_REASON in row["reasons"]]
@@ -993,6 +1013,12 @@ def _repair_defects(session, view, rows, packets):
         misquoted += [row["claim"] for row in own if GROUNDING_REASON in row["reasons"]
             and (row["claim"] in fixable if COVERAGE_REASON in row["reasons"]
                 else row["claim"]["qualification"] not in UNRESOLVED)]
+        retracted += [row["claim"]["id"] for row in own if row["claim"]["id"] in marked
+            and (row["claim"] in fixable if COVERAGE_REASON in row["reasons"]
+                else row["claim"]["qualification"] not in UNRESOLVED)]
+    if retracted:
+        from .execution_retractions import retraction_defect
+        defects.append(retraction_defect([row for row in flagged if row["claim_id"] in retracted]))
     if misquoted:
         # A worker that was given no failing source has nothing to repair.
         defect = grounding_defect(session, misquoted, source_ids)
@@ -1022,7 +1048,8 @@ def _action(session, view, records, *, resuming=False):
                 "claim_id": pending_row.get("claim_id"), "config_ref": pending_row["attempt"]["config_ref"],
                 "original_id": pending_row["original_id"], "examination_request_id": retained_request,
                 "reason": "retained_examination_reconciliation"}
-    action = _owner_action(session, view, records, resuming=resuming)
+    from .execution_retractions import without_flagged_review
+    action = without_flagged_review(session, view, _owner_action(session, view, records, resuming=resuming))
     if session.execution.profile.readability is not None and action["operation"] == "terminal":
         from .readability_execution import before_soft_terminal
         action = before_soft_terminal(session, view, records, action)
@@ -1362,6 +1389,9 @@ def reserve(session, request_id, action, view):
         input_document = planner_packet(session, action, view, packets, original)
     elif operation == "generate":
         from .execution_evidence import CITED_TOGETHER, PASSAGES, handoff_space, proposal_sources, worker_space
+        if purpose in {"generate", "repair"}:
+            from .execution_retractions import unflagged
+            input_document["sources"] = unflagged(session, input_document["sources"])
         targeted = "repair_scope" in input_document
         points = {}
         if purpose == "repair":
@@ -1582,9 +1612,7 @@ def _native_call(session, identifier, operation, arguments, invoke, *, recover=N
             revision = _capture(session.root)["revision_id"]
             if result.get("after_revision") == revision:
                 captured = owner("_evidence_revision").capture_workspace(session.root)
-                after_basis = owner("_evidence_revision").content_id("research-session-input-basis/v1", {
-                    name: "sha256:" + hashlib.sha256(raw).hexdigest() for name, raw in captured.files.items()
-                    if name != "log.md" and not name.startswith(("runs/", ".locks/", "raw/.locks/"))})
+                after_basis = _basis_of(captured)
         append(session, "execution_native_observation", child_id(identifier, "return"), {"observation": observation,
             "result": detached(result) if result is not None else None,
             "error_code": getattr(error, "error_code", "native_effect_failed") if error else None,

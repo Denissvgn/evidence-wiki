@@ -99,6 +99,20 @@ with the counts and the unknown sources. Reports that other commands keep or sig
 In strict mode a flagged source also keeps the question out of the strict release. `publication_readiness.py` then
 names it under `reasons.source_quality`, beside `strict_evidence`, and gives `no_ship` for a retraction.
 
+## Research Sessions
+
+A managed research session reads the same records at each step, while the switch is on.
+
+- It pays for no review of a claim on a retracted source or on one with a concern. A claim that rests on such a
+  premise counts too. The claim gets a repair from another source where the policy permits one. Otherwise the session
+  ends as `abstained`, or gives a partial result where the policy allows that.
+- A worker that drafts or repairs is not shown a marked source. Where every permitted source is marked, the session
+  ends as `abstained`, `insufficient_evidence`, without a paid call.
+- A look-up during a session does not end it. The next step reads the new answer.
+- An accepted review on an answered question counts, as at publication.
+
+A mark that is recorded after a review was paid for still stops the release.
+
 ## Answers About a Retraction
 
 An answer may have to cite a retracted paper, for example to say that it was retracted. A person who did not write
@@ -122,10 +136,9 @@ counts it under `accepted_by_review`. The answer export carries `accepted_notice
 ## Limits
 
 - The check covers works with a DOI that Crossref knows.
-- A look-up while a research session is open changes the workspace that the session rests on, and ends the session.
-  Look up before a session, not during one.
-- A research session does not yet read these records. It can pay for reviews of a claim on a retracted source
-  before the publication gate refuses the answer. Run the look-up before a session.
+- A research session asks Crossref nothing. It reads what is stored, so look up before a session.
+- A session does not notice an unreadable store or setting by itself: it can pay for reviews, and then releases
+  nothing. Lint and publication name the fault.
 - A notice that reaches Crossref after the last look-up is not seen until the next one.
 - A retraction that neither Crossref's notices nor the start of the title state is not seen.
 - Whoever can write to the workspace can delete or edit `sources/retractions.jsonl`, the sources and
