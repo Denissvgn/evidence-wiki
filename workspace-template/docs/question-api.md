@@ -444,7 +444,9 @@ that the quote leaves out cuts the number, too.
 - Web pages and PDFs often leave the number of a note or a source glued to what
   it belongs to, as in "insects12" or "since 2019.13 However". Digits behind a
   word of four or more letters that is no unit, and one to three digits behind a
-  year and its full stop, cut nothing.
+  year and its full stop, cut nothing. A small letter, a percent or scale word or
+  a currency behind such digits makes the year an amount: "1999" from "1999.95
+  euros" is cut.
 - The entry carries `cut`: `number` or `word`, with a `message` and a
   `remediation` that hold no text of the source.
 - Only the retained text counts. Where it starts and where it ends cuts nothing.

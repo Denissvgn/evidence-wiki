@@ -64,8 +64,9 @@
   behind a word of four or more letters, or one to three digits behind a year and
   its full stop, are the number of a note and cut nothing: "insects12". The dash
   of a range behind a sign is no minus sign: "10°C" from "5°–10°C". A decimal
-  point in front of a quote cuts its number ("5 percent" from ".5 percent"), and a
-  soft hyphen inside a word cuts it.
+  point in front of a quote cuts its number ("5 percent" from ".5 percent"), as
+  does a sign in front of such a point (".45" from "−.45"), and a soft hyphen
+  inside a word cuts the word.
 - A managed research session refuses a worker's draft with a quote that does not
   verify and ends as `abstained` after that one draft, without a repair. That was
   so for a quote that was not found or ambiguous. It is new for a cut quote: such a

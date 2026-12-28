@@ -103,16 +103,22 @@ NOTES_AND_SIGNS = [
     ("Models give a warming of 5°–10°C by then.", "10°C by then", None),
     ('In all "5"-10 people came.', "10 people", None),
     ("In all **5**–10 people came.", "10 people", None),
+    ("More is known (see Table 2).15 patients died.", "15 patients died", None),
+    ("It rose by 5%.15 patients died.", "15 patients died", None),
     # A short name, a unit with a power, an amount and an opening mark are cut as before.
     ("The CO2 level rose.", "The CO", "word"),
     ("Low vitamin B12 levels.", "Low vitamin B", "word"),
     ("An area of 3 metres2 was used.", "An area of 3 metres", "word"),
     ("It costs 1999.95 euros in all.", "It costs 1999", "number"),
     ("It costs $2019.13 in all.", "It costs $2019", "number"),
+    ("Output reached 1850.5 Million tonnes.", "Output reached 1850", "number"),
+    ("It costs 1999.95 EUR in all.", "It costs 1999", "number"),
     ('He wrote "-5 degrees" down.', "5 degrees", "number"),
     ("It rose by 2000 millones de euros.", "It rose by 2000", "number"),
     # What did not show before.
     ("The rate rose .5 percent in May.", "5 percent in May", "number"),
+    ("We found r = −.45, p < .001.", ".45, p < .001", "number"),
+    ("The value fell by -$.45 in May.", ".45 in May", "number"),
     ("The drug was in\u00adeffective in mice.", "effective in mice", "word"),
     ("The drug was in\u00adeffective in mice.", "The drug was in", "word"),
 ]

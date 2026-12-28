@@ -277,16 +277,20 @@ _DECIMAL = re.compile(r"\d[.,]\d")
 # "5°–10°C", or in a quotation mark or an asterisk behind its last digit; the same mark in front of the dash of "-5 is the
 # one that opens.
 _MINUS = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰°℃℉′″])(?<!\d[\"”»*])(?<!\d\*\*)[-−–－]")
-# A decimal point with nothing in front of it, as in ".5 percent".
-_LEADING_POINT = re.compile(r"(?<![\w.])\.")
+# A decimal point with nothing in front of it, as in ".5 percent", and not the full stop in "(see Table 2).15 patients".
+_LEADING_POINT = re.compile(rf"(?<![\w.)\]{PERCENT_SIGNS}‰”’])\.")
+_NUMBER_AT_START = re.compile(r"[.,]?\d")
 # It shows where a word may be broken, and is no end of one.
 _SOFT_HYPHEN = "\u00ad"
 # A note or a source that HTML writes with <sup> stands glued behind what it belongs to once the tags are gone:
-# "insects12", "cities1,2.", "since 2019.13 However". A year without its full stop counts only if no small letter
-# follows, as one does behind an amount such as 1999.95.
+# "insects12", "cities1,2.", "since 2019.13 However". A year without its full stop counts only if no small letter,
+# scale word, percent word or currency follows, as one does behind an amount such as 1999.95.
 _NOTE_NUMBERS = r"\d{1,3}(?:[,–-]\d{1,3})*"
 _NOTE_BEHIND_WORD = re.compile(rf"{_NOTE_NUMBERS}(?!\w|[.,]\d)")
-_NOTE_BEHIND_YEAR = re.compile(rf"\.{_NOTE_NUMBERS}(?=\s+(?![a-zß-öø-ÿа-џα-ω])[^\W\d_]|\Z)")
+_NOTE_BEHIND_YEAR = re.compile(
+    rf"\.{_NOTE_NUMBERS}(?=\s+(?![a-zß-öø-ÿа-џα-ω])"
+    rf"(?!(?i:{'|'.join([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS, CURRENCY_CODES])})\b)[^\W\d_]|\Z)"
+)
 _NOTE_BEHIND_STOP = re.compile(rf"{_NOTE_NUMBERS}(?=\s|\Z)")
 _YEAR_AT_END = re.compile(rf"(?<![\d.,{CURRENCIES}])(?<![{CURRENCIES}] )(?:1[89]|20)\d\d(?P<stop>\.?)\Z")
 _AMOUNT, _CURRENCY_BEFORE = (re.compile(BEFORE_AMOUNT + end, re.IGNORECASE) for end in (r"\d", r"\Z"))
@@ -691,9 +695,10 @@ def _cut(text: str, start: int, end: int) -> str | None:
         if 0 <= left and right < len(text) and text[hyphen] == _SOFT_HYPHEN:
             if _is_word_character(text[left]) and _is_word_character(text[right]):
                 wounds.add("word")
-    if start and (text[start].isdecimal() or _AMOUNT.match(text, start, end)):
-        front = _CURRENCY_BEFORE if text[start].isdecimal() else _LETTERS_OF_CURRENCY
-        before = front.search(text, max(0, start - 4), start)
+    number = _NUMBER_AT_START.match(text, start, end) is not None
+    if start and (number or _AMOUNT.match(text, start, end)):
+        front = _CURRENCY_BEFORE if number else _LETTERS_OF_CURRENCY
+        before = front.search(text, max(0, start - 4), start) if number or text[start] == "$" else None
         sign = (start if before is None else before.start()) - 1
         if sign >= 0 and _MINUS.match(text, sign):  # "-|3", "-|$3", "-$|3" or "-US|$3"
             wounds.add("number")
@@ -813,10 +818,11 @@ def _whole_place(needle: str, plain: bool) -> re.Pattern[str]:
     elif _is_word_character(needle[0]):
         before.append(rf"(?<!{word}{back})")
         before.append(rf"(?<!{word}{_SOFT_HYPHEN}{back})")
+    if _NUMBER_AT_START.match(needle):
+        before += [rf"(?<!{_MINUS.pattern}{sign}{back})" for sign in ("", *_CURRENCIES_IN_FRONT)]
     if needle[0].isdecimal():
         before.append(rf"(?<!{_LEADING_POINT.pattern}{back})")
-        before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})", rf"(?<!{_MINUS.pattern}{back})"]
-        before += [rf"(?<!{_MINUS.pattern}{sign}{back})" for sign in _CURRENCIES_IN_FRONT]
+        before += [rf"(?<!\d{back})", rf"(?<!\d[.,]{back})"]
         before.append(rf"(?<!\d[{_LARGE_SIGNS}]{back})")
         if _THREE_DIGITS.match(needle):
             before.append(rf"(?<!\d['’]{back})")
