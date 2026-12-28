@@ -2,8 +2,11 @@ name: Scale and coverage evidence
 
 # The fast correctness gate in ci.yml stays fast. This workflow produces the
 # slower evidence: the frozen scale profiles measured against their release
-# budgets, and a branch-coverage report of the default suite. It runs on a
-# schedule, on demand, and for pull requests a maintainer labels `performance`.
+# budgets, and a branch-coverage report of the default suite. The suite runs under
+# coverage in shards, like the Linux shards of ci.yml, and one last job combines
+# their raw data into the report; a failed or missing shard leaves the report
+# marked incomplete and fails the workflow. It runs on a schedule, on demand, and
+# for pull requests a maintainer labels `performance`.
 # A budget violation fails the job and is reported with the environment it was
 # measured on; nothing here retries until a passing sample appears. The stored
 # JSON identifies each runner; local measurements do not establish calibration
@@ -95,10 +98,16 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  coverage:
-    name: Branch coverage of the default suite
+  coverage-shard:
+    name: Branch coverage / shard ${{ matrix.shard }}
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'performance')
     runs-on: ubuntu-latest
+    env:
+      EVIDENCE_WIKI_EXPECTED_PYTHON: "3.14.7"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,17 +126,72 @@ jobs:
           .venv/bin/python -m pip install --upgrade pip
           .venv/bin/python -m pip install --editable ".[dev]"
 
-      - name: Run the default suite under branch coverage, subprocesses included
+      # One group at a time: under coverage the longest groups need most of their process
+      # limit, and a neighbour on the same runner would push them past it.
+      - name: Run one shard of the default suite under branch coverage, subprocesses included
         shell: bash
         run: |
           .venv/bin/python tools/coverage_report.py snapshot --source-manifest coverage-source.json
-          .venv/bin/python tools/run_test_groups.py --coverage
+          .venv/bin/python tools/run_test_groups.py --coverage --group-size 48 --assignment balanced \
+            --shard-count 8 --shard-index ${{ matrix.shard }}
 
-      - name: Generate coverage reports even when a test fails
+      - name: Name the failed tests
+        if: failure()
+        shell: bash
+        run: grep -hE '^(FAILED|ERROR) |^E ' suite-evidence/*.log | head -n 200 || true
+
+      - name: Store the shard's raw coverage data and suite record
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-shard-${{ github.sha }}-${{ matrix.shard }}
+          path: |
+            coverage-source.json
+            suite-evidence/
+            .coverage*
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  coverage:
+    name: Branch coverage of the default suite
+    needs: coverage-shard
+    # Runs when a shard failed too, so that the report names what it lacks.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'performance')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14.7"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install development environment
+        shell: bash
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install --editable ".[dev]"
+
+      - name: Download every shard's raw data from this run
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          pattern: coverage-shard-${{ github.sha }}-*
+          path: coverage-parts/
+
+      - name: Combine the shards into one report and refuse an incomplete one
         if: always()
         shell: bash
         run: |
-          .venv/bin/python tools/coverage_report.py report --source-manifest coverage-source.json
+          .venv/bin/python tools/coverage_report.py combine --parts coverage-parts \
+            --run-id "$GITHUB_RUN_ID" --shard-count 8 --group-size 48 --assignment balanced \
+            --platform Linux/X64/3.14 --python-patch Linux/X64/3.14=3.14.7
 
       - name: Store the coverage evidence keyed to the commit
         if: always()
@@ -135,10 +199,10 @@ jobs:
         with:
           name: coverage-${{ github.sha }}
           path: |
-            coverage-source.json
             coverage-evidence/
-            suite-evidence/
-            .coverage*
+            coverage-parts/**/coverage-source.json
+            coverage-parts/**/suite-evidence/manifest.json
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 90

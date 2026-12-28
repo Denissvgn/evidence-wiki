@@ -23,7 +23,8 @@ def test_compiled_code_reuses_exact_bytes_and_still_executes_fresh_globals(tmp_p
     source = b"items = []\nclass Example: pass\n"
     first = _script_host.compiled_source_code(source, filename)
     second = _script_host.compiled_source_code(source, filename)
-    assert first is second and calls == [filename]
+    # Only this file's compilations: a measuring tool parses other sources through the same builtin.
+    assert first is second and [name for name in calls if name == filename] == [filename]
     left, right = {}, {}
     exec(first, left)  # noqa: S102 -- fixed synthetic source, distinct namespaces
     exec(second, right)  # noqa: S102 -- fixed synthetic source, distinct namespaces

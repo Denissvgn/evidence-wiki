@@ -859,12 +859,52 @@ def test_scale_workflow_enforces_budgets_and_keeps_evidence_keyed_to_the_commit(
         "near-partition",
         "tools/run_test_groups.py --coverage",
         "tools/coverage_report.py snapshot",
-        "tools/coverage_report.py report",
+        "tools/coverage_report.py combine",
         "if: always()",
         "retention-days: 90",
     ):
         assert required in text, required
     assert "retry" not in text.lower().replace("retries until", "")
+
+
+def test_scale_workflow_measures_coverage_in_shards_that_one_job_combines() -> None:
+    jobs = load_scale_workflow()["jobs"]
+    shard, combine = jobs["coverage-shard"], jobs["coverage"]
+    count = len(shard["strategy"]["matrix"]["shard"])
+    assert shard["strategy"] == {"fail-fast": False, "matrix": {"shard": list(range(1, count + 1))}}
+    run = next(step for step in shard["steps"] if "tools/run_test_groups.py" in step.get("run", ""))
+    snapshot, suite = [shlex.split(line) for line in
+                       run["run"].replace("\\\n", " ").replace("${{ matrix.shard }}", "SHARD").splitlines()]
+    assert snapshot == [".venv/bin/python", "tools/coverage_report.py", "snapshot",
+                        "--source-manifest", "coverage-source.json"]
+    # One worker: a neighbour would push the longest groups, slower under coverage, past their limit.
+    assert suite == [".venv/bin/python", "tools/run_test_groups.py", "--coverage", "--group-size", "48",
+                     "--assignment", "balanced", "--shard-count", str(count), "--shard-index", "SHARD"]
+    upload = next(step for step in shard["steps"] if "actions/upload-artifact@" in step.get("uses", ""))
+    assert upload["if"] == "always()" and upload["with"]["include-hidden-files"] is True
+    assert upload["with"]["path"].split() == ["coverage-source.json", "suite-evidence/", ".coverage*"]
+    assert upload["with"]["if-no-files-found"] == "error" and upload["with"]["overwrite"] is True
+
+    # The report job runs when a shard failed, so that the report names what it lacks.
+    assert combine["needs"] == "coverage-shard" and "!cancelled()" in combine["if"]
+    download = next(step for step in combine["steps"] if "actions/download-artifact@" in step.get("uses", ""))
+    assert download["with"] == {"pattern": upload["with"]["name"].replace("${{ matrix.shard }}", "*"),
+                                "path": "coverage-parts/"}
+    report = next(step for step in combine["steps"] if "tools/coverage_report.py combine" in step.get("run", ""))
+    command = shlex.split(report["run"].replace("\\\n", " ").replace("$GITHUB_RUN_ID", "RUN"))
+    options = load_module("scale_coverage_report", REPO_ROOT / "tools/coverage_report.py").build_parser().parse_args(
+        command[2:])
+    version = shard["env"]["EVIDENCE_WIKI_EXPECTED_PYTHON"]
+    assert report["if"] == "always()"
+    assert (str(options.parts), options.run_id, options.shard_count, options.group_size, options.assignment) == (
+        "coverage-parts", "RUN", count, 48, "balanced")
+    assert options.platforms == ["Linux/X64/3.14"] and options.python_patch == [f"Linux/X64/3.14={version}"]
+    for job in (shard, combine):
+        setup = next(step for step in job["steps"] if "actions/setup-python@" in step.get("uses", ""))
+        assert setup["with"]["python-version"] == version
+    kept = next(step for step in combine["steps"] if "actions/upload-artifact@" in step.get("uses", ""))
+    assert kept["if"] == "always()" and kept["with"]["path"].split()[0] == "coverage-evidence/"
+    assert not fnmatch.fnmatchcase(kept["with"]["name"], download["with"]["pattern"])
 
 
 def test_release_gate_measures_the_standard_profile_and_stores_it() -> None:
