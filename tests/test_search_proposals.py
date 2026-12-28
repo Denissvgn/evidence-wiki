@@ -304,6 +304,33 @@ def test_questions_and_required_facets_without_an_accepted_source_get_proposals(
     assert [event["event"] for event in stored(root)] == ["proposed"] * 3
 
 
+def test_a_source_that_is_marked_as_retracted_is_no_source(tmp_path):
+    passed = {**FACET, "accepted_source_ids": ["web:a"], "facet_verdict": "pass"}
+    root = workspace(tmp_path, {
+        "one": {"question": "Is it warm?", "source_ids": ["web:a"]},
+        "two": {"question": "Is it cold?", "source_ids": ["web:a", "web:b"]},
+        "fee": "How high is the fee in Madrid?",
+    }, facets={"fee": [passed]})
+    (root / "sources/manifest.jsonl").write_text(
+        "".join(json.dumps({"id": name, "kind": "web", "doi": f"10.1000/{name[-1]}"}) + "\n" for name in ("web:a", "web:b")),
+        encoding="utf-8")
+    (root / "sources/retractions.jsonl").write_text(json.dumps({
+        "source_id": "web:a", "doi": "10.1000/a", "status": "retracted", "checked_at": "2026-12-28T00:00:00Z", "reason": None,
+        "notices": [{"type": "retraction", "doi": "10.1000/n", "date": "2026-12-01", "asserted_by": "publisher"}],
+    }) + "\n", encoding="utf-8")
+
+    def missing() -> list[tuple[str, str | None]]:
+        found, _unreadable = PROPOSE.missing_evidence(root, yaml.safe_load((root / "research.yml").read_text(encoding="utf-8")))
+        return sorted((target["question_slug"], target["facet"] or "") for target in found)
+
+    assert missing() == []
+    config = yaml.safe_load((root / "research.yml").read_text(encoding="utf-8"))
+    config["integrations"]["retractions"] = {"enabled": True}
+    (root / "research.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    assert missing() == [("fee", ""), ("fee", "fee"), ("one", "")]
+
+
 def test_a_stored_search_is_not_proposed_again_and_a_new_question_is_added_to_it(tmp_path):
     root = workspace(tmp_path, {"fee": "How high is the fee in Madrid?"})
     first = PROPOSE.run_propose(root)

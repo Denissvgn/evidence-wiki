@@ -227,8 +227,9 @@ def missing_evidence(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """The questions and required facets without an accepted source, and the questions whose coverage is unreadable.
 
-    A question has one if it names a source or one of its facets accepted one. Without ``question_slugs``, only the
-    questions that still wait for evidence are looked at.
+    A question has one if it names a source or one of its facets accepted one. A source that is marked as retracted or
+    has a notice of concern does not count. Without ``question_slugs``, only the questions that still wait for evidence
+    are looked at.
     """
     status, coverage = load_sibling_module("question_status"), load_sibling_module("coverage_manifest")
     directory = status.questions_directory(root, config)
@@ -240,21 +241,29 @@ def missing_evidence(
         if unknown:
             raise _refusal("QUESTION_UNKNOWN", f"Unknown question slug: {', '.join(unknown)}")
         chosen = [questions[slug] for slug in dict.fromkeys(question_slugs)]
-    targets, unreadable = [], []
+    looked_at = []
     for question in chosen:
         frontmatter = status.load_frontmatter(directory / question["path"]) or {}
         summary = coverage.coverage_summary_for_question(root, config, question["slug"], frontmatter)
+        named = frontmatter.get("source_ids")
+        named = {name for name in named if isinstance(name, str)} if isinstance(named, list) else set()
+        looked_at.append((question, summary, named | coverage.accepted_source_ids(summary["coverage_facets"])))
+    marked = set(load_sibling_module("_retractions").flagged_states(
+        root, config, set().union(*(sources for _question, _summary, sources in looked_at))
+    ))
+    targets, unreadable = [], []
+    for question, summary, sources in looked_at:
         if summary["coverage_status"] in ("invalid", "missing"):
             unreadable.append(question["slug"])
         target = {
             "question_slug": question["slug"], "question_text": question["question"], "facet": None,
             "description": None, "evidence_path": None, "source_policy": None, "facets": summary["coverage_facets"],
         }
-        named = frontmatter.get("source_ids")
-        if not (isinstance(named, list) and named) and not coverage.accepted_source_ids(summary["coverage_facets"]):
+        if sources <= marked:
             targets.append(target)
         for facet in summary["coverage_facets"]:
-            if facet["required"] and facet["facet_verdict"] != "pass":
+            accepted = coverage.accepted_source_ids([facet])
+            if facet["required"] and (facet["facet_verdict"] != "pass" or accepted and accepted <= marked):
                 targets.append({
                     **target, "facet": facet["facet_id"],
                     **{key: facet[key] for key in ("description", "evidence_path", "source_policy")},

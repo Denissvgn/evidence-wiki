@@ -24,8 +24,10 @@ work on. Read them before you approve.
 | A question that is open, in progress or blocked, names no source and has no facet with an accepted one | The question. |
 | A required facet that does not pass | The telling words of the question, then those of the facet's description. |
 
-A source counts here even if it is marked as retracted
-([retraction-checks.md](retraction-checks.md)), so its question gets no proposal.
+While the check for retractions is switched on
+([retraction-checks.md](retraction-checks.md)), a source that is retracted or has a
+notice of concern does not count: its question or facet gets a proposal, unless it
+has another source.
 
 No model takes part. Telling words are the words without those that ask, join or
 instruct. There are lists of such words for English, German, French, Spanish and
