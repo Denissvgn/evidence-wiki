@@ -137,7 +137,8 @@ class NativeHandoffLease:
             refused("custody_thread_changed")
         self.session._check("advance", write=True)
         self._view.revalidate(self.session.root, self._config)
-        if self._capture is not None and owner("_evidence_revision").capture_workspace(self.session.root).revision_id != self._capture.revision_id:
+        revisions = owner("_evidence_revision")
+        if self._capture is not None and not revisions.same_material(self._capture, revisions.capture_workspace(self.session.root)):
             refused("material_changed")
         self._time_check()
 

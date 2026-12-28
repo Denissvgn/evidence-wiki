@@ -19,7 +19,7 @@ from collections import OrderedDict
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
@@ -354,6 +354,20 @@ class WorkspaceRevision:
                 root.chmod(0o700)
                 for directory in sorted(paths, key=lambda path: len(path.parts)):
                     directory.chmod(0o700)
+
+
+def same_material(first: WorkspaceRevision, second: WorkspaceRevision) -> bool:
+    """Whether two captures differ in nothing but what a look-up writes: its records, its locks and the log."""
+    if first.revision_id == second.revision_id:
+        return True
+    written = {".locks", *(parent.as_posix() for name in LOOKUPS for parent in PurePosixPath(name).parents)}
+
+    def material(capture: WorkspaceRevision) -> tuple[dict[str, bytes], set[str]]:
+        files = {name: raw for name, raw in capture.files.items()
+                 if name not in LOOKUPS and name != "log.md" and not name.startswith(".locks/")}
+        return files, set(capture.directories) - written
+
+    return material(first) == material(second)
 
 
 def capture_workspace(root: str | Path, *, max_attempts: int = MAX_ATTEMPTS) -> WorkspaceRevision:

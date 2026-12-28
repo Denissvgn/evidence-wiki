@@ -306,7 +306,8 @@ class ReadabilityHandoffLease:
             refuse("run_terminal")
         self._view.revalidate(self.session.root, self._config)
         self._stage = "checkpoint_material"
-        if native.owner("_evidence_revision").capture_workspace(self.session.root).revision_id != self._capture.revision_id:
+        revisions = native.owner("_evidence_revision")
+        if not revisions.same_material(self._capture, revisions.capture_workspace(self.session.root)):
             refuse("handoff_material_changed")
         self._stage = "checkpoint_qualification"
         if qualification(self.session, self._owned)["state"] != "qualified":

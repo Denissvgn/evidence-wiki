@@ -97,7 +97,8 @@ def unreadable(session):
     return bool(retractions.load_store(workspace[0])[1])
 
 
-def _no_source_left(session):
+def no_source_left(session):
+    """Whether every permitted source is marked."""
     from .execution_session import _sources
 
     packets, _bindings = _sources(session)
@@ -118,9 +119,9 @@ def paid_in_vain(session, action):
         return None
     if unreadable(session):
         return "abstained", "mechanical_failure"
-    # A refresh is prepared for a draft, and its preparation is already planned for money.
-    if purpose in {"generate", "repair"} or action.get("refresh_request_id"):
-        return ("abstained", "insufficient_evidence") if _no_source_left(session) else None
+    # A calculation is chosen for a draft. So is the preparation of a refresh, which is already planned for money.
+    if purpose in {"generate", "repair", "calculate", "calculation"} or action.get("refresh_request_id"):
+        return ("abstained", "insufficient_evidence") if no_source_left(session) else None
     marked = marked_claims(session)
     if purpose in {"coverage", "counterevidence"} or operation == "examine":
         examined = {claim["id"] for claim in (action.get("examination_instruction") or {}).get("claims", [])}
@@ -129,7 +130,7 @@ def paid_in_vain(session, action):
         concerned = purpose in {"evaluate", "adjudicate", "semantic_adjudicate"} and action.get("claim_id") in marked
     if not concerned:
         return None
-    return "abstained", "insufficient_evidence" if _no_source_left(session) else "unsupported_claim"
+    return "abstained", "insufficient_evidence" if no_source_left(session) else "unsupported_claim"
 
 
 def without_work_in_vain(session, view, action):

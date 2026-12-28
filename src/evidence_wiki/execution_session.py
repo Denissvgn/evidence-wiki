@@ -662,6 +662,12 @@ def _draft_repair(session, view, records, original_id):
         **({} if target is None else {"target_claim_id": target, "claim_id": target})}
 
 
+def _unrepaired(session):
+    """Why a refused draft ends the run."""
+    from .execution_retractions import no_source_left
+    return "insufficient_evidence" if no_source_left(session) else "unsupported_claim"
+
+
 def _cycle(row):
     """The repair cycle of an attempt. A retry belongs to the cycle of the attempt that it repeats."""
     return row.get("disagreement", {}).get("cycle_ref", row.get("refused_attempt_id", row["attempt"]["attempt_id"]))
@@ -866,7 +872,7 @@ def _owner_action(session, view, records, *, resuming=False):
     for original in view["accounting"]["original_outcomes"]:
         if _refused_draft(records, original["original_id"]) is not None:
             repair = _draft_repair(session, view, records, original["original_id"])
-            return repair or _terminal_action(session, view, "abstained", "unsupported_claim")
+            return repair or _terminal_action(session, view, "abstained", _unrepaired(session))
     from .refresh_session import next_action as refresh_action
     refreshing = refresh_action(session, view, records)
     if refreshing is not None:
@@ -2850,7 +2856,8 @@ def _complete_advance(session, request_id, expected_basis_id, action, attempt, i
         # A refused draft does not end the run where a repair is left: the next step asks for it.
         if not (refused and not unknown and _draft_repair(session, view, retained(session), original_id) is not None):
             action = _terminal_action(session, view, "blocked_external" if protected else "stop_budget" if unknown or exhausted else "abstained",
-                "executor_unavailable" if protected else "usage_unknown" if unknown else "budget_exhausted" if exhausted else "unsupported_claim")
+                "executor_unavailable" if protected else "usage_unknown" if unknown else "budget_exhausted" if exhausted
+                else _unrepaired(session) if refused else "unsupported_claim")
     terminal = action["operation"] in {"terminal", "release"}
     if terminal and action["operation"] == "terminal":
         pending_work = pending(session)

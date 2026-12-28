@@ -1,6 +1,8 @@
 """A research session reads which of its sources are marked as retracted and pays for no review of a claim on one."""
 
+import importlib
 import json
+import threading
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -159,6 +161,20 @@ def test_a_claim_that_rests_on_a_marked_premise_is_ruled_out(answered):
     assert [row["claim_id"] for row in rows] == ["derived"]
 
 
+def test_a_premise_counts_as_its_own_question_was_accepted(answered):
+    retractions = owner("_retractions")
+    items = " | ".join(sorted(retractions.seen_items("web:a", {"status": "retracted", "notices": [RETRACTED]})))
+    answered.page.write_text("---\ntype: question\nstatus: answered\nhuman_reviews:\n  - policy: retracted_source\n"
+        f"    verdict: accepted\n    reviewed_by: auditor\n    accepted_notices: '{items}'\n---\n", encoding="utf-8")
+    derived = {**answered.claim, "id": "derived", "question_slug": "other", "premises": ["c"], "evidence": []}
+    direct = {**answered.claim, "id": "direct", "question_slug": "other"}
+
+    rows = execution_retractions.flagged_evidence(
+        answered.session, [derived, direct], inventory=[answered.claim, derived, direct])
+
+    assert [row["claim_id"] for row in rows] == ["direct"]
+
+
 def test_an_acceptance_counts_on_an_answered_question_only(answered):
     retractions = owner("_retractions")
     items = " | ".join(sorted(retractions.seen_items("web:a", {"status": "retracted", "notices": [RETRACTED]})))
@@ -295,6 +311,8 @@ def test_work_that_can_lead_to_a_release_is_paid_for(held, monkeypatch):
     DRAFT, {"operation": "repair", "purpose": "repair"},
     {"operation": "generate", "purpose": "retry", "retry_purpose": "generate"},
     {"operation": "prepare", "refresh_request_id": "r"},
+    # A calculation is interpreted for a draft.
+    {"operation": "calculate"}, {"operation": "generate", "purpose": "calculation"},
 ])
 def test_nothing_is_drafted_where_every_source_is_marked(held, monkeypatch, action):
     sources_of(monkeypatch, "web:a")
@@ -387,3 +405,57 @@ def test_a_look_up_changes_nothing_that_a_refresh_compares():
     files["sources/retractions.jsonl"] = b"looked up"
 
     assert refresh_owner._material(files) == before
+
+
+def test_a_look_up_is_no_other_material_but_everything_else_is(tmp_path):
+    revision = owner("_evidence_revision")
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources/manifest.jsonl").write_text("{}\n", encoding="utf-8")
+    before = revision.capture_workspace(tmp_path)
+    assert revision.same_material(before, revision.capture_workspace(tmp_path))
+
+    # What check_retractions.py and propose_searches.py write, with the folders they may have to make.
+    for name in ("sources/retractions.jsonl", "sources/discovery/search-proposals.jsonl", ".locks/retractions.lock", "log.md"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("looked up\n", encoding="utf-8")
+    looked_up = revision.capture_workspace(tmp_path)
+    assert looked_up.revision_id != before.revision_id
+    assert revision.same_material(before, looked_up)
+
+    (tmp_path / "wiki").mkdir()
+    assert not revision.same_material(before, revision.capture_workspace(tmp_path))
+    (tmp_path / "wiki").rmdir()
+    (tmp_path / "sources/discovery/candidates.jsonl").write_text("{}\n", encoding="utf-8")
+    assert not revision.same_material(before, revision.capture_workspace(tmp_path))
+
+
+@pytest.mark.parametrize("name", ["execution_handoff.NativeHandoffLease", "readability_handoff.ReadabilityHandoffLease"])
+def test_a_look_up_while_an_input_is_handed_over_does_not_stop_it(tmp_path, monkeypatch, name):
+    module = importlib.import_module("evidence_wiki." + name.split(".")[0])
+    lease = object.__new__(getattr(module, name.split(".")[1]))
+    nothing = SimpleNamespace(require=lambda *_: None, held=lambda *_: None)
+    lease.session = SimpleNamespace(root=tmp_path, _check=lambda *_, **__: None, context=SimpleNamespace(require_grant=lambda _: None))
+    lease._view, lease._config = SimpleNamespace(revalidate=lambda *_: None), None
+    lease._owned = lease._admission = nothing
+    lease._thread, lease._stage = threading.get_ident(), None
+    monkeypatch.setattr(lease, "_time_check", lambda: None)
+    monkeypatch.setattr(native, "_document", lambda session: {"state": {"current": "running"}})
+    monkeypatch.setattr(module, "qualification", lambda *_: {"state": "qualified"}, raising=False)
+    (tmp_path / "sources").mkdir()
+    lease._capture = owner("_evidence_revision").capture_workspace(tmp_path)
+
+    (tmp_path / "sources/retractions.jsonl").write_text("looked up\n", encoding="utf-8")
+    lease.checkpoint()
+
+    (tmp_path / "sources/manifest.jsonl").write_text("{}\n", encoding="utf-8")
+    with pytest.raises(Exception) as refused:
+        lease.checkpoint()
+    assert "material_changed" in f"{refused.value} {vars(refused.value)}".casefold()
+
+
+@pytest.mark.parametrize(("left", "reason"), [([], "insufficient_evidence"), (["web:b"], "unsupported_claim")])
+def test_a_refused_draft_ends_the_run_for_the_reason_that_holds(answered, monkeypatch, left, reason):
+    packets = [{"source_id": name} for name in ["web:a", *left]]
+    monkeypatch.setattr(native, "_sources", lambda session: (packets, []))
+
+    assert native._unrepaired(answered.session) == reason

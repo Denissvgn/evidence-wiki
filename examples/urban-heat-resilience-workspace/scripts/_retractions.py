@@ -557,35 +557,41 @@ def flagged_evidence(
 ) -> list[dict[str, Any]]:
     """One row for each piece of evidence that keeps a strict claim from being released, its premises' included.
 
-    As at publication, a flagged source does not count against an answered question whose reviews accept its notices.
+    As at publication, a flagged source does not count against an answered question whose reviews accept its notices. A
+    premise is judged by its own question as well.
     """
     by_id = {claim["id"]: claim for claim in inventory}
 
-    def pieces(claim: dict[str, Any]) -> list[dict[str, Any]]:
+    def pieces(claim: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
         found, waiting, seen = [], [claim], set()
         while waiting:
             current = waiting.pop(0)
             if current["id"] not in seen:
                 seen.add(current["id"])
-                found += current["evidence"]
+                found += [(evidence, current["question_slug"]) for evidence in current["evidence"]]
                 waiting += [by_id[name] for name in current.get("premises", []) if name in by_id]
         return found
 
     cited = [(claim, pieces(claim)) for claim in claims]
     flagged = flagged_states(
-        project_root, config, [evidence["source_id"] for _claim, found in cited for evidence in found])
+        project_root, config, [evidence["source_id"] for _claim, found in cited for evidence, _slug in found])
     if not flagged:
         return []
     questions = sibling("question_status")
     directory = questions.questions_directory(project_root, config)
+
+    def reviews(slug: str) -> Any:
+        page = directory / f"{slug}.md"
+        frontmatter = (questions.load_frontmatter(page) if page.is_file() else None) or {}
+        return frontmatter.get("human_reviews") if frontmatter.get("status") == "answered" else None
+
     rows = []
     for claim, found in cited:
-        page = directory / f"{claim['question_slug']}.md"
-        frontmatter = (questions.load_frontmatter(page) if page.is_file() else None) or {}
-        reviews = frontmatter.get("human_reviews") if frontmatter.get("status") == "answered" else None
-        for index, evidence in enumerate(found):
+        for index, (evidence, slug) in enumerate(found):
             state_now = flagged.get(evidence["source_id"])
-            if state_now is None or covered(reviews, seen_items(evidence["source_id"], state_now)):
+            if state_now is None or any(
+                covered(reviews(name), seen_items(evidence["source_id"], state_now)) for name in {claim["question_slug"], slug}
+            ):
                 continue
             rows.append({
                 "claim_id": claim["id"], "evidence_index": index, "source_id": evidence["source_id"],

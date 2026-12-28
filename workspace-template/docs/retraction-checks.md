@@ -112,7 +112,10 @@ A managed research session reads the same records at each step, while the switch
 - Where the switch is on but the setting or the stored file cannot be read, the session pays for nothing and ends as
   `abstained`, `mechanical_failure`.
 - A worker that drafts or repairs is not shown a marked source. Where every permitted source is marked, the session
-  ends as `abstained`, `insufficient_evidence`, without a paid call.
+  ends as `abstained`, `insufficient_evidence`, without a paid call. A worker that repairs one claim of the claims file
+  still sees the quote that this claim holds now.
+- Where a draft was refused for its quotes and one of its sources is marked before the repair, the claims on that source
+  are left out of the repair. If no other quote failed, the session ends.
 - A look-up during a session does not end it. The next step reads the new answer.
 - An accepted review on an answered question counts, as at publication.
 
@@ -141,7 +144,8 @@ counts it under `accepted_by_review`. The answer export carries `accepted_notice
 ## Limits
 
 - The check covers works with a DOI that Crossref knows.
-- A research session asks Crossref nothing. It reads what is stored, so look up before a session.
+- A research session asks Crossref nothing. It reads what is stored, so look up before a session. A look-up that writes
+  in the very moment in which a session compares the workspace can still end it.
 - A notice that reaches Crossref after the last look-up is not seen until the next one.
 - A retraction that neither Crossref's notices nor the start of the title state is not seen.
 - Whoever can write to the workspace can delete or edit `sources/retractions.jsonl`, the sources and
