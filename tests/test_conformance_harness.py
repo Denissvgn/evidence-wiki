@@ -3705,6 +3705,9 @@ def test_a_vector_reads_its_time_zones_from_tzdata_whatever_database_and_cache_t
 
 def test_a_replay_lets_a_zone_come_from_tzdata_and_refuses_one_from_the_system_database(tmp_path, monkeypatch):
     pytest.importorskip("tzdata")
+    # Unmeasured replay processes: coverage resolving a newly run file inside a call would count as the call's read.
+    for name in ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START"):
+        monkeypatch.delenv(name, raising=False)
     system = [place for place in ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo")
               if os.path.isfile(os.path.join(place, "Europe", "Paris"))][:1]
     scripts = tmp_path / "scripts"
