@@ -135,7 +135,7 @@ def one(evidence_text, claim_text, quoted, **options):
         ("It rose by 5 pp in May.", "It rose by 5", ["quote_cuts_number"]),
         ("It rose by 5‰ in May.", "It rose by 5", ["quote_cuts_number"]),
         ("It fell by a factor of 10⁻³ in all.", "It fell by a factor of 10", ["quote_may_cut_number"]),
-        ("It is called model-3 and has 10⁻³ of it.", "IT is called model", []),
+        ("It is called model-3 and has 10⁻³ of it.", "IT is called model", ["quote_cuts_word"]),
         ("2.4 degrees in May it was.", "4 degrees in May", ["quote_cuts_number"]),
         ("1 200 francs were paid.", "200 francs were paid", ["quote_may_cut_number"]),
         ("It fell by a factor of 10^-3 in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
@@ -147,8 +147,16 @@ def one(evidence_text, claim_text, quoted, **options):
         ("It cost $5-$10 in the whole year.", "$10 in the whole year", ["quote_may_cut_number"]), ("Sales rose by 5% to 412 million euros.", "Sales rose by 5%", []), ("Sales rose by 5% to $412 million in all.", "$412 million in all", []), ("It had 5 cars and 10% in the whole year.", "10% in the whole year", []),
         ("It fell to a low. -10% in the whole year", "-10% in the whole year", []), ("The plan costs 5-million euros in all.", "The plan costs 5", ["quote_cuts_number"]),
         # The mark of a footnote is one in a normalized text too.
-        ("We saw this in the US¹ and more.", "WE SAW this in the US", []), ("We saw this in the US¹ and more.", "We saw this\nin the US", []), ("We saw this in the US¹² and more.", "WE SAW this in the US", []), ("In all 45¹ people came late.", "IN ALL there were 45", ["quote_not_found"]), ("In May they had 45¹ people.", "IN MAY they had 45", []),
+        ("We saw this in the US¹ and more.", "WE SAW this in the US", []), ("We saw this in the US¹ and more.", "We saw this\nin the US", []), ("We saw this in the US¹² and more.", "WE SAW this in the US", []), ("In all 45¹ people came late.", "IN ALL there were 45", ["quote_not_found"]), ("In May they had 45¹ people.", "IN MAY they had 45", ["quote_may_cut_number"]),
         ("It is 5 km² of land in all.", "IT IS 5 KM", ["quote_cuts_word"]), ("It has 10² parts in all.", "IT HAS 10", ["quote_cuts_number"]), ("We saw this in the US¹ and more.", "WE SAW this in the US and more", ["quote_not_found"]), ("We saw this in the US1 and more.", "WE SAW this in the US", ["quote_cuts_word"]),
+        ("The authors¹² saw\nthat it rose in 2019¹³ and more.", "The authors¹² saw that it rose in 2019", ["quote_may_cut_number"]), ("The authors¹² saw\nthat it rose in 2019¹³ and more.", "The authors12 saw that it rose in 2019", ["quote_may_cut_number"]),
+        ("The US¹² saw a risk—smokers had\na lower one—in 2019.¹³ However, it fell.", "smokers had a lower one-in 2019", []), ("The US¹² saw that\nit rose in 2019.¹³ However, it fell.", "The US12 saw that it rose in 2019", []),
+        ("They say the rate of insects fell. Later the rate of insects12 fell.", "the rate of insects", ["quote_ambiguous"]),
+        ("They say it is ineffective there. Here it is an effective12 drug.", "effective", ["quote_short"]),
+        # Two dashes that each end a line leave the signs out of step with the form without them.
+        ("—\n–\n\nIt was mea-\nsured in a2 people here.", "measured in a", ["quote_cuts_word"]), ("—\n\nIt was mea-\nsured in insects12 here.", "measured in insects", []),
+        # A Japanese dot between two digits is a decimal point, or parts a list.
+        ("物価は前年より２・４％上昇したと発表した。", "４％上昇したと発表した", ["quote_may_cut_number"]), ("今年は1・2年生が参加したという発表だった。", "今年は1", ["quote_short", "quote_may_cut_number"]),
         ("It fell by a factor of 10³ in all.", "It fell by a factor of 10", ["quote_cuts_number"]),
         ("It took about 3½ hours in all.", "It took about 3", ["quote_cuts_number"]),
         ("It rose by 5 ppl in May.", "It rose by 5", []),
@@ -378,6 +386,16 @@ def test_a_whole_place_is_found_behind_many_cut_ones():
         ("x1 ", "", "1", ["quote_cuts_word"]),
         ("e\u0301 ", "then e is it", "e", ["quote_short"]),
         ("e\u0301 ", "", "e", ["quote_cuts_word"]),
+        ("insects12a ", "all insects12 fell", "insects", ["quote_short"]),
+        ("insects12a ", "", "insects", ["quote_cuts_word"]),
+        ("in 2019.5 km ", "in 2019.13 However", "in 2019", ["quote_short"]),
+        ("in 2019.5 km ", "in 2019.13 However", "IN 2019", ["quote_short"]),
+        ("in 2019.5 km ", "", "IN 2019", ["quote_cuts_number"]),
+        ("risk-takers ", "the risk\u2014takers", "RISK", ["quote_short"]),
+        ("risk-takers ", "", "RISK", ["quote_cuts_word"]),
+        ("2019\u00b9\u00b3 ", "", "2019", ["quote_ambiguous", "quote_short", "quote_may_cut_number"]),
+        ("1.2 \u00d7 10\u2076 ", "", "of  1.2", ["quote_not_found"]),
+        ("of 1.2 \u00d7 10\u2076 ", "", "of  1.2", ["quote_cuts_number"]),
     ):
         assert one(cut * 3_000 + rest, "x", quoted) == expected, (cut, quoted)
     assert one("x1 " * 5_000, "x", "x1 " * 30 + "x") == ["quote_cuts_word"]
@@ -442,6 +460,19 @@ def test_a_quote_holds_all_of_a_number_with_large_signs():
 def test_the_quick_search_finds_the_same_whole_places():
     choose = random.Random(3)  # noqa: S311
     pieces = [
+        "non-",
+        "-19",
+        "\u2011",
+        "−2",
+        "<",
+        "~",
+        "^6",
+        "+",
+        "×10⁶",
+        "·",
+        "・",
+        " per\ncent",
+        "\u00ad",
         "12",
         "12.4",
         ".",
@@ -492,6 +523,58 @@ def test_the_quick_search_finds_the_same_whole_places():
             quick = C._whole_place(needle, text.isascii()).match(text, at) is not None
             assert quick is (C._cut(text, at, at + len(needle)) is None), (text, needle, at)
             at = text.find(needle, at + 1)
+
+
+NOTED = [
+    "insects12", "insects¹²", "the US¹", "in 2019.13 However", "in 2019.13 km", "2019¹³", "45.¹³", "10⁶", "1.2 × 10⁶", "Ca²⁺", "\n1Excludes", "¹Excludes",
+    "cities1,2", "cities¹,²", "risk—", "risk—\n", "–5", "5–10", "non-", "mea-\n", "—12", "insects¹²—", "<b>", ">5", " ", " ", "\n", ".", "smokers", "MW", "5€",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("own", list(C._APART))
+def test_a_text_may_hold_the_signs_itself(own):
+    text = f"The caf{own}e had 10⁶ cells of it. A{own} 2.4 degree rise was seen in insects12 {own} there."
+    assert one(text, "x", "4  degree rise") == ["quote_cuts_number"]
+    assert one(text, "x", "had  106 cells") == ["quote_cuts_number"]
+    assert one(text, "x", "was  seen in insects") == []
+    assert one(text, "x", f"insects12  {own} there") == []
+
+
+def test_the_signs_for_notes_and_dashes_change_no_place():
+    choose = random.Random(11)  # noqa: S311
+    compared = signed = 0
+    for _ in range(1_000):
+        text = C._Text("".join(choose.choice(NOTED) for _ in range(choose.randrange(1, 7))))
+        for step in range(3):
+            form, beside = text.form(step), text.beside(step)
+            if text.marked is None:
+                assert beside is None
+                continue
+            signed += 1
+            if beside is None:  # a few forms do not keep step, which is noticed
+                continue
+            compared += 1
+            assert all(other in (one, *C._APART, "\u00ad") for one, other in zip(form, beside, strict=True)), (text.raw, step)
+            start = choose.randrange(len(form))
+            needle = form[start : start + choose.randrange(1, 9)]
+            at = form.find(needle)
+            while at >= 0:
+                quick = C._whole_place(needle, beside.isascii(), True).match(beside, at) is not None
+                assert quick is (C._cut_beside(beside, needle, at) is None), (text.raw, step, needle, at)
+                at = form.find(needle, at + 1)
+    assert compared > 0.98 * signed > 1_000
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["¹,", "a¹", "¹a", "1¹", "—1", "—\n", "— ", "-a", "1·", "1^", ">1", "1,", "5 per ", "<a ", "<a =", "2019.1 ", "2019.1, 1 ", "2019.1 (", "insects12 ", "45.¹³ "],
+)  # fmt: skip
+def test_signs_beside_words_and_numbers_take_no_time(unit):
+    text = unit * (200_000 // len(unit)) + "¹⁺ We saw 12.4 degrees in May."
+    started = time.process_time()
+    for quoted in ("4  degrees in May", unit.strip()[:2], unit.strip()[-1]):
+        one(text, "x", quoted)
+    assert time.process_time() - started < 20
 
 
 def test_quotes_agree_with_the_verdict_on_one_quote():

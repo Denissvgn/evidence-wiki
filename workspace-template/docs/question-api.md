@@ -436,28 +436,62 @@ Quote form: verification normalizes whitespace and case, then checks containment
 against the cited normalized record body, scoped to the `location_hint` anchor
 when one is declared. The quote must also stand there whole. A quote that starts
 or ends inside a number or a word is `quote_cut`, as "4 degrees" from "2.4
-degrees" or "effective" from "ineffective". A sign, percent sign or scale word
-that the quote leaves out cuts the number, too.
+degrees" or "effective" from "ineffective". Where a text can be read both ways,
+the quote is cut. Then quote more of the text.
 
 - A quote that stands whole somewhere in the place it names is not cut, also if
   it stands cut elsewhere.
-- A raised digit directly beside a digit makes another number, and so does a
-  lowered one, in both directions: "106 cells" from "10⁶ cells", "10⁶ cells"
-  from "106 cells", "112" from "¹12", "log102" from "log₁₀2" and "10−6" from
-  "10⁻⁶" are `quote_cut` (`number`). Beside letters or a full stop only, it
-  changes nothing: "CO2" and "CO₂".
+- The entry carries `cut`: `number` or `word`, with a `message` and a
+  `remediation` that hold no text of the source.
+- A quote cuts a number (`number`) if it leaves out
+  - some of its digits, also behind a decimal point or thousands sign. Those are
+    `.`, `,` and `'`, and between two digits also `·`, `．`, `，`, `٫` and `٬`:
+    "4%" from "2·4%";
+  - its percent sign, or its percent, point or scale word: "5" from "5 million".
+    A note behind the word or a line break in it changes nothing: "5 million¹";
+  - a sign directly in front of it, of its currency or of its decimal point: a
+    minus sign or a hyphen, `<`, `>`, `≤`, `≥`, `≈`, `~`, `±`, `^`, or `%` as in
+    "%12,5": "1% of patients" from "<1% of patients";
+  - a `+` directly behind it: "65" from "65+";
+  - its power, or one side of a product with a power of ten: "10" from "10⁶",
+    "1.2" and "10⁶ cells" from "1.2 × 10⁶ cells";
+  - a raised or lowered digit behind a digit: "101" from "101₂".
+- A quote cuts a word (`word`) if it leaves out
+  - some of its letters, or a digit that is glued to it: "CO" from "CO2";
+  - what a hyphen joins to it: "smokers" from "non-smokers", "19 deaths" from
+    "COVID-19 deaths", "5" from "5-year";
+  - the power of a unit or of a single letter: "5 km" from "5 km²", "2.7 W m"
+    from "2.7 W m⁻²", "metres per second" from "metres per second²".
+- A raised or lowered digit makes another number than a plain one if it stands
+  directly beside a digit or behind the point of a number, in both directions:
+  "106 cells" from "10⁶ cells", "10⁶ cells" from "106 cells", "112" from "¹12",
+  "log102" from "log₁₀2", "10−6" from "10⁻⁶" and "45.13" from "45.¹³ However" are
+  `quote_cut` (`number`). Elsewhere it changes nothing: "CO2" and "CO₂", and
+  behind a year and its full stop "2019.13" and "2019.¹³".
 - This shows on records of PDF files, which hold "106" where the paper prints
   10⁶. The record is what is checked, and a quote must not repair it silently:
   quote what the record says. Where the record is wrong, a person corrects the
   record.
-- Web pages and PDFs often leave the number of a note or a source glued to what
-  it belongs to, as in "insects12" or "since 2019.13 However". Digits behind a
-  word of four or more letters that is no unit, and one to three digits behind a
-  year and its full stop, cut nothing. A small letter, a percent or scale word or
-  a currency behind such digits makes the year an amount: "1999" from "1999.95
-  euros" is cut.
-- The entry carries `cut`: `number` or `word`, with a `message` and a
-  `remediation` that hold no text of the source.
+- The number of a note cuts nothing. Web pages and PDFs often leave it glued to
+  what it belongs to. These digits are read as one:
+  - raised digits behind a word or number: "insects¹²", "45.¹³ However". Behind
+    10, behind a single digit, behind a unit and behind a single letter they are
+    a power. Directly behind another number `claim_checks` says
+    `quote_may_cut_number`;
+  - one to three plain digits behind a word of four or more letters that is no
+    unit: "insects12";
+  - one to three plain digits behind a year (1000 to 2099) and its full stop:
+    "since 2019.13 However". They are decimals if a small letter, a percent,
+    point or scale word, a currency, a unit such as MW or a sign such as ± comes
+    next, or if a currency or a colon stands in front: "1850" from "1850.5 MW" is
+    cut;
+  - raised digits in front of a word or number, and at the start of a line one or
+    two plain digits in front of a word of four or more letters that starts with
+    a capital: "¹Excludes people", "1Excludes people".
+- A dash is no hyphen and cuts nothing: "smokers had a lower risk" from "the
+  risk—smokers had a lower risk". Neither do two hyphens in a row, an arrow
+  ("->5"), and the dash of a range behind a sign, a currency or a full stop:
+  "10°C" from "5°–10°C", "10€" from "5€–10€", "5 p.m." from "9 a.m.–5 p.m.".
 - Only the retained text counts. Where it starts and where it ends cuts nothing.
   In a record that says it is incomplete, a quote that stands only cut in the
   retained text is `quote_cut` all the same, and its message says that it may
@@ -470,19 +504,40 @@ that the quote leaves out cuts the number, too.
   not checked. So `verified` does not show that such a quote stands whole.
 - `verified` means that the quote is not seen to cut a number or a word. Not
   seen are:
-  - a blank as a thousands separator: "200" from "1 200" (`claim_checks` says
-    `quote_may_cut_number`);
-  - a number in words with a hyphen: "four" from "Twenty-four";
-  - a sign written as a word or apart: "4 degrees" from "minus 4 degrees";
-  - a fraction: "2" from "1/2";
-  - a word broken by a hyphen at the end of a line: "effective" from "in-" and
-    "effective" on the next line;
-  - digits that belong to a longer name: "COVID" from "COVID19".
-- Some right quotes are `quote_cut`: a number with a letter or a unit glued to
-  it ("12" from a table footnote "12a", "5" from "5mg"), a year in front of a
-  word such as "millions" or "Percent" ("In 2020" from "In 2020 millions of
-  people fled"), and, in Korean, Arabic and Hebrew, a noun without its particle
-  or without the "and" in front of it. Quote more of the text.
+  - a blank as a thousands separator, the other number of a range, and the dot
+    `・` between two digits: "200" from "1 200", "5" from "5–10%"
+    (`claim_checks` says `quote_may_cut_number`);
+  - a plus sign in front and a tolerance behind: "5" from "+5" or from "5±2";
+  - a sign that stands apart or is a word: "5%" from "< 5%", "4 degrees" from
+    "minus 4 degrees";
+  - a minus sign directly behind a word of a script without blanks, such as
+    Japanese: "5.2%" from "前年比-5.2%";
+  - a unit, and a scale word that the check does not know: "5" from "5 km",
+    "3" from "3 mil";
+  - a fraction, a time and a ratio: "2" from "1/2", "1" from "1 1/2", "8" from
+    "8:30";
+  - a word broken at the end of a line, if the quote stands there as it is
+    written: "effective" from "in-" and "effective" on the next line;
+  - digits that belong to a longer name or version: "COVID" from "COVID19",
+    "2019" from "2019.3 Professional";
+  - a name that is joined by a dash or an underscore: "19 deaths" from "COVID–19
+    deaths", "CO" from "CO_2";
+  - a raised number that stands alone and is written plain in the quote: "12
+    People" from "¹² People".
+- Some right quotes are `quote_cut`. Quote more of the text:
+  - a number with a letter or a unit glued to it: "12" from a table footnote
+    "12a", "5" from "5mg";
+  - a note glued to a word of fewer than four letters or to a unit, and two notes
+    glued together: "sea" from "sea12", "miles" from "miles²", "cities" from
+    "cities1213";
+  - a note in plain digits behind a number that is no year, or behind a year and
+    a comma: "45" from "45.13 However", "In 2019" from "In 2019,13 the authors";
+  - a year in front of a word such as "millions" or "Percent": "In 2020" from "In
+    2020 millions of people fled";
+  - a number behind a dash that can be a minus sign: "12 km" from "the town –12
+    km north";
+  - in Korean, Arabic and Hebrew, a noun without its particle or without the
+    "and" in front of it.
 - A quote can also change its meaning without cutting anything, for example by
   leaving out a "not". That does not fail the entry.
 

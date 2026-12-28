@@ -436,6 +436,26 @@ def test_affiliation_numbers_are_still_no_part_of_an_author():
     ("It was 106 and 10⁶ there.", "10⁶ and 106", "number"),
     # The quote has the marks of notes that the record has, and stops before one.
     ("The authors¹² saw\nthat it rose in 2019¹³ and after.", "The authors¹² saw that it rose in 2019", None),
+    # Behind the point of a number they make another number, in both directions, and are no part of the number in front.
+    ("The mean age was 45.¹³ However, more is known.", "mean age was 45.13", "number"),
+    ("The mean age was 45.¹³ However, more is known.", "mean age was 45.13 However", "number"),
+    ("The mean age was 45,¹³ which is low.", "mean age was 45,13", "number"),
+    ("The mean age was 45.13 However, more is known.", "mean age was 45.¹³", "number"),
+    ("The mean age was 45.¹³ However, more is known.", "mean age was 45", None),
+    ("The mean age\nwas 45.¹³ However, more is known.", "mean age was 45", None),
+    ("The mean age\nwas 45.¹³ However, more is known.", "mean age was 45.", None),
+    ("The mean age\nwas 45,¹³ which is low.", "mean age was 45", None),
+    ("The mean age\nwas 45.¹³ However, more is known.", "mean age was 45.¹³", None),
+    ("The mean age\nwas 45.¹³ However, more is known.", "mean age was 45.¹", "number"),
+    # Behind a year they are the number of a note, however they are written, but not behind an amount.
+    ("The area declined since 2019.13 However, more is known.", "since 2019.¹³ However", None),
+    ("The area\ndeclined since 2019.¹³ However, more is known.", "area declined since 2019", None),
+    ("The fee was $2019.¹³ However, more is known.", "The fee was $2019.13", "number"),
+    # A digit that is left out behind a digit.
+    ("Given in base 101₂.", "in base 101", "number"),
+    ("Given\nin base 101₂.", "Given in base 101", "number"),
+    ("The PM₂.₅ levels rose.", "PM2.5 levels", None),
+    ("The PM2.5 levels rose.", "PM₂.₅ levels", None),
 ])
 def test_a_retyped_power_does_not_verify(tmp_path, body, quote, cut):
     records = Records(tmp_path / "workspace")
