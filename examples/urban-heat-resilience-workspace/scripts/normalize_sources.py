@@ -59,6 +59,14 @@ PDF_MAX_OUTPUT_CHARS = 20_000_000
 HTML_MAX_BYTES = 2_000_000
 HTML_EXTENSIONS = {".html", ".htm", ".xhtml"}
 HTML_SKIP_TAGS = {"script", "style", "nav", "noscript", "template", "svg", "iframe"}
+HTML_SHIFT_TAGS = {"sup", "sub"}
+HTML_MAX_OPEN_SHIFTS = 8
+# Formulas (MathML). A deeper one stays as read; what repeats it in another notation is left out of the text.
+HTML_MAX_FORMULA_DEPTH = 32
+HTML_MATH_ANNOTATIONS = {"annotation", "annotation-xml"}
+# Renderers of formulas show a copy of their own beside the MathML: KaTeX behind it, MathJax in front of it.
+HTML_COPY_BEHIND_FORMULA = "katex-html"
+HTML_COPY_AHEAD_OF_FORMULA = "mjx-math"
 HTML_BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt",
     "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",
@@ -244,6 +252,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 import _execution_evidence
 import _market_evidence
 import _qualified_packet
+import _raised_digits
 from _html_usability_profile import HTML_USABILITY_VERSION, evaluate_html_usability, valid_html_usability_version
 from _normalization_config import NormalizationConfigError, adapter_for_kind, normalization_config
 from _normalized_contract import (
@@ -1441,26 +1450,97 @@ def document_body(text: str) -> str:
     return text
 
 
+# "\textsuperscript{1}/\textsubscript{2}" is one half.
+LATEX_FRACTION_RE = re.compile(r"\\textsuperscript\s*\{(\d+)\}\s*(/|⁄)\s*\\textsubscript\s*\{(\d+)\}")
+LATEX_SUBSCRIPT_RE = re.compile(r"\\textsubscript\s*\{([^{}]*)\}")
+
+
+# Fractions of two plain numbers, "\frac{1}{2}" or "\frac12". One that has, or stands in, a script stays visible,
+# as does one inside another fraction or a root: "1/2" would be read as something else there. A written one stands
+# between these two noncharacters until the commands and braces around it are gone and its neighbours show.
+_LATEX_NUMBER = r"(?:\s*\{\s*(\d+(?:[.,]\d+)*)\s*\}|\s*(\d))"
+_LATEX_OPTION = r"\[[^\]]{0,64}\]"  # bounded, so that brackets that are never closed cost no more than closed ones
+FRACTION_OPEN, FRACTION_CLOSE = "\ufdd0", "\ufdd1"
+LATEX_GROUPS_RE = re.compile(
+    rf"(?P<fraction>(?P<script>[\^_]\s*)?\\(?:[tdc]?frac|nicefrac|sfrac)(?![A-Za-z])\*?(?:\s*{_LATEX_OPTION})?"
+    rf"{_LATEX_NUMBER}{_LATEX_NUMBER}(?!\s*[\^_]))"
+    r"|\\[\\{}]"
+    r"|(?P<open>(?P<holds>[\^_]\s*|\\(?:[a-z]*frac|[a-z]*binom|sqrt|textsu(?:per|b)script)\*?\s*"
+    rf"(?:{_LATEX_OPTION}\s*)?)?\{{)"
+    r"|(?P<close>\})"
+)
+LATEX_MARKED_FRACTION_RE = re.compile(
+    rf"(/[ \t]*)?{FRACTION_OPEN}([^{FRACTION_OPEN}{FRACTION_CLOSE}]*){FRACTION_CLOSE}(?=([ \t]*/)?)"
+)
+LATEX_FRACTION_BEHIND_DIGIT_RE = re.compile(rf"(?<=[\d⁰¹²³⁴⁵⁶⁷⁸⁹₀-₉]){FRACTION_OPEN}+(?=[\d(])")
+
+
+def write_latex_fractions(text: str) -> str:
+    pieces, done, groups, again = [], 0, [], -1
+    for token in LATEX_GROUPS_RE.finditer(text):
+        if token["open"]:
+            holds = "command" if (token["holds"] or "").startswith("\\") else "script" if token["holds"] else None
+            if again >= 0 and not text[again : token.start()].strip():
+                holds = "script"  # the second argument
+            again = -1
+            groups.append(holds or (groups[-1] and "script" if groups else None))
+        elif token["close"]:
+            if groups and groups.pop() == "command":
+                again = token.end()
+        elif token["fraction"] and not token["script"] and not (groups and groups[-1]):
+            top, bottom = token[3] or token[4], token[5] or token[6]
+            pieces += [text[done : token.start()], f"{FRACTION_OPEN}{top}/{bottom}{FRACTION_CLOSE}"]
+            done = token.end()
+    return "".join([*pieces, text[done:]])
+
+
+def set_latex_fractions(text: str) -> str:
+    """Take the marks off written fractions: brackets beside a "/", a blank where two numbers would run together."""
+    def bracketed(match: re.Match[str]) -> str:
+        fraction = f"({match[2]})" if match[1] or match[3] else match[2]
+        return f"{match[1] or ''}{FRACTION_OPEN}{fraction}{FRACTION_OPEN}"
+
+    text = LATEX_MARKED_FRACTION_RE.sub(bracketed, text)
+    return LATEX_FRACTION_BEHIND_DIGIT_RE.sub(" ", text).replace(FRACTION_OPEN, "")
+
+
+def shift_latex_digits(text: str, tag: str) -> str | None:
+    """The argument of a superscript or subscript command with raised or lowered digits, or ``None``."""
+    parts = [text.replace("{", "").replace("}", "")]
+    return parts[0] if _raised_digits.set_off(parts, 0, 1, tag, {}) else None
+
+
 def latex_to_plain(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"\$\$(.*?)\$\$", r"\1", text, flags=re.DOTALL)
     text = re.sub(r"\$(.*?)\$", r"\1", text, flags=re.DOTALL)
     text = re.sub(r"\\\[(.*?)\\\]", r"\1", text, flags=re.DOTALL)
     text = re.sub(r"\\\((.*?)\\\)", r"\1", text, flags=re.DOTALL)
-    text = re.sub(r"\\\\(?:\[[^\]]*\])?", "\n", text)
+    text = re.sub(rf"\\\\(?:{_LATEX_OPTION})?", "\n", text)
+    # "1\,000" is one number, with a narrow no-break space.
+    text = re.sub(r"(?<=\d)\\,(?=\d)", "\u202f", text)
+    text = write_latex_fractions(text)
 
     for symbol, replacement in LATEX_SYMBOLS.items():
         text = text.replace(symbol, replacement)
 
+    text = LATEX_FRACTION_RE.sub(lambda match: _latex_fraction(match), text)
     text = replace_known_inline_commands(text)
+    # Only digits make the command go; a subscript of letters stays as it is.
+    text = LATEX_SUBSCRIPT_RE.sub(lambda match: shift_latex_digits(match[1], "sub") or match[0], text)
     text = drop_known_commands(text)
     text = re.sub(r"\\begin\{[^{}]+\}", "\n", text)
     text = re.sub(r"\\end\{[^{}]+\}", "\n", text)
     text = re.sub(r"\\[a-zA-Z@]+(\*?)", lambda match: "\\" + match.group(0).lstrip("\\") if match.group(0) else "", text)
     text = text.replace("{", "").replace("}", "")
+    text = set_latex_fractions(text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return "\n".join(line.strip() for line in text.strip().splitlines()).strip()
+
+
+def _latex_fraction(match: re.Match[str]) -> str:
+    return f"{FRACTION_OPEN}{match[1]}{match[2]}{match[3]}{FRACTION_CLOSE}"
 
 
 def replace_known_inline_commands(text: str) -> str:
@@ -1497,6 +1577,8 @@ def replace_command_with_last_argument(text: str, command: str) -> str:
                 if next_result:
                     second_argument, end = next_result
         output.append(text[index : match.start()])
+        if command == "textsuperscript":
+            argument = shift_latex_digits(argument, "sup") or argument
         output.append(second_argument if second_argument is not None else argument)
         index = end
     return "".join(output)
@@ -1620,7 +1702,9 @@ def split_author_block(author_block: str) -> list[str]:
     authors: list[str] = []
     for part in parts:
         plain = metadata_to_plain(part)
-        plain = re.sub(r"\s*\d+(?:\s*[,;*]\s*\d+|\s*[*])*$", "", plain)
+        # The numbers of affiliations, plain or raised.
+        number = r"[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+"
+        plain = re.sub(rf"\s*{number}(?:\s*[,;*]\s*{number}|\s*[*])*$", "", plain)
         plain = re.sub(r"\s+", " ", plain).strip(" ,;")
         if not plain:
             continue
@@ -3026,6 +3110,11 @@ class HTMLContentExtractor(HTMLParser):
     Separate bounded classification observations retain actual text regions,
     protected examples, form signals, and incomplete-context qualifications
     without changing the extracted evidence or inferring CSS visibility.
+
+    Digits and signs in <sup> and <sub> are written raised and lowered, in the body text and the outline. An
+    element that is not closed before the next block stays as read. A <math> formula is written in one line that
+    keeps its parts apart, without its annotations; a broken one stays as read, without them, too. The copy of a
+    formula that KaTeX or MathJax show beside its MathML is left out. Blanks between elements are kept as one.
     """
 
     def __init__(self) -> None:
@@ -3041,6 +3130,22 @@ class HTMLContentExtractor(HTMLParser):
         self._heading_level: int | None = None
         self._heading_parts: list[str] = []
         self._classification = _HTMLClassificationCollector()
+        self.first_heading_as_read: str | None = None
+        self._open_shifts: list[tuple[str, int, int]] = []  # element, its first text chunk and first heading part
+        self._chunks_as_read: dict[int, str] = {}
+        self._heading_as_read: dict[int, str] = {}
+        self._raised_chunks: tuple[int, int] | None = None  # the last raised ones, which a fraction may start with
+        self._math_depth = 0
+        self._formula: list[_raised_digits.Element] = []  # the open elements; none if the formula stays as read
+        self._formula_start = 0, 0  # its first text chunk and first heading part
+        self._annotation_depth = 0
+        self._apart = False  # what comes next would be read as a part of the formula before it
+        self._blank_skipped = False  # blanks between two elements, of which one is kept before the next text
+        self._line_due = False  # a heading, which is a block, started or ended since the last text
+        self._heading_line: int | None = None  # the chunk of a line written for one
+        self._copy: list[Any] | None = None  # the open copy of a formula: element, depth, kind, start, ``_apart``
+        self._copy_ahead: tuple[int, int, int, int] | None = None  # a copy whose MathML may still come
+        self._formula_end: int | None = None
 
     def feed(self, data: str) -> None:
         self._classification.begin(data)
@@ -3053,12 +3158,22 @@ class HTMLContentExtractor(HTMLParser):
             return
         if self._skip_depth:
             return
+        if tag in HTML_BLOCK_TAGS:
+            self._end_runs()
+        else:
+            if tag in HTML_SHIFT_TAGS:
+                del self._open_shifts[: -(HTML_MAX_OPEN_SHIFTS - 1)]  # a page that never closes them costs no more
+                self._open_shifts.append((tag, len(self.text_chunks), len(self._heading_parts)))
+            if self._math_depth or tag.rpartition(":")[2] == "math":
+                self._open_in_formula(tag, attrs)
+            self._open_copy(tag, attrs)
         if tag == "title":
             self._in_title = True
             return
         if tag in {"h1", "h2", "h3"}:
             self._flush_heading()
             self._heading_level = int(tag[1])
+            self._line_due = True
             return
         if tag == "a":
             href = next((value for name, value in attrs if name == "href" and value), None)
@@ -3070,11 +3185,17 @@ class HTMLContentExtractor(HTMLParser):
             if attributes.get("name", "").lower() == "description" and attributes.get("content", "").strip():
                 self.meta_description = " ".join(attributes["content"].split())
         if tag in HTML_BLOCK_TAGS:
-            self.text_chunks.append("\n")
+            self._break_line()
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
         self._classification.end(tag)
+        if tag in HTML_SHIFT_TAGS and not self._skip_depth:
+            self._open_shifts.pop()  # an empty element holds no digits
+        if self._math_depth and not self._skip_depth:
+            self._close_in_formula(tag)
+        if self._copy is not None and not self._skip_depth:
+            self._close_copy(tag)
         if tag in HTML_SKIP_TAGS:
             self._skip_depth = max(0, self._skip_depth - 1)
 
@@ -3087,34 +3208,239 @@ class HTMLContentExtractor(HTMLParser):
             return
         if self._skip_depth:
             return
+        if tag in HTML_BLOCK_TAGS:
+            self._end_runs()
+        else:
+            if tag in HTML_SHIFT_TAGS:
+                self._close_shift(tag)
+            if self._math_depth:
+                self._close_in_formula(tag)
+            if self._copy is not None:
+                self._close_copy(tag)
         if tag == "title":
             self._in_title = False
             return
         if tag in {"h1", "h2", "h3"}:
             self._flush_heading()
+            self._line_due = True
             return
         if tag in HTML_BLOCK_TAGS:
-            self.text_chunks.append("\n")
+            self._break_line()
 
     def handle_data(self, data: str) -> None:
         self._classification.data(data)
-        if self._skip_depth or not data.strip():
+        if self._skip_depth:
+            return
+        if not data.strip():
+            # In a formula blanks only lay out the source. Elsewhere they part words and numbers: "<b>10</b> <b>20</b>".
+            self._blank_skipped = self._blank_skipped or not self._math_depth
             return
         if self._in_title:
             self.title_parts.append(data)
             return
+        if not self._annotation_depth:
+            self._keep_blank(data)
+        index = len(self.text_chunks)
+        if self._annotation_depth:  # it repeats the formula, in a notation that reads as other numbers
+            if self._heading_level is not None:
+                self._heading_as_read[len(self._heading_parts)] = data
+                self._heading_parts.append("")
+            self._chunks_as_read[index] = data
+            self.text_chunks.append("")
+            return
         if self._heading_level is not None:
             self._heading_parts.append(data)
+        if self._apart:
+            self._apart = False
+            if _raised_digits.reads_on(data[:1]):
+                self._chunks_as_read[index] = data
+                data = " " + data
+        if self._formula:
+            self._formula[-1].parts.append(index)
         self.text_chunks.append(data)
+
+    def _end_runs(self) -> None:
+        """Nothing raised, lowered or of a formula goes on into another block: what is open there was not closed."""
+        self._open_shifts.clear()
+        self._raised_chunks = None
+        self._math_depth = self._annotation_depth = 0
+        self._formula = []
+        self._apart = False
+        self._copy = self._copy_ahead = self._formula_end = None
+
+    def _break_line(self) -> None:
+        """The line of a block tag."""
+        self._drop_heading_line()
+        self._line_due = False
+        self.text_chunks.append("\n")
+
+    def _drop_heading_line(self) -> None:
+        """A heading's line that nothing has followed, but an empty formula or a left out copy, gives way to another."""
+        if self._heading_line is not None and self._only_blanks(self._heading_line + 1, len(self.text_chunks)):
+            self.text_chunks[self._heading_line] = ""
+        self._heading_line = None
+
+    def _keep_blank(self, data: str = "") -> None:
+        """What parts the last text from the next one, ``data``: one blank for those that stood between them, and the
+        line of a heading where none is written yet. Normalizing collapses what is too much.
+        """
+        line_in_data = "\n" in data[: len(data) - len(data.lstrip())]
+        if line_in_data:
+            self._drop_heading_line()
+        if self._line_due:
+            self._line_due = False
+            before = next((chunk for chunk in reversed(self.text_chunks) if chunk not in ("", " ")), "")
+            if before and not line_in_data and "\n" not in before[len(before.rstrip()) :]:
+                self._heading_line = len(self.text_chunks)
+                self._chunks_as_read[self._heading_line] = ""
+                self.text_chunks.append("\n")
+        if self._blank_skipped:
+            self._blank_skipped = False
+            self._chunks_as_read[len(self.text_chunks)] = ""  # the classification of a page reads none
+            self.text_chunks.append(" ")
+
+    def _open_copy(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._copy is not None:
+            self._copy[1] += tag == self._copy[0]
+            return
+        attributes = dict(attrs)
+        classes = (attributes.get("class") or "").split() if tag == "span" else []
+        behind = HTML_COPY_BEHIND_FORMULA in classes
+        hidden_line = tag == "nobr" and attributes.get("aria-hidden") == "true"  # MathJax 2
+        if behind or hidden_line or HTML_COPY_AHEAD_OF_FORMULA in (tag, *classes):
+            self._keep_blank()
+            self._copy = [tag, 1, behind, (len(self.text_chunks), len(self._heading_parts)), self._apart]
+
+    def _close_copy(self, tag: str) -> None:
+        element, depth, behind, (first, heading_first), apart = self._copy
+        if tag != element:
+            return
+        self._copy[1] = depth - 1
+        if depth > 1:
+            return
+        self._copy = None
+        copy = first, len(self.text_chunks), heading_first, len(self._heading_parts)
+        if not behind:
+            self._copy_ahead = copy
+        elif self._formula_end is not None and self._only_blanks(self._formula_end, first):
+            self._leave_out(*copy)
+            self._apart = apart
+            self._formula_end = None  # a formula has one copy
+
+    def _only_blanks(self, start: int, end: int) -> bool:
+        return all(self.text_chunks[index] in ("", " ") for index in range(start, end))
+
+    def _leave_out(self, first: int, end: int, heading_first: int, heading_end: int) -> None:
+        """Store nothing of these chunks. The classification of a page still reads them."""
+        for parts, start, stop, as_read in (
+            (self.text_chunks, first, end, self._chunks_as_read),
+            (self._heading_parts, heading_first, heading_end, self._heading_as_read),
+        ):
+            for index in range(start, stop):
+                as_read.setdefault(index, parts[index])
+                parts[index] = ""
+
+    def _open_in_formula(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        name = tag.rpartition(":")[2]  # also "mml:math"
+        if not self._math_depth:
+            self._keep_blank()
+            self._math_depth = 1
+            self._formula = [_raised_digits.Element(name)]
+            self._formula_start = len(self.text_chunks), len(self._heading_parts)
+            return
+        if name == "math":
+            self._math_depth += 1
+        if name in HTML_MATH_ANNOTATIONS:
+            self._annotation_depth += 1
+        elif not self._annotation_depth and self._formula and tag not in HTML_VOID_TAGS:
+            if len(self._formula) >= HTML_MAX_FORMULA_DEPTH:
+                self._formula = []
+                return
+            element = _raised_digits.Element(name, attrs)
+            self._formula[-1].parts.append(element)
+            self._formula.append(element)
+
+    def _close_in_formula(self, tag: str) -> None:
+        name = tag.rpartition(":")[2]
+        if name in HTML_MATH_ANNOTATIONS:
+            self._annotation_depth = max(0, self._annotation_depth - 1)
+            return
+        if name == "math":
+            self._math_depth -= 1
+            if not self._math_depth:
+                # Every element inside was closed, and the formula has a line that a copy would repeat.
+                written = len(self._formula) == 1 and self._write_formula(self._formula[0])
+                self._formula_end = len(self.text_chunks) if written else None
+                self._formula, self._annotation_depth, self._copy_ahead = [], 0, None
+                return
+        if self._annotation_depth or not self._formula:
+            return
+        if self._formula[-1].name == name:
+            self._formula.pop()
+        elif any(element.name == name for element in self._formula):
+            self._formula = []
+
+    def _write_formula(self, formula: _raised_digits.Element) -> bool:
+        """Write a formula in its line. ``False`` if it has none: it is broken, or holds no text."""
+        written = _raised_digits.formula_text(formula, self.text_chunks)
+        first, heading_first = self._formula_start
+        text = "" if written is None else _raised_digits.visible(written.text)
+        if not text.strip():
+            return False
+        if self._copy_ahead is not None and self._only_blanks(self._copy_ahead[1], first):
+            self._leave_out(*self._copy_ahead)
+        if text == "".join(self.text_chunks[first:]):
+            return True
+        if written.leads:
+            before = next((self.text_chunks[i] for i in range(first - 1, -1, -1) if self.text_chunks[i]), "")
+            text = " " + text if before[-1:].isdigit() else text
+        # The line takes the place of the first chunk, so that every chunk keeps its place.
+        for parts, start, as_read in (
+            (self.text_chunks, first, self._chunks_as_read),
+            (self._heading_parts, heading_first, self._heading_as_read),
+        ):
+            for index in range(start, len(parts)):
+                as_read.setdefault(index, parts[index])
+                parts[index] = "" if index > start else text
+        self._apart = written.trails
+        return True
+
+    def _close_shift(self, tag: str) -> None:
+        opened = next((i for i in range(len(self._open_shifts) - 1, -1, -1) if self._open_shifts[i][0] == tag), None)
+        if opened is None:
+            return
+        _, first, heading_first = self._open_shifts[opened]
+        del self._open_shifts[opened:]
+        _raised_digits.set_off(
+            self._heading_parts, heading_first, len(self._heading_parts), tag, self._heading_as_read
+        )
+        chunks = first, len(self.text_chunks)
+        if not _raised_digits.set_off(self.text_chunks, *chunks, tag, self._chunks_as_read):
+            return
+        if tag == "sup":
+            self._raised_chunks = chunks
+        elif self._raised_chunks is not None:
+            _raised_digits.join_fraction(self.text_chunks, self._raised_chunks, chunks)
+
+    def chunks_as_read(self) -> list[str]:
+        """The text chunks with the digits as the page has them, which the classification of a page reads."""
+        if not self._chunks_as_read:
+            return self.text_chunks
+        return [self._chunks_as_read.get(index, chunk) for index, chunk in enumerate(self.text_chunks)]
 
     def _flush_heading(self) -> None:
         if self._heading_level is None:
             return
         heading = " ".join(" ".join(self._heading_parts).split())
+        if self.first_heading_as_read is None:  # which stands even where the outline gets no line from it
+            parts = [self._heading_as_read.get(index, part) for index, part in enumerate(self._heading_parts)]
+            self.first_heading_as_read = " ".join(" ".join(parts).split()) or None
         if heading and len(self.outline) < HTML_MAX_OUTLINE_ENTRIES:
             self.outline.append((self._heading_level + 1, heading))
         self._heading_level = None
         self._heading_parts = []
+        self._heading_as_read = {}
+        self._open_shifts.clear()
 
     def goahead(self, end: bool) -> None:
         """Qualify residual markup after base closure assembles deferred input."""
@@ -3330,10 +3656,11 @@ def normalize_html_record(project_root: Path, record: dict[str, Any]) -> Normali
         extractor.feed(text)
         extractor.close()
         body_text = normalize_html_body_text(extractor.text_chunks)
+        text_as_read = normalize_html_body_text(extractor.chunks_as_read())
     except Exception as exc:  # html.parser is lenient; guard against pathological input
         parse_failed = True
         warnings.append(f"{raw_path}: malformed HTML markup ({exc}); degraded to tag-stripped text")
-        body_text = normalize_html_body_text([strip_html_tags(text)])
+        body_text = text_as_read = normalize_html_body_text([strip_html_tags(text)])
     if extractor.unbalanced_skip_tags:
         warnings.append(f"{raw_path}: malformed HTML markup (unbalanced script/style/nav tags)")
 
@@ -3345,7 +3672,9 @@ def normalize_html_record(project_root: Path, record: dict[str, Any]) -> Normali
         title_confidence = "low" if first_heading else "none"
         warnings.append(f"{raw_path}: no <title> element; title inferred from {'first heading' if first_heading else 'file name'}")
     context = extractor.classification_context(degraded=parse_failed or bool(read_warnings))
-    unusable_reasons = html_unusable_evidence_reasons(title, body_text, text, context=context)
+    # What makes a page unusable is judged on its digits as read, whatever way they are written in the record.
+    title_as_read = title if title_confidence == "high" else extractor.first_heading_as_read or PurePosixPath(raw_path).stem
+    unusable_reasons = html_unusable_evidence_reasons(title_as_read, text_as_read, text, context=context)
     classification_version = HTML_USABILITY_VERSION if text or not read_warnings else None
     if unusable_reasons:
         set_record_unusable_evidence(record, [*record_unusable_evidence_reasons(record), *unusable_reasons])

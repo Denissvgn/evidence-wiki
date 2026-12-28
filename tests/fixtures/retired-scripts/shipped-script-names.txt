@@ -98,6 +98,7 @@ _publication_context.py
 _publication_usage.py
 _qualified_packet.py
 _question_dependencies.py
+_raised_digits.py
 _record_artifacts.py
 _request_kinds.py
 _request_scope.py

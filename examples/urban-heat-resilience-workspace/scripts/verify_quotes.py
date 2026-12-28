@@ -63,8 +63,10 @@ _RESULT_QUOTE_CUT = "quote_cut"
 # Message and remediation for each thing a quote can cut. Neither holds text of the source.
 _QUOTE_CUT_ADVICE = {
     "number": (
-        "The quote starts or ends inside a number, or leaves out its sign, percent sign or scale word.",
-        "Quote the whole number with its sign, percent sign and scale word, then rerun quote verification.",
+        "The quote starts or ends inside a number, leaves out its sign, percent sign or scale word, or has digits "
+        "beside a number raised or lowered where the source has them plain, or the other way round, as 106 and 10⁶.",
+        "Quote the whole number with its sign, percent sign and scale word, its digits raised, lowered or plain as "
+        "the source has them, then rerun quote verification.",
     ),
     "word": (
         "The quote starts or ends inside a word.",

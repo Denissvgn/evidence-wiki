@@ -349,13 +349,96 @@ Sources classified as `html` (`.html`, `.htm`, `.xhtml`) are normalized with `ex
 - `<h1>`–`<h3>` headings become the outline (capped at 80 entries);
 - visible body text becomes the extracted text — content inside `script`, `style`, `nav`, `noscript`, `template`, `svg`, and `iframe` is dropped;
 - absolute `http(s)` URLs from `<a href>` become the links section (capped at 100);
-- `<meta name="description">` becomes the abstract when present.
+- `<meta name="description">` becomes the abstract when present;
+- digits in `<sup>` and `<sub>` stay raised and lowered, see below;
+- blanks between two elements are kept as one blank, and a heading stands on
+  lines of its own, so that words and numbers do not run together.
 
 Boundaries: extraction is deterministic and local-only. There is no JavaScript rendering and no remote asset fetching; a page that requires JS to render its content yields whatever static text is present. Files larger than 2 MB (`HTML_MAX_BYTES`) are truncated with a parse warning. Malformed markup degrades to body-text-with-warnings, never a crash. Single-file pages and arXiv HTML-format papers are both supported.
 
 The extraction reader uses a bounded read with one extra byte to detect
 truncation. The raw HTML file stays intact; fingerprinting still covers its
 complete contents.
+
+### Raised and lowered digits
+
+`10<sup>6</sup>` is not 106. The text of a web page, a Word document and a LaTeX
+source therefore keeps raised and lowered digits as the characters of Unicode:
+10⁶, CO₂, m s⁻¹, insects¹².
+
+| Source | What is read |
+|--------|--------------|
+| HTML | `<sup>` and `<sub>`, also with a link inside |
+| Word (`.docx`) | runs set to superscript or subscript; neighbouring runs of one kind are one text |
+| HTML formulas | `<math>`, see below |
+| LaTeX | `\textsuperscript{}`, `\textsubscript{}`, fractions of two plain numbers, `\,` between digits |
+
+This applies to a text of digits, signs, commas, full stops, dashes and blanks.
+The digits and signs change, the rest stays. A dash between two digits is a
+range and stays. A fraction such as `<sup>1</sup>/<sub>2</sub>` is written `1/2`,
+with a blank behind a number in front of it. Every other text stays as read:
+`5th`, `[3]`, `12a`, `™`, `°`.
+
+A `<math>` formula of a web page (MathML, as arXiv and Wikipedia have it, also
+with a prefix such as `mml:`) is written in one line that keeps its parts apart:
+
+| Formula | Stored as |
+|---------|-----------|
+| power and index | `10⁶`, `x²`, `2^n`, `2^(n−1)`, `T_max`; a prime or a star stays glued |
+| fraction | `1/2`, `(a+b)/2` |
+| root | `√2`, `√(a+b)`, `³√8` |
+| under, over, table | the parts with a blank between them |
+
+`annotation` and `annotation-xml` are left out: they repeat the formula in
+another notation. A formula that is not closed before the next paragraph or
+cell, is nested more than 32 deep or has the wrong number of parts is stored as
+read, without its annotations. The line does not show the layout of a formula.
+
+An invisible operator (U+2061 to U+2064) is written as nothing, or as a blank
+between two digits. KaTeX and MathJax show a copy of a formula beside its
+MathML; the copy is left out where the MathML stands directly beside it (spans of
+class `katex-html` or `mjx-math`, `mjx-math` elements, and the hidden `nobr` of
+MathJax 2).
+
+In LaTeX, `\frac`, `\tfrac`, `\dfrac`, `\cfrac`, `\nicefrac` and `\sfrac` of two
+plain numbers are `1/2`, with a blank where a number would run into it and
+brackets beside a `/`. `1\,000` keeps a narrow no-break space. Other fractions,
+`\sqrt`, `\num` and `\SI` stay as commands, as does a fraction that has or
+stands in an exponent or an index, or stands in another fraction or a root.
+
+Not covered:
+
+- PDF files, whose text does not say how large a sign is, so that raised digits
+  read as plain ones;
+- powers and indices of LaTeX formulas stay as `10^6` and `CO_2`;
+- in web pages: `mmultiscripts` (as for isotopes), the brackets of `mfenced`, a
+  root index that is not digits, and formulas that are pictures;
+- a copy of a formula that does not stand directly beside its MathML, and the
+  copies of other renderers, which are stored as they read;
+- a power in a power in `<sup>`, as `10<sup>10<sup>6</sup></sup>`, of which only
+  the inner one is raised;
+- raised text that comes from a style, in Word or in CSS, and HTML elements that
+  are not closed before the next paragraph or cell, whose digits read as plain
+  ones;
+- raised and lowered letters.
+
+A record that was normalized before keeps its text and its hash until its source
+changes or is normalized again with `--force`. To get the digits of a source:
+
+```bash
+python3 scripts/normalize_sources.py --source-id SOURCE_ID --force
+python3 scripts/verify_quotes.py --slug SLUG   # for each answered question that cites it
+```
+
+A quote that was taken from the old text may then fail. `quote_cut` means its
+digits beside a number are plain where the record has them raised or lowered
+("106" for 10⁶). `quote_not_found` means the text around it changed, as `11/2`
+to `1 1/2`, `10-6` to `10⁻⁶`, `1020` to `10 20`, or a formula that no longer
+carries its TeX notation. Quote the new record, and have the claim reviewed
+again where strict mode asks for that. Beside letters only, nothing changes:
+"CO2" still verifies against CO₂. An orchestration order that is open while the
+tooling is upgraded compares its reused records with a new normalization:
+normalize them again with `--force` before you submit.
 
 ### HTML shell classification
 

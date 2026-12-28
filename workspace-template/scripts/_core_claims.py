@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -249,6 +250,10 @@ _RAISED_RUN = re.compile(f"[{_RAISED_DIGITS}]+")
 # Normalizing makes "US¹" to "us1". Where that hides a quote, the marks of footnotes are such signs, which belong to no word.
 _AS_MARKS = {ord(digit): chr(0xE000 + unicodedata.digit(digit)) for digit in _RAISED_DIGITS}
 _FROM_MARKS = {ord(sign): chr(unicodedata.digit(chr(digit)) + ord("0")) for digit, sign in _AS_MARKS.items()}
+_LOWERED_DIGITS = "₀₁₂₃₄₅₆₇₈₉"
+_SCRIPT_RUN = re.compile(f"[{_RAISED_DIGITS}]+|[{_LOWERED_DIGITS}]+")
+# Other plain digits for the raised and lowered ones. What is normalized from them differs only where one of these stood.
+_OTHER_DIGITS = {ord(digit): str((unicodedata.digit(digit) + 1) % 10) for digit in _RAISED_DIGITS + _LOWERED_DIGITS}
 _LAST_LETTERS = re.compile(r"[^\W\d_]+\Z")
 _UNITS_WITH_POWERS = re.compile(
     r"[^\W\d_]|[kcdmnµμh]m|ft|in|yd|mi|sec|min|hr|[kmµμ]g|ml|[km]w|k?pa|mol|hz|[kmgt]?ev|ha|px|pixels?|км|см|мм|дм|га|сек|кг"
@@ -440,6 +445,31 @@ class _Text:
         self._between: _BetweenNumbers | None = None
         self._markers: list[re.Match[str]] | None = None
         self._headings: list[tuple[re.Match[str], str]] | None = None
+        self._powers: tuple[tuple[int, ...], ...] | None = None
+
+    def powers(self, step: int) -> tuple[int, ...]:
+        """The places in a normalized form where the text, or the quote, has a raised or lowered digit beside a digit.
+
+        Normalizing makes "10⁶" to "106", "¹12" to "112" and "log₁₀2" to "log102", which say other numbers. A sign may
+        stand between, as in "10⁻⁶". Beside letters only, as in "CO₂", they change no number.
+        """
+        if step == 0:
+            return ()
+        if self._powers is None:
+
+            def other(run: re.Match[str]) -> str:
+                start, end = run.span()
+                start -= self.raw[max(0, start - 1) : start] in ("⁺", "⁻", "₊", "₋")
+                beside = self.raw[max(0, start - 1) : start].isdecimal() or self.raw[end : end + 1].isdecimal()
+                return run.group().translate(_OTHER_DIGITS) if beside else run.group()
+
+            changed = _SCRIPT_RUN.sub(other, self.raw)
+            forms = () if changed == self.raw else _core_quotes._quote_forms(changed)
+            self._powers = tuple(
+                tuple(place for place, pair in enumerate(zip(self.form(kind), form, strict=True)) if pair[0] != pair[1])
+                for kind, form in enumerate(forms)
+            ) or ((), (), ())
+        return self._powers[step]
 
     def form(self, step: int) -> str:
         if step == 0:
@@ -518,6 +548,10 @@ class _Part:
     def marked(self) -> _Part:
         """The same part of the text whose footnotes have signs of their own."""
         return _Part(self.index, self._text.marked, *self._raw[1:])
+
+    def powers(self, step: int) -> tuple[int, ...]:
+        """``_Text.powers`` of the form that ``region`` gives."""
+        return self._whole.powers(step)
 
     def region(self, step: int) -> tuple[str, int, int]:
         """A form that shows what stands beside the part, and where the part starts and ends in it.
@@ -771,14 +805,30 @@ class _Broken:
     wound: str
 
 
-def _occurrences(text: str, needle: str, start: int, end: int) -> tuple[list[int], tuple[int, str] | None]:
-    """The first two whole places of a passage, and its first cut place with what it cuts."""
+def _retypes(powers: tuple[int, ...], own: tuple[int, ...], start: int, length: int) -> bool:
+    """Whether a place and the quote differ in which digits beside a digit are raised or lowered: 10⁶ is not 106.
+
+    ``powers`` are the places of the text that have one, ``own`` those of the quote.
+    """
+    first = bisect_left(powers, start)
+    last = bisect_left(powers, start + length, first)
+    return last - first != len(own) or any(powers[first + index] - start != place for index, place in enumerate(own))
+
+
+def _occurrences(
+    text: str, needle: str, start: int, end: int, powers: tuple[int, ...], own: tuple[int, ...]
+) -> tuple[list[int], tuple[int, str] | None]:
+    """The first two whole places of a passage, and its first cut place with what it cuts.
+
+    What a place cuts shows in the form (``_cut``). Whether the quote retypes a power there shows only in text and
+    quote as written, which ``powers`` and ``own`` carry over.
+    """
     whole: list[int] = []
     broken: tuple[int, str] | None = None
     looked, at = 0, text.find(needle, start, end)
     while at >= 0 and len(whole) < 2:
         looked += 1
-        wound = _cut(text, at, at + len(needle))
+        wound = "number" if _retypes(powers, own, at, len(needle)) else _cut(text, at, at + len(needle))
         if wound is None:
             whole.append(at)
         elif broken is None:
@@ -866,19 +916,25 @@ def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_H
     more with other signs for these marks.
     """
     needles = _core_quotes._quote_forms(quote)
-    hit, broken = _look_up_in(source.texts, needles, part)
+    given = _Text(quote)
+    hit, broken = _look_up_in(source.texts, needles, given, part)
     if (
         hit is None
         and broken is not None
         and broken.step
         and any(_RAISED_RUN.search(text.raw) for text in source.texts)
     ):
-        hit, _ = _look_up_in([text.marked for text in source.texts], needles, None if part is None else part.marked)
+        marked = [text.marked for text in source.texts]
+        marked_part = None if part is None else part.marked
+        hit, _ = _look_up_in(marked, needles, given, marked_part)
+        if hit is None and given.marked.raw != quote:  # the quote has marks of its own, which take the same signs
+            signed = given.marked
+            hit, _ = _look_up_in(marked, _core_quotes._quote_forms(signed.raw), signed, marked_part)
     return hit, broken
 
 
 def _look_up_in(
-    texts: list[_Text], needles: tuple[str, str, str], part: _Part | None
+    texts: list[_Text], needles: tuple[str, str, str], given: _Text, part: _Part | None
 ) -> tuple[_Hit | None, _Broken | None]:
     broken: _Broken | None = None
     for step, needle in enumerate(needles):
@@ -891,7 +947,8 @@ def _look_up_in(
             form, start, end = (text.form(step), 0, len(text.form(step))) if part is None else part.region(step)
             if part is None and step and needle == needles[step - 1] and form == text.form(step - 1):
                 continue  # the text and the quote are the same as in the step before
-            whole, cut = _occurrences(form, needle, start, end)
+            powers = (text if part is None else part).powers(step)
+            whole, cut = _occurrences(form, needle, start, end, powers, given.powers(step))
             if whole:
                 places.append((index, form, whole))
             if cut is not None and broken is None:
