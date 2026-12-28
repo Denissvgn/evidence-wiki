@@ -12,12 +12,8 @@ from tests import test_execution_session as reference
 COVERAGE_GRANTS = {"coverage_session.examine", "coverage_observation.observe", "retrieval_operations.search"}
 
 
-def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **options):
-    """Run one session whose workers' output ``changes`` edits, and return what it retained.
-
-    It runs to its end, or until it has dispatched work with the purpose ``until``. ``admitted`` is called with the
-    workspace once the first draft is admitted, before anything else happens to it.
-    """
+def prepared(tmp_path, monkeypatch, changes, options):
+    """A session's workspace, policy and execution, with workers whose output ``changes`` edits."""
     root, policy, execution, context = reference.fixture.__wrapped__(tmp_path, monkeypatch, SimpleNamespace(param=options))
     for config_ref in {"researcher", "repairer"} & set(execution.executor._commands):
         command = execution.executor._commands[config_ref]
@@ -26,6 +22,16 @@ def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **option
             "output=json.loads(result.stdout); " + changes + "; print(json.dumps(output))")
         execution.executor._commands[config_ref] = (*command[:-1], wrapper)
     context = replace(context, grants=context.grants | COVERAGE_GRANTS)
+    return root, policy, execution, context
+
+
+def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **options):
+    """Run one session whose workers' output ``changes`` edits, and return what it retained.
+
+    It runs to its end, or until it has dispatched work with the purpose ``until``. ``admitted`` is called with the
+    workspace once the first draft is admitted, before anything else happens to it.
+    """
+    root, policy, execution, context = prepared(tmp_path, monkeypatch, changes, options)
 
     def retained_attempts(session):
         return [row["data"] for row in native.retained(session) if row["kind"] == "execution_attempt"]

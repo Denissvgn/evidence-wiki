@@ -1,6 +1,6 @@
 """A claim whose quote fails the quote check is repaired or abandoned before a review is paid for.
 
-A session refuses a draft with such a quote when it admits it. The claims here hold one all the same, as claims
+A session refuses a draft with such a quote when it admits it (test_refused_draft.py). The claims here hold one all the same, as claims
 do that were admitted before a check became stricter: the file is changed behind the admitted draft.
 """
 
@@ -73,9 +73,10 @@ def test_a_misquoted_question_costs_nothing_more_and_keeps_the_other_answer(tmp_
 
 def test_a_draft_that_cuts_its_quote_is_refused_before_any_review(tmp_path, monkeypatch):
     run = drive(tmp_path, monkeypatch,
-        f"output['proposal']['inventory']['claims'][0]['evidence'][0].update(quote={CUT!r})")
+        f"output['proposal']['inventory']['claims'][0]['evidence'][0].update(quote={CUT!r})", repair_cycles=0)
 
-    assert (run.final["outcome"], run.purposes) == ("abstained", ["generate"]), run.final
+    # Without a repair cycle the run ends after the one draft.
+    assert (run.final["outcome"], run.final["reason"], run.purposes) == ("abstained", "unsupported_claim", ["generate"])
 
 
 def beside(quote, slug="unavailable"):

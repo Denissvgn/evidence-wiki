@@ -90,15 +90,19 @@
   does a sign in front of such a point (".45" from "−.45"), and a soft hyphen
   inside a word cuts the word.
 - A managed research session refuses a worker's draft with a quote that does not
-  verify and ends as `abstained` after that one draft, without a repair. That was
-  so for a quote that was not found or ambiguous. It is new for a cut quote: such a
-  draft was admitted, reviewed and could be accepted. Workers are now told to quote
-  whole words and whole numbers. A claim that is already in the claims file and
-  does not verify is no longer sent to a reviewer: it gets a permitted repair,
-  which is told the quote and why it failed, or stays unanswered. No repair is
-  paid for where the worker was given no failing source. Admission no longer
-  refuses a draft for a claim that the claims file already holds unchanged, such
-  as one an earlier release admitted; that claim stays unaccepted.
+  verify, as a whole, and nothing of it reaches the claims file. That was so for a
+  quote that was not found or ambiguous. It is new for a cut quote: such a draft
+  was admitted, reviewed and could be accepted. Where the policy permits a repair,
+  the session no longer ends there: a repair worker is told which quotes failed
+  and drafts again, and the redraft is admitted and reviewed like any other. Each
+  redraft is a repair cycle and costs as one. Without a permitted repair the run
+  ends as `abstained`, as before. Workers are now told to quote whole words and
+  whole numbers. A claim that is already in the claims file and does not verify is
+  no longer sent to a reviewer: it gets a permitted repair, which is told the quote
+  and why it failed, or stays unanswered. No repair is paid for where the worker
+  was given no failing source. Admission no longer refuses a draft for a claim that
+  the claims file already holds unchanged, such as one an earlier release admitted;
+  that claim stays unaccepted.
 
 ### Fixed
 

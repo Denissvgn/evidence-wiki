@@ -59,6 +59,8 @@ GROUNDING_REASON = "strict_grounding_failed"
 UNRESOLVED = frozenset({"contested", "insufficient_evidence"})
 # So many characters of failing quotes are repeated to a worker. Its whole attempt is one journal record.
 NAMED_QUOTE_CHARACTERS = 16_384
+# So many bytes of its refused claims are shown to a worker again.
+REFUSED_CLAIM_BYTES = 49_152
 
 
 def current_gates(session, view, prepared, sources):
@@ -217,6 +219,38 @@ def grounding_defect(session, claims, source_ids):
             failed.append(row)
     return {"code": GROUNDING_REASON, "claim_ids": list(dict.fromkeys(row["claim_id"] for row in failed)),
         "failed_evidence": failed}
+
+
+def refused_draft(session, records, view, attempt_id, packets):
+    """The claims of a refused draft that a worker may see again, and which of their quotes were refused.
+
+    These are the claims of the draft's original. One goes back only if every source that it and its premises name is
+    among ``packets``, those permitted for the attempt: its words may come from any of them.
+    """
+    application = next(row["data"] for row in records if row["kind"] == "execution_application"
+        and row["data"]["attempt_id"] == attempt_id)
+    original = next(row for row in view["accounting"]["original_outcomes"] if row["original_id"] == application["original_id"])
+    slugs = {question["slug"] for question in original["questions"]}
+    given = [packet["source_id"] for packet in packets]
+    permitted, claims = set(), []
+    # A claims document names each premise before the claim that rests on it.
+    for claim in application["proposal"]["inventory"]["claims"]:
+        if {item["source_id"] for item in claim["evidence"]} <= set(given) and set(claim["premises"]) <= permitted:
+            permitted.add(claim["id"])
+            if claim["question_slug"] in slugs:
+                claims.append(claim)
+    strict = owner("_strict_evidence")
+    config = strict.configuration(session.root)
+    held = owner("_draft_admission").held_claims(
+        owner("_evidence_revision").capture_workspace(session.root), strict.resolve_policy(session.root, config))
+    # Admission judged what the claims file did not hold already.
+    return claims, grounding_defect(session, [claim for claim in claims if claim not in held], given)
+
+
+def claims_shown_again(claims, defect):
+    """All the claims where they fit, else those that the defect names, else none."""
+    named = [claim for claim in claims if claim["id"] in defect["claim_ids"]]
+    return next(chosen for chosen in (claims, named, []) if size_of(chosen) <= REFUSED_CLAIM_BYTES)
 
 
 def repair_points(action, claims, records):

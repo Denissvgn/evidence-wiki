@@ -473,7 +473,7 @@ def _observe_current_owned(session):
             selected = [row["data"] for row in records if row["kind"] == "execution_attempt"
                 and (row["data"].get("retry_purpose", row["data"].get("purpose")) if scoped_cycles
                      else row["data"].get("purpose")) in ({"adjudicate", "semantic_adjudicate"} if purpose == "adjudicate" else {purpose})]
-            usage[field] = len({item.get("disagreement", {}).get("cycle_ref", item["attempt"]["attempt_id"]) if scoped_cycles
+            usage[field] = len({item.get("disagreement", {}).get("cycle_ref", item.get("refused_attempt_id", item["attempt"]["attempt_id"])) if scoped_cycles
                 else item["attempt"]["attempt_id"]
                 for item in selected})
     view.update(schema_version=CURRENT_V2, qualification=qualification, usage=usage,
@@ -613,6 +613,47 @@ def policy_observation(session, view):
     return validate_document(result["schema_version"], result)
 
 
+# A draft that admission refused for a quote or an anchor is settled with this word, so that nothing takes it for admitted.
+REFUSED_DRAFT = "draft_refused"
+GROUNDING_REFUSAL = ("DRAFT_ADMISSION_REFUSED", "mechanical_grounding_unmatched")
+
+
+def _admission_refused(records, attempt_id):
+    """Whether admission refused the draft of an attempt for a quote or an anchor, as the journal observed it.
+
+    Asking again would not show it: the journal then answers that the earlier call failed.
+    """
+    identifier = child_id(attempt_id, "admit")
+    return any(row["kind"] == "execution_native_observation" and row["data"]["observation"]["attempt_id"] == identifier
+        and (row["data"]["error_code"], row["data"]["owner_reason"]) == GROUNDING_REFUSAL for row in records)
+
+
+def _refused_draft(records, original_id):
+    """The attempt whose draft of an original was refused, while no later draft of it was admitted."""
+    latest = None
+    for row in records:
+        data = row["data"]
+        if (row["kind"] == "execution_applied" and data.get("original_id") == original_id
+                and data.get("operation") in {"generate", REFUSED_DRAFT}):
+            latest = data
+    return latest["attempt_id"] if latest is not None and latest["operation"] == REFUSED_DRAFT else None
+
+
+def _draft_repair(session, view, records, original_id):
+    """The repair of the refused draft of an original, or None where there is none or no permitted repair can help."""
+    from .execution_continuations import refused_draft
+    attempt_id = _refused_draft(records, original_id)
+    if attempt_id is None or not _repair_permitted(session, view):
+        return None
+    _claims, defect = refused_draft(session, records, view, attempt_id, _sources(session)[0])
+    if not defect["failed_evidence"]:
+        return None
+    target = _attempt_rows(records)[attempt_id].get("target_claim_id")
+    return {"operation": "repair", "purpose": "repair", "original_id": original_id, "defects": [defect],
+        "refused_attempt_id": attempt_id, "reason": "bounded_claim_repair",
+        **({} if target is None else {"target_claim_id": target, "claim_id": target})}
+
+
 def _attempt_rows(records):
     return {row["data"]["attempt"]["attempt_id"]: row["data"] for row in records if row["kind"] == "execution_attempt"}
 
@@ -694,6 +735,9 @@ def _owner_action(session, view, records, *, resuming=False):
     if execution_budget_overrun(session, records):
         return _terminal_action(session, view, "stop_budget", "budget_exhausted")
     pending = view["execution"]["pending"]
+    if pending and not pending["applied"] and _admission_refused(records, pending["attempt_id"]):
+        # Admission has answered. What is left is to settle the attempt, which costs nothing and has no deadline.
+        return {"operation": "admit", "attempt_id": pending["attempt_id"], "reason": "eligible_result_intake"}
     if pending and not pending["applied"]:
         scheduled = getattr(session.execution.profile, "schedule", None) is not None
         pending_end = pending["deadline_utc"]
@@ -777,7 +821,8 @@ def _owner_action(session, view, records, *, resuming=False):
                     "original_id": prior["original_id"], "claim_id": prior.get("claim_id"),
                     "config_ref": prior["attempt"]["config_ref"], "reason": "bounded_retry",
                     "defects": detached(prior["attempt"].get("input", {}).get("defects", [])),
-                    **{key: detached(prior[key]) for key in ("disagreement", "target_claim_id") if key in prior}}
+                    **{key: detached(prior[key]) for key in ("disagreement", "target_claim_id", "refused_attempt_id")
+                        if key in prior}}
             return _terminal_action(session, view, "blocked_external", "executor_unavailable")
     plan = session.execution.ledger(session, records)
     if plan is not None:
@@ -788,6 +833,11 @@ def _owner_action(session, view, records, *, resuming=False):
             return _terminal_action(session, view, "stop_budget", "budget_exhausted")
     if view["qualification"]["state"] != "qualified" and getattr(getattr(session.execution, "profile", None), "calibration", None) is None:
         return _terminal_action(session, view, "blocked_external", "qualification_unknown")
+    # Before a refresh, a release or a reviewer: what stands in the claims file is not the draft that was refused.
+    for original in view["accounting"]["original_outcomes"]:
+        if _refused_draft(records, original["original_id"]) is not None:
+            repair = _draft_repair(session, view, records, original["original_id"])
+            return repair or _terminal_action(session, view, "abstained", "unsupported_claim")
     from .refresh_session import next_action as refresh_action
     refreshing = refresh_action(session, view, records)
     if refreshing is not None:
@@ -977,6 +1027,14 @@ def _owner_action(session, view, records, *, resuming=False):
     return _terminal_action(session, view, "abstained", "current_outcomes")
 
 
+def _repair_permitted(session, view):
+    """Whether the frozen policy and the roles leave a repair."""
+    frozen, registry = session.policy.to_dict(), session.execution.profile.role_scopes
+    return not (view["usage"]["repair_cycles"] >= frozen["continuation_limits"]["repair_cycles"]
+        or "revise" not in frozen["allowed_effects"] or frozen["host_capability_refs"]["revise"] is None
+        or registry is not None and not any(scope.task_role == "repair" for scope in registry.scopes))
+
+
 def _repair_defects(session, view, rows, packets, flagged=()):
     """What a worker should link or quote instead, or nothing when no permitted repair can help."""
     from .execution_continuations import (
@@ -988,10 +1046,7 @@ def _repair_defects(session, view, rows, packets, flagged=()):
         grounding_defect,
         worker_can_fix,
     )
-    frozen, registry = session.policy.to_dict(), session.execution.profile.role_scopes
-    if (view["usage"]["repair_cycles"] >= frozen["continuation_limits"]["repair_cycles"]
-            or "revise" not in frozen["allowed_effects"] or frozen["host_capability_refs"]["revise"] is None
-            or registry is not None and not any(scope.task_role == "repair" for scope in registry.scopes)):
+    if not _repair_permitted(session, view):
         return []
     if flagged:
         from .execution_retractions import unflagged
@@ -1141,6 +1196,12 @@ QUOTE_WHOLE = (" Quote whole words and whole numbers, with their sign, percent s
     " source has them.")
 
 
+DRAFT_REFUSED = (" Your last draft was refused as a whole, because the quotes that the defects name did not verify."
+    " refused_claims holds what it claimed for these questions. Return a whole new proposal, and keep what was right.")
+REPAIR_REFUSED = (" Your last repair was refused, because the quotes that repair_scope.defect_evidence.refused_draft names"
+    " did not verify.")
+
+
 def reserve(session, request_id, action, view):
     require_machine_compatible(session)
     frozen = session.policy.to_dict()
@@ -1149,6 +1210,8 @@ def reserve(session, request_id, action, view):
     operation = "evaluate" if action["operation"] in {"evaluate", "adjudicate"} else "generate"
     session.context.require_grant("research_session.host_job." + operation)
     purpose = action.get("retry_purpose", action.get("purpose", operation))
+    # The repair of a refused first draft has no target claim: it drafts the questions of its original again.
+    redraft = "refused_attempt_id" in action and "target_claim_id" not in action
     delivery = getattr(session.execution.profile, "review_delivery", None)
     if (getattr(delivery, "context_version", "legacy") in {"complete", "dependencies"}
             and purpose in {"adjudicate", "semantic_adjudicate", "counterevidence"}):
@@ -1159,7 +1222,7 @@ def reserve(session, request_id, action, view):
     if purpose == "release":
         from .artifact_release import reserve as reserve_release
         return reserve_release(session, request_id, action, view)
-    if purpose == "repair" and session.execution.profile.disagreement is not None and owner("_evidence_usage").configured(owner("_strict_evidence").configuration(session.root)):
+    if purpose == "repair" and not redraft and session.execution.profile.disagreement is not None and owner("_evidence_usage").configured(owner("_strict_evidence").configuration(session.root)):
         from .agent_execution import BoundedSubprocessExecutor
         from .protected_handoff import NativeInputHandoff
         if (type(session.execution.executor) is not BoundedSubprocessExecutor
@@ -1293,7 +1356,7 @@ def reserve(session, request_id, action, view):
             for question in item["questions"]]
         input_document["coverage"] = {name: raw.decode("utf-8") for name, raw in observed.capture.files.items()
             if name.startswith("sources/coverage/") and name.endswith(".yml")}
-        if purpose == "repair" and getattr(session.execution.profile, "disagreement", None) is not None:
+        if purpose == "repair" and not redraft and getattr(session.execution.profile, "disagreement", None) is not None:
             from .execution_continuations import claim_sources, repair_evidence
             target = action.get("target_claim_id", action.get("claim_id"))
             target_prepared = owner("strict_evidence").prepare_review(session.root, target)
@@ -1325,7 +1388,7 @@ def reserve(session, request_id, action, view):
                 input_document["repair_scope"]["defect_evidence"]["presentation_findings"] = [
                     {"code": row["code"], "field": row["field"]} for row in actual]
         input_document["output_contract"] = {"proposal": "closed unaccepted proposal", "coverage_links":
-            "omit or return an empty list; no coverage changes allowed" if purpose == "repair"
+            "omit or return an empty list; no coverage changes allowed" if purpose == "repair" and not redraft
             and getattr(session.execution.profile, "disagreement", None) is not None else "declared facet/source links; optional, but a claim may only quote a source that a passing facet accepts"}
         payload = {"question": original["original_text"]}
     if operation == "generate" and purpose not in {"plan", "acquisition", "coverage", "calculation"} and observed.config.get("computation") is not None:
@@ -1393,10 +1456,22 @@ def reserve(session, request_id, action, view):
             from .execution_retractions import unflagged
             input_document["sources"] = unflagged(session, input_document["sources"])
         targeted = "repair_scope" in input_document
-        points = {}
+        points, again = {}, []
+        if "refused_attempt_id" in action:
+            from .execution_continuations import claims_shown_again, refused_draft
+            # Asked again here, with the sources of this attempt: permissions may have changed since the refusal.
+            again, defect = refused_draft(session, retained(session), view, action["refused_attempt_id"], input_document["sources"])
+            input_document["defects"] = [defect]
+            if targeted:
+                input_document["repair_scope"]["defect_evidence"]["refused_draft"] = defect
+                input_document["instructions"] += REPAIR_REFUSED
+            else:
+                input_document["refused_claims"] = claims_shown_again(again, defect)
+                input_document["instructions"] += DRAFT_REFUSED
         if purpose == "repair":
             from .execution_continuations import repair_points
-            points = repair_points(action, [row["claim"] for row in observed.strict.get("result", {}).get("claims", [])],
+            points = repair_points({**action, "defects": input_document["defects"]},
+                [*(row["claim"] for row in observed.strict.get("result", {}).get("claims", [])), *again],
                 retained(session))
         # The question stands in the job twice, and a targeted repair keeps the inventory and the sources it starts from.
         space = worker_space({**input_document, "sources": []}, [original["original_text"]] * 2,
@@ -1511,13 +1586,20 @@ def reserve(session, request_id, action, view):
                 extras["adjudication_binding"] = adjudication["binding"]
         if "disagreement" in action:
             extras["disagreement"] = detached(action["disagreement"])
+        elif "refused_attempt_id" in action:
+            # The repair of a refused repair is the next cycle, on the same defect and material.
+            if not redraft:
+                prior = _attempt_rows(retained(session))[action["refused_attempt_id"]]["disagreement"]
+                extras["disagreement"] = {**detached(prior), "cycle_ref": request_id}
         elif purpose in {"repair", "adjudicate", "semantic_adjudicate"}:
             extras["disagreement"] = attempt_metadata(action["disagreement_decision"], cycle_ref=request_id,
                 advisory=purpose == "semantic_adjudicate")
-        if purpose == "repair":
+        if purpose == "repair" and not redraft:
             extras["target_claim_id"] = action.get("target_claim_id", action["claim_id"])
             extras["repair_parent_inventory"] = detached(before_inventory)
             extras["repair_parent_sources"] = repair_parent_sources
+    if "refused_attempt_id" in action:
+        extras["refused_attempt_id"] = action["refused_attempt_id"]
     append(session, "execution_attempt", child_id(request_id, "intent"), {"attempt": attempt.document(),
         "reservation": reservation, "purpose": action.get("purpose", operation), "original_id": original["original_id"],
         "claim_id": action.get("claim_id"), **extras,
@@ -1904,7 +1986,8 @@ def _validate_application_owned(session, attempt, observation, application, *, a
         row = _attempt_rows(records)[attempt.attempt_id]
     from .review_application_lease import application_deadline
     application_end = application_deadline(session, attempt, row, observation)
-    if row.get("retry_purpose", row.get("purpose")) == "repair" and session.execution.profile.input_handoff is not None:
+    if (row.get("retry_purpose", row.get("purpose")) == "repair" and "repair_scope" in attempt.input_document
+            and session.execution.profile.input_handoff is not None):
         expected = {"attempt_id": attempt.attempt_id, "job_sha256": attempt.job_sha256,
             "input_sha256": attempt.input_sha256, "worker_sha256": hashlib.sha256(canonical(attempt.worker_document())).hexdigest(),
             "boundary": "native_stdin_complete", "accepted": False}
@@ -2056,6 +2139,9 @@ def _apply(session, attempt_id):
     row = _attempt_rows(records).get(attempt_id)
     ordinary_service = services is not None and row is not None and row.get("service_slot_ref") is not None and row.get("retry_purpose", row.get("purpose")) == "evaluate"
     if ordinary_service and any(item["kind"] == "execution_applied" and item["data"]["attempt_id"] == attempt_id for item in records):
+        return
+    if any(item["kind"] == "execution_applied" and item["data"]["attempt_id"] == attempt_id
+            and item["data"]["operation"] == REFUSED_DRAFT for item in records):
         return
     try:
         return _apply_renewed(session, attempt_id)
@@ -2424,7 +2510,8 @@ def _external(session, method, attempt, *, cleanup=False):
                 append(session, "execution_input_handoff", child_id(attempt.attempt_id, "input_handoff"),
                     handoff)
         return result, reason
-    if method == "invoke" and attempt.input_document.get("purpose") == "repair" and session.execution.profile.disagreement is not None:
+    if (method == "invoke" and attempt.input_document.get("purpose") == "repair" and "repair_scope" in attempt.input_document
+            and session.execution.profile.disagreement is not None):
         from .agent_execution import BoundedSubprocessExecutor
         from .execution_handoff import NativeHandoffLease
         from .protected_handoff import NativeInputHandoff
@@ -2584,7 +2671,8 @@ def advance(session, *, request_id, expected_basis_id):
         for row in records:
             if row["kind"] == "execution_host_unknown":
                 action = _terminal_action(session, view, "blocked_external", "executor_unavailable")
-            if row["kind"] == "execution_application_failed":
+            if row["kind"] == "execution_application_failed" and not (row["data"]["operation"] == "admit"
+                    and _admission_refused(records, row["data"]["attempt_id"])):
                 action = _terminal_action(session, view, "abstained", "unsupported_claim")
         action = _action(session, view, records, resuming=intent is not None) if action is None else action
         if session.execution.profile.readability is not None and action["operation"] == "terminal":
@@ -2704,17 +2792,28 @@ def _complete_advance(session, request_id, expected_basis_id, action, attempt, i
             if remaining > 0:
                 time.sleep(remaining)
     except (Exception, SystemExit) as error:
-        refusal_reason = owner_reason(error)
+        refused = operation == "admit" and _admission_refused(retained(session), action["attempt_id"])
+        error_code, refusal_reason = (GROUNDING_REFUSAL if refused
+            else (getattr(error, "error_code", "execution_failed"), owner_reason(error)))
         with gate(session):
-            append(session, "execution_application_failed", child_id(request_id, "failure"),
-                {"operation": operation, "attempt_id": action.get("attempt_id"),
-                    "error_code": getattr(error, "error_code", "execution_failed"), "owner_reason": refusal_reason})
+            records = retained(session)
+            if not refused or not any(row["kind"] == "execution_application_failed"
+                    and row["data"]["attempt_id"] == action["attempt_id"] for row in records):
+                append(session, "execution_application_failed", child_id(request_id, "failure"),
+                    {"operation": operation, "attempt_id": action.get("attempt_id"),
+                        "error_code": error_code, "owner_reason": refusal_reason})
+            if refused:
+                original_id = _attempt_rows(records)[action["attempt_id"]]["original_id"]
+                append(session, "execution_applied", child_id(action["attempt_id"], "applied"),
+                    {"attempt_id": action["attempt_id"], "operation": REFUSED_DRAFT, "original_id": original_id})
         view = current(session)
         unknown = any(value is None for value in view["usage"].values())
-        exhausted = getattr(error, "error_code", "").endswith("BUDGET_EXHAUSTED")
+        exhausted = error_code.endswith("BUDGET_EXHAUSTED")
         protected = operation == "normalize" and refusal_reason == "protected_capture_requires_host_sanitization"
-        action = _terminal_action(session, view, "blocked_external" if protected else "stop_budget" if unknown or exhausted else "abstained",
-            "executor_unavailable" if protected else "usage_unknown" if unknown else "budget_exhausted" if exhausted else "unsupported_claim")
+        # A refused draft does not end the run where a repair is left: the next step asks for it.
+        if not (refused and not unknown and _draft_repair(session, view, retained(session), original_id) is not None):
+            action = _terminal_action(session, view, "blocked_external" if protected else "stop_budget" if unknown or exhausted else "abstained",
+                "executor_unavailable" if protected else "usage_unknown" if unknown else "budget_exhausted" if exhausted else "unsupported_claim")
     terminal = action["operation"] in {"terminal", "release"}
     if terminal and action["operation"] == "terminal":
         pending_work = pending(session)
