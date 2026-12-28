@@ -265,21 +265,22 @@ def test_a_look_up_sends_the_doi_and_nothing_else(workspace, network):
     assert (row["source_id"], row["status"]) == (SOURCE, "retracted")
     stored = json.loads(workspace.store().read_text(encoding="utf-8"))
     assert set(stored) == {"source_id", "doi", "status", "checked_at", "notices", "reason"}
-    assert workspace.check() == (1, {**document, "mode": "stored", "network_io_executed": False,
-                                     "generated_at": workspace.check()[1]["generated_at"]})
+    code, again = workspace.check()
+    assert code == 1
+    assert again == {**document, "mode": "stored", "network_io_executed": False, "generated_at": again["generated_at"]}
 
 
 def test_requests_are_a_second_apart(workspace, network, monkeypatch):
     waits: list[float] = []
     monkeypatch.setattr(CHECK.time, "sleep", waits.append)
+    monkeypatch.setattr(CHECK.time, "monotonic", lambda: 100.0)
     path = workspace.root / "sources" / "manifest.jsonl"
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"id": "paper:other", "kind": "paper", "doi": "10.1038/nature14539"}) + "\n")
 
     workspace.check("--live")
 
-    assert len(waits) == 1
-    assert 0 < waits[0] <= 1.0
+    assert waits == [CHECK.SECONDS_BETWEEN_REQUESTS] == [1.0]
 
 
 @pytest.mark.parametrize(
