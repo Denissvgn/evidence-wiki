@@ -789,11 +789,14 @@ class QuestionResolveTests(unittest.TestCase):
             for args in (
                 ("approve", *slug, "--reviewer", f" {author} "),
                 (*review, "accepted", "--reviewed-by", author),
+                ("approve", *slug, "--reviewer", author.upper()),
+                (*review, "accepted", "--reviewed-by", author[0].upper() + author[1:]),
+                (*review, "accepted", "--reviewed-by", chr(ord(author[0]) + 0xFEE0) + author[1:]),
             ):
-                with self.subTest(args[0]):
+                with self.subTest(args[0], reviewer=args[-1]):
                     code, payload, _ = self.run_resolve(target, *args)
                     self.assertEqual((2, "REVIEWER_INVALID"), (code, payload["error_code"]))
-                    self.assertIn(author, payload["message"])
+                    self.assertEqual(author, payload["details"]["answered_by"])
                     self.assertEqual(before, page.read_text(encoding="utf-8"))
 
             # Withdrawing one's own answer weakens no gate.

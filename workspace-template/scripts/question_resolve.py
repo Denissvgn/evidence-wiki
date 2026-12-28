@@ -2170,13 +2170,13 @@ def record_human_reviews(
         if (
             verdict == REVIEW_VERDICT_ACCEPTED
             and isinstance(answered_by, str)
-            and answered_by.strip() == reviewed_by
+            and question_claim.compared_name(answered_by) == question_claim.compared_name(reviewed_by)
         ):
             raise ResolveError(
                 EXIT_INVALID,
                 "REVIEWER_INVALID",
                 f"{reviewed_by} wrote the answer to {slug} and cannot accept it",
-                details={"answered_by": reviewed_by},
+                details={"answered_by": answered_by.strip()},
             )
         retained = existing_human_reviews(frontmatter)
         already_accepted = accepted_review_policies(retained)

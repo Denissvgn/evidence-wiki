@@ -25,7 +25,6 @@ import contextlib
 import json
 import shlex
 import sys
-import unicodedata
 import uuid
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
@@ -436,12 +435,8 @@ def _agents(root: Path, config: dict[str, Any], row: dict[str, Any]) -> set[str]
         except (OSError, ValueError, RecursionError):
             continue
         names.append(state.get("agent_id") if isinstance(state, dict) else None)
-    return {_compared(name) for name in names if isinstance(name, str)}
-
-
-def _compared(name: str) -> str:
-    """A name without its case, its widths and its number of blanks. Other look-alikes stay different names."""
-    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    compared = load_sibling_module("question_claim").compared_name
+    return {compared(name) for name in names if isinstance(name, str)}
 
 
 def _checked_query(query: str) -> str:
@@ -488,7 +483,7 @@ def run_approve(
         row = _stored(rows, proposal_id)
         if row["provider"] is None:
             raise _refusal("SEARCH_HAS_NO_SERVICE", f"{proposal_id} names no service, so there is nothing to send.")
-        if _compared(reviewer) in _agents(root, config, row):
+        if load_sibling_module("question_claim").compared_name(reviewer) in _agents(root, config, row):
             raise _refusal("REVIEWER_INVALID", f"{reviewer} is an agent of this workspace and cannot approve a search.")
         events = []
         if query is not None and query != row["query"]:

@@ -110,6 +110,9 @@
   text of a page only at such places, when it is normalized again; a quote of the
   run-together text is then `quote_not_found`. What the classification of a page
   reads is unchanged.
+- An agent can no longer accept its own answer under its name in another case:
+  `question_resolve.py approve` and `review` compare the reviewer with
+  `answered_by` without case, letter width and number of blanks.
 
 - Search finds documents for questions in any alphabet, not only for the letters
   a to z and digits, and finds "Straße" for "STRASSE". A source written wholly in

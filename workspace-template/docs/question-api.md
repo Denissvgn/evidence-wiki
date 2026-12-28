@@ -247,7 +247,9 @@ A new answer or verification made without it removes the earlier name. The stric
 publication document, which strict workspaces export instead, does not carry these names.
 
 The agent recorded in `answered_by` cannot accept its own answer, with either
-command. It can still reject it, which returns the question to `open`.
+command. It can still reject it, which returns the question to `open`. The names are
+compared without case, letter width and number of blanks, so `Answer-Agent` is
+`answer-agent`.
 
 `--reviewed-by` is a recorded principal on the same trust model as `--reviewer`.
 These scripts authenticate nobody, so this compares recorded names; the audit trail is the frontmatter entry plus
