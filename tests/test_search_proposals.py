@@ -287,8 +287,10 @@ def stored(root: Path) -> list[dict[str, Any]]:
 
 
 def refused(code: str, operation, *args, **kwargs) -> Any:
-    with pytest.raises(PROPOSE.ScriptRefusal) as caught:
+    with pytest.raises(Exception) as caught:
         operation(*args, **kwargs)
+    # By its shape: a script that is used here has a refusal class of its own.
+    assert PROPOSE.is_refusal(caught.value), repr(caught.value)
     assert caught.value.error_code == code
     return caught.value
 
@@ -877,7 +879,8 @@ def test_where_a_host_manages_the_sources_an_earlier_approval_sends_and_adds_not
     config["evidence_usage"] = {"state_id": "host"}
     (root / "research.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
 
-    refused("EVIDENCE_USAGE_REFUSED", PROPOSE.run_send, root, proposal_id=row["proposal_id"])
+    refusal = refused("EVIDENCE_USAGE_REFUSED", PROPOSE.run_send, root, proposal_id=row["proposal_id"])
+    assert type(refusal).__name__ == "UsageRefusal"  # handed on as the other script raised it
     assert PROPOSE.main(["run", "--project-root", str(root), "--proposal-id", row["proposal_id"]]) == 2
 
     assert (sent, status_of(root, row)) == ([], "approved")

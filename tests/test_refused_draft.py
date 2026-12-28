@@ -334,15 +334,17 @@ def quiet(monkeypatch):
     return session, view
 
 
-def test_without_a_repair_nothing_else_happens_to_a_refused_draft_not_even_a_refresh(monkeypatch):
-    from evidence_wiki import refresh_session
+@pytest.mark.parametrize(("withdrawn", "reason"), [(False, "unsupported_claim"), (True, "insufficient_evidence")])
+def test_without_a_repair_nothing_else_happens_to_a_refused_draft_not_even_a_refresh(monkeypatch, withdrawn, reason):
+    from evidence_wiki import execution_retractions, refresh_session
 
     session, view = quiet(monkeypatch)
+    monkeypatch.setattr(execution_retractions, "no_source_left", lambda session: withdrawn)
     monkeypatch.setattr(native, "_draft_repair", lambda *args: None)
     monkeypatch.setattr(native, "_terminal_action", lambda session, view, outcome, reason: (outcome, reason))
     monkeypatch.setattr(refresh_session, "next_action", lambda *args: pytest.fail("refresh asked"))
 
-    assert native._owner_action(session, view, [applied("a", "draft_refused")]) == ("abstained", "unsupported_claim")
+    assert native._owner_action(session, view, [applied("a", "draft_refused")]) == ("abstained", reason)
 
 
 def test_a_refusal_that_admission_already_gave_is_settled_even_after_the_attempts_deadline(monkeypatch):
@@ -360,10 +362,12 @@ def test_a_settled_refusal_is_not_applied_again(monkeypatch):
     assert native._apply(session, "a") is None
 
 
-def test_a_planner_is_not_asked_about_a_repair_without_a_target_claim():
+def test_a_planner_is_not_asked_about_a_repair_without_a_target_claim(monkeypatch):
     records = [{"kind": "execution_cycle", "data": {"planner_config_ref": "planner"}}]
+    monkeypatch.setattr(execution_planning, "configured", lambda *_: None)
+    view = {"qualification": {"state": "qualified"}}
     for action in ({"operation": "repair", "purpose": "repair"}, {"operation": "repair", "purpose": "retry"}):
-        assert execution_planning.proposed_action(None, {}, records, action) is action
+        assert execution_planning.proposed_action(None, view, records, action) is action
     # What a planner would have to answer is refused.
     with pytest.raises(Exception, match="claim_reference_required"):
         WorkProposal.from_dict({"schema_version": "research-work-proposal/v1", "basis_id": "sha256:" + "0" * 64,

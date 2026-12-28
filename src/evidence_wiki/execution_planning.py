@@ -93,9 +93,7 @@ def packet(session, action, view, packets, original):
 def proposed_action(session, view, records, owner_action):
     intent=next((record["data"] for record in reversed(records) if record["kind"]=="execution_cycle"),None)
     config_ref=None if intent is None else intent.get("planner_config_ref")
-    # No candidate names a repair without a target claim, so none is put to a planner.
-    untargeted = owner_action["operation"] == "repair" and owner_action.get("claim_id") is None
-    if config_ref is None or untargeted or (owner_action["operation"] not in {"generate","evaluate","repair","adjudicate"}
+    if config_ref is None or (owner_action["operation"] not in {"generate","evaluate","repair","adjudicate"}
             and not (owner_action["operation"] == "prepare" and owner_action.get("refresh_request_id"))):
         return owner_action
     configured(session,config_ref)
@@ -113,6 +111,9 @@ def proposed_action(session, view, records, owner_action):
             return owner_action
         from .execution_session import _terminal_action
         return _terminal_action(session,view,"blocked_external","qualification_unknown")
+    if owner_action["operation"] == "repair" and owner_action.get("claim_id") is None:
+        # No candidate names a repair without a target claim, so none is put to a planner.
+        return owner_action
     key=digest({"basis_id":view["basis_id"],"owner_action":owner_action})
     applications=[record["data"] for record in records if record["kind"]=="execution_planner_selection"
         and record["data"]["selection_key"]==key]

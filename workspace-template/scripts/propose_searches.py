@@ -330,15 +330,15 @@ def _report(action: str, found: dict[str, Any], rows: list[dict[str, Any]]) -> d
 
 
 def _seam(operation: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
-    """An operation whose refusals, and those of the scripts it uses, are all of the one class of this script."""
+    """An operation that refuses with refusals only, also where a script it uses has another kind of coded error."""
 
     @wraps(operation)
     def call(*args: Any, **kwargs: Any) -> dict[str, Any]:
         try:
             return operation(*args, **kwargs)
-        except ScriptRefusal:
-            raise
-        except (Exception, SystemExit) as exc:  # some of their refusals are a SystemExit too
+        except (Exception, SystemExit) as exc:
+            if is_refusal(exc):  # by its shape: every script has a refusal class of its own
+                raise
             if isinstance(getattr(exc, "error_code", None), str):
                 raise _as_refusal(exc) from exc
             if isinstance(exc, SystemExit):
