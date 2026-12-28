@@ -1151,7 +1151,9 @@ ambiguous is refused whole. The run then ends as `abstained` with
 `unsupported_claim`, after that one draft and without a repair. A repair draft is
 refused the same way. For a cut quote this is new: before, such a claim was
 admitted, reviewed and could be accepted. Workers that draft or repair are told to
-quote whole words and whole numbers as the source has them.
+quote whole words and whole numbers as the source has them. A claim that the
+claims file already holds unchanged is not judged again here: a draft beside it is
+admitted, and the claim stays unaccepted.
 
 A claim that is already in the claims file and has the native reason
 `strict_grounding_failed`, for example one admitted by an earlier release, is not
@@ -1161,7 +1163,8 @@ out: a partial result where the policy allows one, else a repair, else
 each failing piece of evidence with its claim, index, source, `result`, `cut` and
 quote. Evidence of a source that the worker was not given is left out, and quotes
 beyond 16,384 characters in all are not repeated. No repair is tried for a claim
-that is `contested` or `insufficient_evidence`. With a `DisagreementPlan` the same
+that is `contested` or `insufficient_evidence`, or where the worker was given none
+of the failing sources. With a `DisagreementPlan` the same
 entries are under `repair_scope.defect_evidence.grounding`.
 
 The integrating host supplies an immutable `ExecutionProfile`, an executor,

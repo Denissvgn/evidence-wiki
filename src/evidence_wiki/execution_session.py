@@ -994,7 +994,10 @@ def _repair_defects(session, view, rows, packets):
             and (row["claim"] in fixable if COVERAGE_REASON in row["reasons"]
                 else row["claim"]["qualification"] not in UNRESOLVED)]
     if misquoted:
-        defects.append(grounding_defect(session, misquoted, source_ids))
+        # A worker that was given no failing source has nothing to repair.
+        defect = grounding_defect(session, misquoted, source_ids)
+        if defect["failed_evidence"]:
+            defects.append(defect)
     return defects
 
 

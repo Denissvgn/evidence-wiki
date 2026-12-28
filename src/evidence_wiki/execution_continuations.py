@@ -211,7 +211,8 @@ def grounding_defect(session, claims, source_ids):
             if quote is not None and len(quote) <= room:
                 row["quote"], room = quote, room - len(quote)
             failed.append(row)
-    return {"code": GROUNDING_REASON, "claim_ids": [claim["id"] for claim in claims], "failed_evidence": failed}
+    return {"code": GROUNDING_REASON, "claim_ids": list(dict.fromkeys(row["claim_id"] for row in failed)),
+        "failed_evidence": failed}
 
 
 def repair_points(action, claims, records):

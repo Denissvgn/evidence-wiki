@@ -72,7 +72,10 @@
   draft was admitted, reviewed and could be accepted. Workers are now told to quote
   whole words and whole numbers. A claim that is already in the claims file and
   does not verify is no longer sent to a reviewer: it gets a permitted repair,
-  which is told the quote and why it failed, or stays unanswered.
+  which is told the quote and why it failed, or stays unanswered. No repair is
+  paid for where the worker was given no failing source. Admission no longer
+  refuses a draft for a claim that the claims file already holds unchanged, such
+  as one an earlier release admitted; that claim stays unaccepted.
 
 ### Fixed
 

@@ -78,6 +78,54 @@ def test_a_draft_that_cuts_its_quote_is_refused_before_any_review(tmp_path, monk
     assert (run.final["outcome"], run.purposes) == ("abstained", ["generate"]), run.final
 
 
+def beside(quote, slug="unavailable"):
+    """A claim of the other question, on the same source, as an earlier release may have admitted it."""
+    def change(root):
+        path = claims_file(root)
+        document = json.loads(path.read_text())
+        other = json.loads(json.dumps(document["claims"][0]))
+        other.update(id="older", question_slug=slug)
+        other["evidence"][0]["quote"] = quote
+        document["claims"].append(other)
+        path.write_text(json.dumps(document))
+
+    return change
+
+
+def refused_drafts(monkeypatch):
+    """The drafts that admission refuses from now on."""
+    seen, keep = [], native.append
+
+    def spy(session, kind, request_id, data, *args, **kwargs):
+        if kind == "execution_application_failed":
+            seen.append(dict(data))
+        return keep(session, kind, request_id, data, *args, **kwargs)
+
+    monkeypatch.setattr(native, "append", spy)
+    return seen
+
+
+@pytest.mark.parametrize("case", ["redraft_beside_an_old_cut_claim", "both_claims_cut"])
+def test_an_old_cut_claim_does_not_refuse_the_draft_of_another_question(tmp_path, monkeypatch, case):
+    def change(root):
+        beside(CUT)(root)
+        path = claims_file(root)
+        document = json.loads(path.read_text())
+        if case == "both_claims_cut":
+            document["claims"][0]["evidence"][0]["quote"] = CUT
+        else:
+            del document["claims"][0]  # the question is drafted anew
+        path.write_text(json.dumps(document))
+
+    refused = refused_drafts(monkeypatch)
+
+    run = drive(tmp_path, monkeypatch, "None", admitted=change, partial=True)
+
+    assert refused == []
+    assert run.final["outcome"] == "partial", run.final
+    assert run.questions["q"] == "answered"
+
+
 def test_a_grounding_defect_names_no_quote_of_a_source_the_worker_was_not_given(monkeypatch):
     from evidence_wiki import execution_continuations as continuations
 
@@ -104,6 +152,29 @@ def test_a_grounding_defect_names_no_quote_of_a_source_the_worker_was_not_given(
     defect = continuations.grounding_defect(type("Session", (), {"root": "."})(), [claim], ["web:a"])
 
     assert [(row["evidence_index"], row.get("quote")) for row in defect["failed_evidence"]] == [(1, long), (2, None)]
+    assert defect["claim_ids"] == ["c"]
+    # A claim whose failing evidence the worker was not given is not named.
+    hidden = continuations.grounding_defect(type("Session", (), {"root": "."})(), [claim], ["web:other"])
+    assert (hidden["claim_ids"], hidden["failed_evidence"]) == ([], [])
+
+
+def repairable():
+    """A session whose policy permits one repair."""
+    allowed = {"continuation_limits": {"repair_cycles": 1}, "allowed_effects": ["revise"],
+        "host_capability_refs": {"revise": "grant"}}
+    return SimpleNamespace(policy=SimpleNamespace(to_dict=lambda: allowed),
+        execution=SimpleNamespace(profile=SimpleNamespace(role_scopes=None)))
+
+
+def test_no_repair_is_asked_for_where_the_worker_was_given_no_failing_source(monkeypatch):
+    from evidence_wiki import execution_continuations as continuations
+
+    monkeypatch.setattr(continuations, "grounding_defect",
+        lambda session, claims, sources: {"code": "strict_grounding_failed", "claim_ids": [], "failed_evidence": []})
+    row = {"claim": {"id": "c", "question_slug": "q", "qualification": "supported"},
+        "reasons": ["strict_grounding_failed"]}
+
+    assert native._repair_defects(repairable(), {"usage": {"repair_cycles": 0}}, [row], []) == []
 
 
 @pytest.mark.parametrize(("reasons", "qualification", "fixable", "codes"), [
@@ -124,11 +195,8 @@ def test_a_repair_is_asked_for_only_where_another_quote_can_help(monkeypatch, re
     monkeypatch.setattr(continuations, "coverage_defect",
         lambda coverage, claims, sources: {"code": "strict_coverage_required"})
     monkeypatch.setattr(continuations, "grounding_defect",
-        lambda session, claims, sources: {"code": "strict_grounding_failed"})
-    allowed = {"continuation_limits": {"repair_cycles": 1}, "allowed_effects": ["revise"],
-        "host_capability_refs": {"revise": "grant"}}
-    session = SimpleNamespace(policy=SimpleNamespace(to_dict=lambda: allowed),
-        execution=SimpleNamespace(profile=SimpleNamespace(role_scopes=None)))
+        lambda session, claims, sources: {"code": "strict_grounding_failed", "failed_evidence": [{}]})
+    session = repairable()
     row = {"claim": {"id": "c", "question_slug": "q", "qualification": qualification}, "reasons": reasons}
 
     defects = native._repair_defects(session, {"usage": {"repair_cycles": 0}}, [row], [{"source_id": "web:a"}])

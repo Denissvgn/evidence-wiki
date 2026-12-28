@@ -303,6 +303,15 @@ def _check_evidence(root, config, policy, capture, observed_at, scopes, records,
         "record_sha256":evidence["record_sha256"], "usage":decision, "mechanical":mechanical}
 
 
+def held_claims(capture, policy):
+    """The claims that the claims file holds now. A file that holds something else is refused when it is replaced."""
+    try:
+        document = json_document(capture.files[artifact_path(policy["claims_path"])])
+        return sibling("_strict_contract").claims_document(document)["claims"]
+    except (Exception, SystemExit):
+        return []
+
+
 def iter_source_diagnostics(root, config, policy, capture, proposal, observed_at, scopes, *, _live_view=None, fail_fast=False):
     usage, publication = sibling("_evidence_usage"), sibling("_publication_context")
     manifest_relative, normalized_relative = sibling("normalize_sources").source_paths(config)
@@ -318,7 +327,7 @@ def iter_source_diagnostics(root, config, policy, capture, proposal, observed_at
         identifier = record.get("id")
         require(type(identifier) is str and identifier not in records and len(records) < 1000, "source_manifest_invalid")
         records[identifier] = record
-    diagnostics = []
+    diagnostics, held = [], held_claims(capture, policy) if fail_fast else []
     selected = nullcontext(_live_view) if _live_view is not None else usage.current_view(root, config) if usage.configured(config) else nullcontext(None)
     with selected as view:
         binding = private_view(view)
@@ -340,7 +349,9 @@ def iter_source_diagnostics(root, config, policy, capture, proposal, observed_at
                     try:
                         checked = _check_evidence(root, config, policy, capture, observed_at, scopes, records,
                             captured, mapped, frozen, normalized_relative, claim, evidence, cache)
-                        if fail_fast:
+                        # A claim that the file holds already, such as one an earlier release admitted, is not this
+                        # draft's to answer for. Strict evaluation keeps it unaccepted.
+                        if fail_fast and claim not in held:
                             require(checked["result"] == "verified", "mechanical_grounding_unmatched")
                         row.update(checked)
                     except ScriptRefusal as error:
