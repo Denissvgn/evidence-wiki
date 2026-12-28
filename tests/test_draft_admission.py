@@ -202,6 +202,29 @@ def test_public_admission_and_same_id_old_revision_replay_have_no_status_approva
             workspace.strict.admit(changed, request_id="admit", expected_revision=revision)
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["held_unchanged", "changed"])
+def test_only_a_claim_that_the_file_holds_unchanged_may_fail_the_quote_check(draft_root, held):
+    root, _control, proposal, _record = draft_root
+    older = copy.deepcopy(proposal["inventory"]["claims"][0])
+    older["id"] = "older"
+    older["evidence"][0]["quote"] = "Measured solar reflectance was 0.7"
+    proposal["inventory"]["claims"].append(older)
+    before = copy.deepcopy(proposal["inventory"])
+    if not held:
+        before["claims"][1]["text"] = "Another observation."
+    (root / "docs/research-claims.json").write_bytes(canonical(before))
+
+    with host(draft_root).activate(), Workspace.open(root) as workspace:
+        revision = workspace.mutations.revision()["revision_id"]
+        if held:
+            receipt = workspace.strict.admit(proposal, request_id="admit", expected_revision=revision)
+            assert receipt["result"]["mechanical_check_count"] == 2
+        else:
+            with pytest.raises(EvidenceWikiError) as refused:
+                workspace.strict.admit(proposal, request_id="admit", expected_revision=revision)
+            assert refused.value.details["reason"] == "mechanical_grounding_unmatched"
+
+
 def test_lost_return_recovers_exact_inventory_and_preserves_unknown_receipt(draft_root, monkeypatch):
     root, _control, proposal, _normalized = draft_root
     with host(draft_root).activate():

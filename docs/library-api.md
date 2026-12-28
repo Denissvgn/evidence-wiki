@@ -541,9 +541,12 @@ verdict and `updated_at` are written back to `sources/coverage/<slug>.yml`,
 exactly as the CLI leaves them. `normalize.verify(None)` means `--all`.
 
 The `grounding.verify` report carries `claim_checks`: what further checks on
-claims find, such as a number cut in a quote. It is information. It changes no
-`result`, `all_verified` or `overall_result` and refuses no `write`, so a
-verified report can have findings. `publish_selected` does not carry it.
+claims find, such as a number that no quote holds. One kind blocks, through the
+quote check: a quote that cuts a number or a word gives its entry the `result`
+`quote_cut`, so the report is not verified and `write` is refused. All other
+findings are information. They change no `result`, `all_verified` or
+`overall_result` and refuse no `write`, so a verified report can have findings.
+`publish_selected` does not carry `claim_checks`.
 
 **Local source intake and coverage authoring:**
 
@@ -1141,6 +1144,28 @@ With a `DisagreementPlan`, the claim enters the scoped repair described there be
 any first pass, and the run ends without a review when no repair is left. The accepted
 and unaccepted sources are then under `repair_scope.defect_evidence.coverage`. Scoped
 repair cannot change coverage, so it can only stop quoting the source.
+
+A session admits a worker's draft only if every quote and anchor in it verifies. A
+draft with a quote that is cut inside a number or a word, is not found or is
+ambiguous is refused whole. The run then ends as `abstained` with
+`unsupported_claim`, after that one draft and without a repair. A repair draft is
+refused the same way. For a cut quote this is new: before, such a claim was
+admitted, reviewed and could be accepted. Workers that draft or repair are told to
+quote whole words and whole numbers as the source has them. A claim that the
+claims file already holds unchanged is not judged again here: a draft beside it is
+admitted, and the claim stays unaccepted.
+
+A claim that is already in the claims file and has the native reason
+`strict_grounding_failed`, for example one admitted by an earlier release, is not
+sent to a reviewer either. It takes the same path as a claim that coverage rules
+out: a partial result where the policy allows one, else a repair, else
+`abstained`. The repair input names the reason and lists under `failed_evidence`
+each failing piece of evidence with its claim, index, source, `result`, `cut` and
+quote. Evidence of a source that the worker was not given is left out, and quotes
+beyond 16,384 characters in all are not repeated. No repair is tried for a claim
+that is `contested` or `insufficient_evidence`, or where the worker was given none
+of the failing sources. With a `DisagreementPlan` the same
+entries are under `repair_scope.defect_evidence.grounding`.
 
 The integrating host supplies an immutable `ExecutionProfile`, an executor,
 `QualifiedEvaluators`, `HostReviewSigner` and a stable protected observer key.
@@ -1800,7 +1825,8 @@ hand. What each does not decide:
   `occurrence_count` (inside the part), `global_occurrence_count` (in the whole
   body), and `message` and `remediation` sentences whose wording may change. The
   quote is taken as given: an empty quote is not refused, and verifies only when the
-  selected part is empty. It does not read the record, which the workspace splits
+  selected part is empty. It finds a quote also inside a longer number or word:
+  `quote_cut` is a result of the workspace check, not of this function. It does not read the record, which the workspace splits
   with its own splitter, and it never answers `source_not_normalized`.
 - `verify_anchor` decides whether a pointer reaches a scalar in a parsed structured
   view that equals an expected value: `resolve_pointer` walks the pointer and

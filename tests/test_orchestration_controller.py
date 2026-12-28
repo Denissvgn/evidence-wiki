@@ -7648,6 +7648,30 @@ class OrchestrationControllerTests(unittest.TestCase):
             self.assertEqual("ship", verification_bundle["publication_readiness"]["verdict"])
             evaluation = target / "runs" / verification_order["run_id"] / "evaluation"
 
+            # The quote cut inside its first word still stands in the record, but the run cannot complete with it.
+            question_page = target / "wiki" / "questions" / "test-question.md"
+            whole_quote = question_page.read_bytes()
+            self.assertIn(b"Room-temperature ionic", whole_quote)
+            question_page.write_bytes(whole_quote.replace(b"Room-temperature ionic", b"oom-temperature ionic"))
+            code, stdout, _ = self.run_module(
+                READINESS,
+                ["--project-root", str(target), "--format", "json", "bundle", "--run-id", verification_order["run_id"]],
+            )
+            self.assertNotEqual(0, code)
+            self.assertEqual("no_ship", json.loads(stdout)["publication_readiness"]["verdict"])
+            code, rejected, _ = self.submit(
+                root,
+                target,
+                verification_order["action_id"],
+                summary="Fresh deterministic verification of an answer whose quote is cut.",
+                artifacts=["wiki/questions/test-question.md"],
+            )
+            self.assertEqual(CONTROLLER.EXIT_INVALID, code)
+            self.assertEqual("ORCHESTRATION_POSTCONDITION_FAILED", rejected["error_code"])
+            self.assertIn("fresh quote verification did not pass", rejected["message"])
+            question_page.write_bytes(whole_quote)
+            self.build_verification_bundle(target, verification_order["run_id"])
+
             fabricated_export_path = evaluation / "export.json"
             fabricated_export = json.loads(fabricated_export_path.read_text(encoding="utf-8"))
             fabricated_export["questions"] = []

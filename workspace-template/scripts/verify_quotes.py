@@ -10,7 +10,8 @@ A grounding entry carries exactly one of two forms, and each has its own check:
 - **quote** — the quoted text must map to one retained occurrence at a declared title,
   page, or section anchor. Normalization is limited to deterministic Unicode,
   whitespace, punctuation, and line-break hyphenation artifacts; semantic substitution
-  is never accepted.
+  is never accepted. It must also stand there whole: a quote that starts or ends inside
+  a number or a word, such as "4 degrees" from "2.4 degrees", is ``quote_cut``.
 - **anchor** — an RFC 6901 pointer into the record's structured-view sidecar must
   resolve to one scalar field whose canonical form equals the entry's ``expected``.
 
@@ -22,8 +23,9 @@ back to containment, and a record with no structured view refuses per-entry rath
 degrading to a weaker check that would report the same word, ``verified``.
 
 Beside the results, the report carries ``claim_checks``: what the checks on claims find, such
-as a quote cut inside a number or a number that the evidence does not have. That is information.
-No result, verdict or exit code depends on it, and ``verified`` does not mean nothing was found.
+as a number that the evidence does not have or a quote that follows "not". That is information.
+Apart from the cut quote above, no result, verdict or exit code depends on it, and ``verified``
+does not mean nothing was found.
 """
 
 from __future__ import annotations
@@ -57,6 +59,23 @@ EXIT_OK = 0
 EXIT_NOT_VERIFIED = 1
 EXIT_INVALID = 2
 RESULT_SOURCE_NOT_NORMALIZED = "source_not_normalized"
+_RESULT_QUOTE_CUT = "quote_cut"
+# Message and remediation for each thing a quote can cut. Neither holds text of the source.
+_QUOTE_CUT_ADVICE = {
+    "number": (
+        "The quote starts or ends inside a number, or leaves out its sign, percent sign or scale word.",
+        "Quote the whole number with its sign, percent sign and scale word, then rerun quote verification.",
+    ),
+    "word": (
+        "The quote starts or ends inside a word.",
+        "Start and end the quote at whole words, then rerun quote verification.",
+    ),
+}
+# The same for a record that misses text of its source, where a whole place may be in the missing part.
+_QUOTE_CUT_IN_PART = (
+    "The record is incomplete: the quote may stand whole in the part of the source that is missing.",
+    "Normalize the missing part of the source, or quote the whole {cut}, then rerun quote verification.",
+)
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -510,11 +529,18 @@ class EvidenceCache:
     def __init__(self) -> None:
         self._records: dict[Path, tuple[dict[str, Any], str]] = {}
         self._sidecars: dict[Path, Any] = {}
+        self._cuts: dict[Path, Any] = {}
 
     def record(self, path: Path) -> tuple[dict[str, Any], str]:
         if path not in self._records:
             self._records[path] = normalized_record_content(path)
         return self._records[path]
+
+    def _quote_cuts(self, path: Path) -> Any:
+        """The check for cut quotes of the record at ``path``, which prepares the record once."""
+        if path not in self._cuts:
+            self._cuts[path] = load_sibling_module("_claim_findings").QuoteCuts(*self.record(path))
+        return self._cuts[path]
 
     def sidecar(self, frontmatter: dict[str, Any], path: Path) -> Any:
         if path not in self._sidecars:
@@ -622,6 +648,19 @@ def verify_entry(
     frontmatter, body = cache.record(record_path)
     # The verdict's keys are added in the order the report has always carried them.
     result.update(_core_quotes.verify_quote(frontmatter, body, entry["quote"], entry.get("location_hint")))
+    # The core finds a quote by its characters alone, also inside a longer number or word.
+    if result["result"] != RESULT_VERIFIED:
+        return result
+    cuts = cache._quote_cuts(record_path)
+    cut = cuts.of(entry)
+    if cut is not None:
+        result["result"] = _RESULT_QUOTE_CUT
+        result["cut"] = cut
+        result["message"], result["remediation"] = _QUOTE_CUT_ADVICE[cut]
+        if cuts.incomplete:
+            missing, remedy = _QUOTE_CUT_IN_PART
+            result["message"] = f"{result['message']} {missing}"
+            result["remediation"] = remedy.format(cut=cut)
     return result
 
 

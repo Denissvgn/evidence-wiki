@@ -390,6 +390,7 @@ def _facts(root, config, policy, capture, claims, summaries, computation, view):
     timestamp = sibling("_evidence_authority").timestamp
     output = []
     with capture.materialize() as captured, sibling("_publication_context").authorized_capture(captured, config, view):
+        records = verifier.EvidenceCache()  # the captured records do not change, so each is read once
         for claim in claims:
             reasons = set()
             summary = summaries[claim["question_slug"]]
@@ -419,7 +420,7 @@ def _facts(root, config, policy, capture, claims, summaries, computation, view):
                     reasons.add("strict_capture_insufficient")
             try:
                 entries = verifier.grounding_entries({"grounding": [strict.grounding_entry(claim, item) for item in claim["evidence"]]}, claim["question_slug"])
-                checks = [verifier.verify_entry(captured, config, entry) for entry in entries]
+                checks = [verifier.verify_entry(captured, config, entry, records) for entry in entries]
                 if not checks or any(check["result"] != "verified" for check in checks):
                     reasons.add("strict_grounding_failed")
             except (ValueError, OSError, sibling("_script_errors").ScriptRefusal):

@@ -32,13 +32,14 @@ def host(tmp_path, monkeypatch, request):
     def initialize(profile):
         with contextlib.redirect_stdout(io.StringIO()):
             assert main(["init", "--profile", str(profile)]) == 0
-    fixture = AssessmentFixture(tmp_path, monkeypatch, initialize)
+    options = dict(getattr(request, "param", {}))
+    fixture = AssessmentFixture(tmp_path, monkeypatch, initialize, more_text=options.pop("record_text", ""))
     newline = getattr(request, "param", {}).get("record_newline")
     if newline is not None:
         record = fixture.normalized_path.read_bytes().replace(b"\r\n", b"\n")
         fixture.normalized_path.write_bytes(record.replace(b"\n", newline))
     fixture.transact(USAGE, "initialize")
-    source_options = {key: value for key, value in getattr(request, "param", {}).items() if key != "record_newline"}
+    source_options = {key: value for key, value in options.items() if key != "record_newline"}
     fixture.body, fixture.files = fixture.temporal_source(**source_options)
     fixture.transact(USAGE, "deposit", fixture.body, fixture.files)
     fixture.strict_policy = {

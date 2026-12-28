@@ -249,8 +249,8 @@ def evaluate(root, config, policy, *, view=None):
     with capture.materialize() as captured, (
         authorized_capture(captured, config, view) if view is not None else nullcontext()
     ):
-        verifier = sibling("verify_quotes")
-        coverage = {}
+        verifier, coverage = sibling("verify_quotes"), {}
+        cache = verifier.EvidenceCache()
         for question in manifest["questions"]:
             actual = qstatus.load_frontmatter(qstatus.questions_directory(captured, config) / (question["slug"] + ".md"))
             require((actual.get("question") or actual.get("summary")) == question["question"], "strict_question_text_changed")
@@ -286,7 +286,7 @@ def evaluate(root, config, policy, *, view=None):
             entries = [grounding_entry(claim, evidence) for evidence in claim["evidence"]]
             try:
                 parsed = verifier.grounding_entries({"grounding": entries}, claim["question_slug"])
-                checks = [verifier.verify_entry(captured, config, entry) for entry in parsed]
+                checks = [verifier.verify_entry(captured, config, entry, cache) for entry in parsed]
                 if not checks or any(check["result"] != "verified" for check in checks):
                     reasons.append("strict_grounding_failed")
             except (ValueError, OSError, ScriptRefusal):

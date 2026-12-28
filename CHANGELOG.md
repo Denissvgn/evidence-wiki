@@ -39,6 +39,45 @@
   and output shape stay. Where FTS5 is missing or finds nothing, words are counted
   as before. Temporal evaluation keeps ranking by counts.
 
+- **A quote that is cut inside a number or a word no longer verifies.** "4 degrees"
+  from "2.4 degrees", "effective" from "ineffective", or a quote that leaves out a
+  sign, percent sign or scale word, was `verified`. Its result is now `quote_cut`,
+  with `cut` set to `number` or `word`. So `verify_quotes.py` exits 1 and refuses
+  `--write`, `question_resolve.py answer --require-grounding` refuses with
+  `GROUNDING_QUOTE_INVALID`, the export reports `all_verified: false`, publication
+  readiness returns `no_ship` for the answer, strict mode gives the claim
+  `strict_grounding_failed`, and an orchestration run with such an answer cannot
+  complete. A quote that also stands whole in the place it names still verifies,
+  and anchors are unaffected. To find such quotes in an existing workspace, run
+  `scripts/verify_quotes.py --slug SLUG` for each answered question (repeat
+  `--slug` for several) and look for `quote_cut`; quote the whole number or word
+  from the record. In a strict workspace `publication_readiness.py --format json`
+  names such quotes in `claim_checks` (`quote_cuts_number`, `quote_cuts_word`, or
+  `quote_not_in_given_part` for an incomplete record); correct the quote in the
+  claims file and have the claim reviewed again. A quote or record over a limit of
+  the check stays `verified`, and `claim_checks` says so. Not every cut is seen,
+  for example "200" from "1 200"; `docs/question-api.md` lists what is not. No
+  other finding on claims blocks, and `evidence_wiki.verification` and
+  `evidence_wiki_core.quotes` answer as before.
+- The checks on claims (`check_claims`, `claim_checks`, `find_contradictions.py`
+  and the search for passages) read cuts differently in these cases. Digits glued
+  behind a word of four or more letters, or one to three digits behind a year and
+  its full stop, are the number of a note and cut nothing: "insects12". The dash
+  of a range behind a sign is no minus sign: "10°C" from "5°–10°C". A decimal
+  point in front of a quote cuts its number ("5 percent" from ".5 percent"), as
+  does a sign in front of such a point (".45" from "−.45"), and a soft hyphen
+  inside a word cuts the word.
+- A managed research session refuses a worker's draft with a quote that does not
+  verify and ends as `abstained` after that one draft, without a repair. That was
+  so for a quote that was not found or ambiguous. It is new for a cut quote: such a
+  draft was admitted, reviewed and could be accepted. Workers are now told to quote
+  whole words and whole numbers. A claim that is already in the claims file and
+  does not verify is no longer sent to a reviewer: it gets a permitted repair,
+  which is told the quote and why it failed, or stays unanswered. No repair is
+  paid for where the worker was given no failing source. Admission no longer
+  refuses a draft for a claim that the claims file already holds unchanged, such
+  as one an earlier release admitted; that claim stays unaccepted.
+
 ### Fixed
 
 - Search finds documents for questions in any alphabet, not only for the letters
@@ -63,9 +102,10 @@
   holds, a quote cut inside a number or a word, or a quote that leaves out the
   negation in front of it. Each finding has a code, a level (`problem`, `unclear`
   or `note`), its place, what is wrong and the next step, and each claim and the
-  whole report say what was not checked. **Findings do not block:** no result,
-  verdict, reason, exit code or lint result changes, so `verified` and `ship` do
-  not mean that nothing was found. Entries of a question with the same claim text
+  whole report say what was not checked. **One kind of finding blocks:** a quote
+  that cuts a number or a word, through the quote check (see "Changed"). No
+  result, verdict, reason, exit code or lint result depends on any other finding,
+  so `verified` and `ship` do not mean that nothing was found. Entries of a question with the same claim text
   are checked as one claim. Claims that cannot be checked, such as those resting
   on an anchor, are listed with the reason. The block is in the grounding
   verification report and the plain publication readiness report only, never in a

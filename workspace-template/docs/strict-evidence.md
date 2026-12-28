@@ -73,9 +73,13 @@ make an exported claim eligible.
 
 `publication_readiness.py` reports, beside the strict publication, what the
 checks on claims find in the claims file: for example a number that no quote
-holds, or a quote cut inside a number. The findings are information and do not
-block: acceptance, verdicts, reasons and exit codes do not depend on them, and an
-accepted claim can have findings.
+holds, or a quote that leaves out a "not".
+
+One kind blocks, through the quote check: a claim whose quote starts or ends
+inside a number or a word, such as "4 degrees" from "2.4 degrees", has the reason
+`strict_grounding_failed` and is not accepted. All other findings are
+information: acceptance, verdicts, reasons and exit codes do not depend on them,
+and an accepted claim can have findings.
 
 The block is `claim_checks` at the top of that report, outside
 `strict_evidence`. No result, review, publication or export record holds it, so

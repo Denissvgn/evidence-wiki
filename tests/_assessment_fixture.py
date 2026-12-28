@@ -20,7 +20,7 @@ AFTER_SOURCE_EXPIRY = f"{NEXT_YEAR}-12-02T00:00:00Z"
 
 
 class AssessmentFixture(UsageFixture):
-    def __init__(self, directory, monkeypatch, initialize):
+    def __init__(self, directory, monkeypatch, initialize, *, more_text=""):
         super().__init__(directory, monkeypatch)
         self.policy["principals"]["owner"]["roles"].append("assessment")
         self.save_policy()
@@ -31,7 +31,7 @@ class AssessmentFixture(UsageFixture):
         profile_path.write_text(yaml.safe_dump(profile))
         self.root.rmdir()
         initialize(profile_path)
-        write_ship_ready_vendor_fixture(self.root)
+        write_ship_ready_vendor_fixture(self.root, more_text=more_text)
         config_path = self.root / "research.yml"
         self.config = {**yaml.safe_load(config_path.read_text()), **self.config}
         config_path.write_text(yaml.safe_dump(self.config, sort_keys=False))

@@ -97,7 +97,6 @@ def codes(row: dict) -> list[str]:
 
 @pytest.mark.parametrize(("claim", "quote", "code", "level", "place"), [
     ("The mean rise was 24 degrees.", RISE, "number_not_found", "problem", "/claim"),
-    ("The rise was 4 degrees.", "4 degrees across the region", "quote_cuts_number", "problem", "/grounding/0/quote"),
     ("Coffee causes cancer.", "coffee causes cancer in healthy adults", "quote_follows_negation", "unclear",
      "/grounding/0/quote"),
 ])
@@ -111,9 +110,21 @@ def test_a_finding_is_reported_and_the_verdict_stays(workspace, claim, quote, co
     assert (finding["level"], finding["place"]["path"]) == (level, place)
     assert finding["message"] and finding["next_step"]
     checks = report["claim_checks"]
-    assert checks["blocking"] is False
-    assert "do not block" in checks["notice"]
+    assert checks["blocking"] == ["quote_cuts_number", "quote_cuts_word"]
+    assert "One kind of finding blocks" in checks["notice"]
     assert checks["counts"][level] >= 1
+
+
+def test_a_cut_quote_is_the_finding_on_which_the_verdict_depends(workspace):
+    claim = "The rise was 4 degrees."
+
+    exit_code, report = workspace.report([quoted(claim, "4 degrees across the region")])
+
+    assert (exit_code, report["overall_result"]) == (1, "not_verified")
+    assert report["questions"][0]["grounding"][0]["result"] == "quote_cut"
+    finding = next(item for item in rows(report)[claim]["findings"] if item["code"] == "quote_cuts_number")
+    assert (finding["level"], finding["place"]["path"]) == ("problem", "/grounding/0/quote")
+    assert finding["code"] in report["claim_checks"]["blocking"]
 
 
 def test_a_correct_claim_has_no_finding(workspace):
@@ -229,7 +240,7 @@ def test_the_same_input_gives_the_same_findings_and_the_text_report_says_they_do
     _, text = workspace.verify("--format", "text")
 
     assert first == second
-    assert "Claim findings (information only; they do not block)" in text
+    assert "Claim findings (only a cut number or word blocks, through the quote check)" in text
     assert "problem number_not_found at /claim" in text
     assert "not checked (anchor_evidence)" in text
 
@@ -508,7 +519,7 @@ class PublicationClaimFindingsTests(unittest.TestCase):
         for key in ("verdict", "reasons", "verdict_reasons", "lint_summary", "export_summary"):
             self.assertEqual(without[key], document[key], key)
         checks = document["claim_checks"]
-        self.assertFalse(checks["blocking"])
+        self.assertEqual(["quote_cuts_number", "quote_cuts_word"], checks["blocking"])
         self.assertEqual(1, checks["counts"]["problem"])
         self.assertEqual("vendor-product-spec", checks["questions"][0]["slug"])
         self.assertEqual(["number_not_found"], codes(checks["questions"][0]["claims"][0]))
@@ -572,7 +583,7 @@ def test_strict_findings_stand_beside_the_publication_and_hold_no_text(host):
     assert document["reasons"] == without["reasons"]
     assert decided(document) == decided(without)
     checks = document["claim_checks"]
-    assert checks["blocking"] is False
+    assert checks["blocking"] == ["quote_cuts_number", "quote_cuts_word"]
     assert checks["counts"]["problem"] == 1
     assert checks["questions"][0]["slug"] == QUESTION
     row = checks["questions"][0]["claims"][0]
