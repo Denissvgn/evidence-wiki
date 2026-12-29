@@ -114,8 +114,8 @@ result["outcome"]  # "note"
 ```
 
 `outcome` is the highest level among the findings, and in `compare_rounds` at least
-`unclear` if an earlier finding has no place any more. No outcome says that a claim is
-true:
+`unclear` if an earlier finding has no place any more or no claim is left. No outcome
+says that a claim is true:
 
 | Outcome | Meaning | What to do |
 | --- | --- | --- |
@@ -136,9 +136,9 @@ another unit is `unclear`, as 0.5 g for 500 mg, or a `problem`, as 25.4 cm for 1
 
 Take a quote from the very text that you give as the source, sign by sign. Only this may
 differ: letter case, the number and kind of blanks (but not a blank for none), curly or
-straight quotation marks, one dash for another (a minus sign is no dash), a hyphen at a
-line end, and what Unicode counts as the same text, as `ﬁ` and `fi`. `The price is 5
-euros` is not in `The price is **5 euros**`.
+straight quotation marks, a hyphen or dash for another (a minus sign is neither), a soft
+hyphen or a hyphen at a line end, and what Unicode counts as the same text, as `ﬁ` and
+`fi`, but not 106 for 10⁶. `The price is 5 euros` is not in `The price is **5 euros**`.
 
 `find_passages` picks what a model should read of a long source. Its `texts` are those
 of one source, so the place of a passage is a `location` for a quote from it:
@@ -338,7 +338,7 @@ objects, so do not change them.
 ### `expressions`
 
 - `expressions.Budget`: counts the operations of the evaluators it is given to, 200,000 unless you set `remaining`, and is not reset between calls; does not limit time or memory; raises `ComputationInvalid` once they are used up.
-- `expressions.Evaluator`: its method `evaluate` computes an expression from a mapping of names to `Value` objects under the policy's mode, precision and rounding, but not its scale, which only `render` applies, to the text in `formatted`, when it turns a `Value` into a dict; numbers should be finite `Decimal`s, as `number` returns them; does not check where the values come from, and returns what the mapping holds, unchecked, when the expression only names or picks it; raises `ComputationInvalid`, `AttributeError` when it computes with a value that is not a `Value`, `KeyError` for a row of a lookup table without `lower`, `upper` or `value`, and `decimal.InvalidOperation` when it compares a NaN.
+- `expressions.Evaluator`: its method `evaluate` computes an expression from a mapping of names to `Value` objects under the policy's mode, precision and rounding, but not its scale, which only `render` applies, to the text in `formatted`, when it turns a `Value` into a dict; numbers should be finite `Decimal`s, as `number` returns them; does not check where the values come from, and returns what the mapping holds, unchecked, when the expression only names or picks it; raises `ComputationInvalid`, `AttributeError` when it computes with a value that is not a `Value`, and `KeyError` for a row of a lookup table without `lower`, `upper` or `value`.
 - `expressions.arithmetic_policy`: checks the mode, precision, scale and rounding of an arithmetic policy and returns a copy; does not apply it; raises `ComputationInvalid`.
 - `expressions.decimal_text`: writes a decimal number as text without trailing zeros after the decimal point, using an exponent only when plain form would pass the digit limit; does not round; raises `ComputationInvalid`.
 - `expressions.number`: reads an integer, decimal string or `Decimal` as a finite, bounded `Decimal`; does not accept floats; raises `ComputationInvalid`.
@@ -347,7 +347,7 @@ objects, so do not change them.
 
 ### `market`
 
-- `market.qualify_cutoff`: checks that a complete report's observations fit the given measurement, publication and retrieval times and, for prices, that identities and actions are not later than the cutoff; expects the report as `validate_closure` returned it; does not use the cutoff for filings or decide whether the source was available by it, so call `temporal.qualify_time` first; raises `EvidenceInvalid`, or `TypeError` or `AttributeError` when the publication or availability time is unknown or the cutoff has no time zone.
+- `market.qualify_cutoff`: checks that a complete report's observations fit the given measurement, publication and retrieval times and, for prices, that identities and actions are not later than the cutoff; expects the report as `validate_closure` returned it; does not use the cutoff for filings or decide whether the source was available by it, so call `temporal.qualify_time` first; raises `EvidenceInvalid`, or `TypeError` or `AttributeError` when the publication or availability time is unknown or, for prices, the cutoff has no time zone.
 - `market.validate_captured`: checks that normalized metadata and its structured view match a market report; does not validate the original delivery; raises `EvidenceInvalid`.
 - `market.validate_closure`: checks a market delivery's files and shapes and lists missing scope as gaps with `complete` false, while `valid` stays true; does not authenticate the provider or establish availability; raises `EvidenceInvalid`.
 
@@ -357,7 +357,7 @@ objects, so do not change them.
 
 ### `passages`
 
-- `passages.find_passages`: picks passages of some texts that share words with a question, or returns texts of at most `width` times `count` characters whole, even if they share none; each is an exact slice with its place; does not decide that a passage answers the question; raises nothing.
+- `passages.find_passages`: picks passages of some texts that share words with a question, or returns all texts whole if together they have at most `width` times `count` characters, even if they share none; each is an exact slice with its place; does not decide that a passage answers the question; raises nothing.
 - `passages.schemas`: returns the JSON schemas of the request and the result of `find_passages`; validates nothing; raises nothing.
 
 ### `quotes`
@@ -371,7 +371,7 @@ objects, so do not change them.
 
 - `records.Violation`: holds one violation as code, message, field, expected and actual value and advice, and `to_dict` returns them as a dict; the advice can name files and commands of an EvidenceWiki workspace that this package does not hold; checks nothing; raises nothing.
 - `records.split_record`: splits a record into frontmatter and body and reports unreadable frontmatter in its third value; does not check any field, or notice a key that occurs twice, of which the last one counts; raises `TypeError` or `AttributeError` for non-text.
-- `records.validate_normalized_record`: lists contract violations found in one record, its manifest entries and configuration, but not all: any text passes as a date or as a `source_kind`; does not read sidecar files, so a missing or wrong one is not noticed, or original evidence, so a record that declares it is reported as a violation; does not notice a frontmatter key that occurs twice; raises `TypeError` unless `usage_configured` is a `bool`, and `TypeError`, `ValueError` or `OverflowError` for some malformed frontmatter values.
+- `records.validate_normalized_record`: lists contract violations found in one record, its manifest entries and configuration, but not all: any text that is not blank passes as a date or as a `source_kind`; does not read sidecar files, so a missing or wrong one is not noticed, or original evidence, so a record that rests on it is reported as a violation; does not notice a frontmatter key that occurs twice; raises `TypeError` unless `usage_configured` is a `bool`, and `TypeError`, `ValueError` or `OverflowError` for some malformed frontmatter values.
 
 ### `signatures`
 
