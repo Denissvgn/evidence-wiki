@@ -165,7 +165,7 @@ def one(evidence_text, claim_text, quoted, **options):
         ("The sum was 2.4 bnd in May.", "The sum was 2.4", []),
         ("1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
         ("In all 1'200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
-        ("In all 1'2000 francs were paid.", "2000 francs were paid", []),
+        ("In all 1'2000 francs were paid.", "2000 francs were paid", ["quote_cuts_number"]),
         ("In 24万元 of them it rose", "In 24", ["quote_short", "quote_may_cut_number"]),
         ("1’200 francs were paid.", "200 francs were paid", ["quote_cuts_number"]),
         ("The sum was 120'000 francs.", "The sum was 120", ["quote_cuts_number"]),
@@ -182,6 +182,48 @@ def one(evidence_text, claim_text, quoted, **options):
 )
 def test_a_quote_counts_only_where_it_stands_whole(text, quoted, expected):
     assert one(text, "x", quoted) == expected
+
+
+@pytest.mark.parametrize("quoted", ["area declined since 2019", "area declined since 2019."])
+@pytest.mark.parametrize(
+    "behind, expected",
+    [
+        # A note, as far as the text shows. They may be decimals all the same.
+        *((behind, ["quote_may_cut_number"]) for behind in ("13 However, more is known.", "13\nHowever, more is known.", "13 “More is known,” he said.", "13\n\nmore than ever", "13\n## Results", "13\n- one more", "13", "13,14 However, more is known.", "13–15 However, more is known.", "5 Ma by lead.")),
+        # Raised digits are the number of a note.
+        *((behind, []) for behind in ("¹³ However, more is known.", "¹³ (However, more is known.)", "¹³")),
+        # A bracket, a number or a small letter shows that they are decimals.
+        *((behind, ["quote_cuts_number"]) for behind in ("13 (However, more is known.)", "13 [Table 1]", "13\n(Table 1)", "13 12 countries met it.", "13\n12 countries met it.", "13, 14 However, more is known.", "13 more than ever")),
+    ],
+)  # fmt: skip
+def test_plain_digits_behind_a_year_may_be_decimals(quoted, behind, expected):
+    for front in ("The area declined since 2019.", "The area\ndeclined since 2019."):
+        for asked in (quoted, quoted.upper(), quoted.replace(" ", "  ", 1), quoted.replace(" ", "\n", 1)):
+            assert one(front + behind, "x", asked) == expected, (front, asked)
+
+
+def test_the_dash_of_a_range_may_end_a_line():
+    for text in ("In all of it 5-\n10 people came by.", "In all of it 5–\n10 people came by."):
+        for quoted in ("10 people came by", "10 PEOPLE came by", "In all of it 5", "In all of  it 5"):
+            checked = check([source("s", text)], claim("x", quote("s", quoted)))[0]
+            assert codes(checked) == ["quote_may_cut_number"], (text, quoted)
+            assert checked["evidence"][0]["match"] == ("exact" if quoted in text else "normalized")
+
+
+def test_what_joins_two_parts_of_a_word_changes_no_place():
+    text = "First line.\nThe use of non-\nsmokers and non–small cells was planned. It was so."
+    for quoted, match in (("use of non-\nsmokers and", "exact"), ("and non–small cells was", "exact"), ("use of non-smokers and", "normalized"), ("and non-small cells was", "normalized")):
+        evidence = check([source("s", text)], claim("x", quote("s", quoted)))[0]["evidence"][0]
+        assert evidence["match"] == match
+        place = evidence["position"]
+        assert (place is None) == (match == "normalized")
+        if place is not None:
+            assert text[place["start"] : place["end"]] == quoted
+            assert (place["line"], evidence["sentence"]) == (2 if "use" in quoted else 3, text[12:-11])
+    for quoted in ("smokers and non", "small cells was planned"):
+        checked = check([source("s", text)], claim("x", quote("s", quoted)))[0]
+        assert codes(checked) == ["quote_cuts_word"]
+        assert (checked["evidence"][0]["match"], checked["evidence"][0]["sentence"]) == ("exact", text[12:-11])
 
 
 def test_the_sentence_of_a_quote_ends_where_the_next_one_starts():
@@ -388,17 +430,45 @@ def test_a_whole_place_is_found_behind_many_cut_ones():
         ("e\u0301 ", "", "e", ["quote_cuts_word"]),
         ("insects12a ", "all insects12 fell", "insects", ["quote_short"]),
         ("insects12a ", "", "insects", ["quote_cuts_word"]),
-        ("in 2019.5 km ", "in 2019.13 However", "in 2019", ["quote_short"]),
-        ("in 2019.5 km ", "in 2019.13 However", "IN 2019", ["quote_short"]),
+        ("in 2019.5 km ", "in 2019.13 However", "in 2019", ["quote_short", "quote_may_cut_number"]),
+        ("in 2019.5 km ", "in 2019.13 However", "IN 2019", ["quote_short", "quote_may_cut_number"]),
+        ("in 2019.5 (1) ", "in 2019.¹³ However", "IN 2019", ["quote_short"]),
         ("in 2019.5 km ", "", "IN 2019", ["quote_cuts_number"]),
         ("risk-takers ", "the risk\u2014takers", "RISK", ["quote_short"]),
         ("risk-takers ", "", "RISK", ["quote_cuts_word"]),
         ("2019\u00b9\u00b3 ", "", "2019", ["quote_ambiguous", "quote_short", "quote_may_cut_number"]),
         ("1.2 \u00d7 10\u2076 ", "", "of  1.2", ["quote_not_found"]),
         ("of 1.2 \u00d7 10\u2076 ", "", "of  1.2", ["quote_cuts_number"]),
+        ("(1.2) \u00b7 10\u2076 ", "is (1.2) of it", "(1.2)", ["quote_short"]),
+        ("(1.2) \u00b7 10\u2076 ", "", "(1.2)", ["quote_cuts_number"]),
+        ("3 \u00d7 4 ", "is 3 of it", "3", ["quote_short"]),
+        ("3 \u00d7 4 ", "", "4", ["quote_cuts_number"]),
+        ("3 x 4 ", "is 4 of it", "4", ["quote_short"]),
+        ("10**9 ", "is 9 of it", "9", ["quote_short"]),
+        ("2'4 ", "is 4 of it", "4", ["quote_short"]),
+        ("5\u066a ", "is 5 of it", "5", ["quote_short"]),
+        ("cm^2 ", "a cm of it", "cm", ["quote_short"]),
+        ("cm^2 ", "", "CM", ["quote_cuts_word"]),
+        ("non\u2013small ", "a small one", "small", ["quote_short"]),
+        ("non\u2013small ", "", "small", ["quote_cuts_word"]),
+        ("non-\nsmall ", "a small one", "small", ["quote_short"]),
+        ("non-\nsmall ", "", "small", ["quote_cuts_word"]),
+        ("non-\nsmall ", "", "non", ["quote_cuts_word"]),
+        ("COVID- \n 19 ", "is 19 of it", "19", ["quote_short"]),
+        ("Ein-\nund ", "of it", "und", ["quote_ambiguous", "quote_short"]),
+        ("Ein-und ", "", "UND", ["quote_ambiguous", "quote_short"]),
     ):
         assert one(cut * 3_000 + rest, "x", quoted) == expected, (cut, quoted)
     assert one("x1 " * 5_000, "x", "x1 " * 30 + "x") == ["quote_cuts_word"]
+
+
+@pytest.mark.parametrize("front", ["cities¹⁻³ with", "cities1–3 with", "the risk— \n with", "the risk‒which with", "the non-\n¹A with", "the <b>5 with"])
+def test_a_quote_that_holds_a_note_or_a_dash_is_found_behind_many_cut_places(front):
+    text = f"{front} insectsx " * 9 + f"{front} insects12 fell"  # the last place is whole, as the number is a note's
+    for quoted in (f"{front} insects", f"{front.upper()} insects"):
+        checked = check([source("s", text)], claim("x", quote("s", quoted)))[0]
+        assert codes(checked) == []
+        assert checked["evidence"][0]["match"] == ("exact" if quoted in text else "normalized")
 
 
 def test_a_quote_behind_many_cut_places_counts_in_every_check():
@@ -420,6 +490,11 @@ def test_a_quote_behind_many_cut_places_counts_in_every_check():
         ("It was -2.4 degrees on the hill", "2.4", None, "2.4 degrees on the hill", "quote_cuts_number"),
         ("It was -2.4 degrees on the hill", "2.4", None, "2.4 DEGREES on the hill", "quote_cuts_number"),
         ("The sum was 120 000 francs", "The", " 000", "The SUM was 120", "quote_may_cut_number"),
+        ("So the use of non-\nsmokers was planned", "smokers", None, "smokers was planned", "quote_cuts_word"),
+        ("So the use of non-\nsmokers was planned", "So", "-", "the use of non", "quote_cuts_word"),
+        ("It has non–small cell lung cancer", "small", None, "small cell lung cancer", "quote_cuts_word"),
+        ("It has declined since 2019.13 However", "It", ".13", "It has declined since 2019", "quote_may_cut_number"),
+        ("It has declined since 2019.13 However", "It", "13", "IT has declined since 2019.", "quote_may_cut_number"),
     ],
 )  # fmt: skip
 def test_what_stands_beside_a_location_still_counts(text, first, last, quoted, expected):
@@ -469,6 +544,21 @@ def test_the_quick_search_finds_the_same_whole_places():
         "^6",
         "+",
         "×10⁶",
+        "· 10⁶",
+        "× 4",
+        " x ",
+        "х 3",
+        "\\times ",
+        "\\cdot 10^",
+        "10**",
+        "cm",
+        "^{-3",
+        "90s",
+        "٪",
+        "a.m.",
+        "in.",
+        ")",
+        "]",
         "·",
         "・",
         " per\ncent",
@@ -528,6 +618,8 @@ def test_the_quick_search_finds_the_same_whole_places():
 NOTED = [
     "insects12", "insects¹²", "the US¹", "in 2019.13 However", "in 2019.13 km", "2019¹³", "45.¹³", "10⁶", "1.2 × 10⁶", "Ca²⁺", "\n1Excludes", "¹Excludes",
     "cities1,2", "cities¹,²", "risk—", "risk—\n", "–5", "5–10", "non-", "mea-\n", "—12", "insects¹²—", "<b>", ">5", " ", " ", "\n", ".", "smokers", "MW", "5€",
+    "non–", "Non–\n", "COVID- \n ", "risk–\n", "low-and ", "low-\nor ", "x-y ", "19", "in 2019.13 (", "\n¹A ", "¹²In ", "¹⁰Be ", "1990s³", "3 × 4", "1.2 × 106", "(1)", "2'4", "5٪", "cm^-3",
+    "a-\n¹Excl", "ies¹⁻³", "risk— \n saw", "risk‒which",
 ]  # fmt: skip
 
 
@@ -554,9 +646,13 @@ def test_the_signs_for_notes_and_dashes_change_no_place():
             if beside is None:  # a few forms do not keep step, which is noticed
                 continue
             compared += 1
-            assert all(other in (one, *C._APART, "\u00ad") for one, other in zip(form, beside, strict=True)), (text.raw, step)
+            assert all(
+                other in (one, *C._APART, "\u00ad") or one == C._JOINT for one, other in zip(form, beside, strict=True)
+            ), (text.raw, step)
             start = choose.randrange(len(form))
             needle = form[start : start + choose.randrange(1, 9)]
+            if step == 0:  # as the search makes it from a quote
+                needle = C._Text(text.raw[start : start + len(needle)]).form(0)
             at = form.find(needle)
             while at >= 0:
                 quick = C._whole_place(needle, beside.isascii(), True).match(beside, at) is not None
@@ -567,7 +663,7 @@ def test_the_signs_for_notes_and_dashes_change_no_place():
 
 @pytest.mark.parametrize(
     "unit",
-    ["¹,", "a¹", "¹a", "1¹", "—1", "—\n", "— ", "-a", "1·", "1^", ">1", "1,", "5 per ", "<a ", "<a =", "2019.1 ", "2019.1, 1 ", "2019.1 (", "insects12 ", "45.¹³ "],
+    ["¹,", "a¹", "¹a", "1¹", "—1", "—\n", "— ", "-a", "1·", "1^", ">1", "1,", "5 per ", "<a ", "<a =", "2019.1 ", "2019.1, 1 ", "2019.1 (", "insects12 ", "45.¹³ ", "a–", "non–", "a-\n", "- \n ", "-and ", "-\nor ", "1×", "1 x ", "\\times ", "(1) × ", "m^-3 ", "1'", "1٪", "¹A "],
 )  # fmt: skip
 def test_signs_beside_words_and_numbers_take_no_time(unit):
     text = unit * (200_000 // len(unit)) + "¹⁺ We saw 12.4 degrees in May."

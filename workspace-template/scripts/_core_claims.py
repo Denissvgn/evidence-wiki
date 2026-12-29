@@ -253,36 +253,73 @@ _SOFT_HYPHEN = "\u00ad"
 _HYPHENS = f"-‐‑－﹣{_SOFT_HYPHEN}"
 _INSIDE_WORDS = f"{_HYPHENS}−"  # the minus sign as in "m−2"
 
-# What stands directly beside a word or number and belongs to neither: the number of a note, and a dash. A normalized
-# form shows them as digits and hyphens like any other. The text as written tells which they are, and these signs take
-# their places in what is normalized from it (``_Text.marked``).
-_NOTE, _LONE_DASH, _LONE_DASH_AT_LINE_END = "\x10", "\x11", "\x12"
-_APART = f"{_NOTE}{_LONE_DASH}{_LONE_DASH_AT_LINE_END}"
-# What they can stand for: digits and what parts two notes, a dash with its line break, and the end of a tag.
-_MAY_BE_APART = re.compile(rf"[\d{_RAISED_DIGITS},–—‒⁻−>\n-]")
+# What stands directly beside a word or number and belongs to neither: the number of a note, a dash, and the hyphen of
+# "Ein- und Ausfuhr". A normalized form shows them as digits and hyphens like any other. The text as written tells which
+# they are, and these signs take their places in what is normalized from it (``_Text.marked``). Plain digits behind a
+# year may be decimals after all.
+_NOTE, _PERHAPS_A_NOTE, _LONE_DASH, _LONE_DASH_AT_LINE_END = "\x10", "\x11", "\x12", "\x13"
+_NOTES = f"{_NOTE}{_PERHAPS_A_NOTE}"
+_APART = f"{_NOTES}{_LONE_DASH}{_LONE_DASH_AT_LINE_END}"
+# The end of a line with the blanks around it, which normalizing takes away behind a hyphen.
+_BLANK = "[ \t\u00a0\u00ad\u2000-\u200a\u202f\u205f\u3000]"
+_LINE_BREAK = rf"(?:{_BLANK}*+\n{_BLANK}*+)"
+# In the text as written two signs give way to others, which show the search what they are. A hyphen that breaks a word
+# at the end of a line becomes a letter that no text has; between two digits it is the dash of a range. An en dash
+# behind one of these prefixes becomes a hyphen, "non–small cell lung cancer": they turn a word around or place it in
+# time.
+_JOINT, _HYPHEN_FOR_DASH = "\u3164", "﹣"
+_BROKEN_WORD = re.compile(
+    rf"[-‐‑－﹣](?:(?<=[^\W\d_][\s\S]){_LINE_BREAK}(?=[^\W_])|(?<=\d[\s\S]){_LINE_BREAK}(?=[^\W\d_]))"
+)
+_PREFIXES = ("ex|не", "non|pre|pré|não|pós|экс", "anti|post|semi|анти|пост", "nicht", "pseudo|псевдо")  # by length
+_LAST_LETTERS = "".join(sorted({name[-1] for names in _PREFIXES for name in names.split("|")}))  # asked for first
+_DASH_OF_PREFIX = re.compile(
+    rf"[–‒](?<=(?i:[{_LAST_LETTERS}])[\s\S])(?:"
+    + "|".join(rf"(?<=(?<!{_LETTER})(?i:{names})[\s\S])" for names in _PREFIXES)
+    + ")"
+)
+_IN_A_NOTE = re.compile(f"(?<=[{_NOTES}])[{_NOTES}]")
+# What the signs can stand for: digits and what parts two notes, a hyphen or dash with its line break, the end of a tag.
+_MAY_BE_APART = re.compile(rf"[-‐‑－﹣–—‒⁻−\d{_RAISED_DIGITS},>{_JOINT}\n]")
 
+_PERCENT = f"{PERCENT_SIGNS}﹪٪"  # with two that no number is read with
 # What changes a number that ends in front of it, and what may do so. Blanks may stand between, with one line break.
 _GAP = r"[^\S\n]{0,20}+\n?[^\S\n]{0,20}+"
 _AMOUNT_WORDS = "|".join(
     re.escape(word).replace(r"\ ", r"\s+")
     for word in sorted([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS], key=len, reverse=True)
 )
-# "1.2 × 10⁶" is one number. An invisible sign between its parts leaves a blank. In text that lost the place of the
-# power, its minus sign still shows it: "1.2 × 10−6". What stands in front of the second part, each of one length:
-_FIRST_FACTORS = (r"\d\s", r"\d[×x·⋅*]", r"\d\s[×x·⋅*]", r"\d[×x·⋅*]\s", r"\d\s[×x·⋅*]\s")
-_BEHIND_A_FACTOR = tuple(re.compile(f"(?<={first})") for first in _FIRST_FACTORS)
+# "3 × 4" and "1.2 × 10⁶" are one number. The letter x is a sign between two blanks, "3 x 4"; in "5 x1" it is a name.
+# Other signs, and the blank that an invisible one leaves, make a product only with a power of ten, as in "1.2 · 10⁶":
+# there is "2026 · 12 min read". In text that lost the place of the power, its minus sign still shows it: "1.2 · 10−6".
 _POWER = rf"(?:[⁻⁺]?[{_RAISED_DIGITS}]|\^|\*\*)"
+_SECOND_FACTOR = re.compile(
+    rf"(?:\s?(?:×|\\times)\s?|\s[xXхХ]\s)\d|\s?(?:[xXхХ·⋅*]|\\cdot)\s?10(?:{_POWER}|[-−–]\d)"
+)
+# The same from behind: a sign as one character, with what a look back from it has to show, and perhaps a blank. Also
+# the sign of a power, "10**6"; "^" is one of the signs directly in front of a number.
+_FIRST_FACTOR = r"(?:(?<=[\d)\]][\s\S])|(?<=[\d)\]]\s[\s\S]))"
+_BEFORE_FACTOR = (
+    rf"(?:×{_FIRST_FACTOR}|s(?<=\\times))", rf"(?:[×xXхХ]{_FIRST_FACTOR}|s(?<=\\times))\s", r"\d\*\*",
+)  # fmt: skip
+_BEFORE_POWER_OF_TEN = tuple(rf"(?:[xXхХ·⋅*]{_FIRST_FACTOR}|t(?<=\\cdot)){blank}" for blank in ("", r"\s"))
+_BEHIND_FACTOR, _BEHIND_DOT = (
+    re.compile("|".join(f"(?<={sign})" for sign in signs)) for signs in (_BEFORE_FACTOR, _BEFORE_POWER_OF_TEN)
+)
+_BEHIND_BLANK = re.compile(r"(?<=\d\s)")
 _POWER_OF_TEN = re.compile(rf"10(?:(?P<raised>{_POWER})|[-−–]\d)")
 _FLAT_POWER_OF_TEN = re.compile(r"10[-−+]?\d")
-_FLAT_SECOND_FACTOR = re.compile(rf"(?:\s?[×x·⋅*]\s?|\s){_FLAT_POWER_OF_TEN.pattern}")
+_FLAT_SECOND_FACTOR = re.compile(rf"(?:\s?(?:[xXхХ·⋅*]|\\cdot)\s?|(?<=\d)\s){_FLAT_POWER_OF_TEN.pattern}")
 _BELONGS_TO_NUMBER = re.compile(
-    rf"[+＋](?!\d)|\^(?=\S)|\*\*[-+−]?\d|['’]\d{{3}}(?!\d)|(?![{_RAISED_DIGITS}]){RAISED}"
-    rf"|\s10{_POWER}|\s?[×x·⋅*]\s?10(?:{_POWER}|[-−–]\d)"
-    rf"|(?:{_GAP}|[-‐‑])(?:[{PERCENT_SIGNS}‰]|(?={_LETTER})(?i:{_AMOUNT_WORDS})(?!{_LETTER}))"
+    rf"[+＋](?!\d)|\^(?=\S)|\*\*[-+−]?\d|(?![{_RAISED_DIGITS}]){RAISED}|\s10{_POWER}|{_SECOND_FACTOR.pattern}"
+    rf"|(?:{_GAP}|[-‐‑])(?:[{_PERCENT}‰]|(?={_LETTER})(?i:{_AMOUNT_WORDS})(?!{_LETTER}))"
 )
 _MAY_BELONG_TO_NUMBER = re.compile(rf"\s?{OPEN_SCALE}|[ \u00a0\u202f\u2009]\d{{3}}(?!\d)|{_NOTE}|[・･](?=\d)")
-# "can" is a part of "can't", and "m" of "m⁻²".
-_BELONGS_TO_WORD = re.compile(rf"['’][tT](?!{_LETTER})|⁻[{_RAISED_DIGITS}]")
+_PERHAPS_DECIMALS = re.compile(rf"\.?{_PERHAPS_A_NOTE}")
+# "can" is a part of "can't", and "m" of "m⁻²" and "m^-2". Without the minus sign only units and single letters have a
+# power.
+_BELONGS_TO_WORD = re.compile(rf"['’][tT](?!{_LETTER})|⁻[{_RAISED_DIGITS}]|\^\{{?[-−]\d")
+_CARET = re.compile(r"\^(?=\S)")
 _MORE_NUMBER_WORDS = frozenset(
     "half twice double doubled triple tripled quarter dozen thousand million billion".split()
 )
@@ -295,22 +332,22 @@ _SENTENCE_END = re.compile(
 )
 _QUOTATION_MARK = re.compile("[\"'”’»“‘«]")
 _NEXT = re.compile(r"\s*+(\S?)")
-_POINTS = ".,·．，٫٬"
+_POINTS = ".,·．，٫٬'’"
 _POINT_OF_NUMBER = re.compile(r"\d[.,]")
 _DECIMAL = re.compile(rf"\d[{_POINTS}]\d")
 # A sign directly in front of a number: a minus sign, a comparison, "about", a power, or the percent sign of Turkish.
-# The dash of a range is none. Its first number may end in a sign, as in "5°–10°C" and "5€–10€", in a full stop, as in
-# "9 a.m.–5 p.m.", or in a quotation mark or an asterisk behind its last digit; the same mark in front of the dash of
-# "-5 is the one that opens. An arrow, "->5", and the marks of "~~5~~" and "--5" are none either.
+# The dash of a range is none. Its first number may end in a sign, as in "5°–10°C" and "5€–10€", in "a.m." or "p.m.",
+# or in a full stop, a quotation mark or an asterisk behind its last digit; the same mark in front of the dash of "-5 is
+# the one that opens. An arrow, "->5", and the marks of "~~5~~" and "--5" are none either.
 _SIGN = re.compile(
-    rf"(?:[<＜≤≥≦≧⩽⩾≲≳≈≃≅±∓^＾]|(?<![-=])[>＞]|(?<=[<>])=|(?<!\d)[{PERCENT_SIGNS}]"
-    rf"|(?:(?<!-)-|(?<!~)~|[‐‑‒–−⁻－﹣～〜∼])(?<![\w).\]{PERCENT_SIGNS}‰°℃℉′″{_NOTE}][\s\S])"
-    rf"(?<!\d[\"'”’»*{CURRENCIES}][\s\S])(?<!\d\*\*[\s\S])(?<!\d\s[{CURRENCIES}][\s\S]))"
+    rf"(?:[<＜≤≥≦≧⩽⩾≲≳≈≃≅±∓^＾]|(?<![-=])[>＞]|(?<=[<>])=|(?<!\d)[{_PERCENT}]"
+    rf"|(?:(?<!-)-|(?<!~)~|[‐‑‒–−⁻－﹣～〜∼])(?<![\w)\]{_PERCENT}‰°℃℉′″{_NOTES}][\s\S])(?<!(?i:[ap]\.m\.)[\s\S])"
+    rf"(?<!\d[.\"'”’»*{CURRENCIES}][\s\S])(?<!\d\*\*[\s\S])(?<!\d\s[{CURRENCIES}][\s\S]))"
 )
 # A decimal point with nothing in front of it, as in ".5 percent", and not the full stop in "(see Table 2).15 patients".
 # A quotation mark or an asterisk directly behind something closes it.
 _LEADING_POINT = re.compile(
-    rf"(?<![\w.,)\]{PERCENT_SIGNS}‰”’{_NOTE}])(?<![^\s=(:\[{{][\"'*»])[.,]"
+    rf"(?<![\w.,)\]{_PERCENT}‰”’{_NOTES}])(?<![^\s=(:\[{{][\"'*»])[.,]"
 )
 _NUMBER_AT_START = re.compile(r"[.,]?\d")
 _AMOUNT, _CURRENCY_BEFORE = (re.compile(BEFORE_AMOUNT + end, re.IGNORECASE) for end in (r"\d", r"\Z"))
@@ -325,29 +362,37 @@ _CURRENCIES_IN_FRONT = (
     rf"(?:{_LETTERS_IN_FRONT[1]}\$|(?i:{CURRENCY_CODES})){_BLANK_IN_AMOUNT}",
 )
 # The number of a note in raised digits, and what makes them a power instead: 10 or one digit in front of them, a unit,
-# or a single letter. "Ca²⁺" has a charge. In front of a word they are a note's, too, but "¹⁴C" and "³He" are isotopes.
+# or a single letter. "Ca²⁺" has a charge, and "CO²" is how many write the gas. In front of a word they are a note's,
+# too, but "¹⁴C" and "³He" are isotopes.
 _RAISED_NOTE = re.compile(
     rf"(?<![{_RAISED_DIGITS}])(?<![{_RAISED_DIGITS}][,–⁻-])[{_RAISED_DIGITS}]++(?:[,–⁻-][{_RAISED_DIGITS}]++)*+(?![⁺⁻])"
 )
-_BASE_AT_END = re.compile(r"(?:(?<![\w.,])|(?<=\d[xX]))(?:\d|10)\Z")
+_BASE_AT_END = re.compile(r"(?:(?<![\w.,])|(?<=(?<![^\W\d_])[xXхХ])|(?<=\\times)|(?<=\\cdot))(?:\d|10)\Z")
 _UNIT_AT_END = re.compile(
-    r"(?<![^\W\d_])(?:[^\W\d_]|[kcdmnµμh]m|ft|in|yd|mi|sec|min|hr|[kmµμ]g|ml|[km]w|k?pa|mol|hz|[kmgt]?ev|ha|px|pixels?"
-    r"|км|см|мм|дм|га|сек|кг|feet|inch(?:es)?|yards?|miles?|deg|arc(?:min|sec)"
-    r"|(?:kil[oó]|[cz]ent[ií]|mill?[ií]|mi[ck]r[oó]|nan[oó]|d[eé][cz][ií]|d[eé][ck][aá]|he[ck]t[oó])?"
-    r"(?:met(?:er|re)[ns]?|mètres?|metros?)"
+    r"(?<![^\W\d_])(?:(?!(?<=\d0)s)[^\W\d_]"  # not the "s" of "the 1990s"
+    r"|[kcdmnµμh]m|ft|in|yd|mi|sec|min|hr|[kmµμ]g|ml|[km]w|k?pa|mol|hz|[kmgt]?ev|ha|px|pixels?"
+    r"|км|см|мм|дм|га|сек|кг|feet|inch(?:es)?|yards?|miles?|deg|arc(?:min|sec)|(?-i:[CNS]O|[CN]H|PO)"
+    r"|(?:(?:k|ch|qu)il[oóô]|[cz]ent[ií]|mill?[ií]|mi[ck]r[oóô]|nan[oóô]|d[eé][cz][ií]|d[eé][ck][aáâ]|he[ck]t[oóô])?"
+    r"(?:met(?:er|re)[ns]?|mètres?|metr(?:os?|i))"
     r"|(?:кило|санти|милли|микро|нано|деци|дека|гекто)?метр(?:ами?|ах?|ов|ом|[уые])?"
     r"|(?:(?<=\bper\s)|(?<=\bpar\s)|(?<=\bpor\s)|(?<=\bpro\s)|(?<=\bв\s)|(?<=/))"
     r"(?:second[eo]?s?|segundos?|sekunden?|секунд[уы]?))\Z",
     re.IGNORECASE,
 )
+# Of a word with one or two letters they tell whether it can be the symbol of an isotope: "¹⁰Be", "²³Na" and "¹³¹I" can,
+# "¹²In" and "¹I" cannot. I, U and W have no isotope with fewer than three digits.
+_ONE_DIGIT, _TWO_DIGITS = (
+    rf"(?<=(?<![{_RAISED_DIGITS}]){digits})" for digits in (f"[{_RAISED_DIGITS}]", f"[{_RAISED_DIGITS}]{{2}}")
+)
 _NOTE_IN_FRONT = re.compile(
-    rf"\d|{_LETTER}{{3}}|(?<=(?<![{_RAISED_DIGITS}])[{_RAISED_DIGITS}])(?!(?:He|Li|Be)(?!{_LETTER})){_LETTER}{{2}}"
+    rf"\d|{_LETTER}{{3}}|(?:{_ONE_DIGIT}|{_TWO_DIGITS})(?![HDBCNOFPSKVY]){_LETTER}(?!\w)"
+    rf"|(?:{_ONE_DIGIT}|{_TWO_DIGITS}(?<=¹[\s\S])(?!Ne(?!{_LETTER})))(?!(?:He|Li|Be)(?!{_LETTER})){_LETTER}{{2}}"
 )
 # The same in plain digits, as text without its tags and the text of a PDF file have it: "insects12" behind a word of
 # four or more letters, "since 2019.13 However" behind a year, and "1Excludes" at the start of a line.
 _PLAIN_NOTE = re.compile(
-    rf"\d(?<!\d\d)(?:(?<=[^\W\d_{SPACELESS}]{{4}}\d)\d{{0,2}}(?:[,–-]\d{{1,3}})*(?!\w|[.,]\d)"
-    rf"|(?<=(?:1\d|20)\d\d\.\d)\d{{0,2}}(?:[,–-]\d{{1,3}})*(?=\s|\Z|,\s\d)|(?<!\w\d)\d?(?={_LETTER}{{4}}))"
+    rf"\d(?<!\d\d)(?:(?<=[^\W\d_{SPACELESS}]{{4}}\d)(?<!\\times\d)\d{{0,2}}(?:[,–-]\d{{1,3}})*(?!\w|[.,]\d|\^)"
+    rf"|(?<=(?:1\d|20)\d\d\.\d)\d{{0,2}}(?:[,–-]\d{{1,3}})*(?=\s|\Z)|(?<!\w\d)\d?(?={_LETTER}{{4}}))"
 )
 _LINE_START, _LINE_END = re.compile(r"(?:\A|\n)[^\S\n]*\Z"), re.compile(r"[^\S\n]*(?:\n|\Z)")
 # A year and its full stop, also in "5.10.2019.", but no amount of money and no value as in "Price: 1999.95".
@@ -360,42 +405,42 @@ _YEAR_AT_END = re.compile(
 _CAPITAL_UNITS = (
     rf"(?:(?:{CURRENCY_CODES}|(?i:{_AMOUNT_WORDS}|euros?|dollars?|pounds?|pfund|francs?|franken|rubel|kronen|pesos?|yen"
     rf")|(?:{_LETTER}[\w.]{{0,20}}\s){{1,2}}(?:dollars|pounds|francs|pesos|rupees|kron\w+)"
-    r"|(?:Quadrat|Kubik|Kilo|Zenti|Milli|Mega|Giga)?(?i:metern?|gramm|liter|watt|tonnen?|hektar(?:en?)?|stunden?))"
-    rf"(?!{_LETTER})|(?:[MGTPE]?(?:W[hp]?|Hz|B|bit|eV|Pa|J|VA?|N|g|t|L|Bq|Sv|Gy|cal)|[KCFTÅΩ]|DM)(?!\w))"
+    r"|(?:Quadrat|Kubik)?(?i:kilo|zenti|milli|mega|giga)?(?i:metern?|gramm|liter|watt|tonnen?|hektar(?:en?)?|stunden?))"
+    rf"(?!{_LETTER})|(?:[KMGTPE]?(?:W[hp]?|Hz|B|bit|eV|Pa|J|VA?|N|g|t|L|Bq|Sv|Gy|cal)|[KCFTÅΩ]|DM)(?!\w))"
 )
-_OPENING = r"(?:[\"'“”„«»‘’(\[{¿¡*_]++\s?+)?+"
-# What shows that they are the number of a note: the text or the paragraph ends behind them, or a heading, a list, a
-# table, a whole number or a word with a capital comes next.
+_OPENING = r"(?:[\"'“”„«»‘’¿¡*_]++\s?+)?+"
+# What such digits may be the number of a note in front of: the end of the text or the paragraph, a heading, a list, a
+# table, or a word with a capital. A bracket or a number shows an amount: "1850.5 (SD 320.4)".
 _BEHIND_NOTE = re.compile(
-    rf"(?:,\s?\d{{1,3}})*+(?:[^\S\n]*+(?:\Z|\n[^\S\n]*+(?:\Z|[\n#|>*•–-]))"
-    rf"|(?!{_GAP}{_OPENING}{_CAPITAL_UNITS}){_GAP}(?:{_OPENING}(?P<letter>{_LETTER})|\d++(?![.,]\d)))"
+    rf"[^\S\n]*+(?:\Z|\n[^\S\n]*+(?:\Z|[\n#|>*•–-]))"
+    rf"|(?!{_GAP}{_OPENING}{_CAPITAL_UNITS}){_GAP}{_OPENING}(?P<letter>{_LETTER})"
 )
-# An em dash, and another dash between two words. Between two numbers it is the dash of a range, which stays as it is.
-# At the end of a line normalizing takes the line break away, too, so that the signs take the places of both.
-_BLANKS_AND_LINE_END = "[ \t\u00a0\u00ad\u2000-\u200a\u202f\u205f\u3000]*\n"
-_DASH_BESIDE_WORDS = re.compile(
-    rf"(?:(?<!\d)—|—(?!\d)|(?<=[\w{_NOTE}])[–‒](?=\w)(?!(?<=\d[–‒])\d))(?!{_BLANKS_AND_LINE_END})"
+# What joins nothing to a word or number: a dash, and a hyphen in front of "and" and the like, "Ein- und Ausfuhr", also
+# without its blank. In front of a number an en dash may be a minus sign, which stays as it is.
+_JOINS_NOTHING = re.compile(
+    rf"[-‐‑－﹣–‒—](?:(?<=—)|(?<=[–‒])(?={_LINE_BREAK}|{_LETTER}|(?<=[\w{_NOTES}][\s\S])\w)"
+    rf"|(?={_LINE_BREAK}?(?:and|or|und|oder|bzw\.?|et|ou|или)\s)"
+    rf"|(?={_LINE_BREAK}?[yoи]\s)(?<={_LETTER}{{2}}[\s\S]))"  # but "the x-y plane"
+    rf"(?:({_LINE_BREAK})(?=\S)|(?!{_LINE_BREAK}))"
 )
-_DASH_AT_LINE_END = re.compile(rf"(?:(?<!\d)[–—‒]|[–—‒](?=\n\D))\n(?=[^\s{_SOFT_HYPHEN}])")
 # The end of a tag is no "more than": "<td>5 people".
 _TAG = re.compile(r"(</?[A-Za-z][A-Za-z0-9]*(?:\s[^<>=]*+=[^<>]*+|\s?/)?)>")
 _MIDDLE_DOT_BEFORE = re.compile(r"\d[・･]\Z")
-# Thousands: "1'" in front of "200", and with a blank "1 " in front of "200" or "120" in front of " 000".
+# Thousands with a blank: "1 " in front of "200", or "120" in front of " 000".
 _THREE_DIGITS = re.compile(r"\d{3}(?!\d)")
-_GROUP_BEFORE = re.compile(r"\d['’]")
 _PLAIN_GROUP_BEFORE = re.compile(r"(?<![\d.,])\d{1,3}[ \u00a0\u202f\u2009]\Z")
 _PLAIN_GROUP_AFTER = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})*\Z")
 _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]")
 # The two numbers of a range with what stands between them: "5–10%", "$5 million – $10 million", "5 to 10%", "5% to 10%",
 # "between 5 and 10". In "rose by 5% to 10 million" there is none: with a word between them both have the same unit, or only
 # the second one has any.
-_DASH = rf"(?:[-‐‑–—−~～〜{_APART}]|\s[-‐‑–—−~～〜{_APART}]\s|から)"
+_DASH = rf"(?:[-‐‑–—−~～〜{_APART}]\n?|\s[-‐‑–—−~～〜{_APART}]\s|から)"
 _TO = r"\s(?:to|bis|до|à|a(?!\s\d+-))\s"  # "de 5 a 10", but not "in 2005 a 42-percent cut"
 _AND = r"\s(?:and|und|et|y|и)\s"
 _DIGITS = r"\d(?:[\d.,]*\d)?"
 _LARGE_SIGNS = "百千万萬亿億兆"
 _UNIT_IN_RANGE = (
-    rf"(?:\s?(?:[{PERCENT_SIGNS}‰]|(?:{'|'.join(sorted([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS], key=len, reverse=True))}"
+    rf"(?:\s?(?:[{_PERCENT}‰]|(?:{'|'.join(sorted([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS], key=len, reverse=True))}"
     rf"|{'|'.join(filter(str.isascii, OPEN_SCALES))})(?!\w)\.?|[{_LARGE_SIGNS}]))?"
 )
 _MONEY = rf"(?:[{CURRENCIES}]\s?|(?:{CURRENCY_CODES})\s?)?"
@@ -546,11 +591,22 @@ class _Text:
         return self._powers[step]
 
     def form(self, step: int) -> str:
+        """The text in the form of a step of the search. The places in the first are those of the text as written."""
         if step == 0:
-            return self.raw
+            return self._as_written
         if self._forms is None:
             self._forms = _core_quotes._quote_forms(self.raw)
         return self._forms[step]
+
+    @cached_property
+    def _with_hyphens(self) -> str:
+        """The text as written, with a hyphen for a dash behind a prefix."""
+        return self.raw if self.raw.isascii() else _DASH_OF_PREFIX.sub(_HYPHEN_FOR_DASH, self.raw)
+
+    @cached_property
+    def _as_written(self) -> str:
+        """The same with letters for a hyphen that breaks a word at the end of a line."""
+        return _BROKEN_WORD.sub(lambda found: _JOINT * len(found[0]), self._with_hyphens)
 
     @cached_property
     def marked(self) -> _Text | None:
@@ -559,15 +615,20 @@ class _Text:
         Every sign takes the place of one character, in the text and in its forms.
         """
 
-        def sign(found: re.Match[str]) -> str:
-            return _NOTE * len(found[0]) if _is_note(self.raw, *found.span()) else found[0]
+        def note(found: re.Match[str]) -> str:
+            if not _is_note(self.raw, *found.span()):
+                return found[0]
+            behind_a_year = found[0][0].isdecimal() and self.raw[found.start() - 1 : found.start()] == "."
+            return (_PERHAPS_A_NOTE if behind_a_year else _NOTE) * len(found[0])
 
-        text = _PLAIN_NOTE.sub(sign, self.raw)
+        def dash(found: re.Match[str]) -> str:
+            return _LONE_DASH_AT_LINE_END + _SOFT_HYPHEN * len(found[1]) if found[1] else _LONE_DASH
+
+        text = _PLAIN_NOTE.sub(note, self._with_hyphens)
         if not text.isascii():
-            text = _DASH_AT_LINE_END.sub(_LONE_DASH_AT_LINE_END + _SOFT_HYPHEN, _RAISED_NOTE.sub(sign, text))
-            text = _DASH_BESIDE_WORDS.sub(_LONE_DASH, text)
-        text = _TAG.sub(rf"\1{_LONE_DASH}", text)
-        return None if text == self.raw else _Text(text)
+            text = _RAISED_NOTE.sub(note, text)
+        text = _TAG.sub(rf"\1{_LONE_DASH}", _JOINS_NOTHING.sub(dash, text))
+        return None if text == self._with_hyphens else _Text(text)
 
     def beside(self, step: int) -> str | None:
         """A form with these signs, which tell what stands beside a place of the form, or ``None`` if there are none."""
@@ -648,7 +709,7 @@ class _Part:
         whole word there counts as well. In a script without blanks that is the character.
         """
         if step == 0:
-            return self._raw
+            return self._text.form(0), *self._raw[1:]
         form, before, inside = self._whole.form(step), self._before.form(step), self._inside.form(step)
         start, end = _shared(form, before), _shared(form, inside)
         raw, first, last = self._raw
@@ -814,6 +875,11 @@ def _is_inside_a_word(text: str, place: int) -> bool:
     return sign == _SOFT_HYPHEN or not (left.isdecimal() and right.isdecimal())
 
 
+def _is_unit(passage: str) -> bool:
+    """Whether a passage ends with a unit or a single letter, of which there are powers."""
+    return _UNIT_AT_END.search(passage[-16:]) is not None
+
+
 def _is_year(text: str, end: int) -> bool:
     """Whether a year with its full stop, or a comma, ends at a place."""
     return _YEAR_AT_END.search(text, max(0, end - 11), end) is not None
@@ -822,6 +888,8 @@ def _is_year(text: str, end: int) -> bool:
 def _is_note(raw: str, start: int, end: int) -> bool:
     """Whether digits beside a word or a number are the number of a note, as the text as written shows."""
     raised, before = raw[start] in _RAISED_DIGITS, raw[max(0, start - 1) : start]
+    if _joined(before, raw[end : end + 1]):  # "5-HT²A"
+        return False
     if before.isdecimal():
         return _BASE_AT_END.search(raw, max(0, start - 2), start) is None
     if _POINT_OF_NUMBER.match(raw, max(0, start - 2), start):
@@ -849,6 +917,7 @@ def _cut(text: str, start: int, end: int) -> str | None:
     The number of a note is cut off like any other digits here. ``_Text.beside`` tells which digits are one.
     """
     wounds = {_splits(text, start), _splits(text, end)}
+    last = text[end - 1]
     # A hyphen may stand beside the passage, or be its first or last character.
     hyphens = {start - 1, end} | ({start, end - 1} if end - start > 1 else set())
     if any(_is_inside_a_word(text, place) for place in hyphens):
@@ -862,17 +931,20 @@ def _cut(text: str, start: int, end: int) -> str | None:
         sign = (start if before is None else before.start()) - 1
         if sign >= 0 and _SIGN.match(text, sign):  # "-|3", "-|$3", "-$|3" or "-US|$3"
             wounds.add("number")
-    if _GROUP_BEFORE.match(text, max(0, start - 2)) and start > 1 and _THREE_DIGITS.match(text, start):
+    if number and _BEHIND_FACTOR.match(text, start):
         wounds.add("number")
     if (power := _POWER_OF_TEN.match(text, start, end)) is not None:
-        factors = _BEHIND_A_FACTOR if power["raised"] else _BEHIND_A_FACTOR[1:]  # "in 2019 10-12 people"
-        if any(factor.match(text, start) for factor in factors):
+        # With a blank only, "in 2019 10-12 people" would be a product as well.
+        if _BEHIND_DOT.match(text, start) or (power["raised"] and _BEHIND_BLANK.match(text, start)):
             wounds.add("number")
-    if text[end - 1].isdecimal() and _BELONGS_TO_NUMBER.match(text, end):
+    if last.isdecimal() and _BELONGS_TO_NUMBER.match(text, end):
+        wounds.add("number")
+    if last in ")]" and _SECOND_FACTOR.match(text, end):  # "(1.2 ± 0.3)" of "(1.2 ± 0.3) × 10⁶"
         wounds.add("number")
     if any(place > 1 and _PART_BEHIND.match(text, place - 2) for place in (start, end)):
         wounds.add("number")
-    if text[end - 1].isalpha() and _BELONGS_TO_WORD.match(text, end):
+    power_behind = _CARET.match(text, end) is not None and _is_unit(text[start:end])
+    if last.isalpha() and (power_behind or _BELONGS_TO_WORD.match(text, end)):
         wounds.add("word")
     return "number" if "number" in wounds else "word" if "word" in wounds else None
 
@@ -880,22 +952,24 @@ def _cut(text: str, start: int, end: int) -> str | None:
 def _seen_beside(beside: str, passage: str, start: int) -> str:
     """A form with signs, of which a passage at a place has none for the notes that it holds itself."""
     end = start + len(passage)
-    if _NOTE not in beside[start:end]:
+    if not any(sign in beside[start:end] for sign in _NOTES):
         return beside
-    inside = [own if sign == _NOTE else sign for sign, own in zip(beside[start:end], passage, strict=True)]
+    inside = [own if sign in _NOTES else sign for sign, own in zip(beside[start:end], passage, strict=True)]
     return "".join([beside[:start], *inside, beside[end:]])
 
 
 def _cut_beside(beside: str, passage: str, start: int) -> str | None:
     """``_cut`` for a place of a passage in a form with signs, which cut nothing, but no part of a note is whole."""
     end = start + len(passage)
-    if any(beside[max(0, place - 1) : place + 1] == _NOTE * 2 for place in (start, end)):
+    if any(_IN_A_NOTE.match(beside, place) for place in (start, end)):
         return "number"
     return _cut(_seen_beside(beside, passage, start), start, end)
 
 
 def _may_cut_number(text: str, start: int, end: int) -> bool:
     """Whether what stands beside a passage may belong to a number at one of its ends, as in 1 200, 2.4 m or 5–10 %."""
+    if _PERHAPS_DECIMALS.match(text, end):  # "since 2019|.13 However" and "since 2019.|13 However"
+        return True
     before = _THREE_DIGITS.match(text, start) and _PLAIN_GROUP_BEFORE.search(text, max(0, start - 5), start)
     before = before or (text[start].isdecimal() and _MIDDLE_DOT_BEFORE.search(text, max(0, start - 2), start))
     after = _MAY_BELONG_TO_NUMBER.match(text, end) if text[end - 1].isdecimal() else None
@@ -932,8 +1006,10 @@ def _parts_a_product(form: str, start: int, end: int, powers: tuple[int, ...]) -
 
     ``powers`` are the places of raised digits there.
     """
-    behind = _FLAT_SECOND_FACTOR.match(form, end) if form[end - 1].isdecimal() else None
-    front = any(factor.match(form, start) for factor in _BEHIND_A_FACTOR) and _FLAT_POWER_OF_TEN.match(form, start)
+    behind = _FLAT_SECOND_FACTOR.match(form, end) if form[end - 1].isdecimal() or form[end - 1] in ")]" else None
+    front = _FLAT_POWER_OF_TEN.match(form, start)
+    if not (_BEHIND_DOT.match(form, start) or _BEHIND_BLANK.match(form, start)):
+        front = None
     places = [found.end() - 1 for found in (behind, front) if found]
     return any(powers[at : at + 1] == (place,) for place in places for at in [bisect_left(powers, place)])
 
@@ -1035,17 +1111,23 @@ def _whole_place(needle: str, plain: bool, signs: bool = False) -> re.Pattern[st
     word, letter = r"[^\W_]", r"[^\W\d_]"
     quick, slow = [], []  # what is told at a glance is asked for first
     if needle[-1].isdecimal():
-        quick.append(rf"(?![{_POINTS}]?\d|[{PERCENT_SIGNS}‰])")
+        quick.append(rf"(?![{_POINTS}]?\d|[{_PERCENT}‰]|{_SECOND_FACTOR.pattern})")
         slow.append(f"(?!{_BELONGS_TO_NUMBER.pattern})")
+    elif needle[-1] in ")]":
+        slow.append(f"(?!{_SECOND_FACTOR.pattern})")
     elif needle[-1] in _POINTS + _LARGE_SIGNS and needle[-2:-1].isdecimal():
         quick.append(r"(?!\d)")
     if not plain:
-        marks = _marks()
-        word, letter = (rf"(?:[^\W{digit}_{SPACELESS}]|(?![{SPACELESS}])[{marks}])" for digit in ("", r"\d"))
-        quick.append(rf"(?![{marks}])")
+        # A class is quick below U+10000. Above, its ranges are tried one by one, so it is asked for only there.
+        low, high = _ranges_of_marks()
+        mark = f"(?:[{low}]|(?=[\U00010000-\U0010ffff])[{high}])"
+        word, letter = (rf"(?:[^\W{digit}_{SPACELESS}]|(?![{SPACELESS}]){mark})" for digit in ("", r"\d"))
+        quick.append(f"(?!{mark})")
     if signs:
-        pieces = [f"[{piece}{_APART}{_SOFT_HYPHEN}]" if _MAY_BE_APART.search(piece) else piece for piece in pieces]
-        quick += [rf"(?!(?<={_NOTE}){_NOTE})", rf"(?<!{_NOTE}{_NOTE}[\s\S]{{{len(needle) - 1}}})"]
+        for place, character in enumerate(needle):
+            if character.isspace() or _MAY_BE_APART.match(character):  # a sign may take its place, or was one's
+                pieces[place] = r"[\s\S]" if character == _JOINT else f"[{pieces[place]}{_APART}{_SOFT_HYPHEN}]"
+        quick += [f"(?!{_IN_A_NOTE.pattern})", rf"(?<![{_NOTES}]{{2}}[\s\S]{{{len(needle) - 1}}})"]
     if _is_word_character(needle[-1]):
         quick.append(f"(?!{word})")
     if unicodedata.category(needle[0])[0] == "M":
@@ -1069,30 +1151,34 @@ def _whole_place(needle: str, plain: bool, signs: bool = False) -> re.Pattern[st
         quick.append(rf"(?<!\d{back})")
     if needle[0].isdecimal():
         quick += [rf"(?<!\d[{_POINTS}{_LARGE_SIGNS}]{back})", rf"(?<!{_LEADING_POINT.pattern}{back})"]
-        if _THREE_DIGITS.match(needle):
-            quick.append(rf"(?<!\d['’]{back})")
     if needle[-1].isalpha():
-        slow.append(f"(?!{_BELONGS_TO_WORD.pattern})")
-    if (power := _POWER_OF_TEN.match(needle)) is not None:
-        slow += [f"(?<!{factor}{back})" for factor in (_FIRST_FACTORS if power["raised"] else _FIRST_FACTORS[1:])]
+        slow.append(f"(?!{_BELONGS_TO_WORD.pattern}{f'|{_CARET.pattern}' if _is_unit(needle) else ''})")
     if (number := _NUMBER_AT_START.match(needle)) or _AMOUNT.match(needle):
         currencies = _CURRENCIES_IN_FRONT if number else _LETTERS_IN_FRONT if needle[0] == "$" else ()
         quick.append(rf"(?<!{_SIGN.pattern}{back})")
         slow += [rf"(?<!{_SIGN.pattern}{currency}{back})" for currency in currencies]
+    in_front = list(_BEFORE_FACTOR) if number else []
+    if (power := _POWER_OF_TEN.match(needle)) is not None:
+        in_front += [*_BEFORE_POWER_OF_TEN, *([r"\d\s"] if power["raised"] else ())]
+    quick += [f"(?<!{sign}{back})" for sign in in_front]
     return re.compile("".join([*pieces, *quick, *slow]))
 
 
 @lru_cache(maxsize=1)
+def _ranges_of_marks() -> tuple[str, str]:
+    """All combining marks, below U+10000 and above, each as the inside of a character class."""
+    found = []
+    for looked_at in (range(0x300, 0x10000), (*range(0x10000, 0x20000), *range(0xE0100, 0xE01F0))):
+        places = dict.fromkeys(place for place in looked_at if unicodedata.category(chr(place))[0] == "M")
+        starts = [place for place in places if place - 1 not in places]
+        ends = [place for place in places if place + 1 not in places]
+        found.append("".join(f"{chr(start)}-{chr(end)}" for start, end in zip(starts, ends, strict=True)))
+    return found[0], found[1]
+
+
 def _marks() -> str:
     """All combining marks, as the inside of a character class."""
-    places = [
-        place
-        for place in (*range(0x300, 0x20000), *range(0xE0100, 0xE01F0))
-        if unicodedata.category(chr(place))[0] == "M"
-    ]
-    starts = [place for index, place in enumerate(places) if not index or places[index - 1] != place - 1]
-    ends = [place for index, place in enumerate(places) if index + 1 == len(places) or places[index + 1] != place + 1]
-    return "".join(f"{chr(start)}-{chr(end)}" for start, end in zip(starts, ends, strict=True))
+    return "".join(_ranges_of_marks())
 
 
 def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_Hit | None, _Broken | None]:
@@ -1102,7 +1188,8 @@ def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_H
     number of a note and a dash seem to belong to what they stand beside. Where they may be what cuts a quote, the same
     form of the text is gone through once more with signs for them.
     """
-    needles, given = _core_quotes._quote_forms(quote), _Text(quote)
+    given = _Text(quote)
+    needles = [given.form(step) for step in range(3)]
     broken: _Broken | None = None
     for step, needle in enumerate(needles):
         if not needle:
@@ -1123,10 +1210,11 @@ def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_H
                 more = [] if beside is None else _occurrences(form, needle, start, end, *powers, beside)[0]
                 if len(more) > len(whole):
                     seen, whole = beside, more
+            shown = form if step else text.raw
             if whole:
-                places.append((index, form, seen, whole))
+                places.append((index, shown, seen, whole))
             if cut is not None and broken is None:
-                broken = _Broken(step, needle, form, *cut)
+                broken = _Broken(step, needle, shown, *cut)
         if places:
             return _Hit(step, needle, places), broken
     return None, broken
@@ -1258,7 +1346,7 @@ class _Evidence:
             self._note("quote_ambiguous", "quote")
         if _is_short(self.quote, form[first:last], text):
             self._note("quote_short", "quote")
-        seen = form if beside is form else _seen_beside(beside, hit.needle, start)
+        seen = _seen_beside(beside, hit.needle, start)
         if _may_cut_number(seen, start, end) or (hit.step and _hides_power(text.raw, form, end)):
             self._note("quote_may_cut_number", "quote")
         if once and _follows_negation(form[first:start]):

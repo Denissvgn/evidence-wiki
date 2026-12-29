@@ -133,12 +133,62 @@ NOTES_AND_SIGNS = [
     ("They took the risk\u2014smokers had a lower risk.", "smokers had a lower risk", None),
     ("They took the risk\u2014smokers had a lower risk.", "They took the risk", None),
     ("They took the risk\u2013smokers had a lower risk.", "smokers had a lower risk", None),
+    ("यह हिन्दी\u2013भाषा का एक पाठ है।", "भाषा का एक पाठ", None),
     ("They took the risk\u2014\nsmokers had a lower risk.", "smokers had a lower risk", None),
     ("They took the risk--smokers had a lower risk.", "smokers had a lower risk", None),
     ("They took the risk\u2014smokers had a lower risk.", "They took the risk\u2014", None),
     ("They took the risk\u2013smokers had a lower risk.", "\u2013smokers had a lower risk", None),
     ("It is in the pages 12-24 of the book.", "24 of the book", None),
-    ("The non-\nsmokers had a lower risk.", "smokers had a lower", None),
+    # At the end of a line it joins as well, also with blanks there. A dash and a rule do not.
+    ("The non-\nsmokers had a lower risk.", "smokers had a lower", "word"),
+    ("The non- \n   smokers had a lower risk.", "smokers had a lower", "word"),
+    *((f"The non{hyphen}\nsmokers had a lower risk.", "smokers had a lower", "word") for hyphen in "\u2010\u2011\uff0d\ufe63"),
+    ("In May COVID-\n19 deaths fell in it.", "19 deaths fell in it", "word"),
+    ("In May COVID-\n19 deaths fell in it.", "In May COVID", "word"),
+    ("In May COVID-\n19 deaths fell in it.", "In May COVID-", "word"),
+    ("In May COVID-\n19 deaths fell in it.", "In May COVID-\n19 deaths", None),
+    ("They follow a 5-\nyear plan there.", "They follow a 5", "word"),
+    ("It was in the village -\n5 people died there.", "5 people died there", None),
+    ("It was so\n---\n5 people died there.", "5 people died there", None),
+    ("They took the risk\u2013 \n  smokers had a lower risk.", "smokers had a lower risk", None),
+    ("They took the risk\u2014 \n  smokers had a lower risk.", "smokers had a lower risk", None),
+    # An en dash behind a prefix that turns a word around or places it in time is a hyphen, an em dash is not.
+    ("Many with non\u2013small cell lung cancer lived.", "small cell lung cancer", "word"),
+    ("Many with non\u2013small cell lung cancer lived.", "Many with non", "word"),
+    ("Many with non\u2013small cell lung cancer lived.", "Many with non\u2013", "word"),
+    ("Many with non\u2013small cell lung cancer lived.", "with non\u2013small cell lung", None),
+    ("Many with non\u2013\nsmall cell lung cancer lived.", "small cell lung cancer", "word"),
+    ("\u00b9Non\u2012small cell lung cancer is in it.", "small cell lung cancer", "word"),
+    ("The pre\u2013COVID-19 levels were lower.", "COVID-19 levels were", "word"),
+    ("The pre\u20131990 levels were lower.", "1990 levels were lower", "word"),
+    *(
+        (f"They saw the {prefix}\u2013war years there.", "war years there", "word")
+        for prefix in "Anti post ex semi pseudo nicht pré pós não не экс анти пост псевдо".split()
+    ),
+    ("Many with non\u2014small cell lung cancer lived.", "small cell lung cancer", None),
+    ("They saw the canon\u2013smokers had it there.", "smokers had it there", None),
+    ("In May the MH\u2013370 search was ended.", "370 search was ended", None),
+    # In front of "and" and the like a hyphen joins nothing.
+    *(
+        (f"Das Vor{hyphen}{word} Nachteil wurde genannt.", f"{word} Nachteil wurde", None)
+        for hyphen in ("-", "\u2010", "\u2011", "\uff0d", "-\n", "- \n  ")
+        for word in ("und", "oder", "bzw.", "bzw")
+    ),
+    ("Das Vor-\nund Nachteil wurde genannt.", "Das Vor", None),
+    ("Das Vor-und Nachteil wurde genannt.", "Das Vor-", None),
+    ("The low-\nand middle-income countries lag.", "and middle-income countries", None),
+    ("The pre-or postnatal care was good.", "or postnatal care", None),
+    ("The pre\u2013and postnatal care was good.", "and postnatal care", None),
+    ("Los pre-\ny posnatales cuidados son buenos.", "y posnatales cuidados", None),
+    ("Los pre-o posnatales cuidados son buenos.", "o posnatales cuidados", None),
+    ("Les pré-et postnatals soins sont bons.", "et postnatals soins", None),
+    ("Les pré-\nou postnatals soins sont bons.", "ou postnatals soins", None),
+    ("Мы видели ввоз-и вывоз товаров там.", "и вывоз товаров", None),
+    ("Мы видели ввоз-\nили вывоз товаров там.", "или вывоз товаров", None),
+    ("A hit-and-run accident was seen.", "and-run accident", "word"),
+    ("It lies in the x-y plane of it.", "y plane of it", "word"),
+    ("The type-O blood donors came.", "O blood donors came", "word"),
+    ("The brand-Andy label was seen.", "Andy label was seen", "word"),
     # A word that belongs to a number does so with a note behind it and with a line break inside it.
     ("The plan cost 5 million\u00b9 in May.", "The plan cost 5", "number"),
     ("The plan cost 5 million12 in May.", "The plan cost 5", "number"),
@@ -152,12 +202,20 @@ NOTES_AND_SIGNS = [
     ("It was seen in <=1% of patients.", "1% of patients", "number"),
     ("It was seen in \u223c1% of patients.", "1% of patients", "number"),
     ("It was \u207b5 degrees at night.", "5 degrees at night", "number"),
+    ("It was \u20135 degrees at night.", "5 degrees at night", "number"),
     ("The rate rose by ,5 percent in May.", "5 percent in May", "number"),
     ("It cost about ~$5 in all of May.", "$5 in all of May", "number"),
     ("It cost about ~$5 in all of May.", "5 in all of May", "number"),
     ("We found p <.05 in all tests.", ".05 in all tests", "number"),
     ("Enflasyon %12,5 olarak durdu.", "12,5 olarak durdu", "number"),
     *((f"It was {sign}5 degrees at night.", "5 degrees at night", "number") for sign in "\u2010\u2011\ufe63"),
+    ("Store it at min.-20 degrees in the dark.", "20 degrees in the dark", "number"),
+    ("Store it at min.\u221220 degrees in the dark.", "20 degrees in the dark", "number"),
+    # Percent signs that no number is read with.
+    ("The rate was 5\u066a in all of it.", "The rate was 5", "number"),
+    ("The rate was 5 \u066a in all of it.", "The rate was 5", "number"),
+    ("The rate was \u066a5 in all of it.", "5 in all of it", "number"),
+    ("The rate was 5\ufe6a in all of it.", "The rate was 5", "number"),
     ("People aged 65+ were asked.", "People aged 65", "number"),
     ("The sum of 5+2 is wanted.", "The sum of 5", None),
     ("They wrote ->5 people came in all.", "5 people came in all", None),
@@ -176,10 +234,16 @@ NOTES_AND_SIGNS = [
     ("In all 1\uff0c200 patients took part.", "200 patients took part", "number"),
     ("In all \u06f2\u066b\u06f4 degrees were seen.", "\u06f4 degrees were seen", "number"),
     ("In all \u0661\u066c\u0662\u0660\u0660 patients came.", "\u0662\u0660\u0660 patients came", "number"),
+    ("El paro subió un 2'4% en marzo.", "4% en marzo", "number"),
+    ("El paro subió un 2\u20194% en marzo.", "4% en marzo", "number"),
+    ("El paro subió un 2'4% en marzo.", "El paro subió un 2", "number"),
+    ("El paro subió un 2'4% en marzo.", "El paro subió un 2'", "number"),
+    ("In the summer of '69 it was hot.", "69 it was hot", None),
     # A power belongs to its number or unit.
     ("We counted 1.2 \u00d7 10\u2076 cells in it.", "We counted 1.2", "number"),
     ("We counted 1.2 \u00d7 10\u2076 cells in it.", "10\u2076 cells in it", "number"),
     ("We counted 1.2 10\u2076 cells in it.", "We counted 1.2", "number"),
+    ("We counted 1.2 10\u2076 cells in it.", "10\u2076 cells in it", "number"),
     ("We counted 1.2 x 10^6 cells in it.", "We counted 1.2", "number"),
     ("We counted 1.2\u00b710\u2076 cells in it.", "We counted 1.2", "number"),
     ("We counted 1.2*10**6 cells in it.", "We counted 1.2", "number"),
@@ -187,7 +251,48 @@ NOTES_AND_SIGNS = [
     ("We counted 1.2 \u00d7 10\u22126 of them in it.", "10\u22126 of them", "number"),
     ("In May of 2019 10\u22126 came.", "In May of 2019", None),
     ("In May of 2019 10\u22126 came.", "10\u22126 came", None),
-    ("We counted 1.2 \u00d7 106 cm of it.", "We counted 1.2", None),
+    # A product is one number. Signs that stand for other things, too, make one only with a power of ten.
+    ("We counted 1.2 \u00d7 106 cm of it.", "We counted 1.2", "number"),
+    ("We counted 1.2 \u00d7 106 cm of it.", "106 cm of it", "number"),
+    *(
+        (f"We used tiles of 3{sign}4 cm in it.", quote, "number")
+        for sign in ("\u00d7", " \u00d7", "\u00d7 ", " \u00d7 ", " x ", " X ", " х ", " Х ", "\\times", " \\times ")
+        for quote in ("We used tiles of 3", "4 cm in it")
+    ),
+    ("We used tiles of 3x 4 cm in it.", "4 cm in it", "number"),
+    ("We counted 1.2 x10\u2076 cells in it.", "We counted 1.2", "number"),
+    ("Мы взяли 1,2 Х10\u2076 клеток в нём.", "Мы взяли 1,2", "number"),
+    ("We counted 1.2 x10\u2076 cells in it.", "We counted 1.2 x10", "number"),
+    ("The halo has 1.2\\times10\u2076 of them.", "The halo has 1.2\\times10", "number"),
+    ("The halo has 1.2\\cdot10\u2076 of them.", "The halo has 1.2", "number"),
+    ("The house has the name Box10\u2076 there.", "the name Box10", None),
+    ("We used tiles of 3x4 cm in it.", "We used tiles of 3", "word"),
+    ("Мы взяли 1,2 х 10\u00b9\u00b2 клеток в нём.", "Мы взяли 1,2", "number"),
+    ("Мы взяли 1,2 х 10\u00b9\u00b2 клеток в нём.", "10\u00b9\u00b2 клеток в нём", "number"),
+    ("The halo has 1.2 \\times 10^12 of them.", "The halo has 1.2", "number"),
+    ("The halo has 1.2\\times10^12 of them.", "10^12 of them", "number"),
+    *(
+        (f"The halo has 1.2{sign}10^12 of them.", quote, "number")
+        for sign in (" \u00b7 ", " \u22c5 ", " * ", " \\cdot ", "\\cdot")
+        for quote in ("The halo has 1.2", "10^12 of them")
+    ),
+    *(
+        (f"We counted (1.2 \u00b1 0.3){sign}10\u2076 cells in it.", quote, "number")
+        for sign in ("\u00d7", " \u00d7 ", "x", " x ", " \u00b7 ")
+        for quote in ("We counted (1.2 \u00b1 0.3)", "10\u2076 cells in it")
+    ),
+    ("We counted 1.2 \u00b7 10\u22126 of them in it.", "We counted 1.2", "number"),
+    ("We counted 1.2 \u00b7 10\u22126 of them in it.", "10\u22126 of them", "number"),
+    ("We counted [1.2, 1.4] \u00d7 106 cells in it.", "We counted [1.2, 1.4]", "number"),
+    ("We counted [1.2, 1.4] \u00d7 106 cells in it.", "106 cells in it", "number"),
+    ("Read on 28 December 2026 \u00b7 12 min read", "on 28 December 2026", None),
+    ("Read on 28 December 2026 \u00b7 12 min read", "12 min read", None),
+    ("More is known (see Table 2) 10\u2076 cells died.", "10\u2076 cells died", None),
+    ("More is known (see Table 2) 10\u2076 cells died.", "is known (see Table 2)", None),
+    ("For all n over 5 x1 is the best one.", "For all n over 5", None),
+    ("They ran Mac OS X 10 on all of it.", "10 on all of it", None),
+    ("A magnification of \u00d7 40 was used.", "40 was used", None),
+    ("The plant made 10**9 doses last year.", "9 doses last year", "number"),
     ("The hole has 10^6 solar masses.", "6 solar masses", "number"),
     ("The hole has 10**6 solar masses.", "The hole has 10", "number"),
     ("There are 2^n of them in all.", "There are 2", "number"),
@@ -198,16 +303,27 @@ NOTES_AND_SIGNS = [
     ("The survey covers 2,000 deg\u00b2 of sky.", "survey covers 2,000 deg", "word"),
     ("The forcing was 2.7 W m\u207b\u00b2 in all.", "forcing was 2.7 W m", "word"),
     ("The forcing was 2.7 W m\u22122 in all.", "forcing was 2.7 W m", "word"),
+    ("The core has 10 cm^-3 of it in all.", "The core has 10 cm", "word"),
+    ("The core has 10 cm^{-3} of it in all.", "The core has 10 cm", "word"),
+    ("The core has 10 km^2 of it in all.", "The core has 10 km", "word"),
+    ("The value of R^2 was high in all.", "The value of R", "word"),
+    ("The dose was 5 mg day^\u22121 in all.", "The dose was 5 mg day", "word"),
+    ("The dose was 5 mg day^{-1} in all.", "The dose was 5 mg day", "word"),
+    ("We saw fewer insects^12 in all of it.", "We saw fewer insects", None),
     # The number of a note behind a year, or the decimals of an amount.
     ("They were free in 1776.13 However, the war went on.", "They were free in 1776.", None),
     ("They were free in 1776.13 However, the war went on.", "They were free in 1776", None),
     ("It fell until the 5.10.2019.13 More is known.", "until the 5.10.2019", None),
     ("It fell until the 5.10.2019.13 More is known.", "until the 5.10.2019.", None),
     ("It declined since 2019.13 \u201cWe need more,\u201d he said.", "It declined since 2019", None),
-    ("It declined since 2019.13 (However, more is known.)", "It declined since 2019", None),
-    ("It declined since 2019.13 [Table 1]", "It declined since 2019.", None),
-    ("It declined since 2019.13 12 countries met the goal.", "It declined since 2019", None),
-    ("It declined since 2019.13, 14 However, more is known.", "It declined since 2019", None),
+    ("It declined since 2019.13 (However, more is known.)", "It declined since 2019", "number"),
+    ("It declined since 2019.13 [Table 1]", "It declined since 2019.", "number"),
+    ("It declined since 2019.13 12 countries met the goal.", "It declined since 2019", "number"),
+    ("It declined since 2019.13, 14 However, more is known.", "It declined since 2019", "number"),
+    ("It declined since 2019.\u00b9\u00b3 (However, more is known.)", "It declined since 2019", None),
+    ("The energy intake was 1850.5 (SD 320.4) kcal.", "energy intake was 1850", "number"),
+    ("The energy intake was 1850.5 (SD 320.4) kcal.", "energy intake was 1850.", "number"),
+    ("The town of Zurich 1728.9 160 1504346", "The town of Zurich 1728", "number"),
     ("It declined since 2019.13\n\nmore than ever.", "It declined since 2019", None),
     ("It declined since 2019.13\n## Results", "It declined since 2019", None),
     ("It declined since 2019.13\n- One more", "It declined since 2019", None),
@@ -217,6 +333,8 @@ NOTES_AND_SIGNS = [
     ("The plants produce 1850.5 MW of power.", "The plants produce 1850", "number"),
     ("The plants produce 1850.5 MW of power.", "The plants produce 1850.", "number"),
     ("The plants produce 1850.5 kW of power.", "The plants produce 1850", "number"),
+    ("The plants produce 1850.5 KWh of power.", "The plants produce 1850", "number"),
+    ("Der Kanton hat 1728.9 Quadratkilometer.", "Der Kanton hat 1728", "number"),
     ("The mean fee was 1850.50 US dollars there.", "The mean fee was 1850", "number"),
     ("The mean fee was 1850.50 Euro there.", "The mean fee was 1850.", "number"),
     ("The mean fee was EUR 1999.95\nPayment is due.", "mean fee was EUR 1999", "number"),
@@ -235,6 +353,23 @@ NOTES_AND_SIGNS = [
     ("Totals\n12Excludes people in care homes.", "Totals\n12", "word"),
     ("Notes: \u00b9As of May they are out.", "As of May they are out", None),
     ("\u00b92019 data are not final yet.", "2019 data are not final", None),
+    # Of a short word the digits tell whether it can be the symbol of an isotope.
+    ("\u00b9A total of 12 schools took part.", "A total of 12", None),
+    ("\u00b9\u00b2A total of 12 schools took part.", "A total of 12", None),
+    ("\u00b9В 2019 году метод изменился.", "В 2019 году метод", None),
+    ("\u00b9I think that it is so.", "I think that it", None),
+    ("\u00b9W 2019 roku metoda jest inna.", "W 2019 roku metoda", None),
+    ("\u00b9Ne comprend pas les autres.", "Ne comprend pas", None),
+    ("\u00b9\u00b2In 2019 the agency changed it.", "In 2019 the agency", None),
+    ("\u00b9\u2070EU countries only, without it.", "EU countries only", None),
+    *(
+        (f"The {digits}{symbol} level was found there.", f"{symbol} level was found", "word")
+        for digits, symbol in (
+            ("\u00b3", "H"), ("\u00b2", "D"), ("\u00b9\u00b9", "B"), ("\u00b9\u2074", "C"), ("\u00b9\u2075", "N"), ("\u00b9\u2078", "O"), ("\u00b9\u2078", "F"), ("\u00b3\u00b2", "P"),
+            ("\u00b3\u2075", "S"), ("\u2074\u2070", "K"), ("\u2075\u00b9", "V"), ("\u2079\u2070", "Y"), ("\u00b9\u00b3\u00b9", "I"), ("\u00b2\u00b3\u2075", "U"), ("\u00b9\u2078\u2074", "W"),
+            ("\u2074", "He"), ("\u2077", "Li"), ("\u2077", "Be"), ("\u00b9\u2070", "Be"), ("\u00b9\u2078", "Ne"), ("\u00b2\u00b3", "Na"), ("\u2074\u2070", "Ar"), ("\u2075\u2076", "Fe"), ("\u00b9\u00b3\u2077", "Cs"),
+        )
+    ),
     ("It is known that 1Excludes people.", "Excludes people", "word"),
     ("1excludes people in care homes.", "excludes people in care", "word"),
     ("3D printing is used in all of it.", "D printing is used", "word"),
@@ -249,13 +384,33 @@ NOTES_AND_SIGNS = [
     ("Мы видели много параметров12 модели.", "видели много параметров", None),
     ("It covers 5 square kilometres\u00b2 there.", "covers 5 square kilometres", "word"),
     ("Mide unos 5 centímetros2 en todo.", "Mide unos 5 centímetros", "word"),
+    *(
+        (f"Mede uns 5 {unit}\u00b2 em tudo.", f"Mede uns 5 {unit}", "word")
+        for unit in "quilômetros quilómetros hectômetros decâmetros centímetros milímetros micrômetros nanômetros".split()
+    ),
+    ("Sono circa 5 chilometri\u00b2 in tutto.", "Sono circa 5 chilometri", "word"),
+    # The "s" of a decade is no second.
+    ("Rents doubled in the 1990s\u00b3 and later.", "doubled in the 1990s", None),
+    ("Rents doubled in the '90s\u00b3 and later.", "doubled in the '90s", None),
+    ("The rents of the 1990s^3 were low there.", "The rents of the 1990s", None),
+    ("It fell at 9.8 m/s\u00b2 in all of it.", "It fell at 9.8 m/s", "word"),
     ("Тут всего 5 километров2 земли.", "Тут всего 5 километров", "word"),
     ("We walked for 12 miles\u00b9\u00b2 there.", "We walked for 12 miles", None),
     ("The levels of Ca\u00b2\u207a fell there.", "The levels of Ca", "word"),
+    # A formula and a name are no words with a note.
+    *((f"The levels of {formula} fell there.", f"The levels of {formula[:2]}", "word") for formula in "CO\u00b2 SO\u00b2 NO\u00b3 CH\u2074 NH\u00b3 PO\u2074".split()),
+    ("Der CO\u00b2-Ausstoß sank im Mai.", "Der CO", "word"),
+    ("The levels in the US\u00b2 fell there.", "The levels in the US", None),
+    ("They all said so\u00b2 in the end.", "They all said so", None),
+    ("The levels of CO\u00b9\u00b2 fell there.", "The levels of CO", None),
+    ("The 5-HT\u00b2A receptor was blocked.", "A receptor was blocked", "word"),
+    ("The Al\u00b2O\u00b3 layer was thin.", "The Al", "word"),
+    ("In all 45\u00b9people were asked.", "people were asked", "word"),
     # The dash of a range behind a currency sign or a full stop, and the one of a dialogue.
     ("Tickets kosten 5€\u201310€ pro Person.", "10€ pro Person", None),
     ("Tickets kosten 5 €\u201310 € pro Person.", "10 € pro Person", None),
     ("It is open 9 a.m.\u20135 p.m. on weekdays.", "5 p.m. on weekdays", None),
+    ("It is open 1 P.M.-5 P.M. on weekdays.", "5 P.M. on weekdays", None),
     ("Die Messe ist vom 5.\u201310. Mai dort.", "10. Mai dort", None),
     ("El pueblo \u201412 kilómetros al norte\u2014 no.", "12 kilómetros al norte", None),
     ("It is a town--5 miles from the coast.", "5 miles from the coast", None),
@@ -276,9 +431,8 @@ def other_ways(body: str, quote: str) -> dict[str, tuple[str, str]]:
     return ways
 
 
-# What a quote cuts only where blanks and case do not count: a word with a hyphen at the end of a line, and a year in front
-# of an empty line.
-CUT_ONLY_THEN = {"The non-\nsmokers had a lower risk.": "word", "It was in 2005\n\nMillion is the name of a town.": "number"}
+# What a quote cuts only where blanks do not count: a year in front of an empty line and a scale word.
+CUT_ONLY_THEN = {"It was in 2005\n\nMillion is the name of a town.": "number"}
 
 
 @pytest.mark.parametrize(("body", "quote", "cut"), NOTES_AND_SIGNS)
@@ -289,17 +443,23 @@ def test_notes_signs_and_points_are_told_from_cuts(records, body, quote, cut):
 
     assert (result["result"], result.get("cut")) == (("verified", None) if cut is None else ("quote_cut", cut))
     core = VERIFY.load_sibling_module("_claim_findings")._core_claims
+    if cut is None:  # it stands there as it is written
+        assert core._look_up(core._Source({"id": "a", "complete": True, "texts": [body]}), quote)[0].step == 0
     for way, (text, asked) in other_ways(body, quote).items():
         hit, broken = core._look_up(core._Source({"id": "a", "complete": True, "texts": [text]}), asked)
         assert (broken.wound if hit is None else None) == CUT_ONLY_THEN.get(body, cut), way
     # A long text is searched for whole places with a pattern, which has to say the same.
-    at = body.find(quote)
-    found = core._whole_place(quote, body.isascii()).match(body, at)
-    assert (found is None) == (core._cut(body, at, at + len(quote)) is not None)
-    beside = core._Text(body).beside(0)
+    form, beside = core._Text(body).form(0), core._Text(body).beside(0)
+    needle = core._Text(quote).form(0)
+    at = form.find(needle)
+    if at < 0:  # it ends inside a word that is broken at the end of a line
+        assert cut == "word"
+        return
+    found = core._whole_place(needle, form.isascii()).match(form, at)
+    assert (found is None) == (core._cut(form, at, at + len(needle)) is not None)
     if beside is not None:
-        found = core._whole_place(quote, beside.isascii(), True).match(beside, at)
-        assert (found is None) == (core._cut_beside(beside, quote, at) is not None)
+        found = core._whole_place(needle, beside.isascii(), True).match(beside, at)
+        assert (found is None) == (core._cut_beside(beside, needle, at) is not None)
 
 
 def test_a_note_is_known_in_the_section_a_quote_names(records):
