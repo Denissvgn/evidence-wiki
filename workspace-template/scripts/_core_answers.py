@@ -920,7 +920,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
             "evidence": "in a cited fact, or in any fact where none is cited",
             "calculation": "it is the result of a recorded calculation",
             "rounded": "a cited fact has a more exact number that rounds to it",
-            "unclear": "a fact has a number that may be it",
+            "unclear": "it may be in a fact or follow from one, as the finding number_unclear says",
             "other_fact": "in a fact that is not cited, or the result of a calculation that uses one",
             "maybe_computed": "not found, but it could follow from numbers of the cited facts",
             "nowhere": "not found",

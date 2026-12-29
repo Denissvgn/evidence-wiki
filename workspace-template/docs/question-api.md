@@ -728,7 +728,7 @@ at the source, and quote more of it.
     {"claim": "The rise was 24 degrees.", "grounding": [0], "status": "checked",
      "reasons": [],
      "findings": [{"code": "number_not_found", "level": "problem", "rule": "guess",
-       "message": "The number was looked for in digits and is neither in the evidence nor in a calculation. The source may still write it in words.",
+       "message": "The number was looked for in digits and is neither in the evidence nor in a calculation. The source may still write it in words. A source whose id is unknown was not searched.",
        "next_step": "fix_claim",
        "place": {"path": "/claim", "start": 13, "end": 15, "text": "24"},
        "seen": null}],
@@ -794,8 +794,8 @@ report without findings says nothing about:
 | `hedges` | Whether words around a quote, such as "may" or "about", change what it says. |
 | `negation_in_other_languages` | Words that may reverse a quote are looked for in front of it in English, French, German, Russian and Spanish, and right behind it in these and in Japanese, in no other language. |
 | `units` | Whether a number that was found has the same unit and stands for the same thing. |
-| `numbers_in_words` | Numbers that the claim writes as words. |
-| `numbers_in_names` | Digits that are part of a name or an address. |
+| `numbers_in_words` | Numbers that the claim writes as words. Some are not noticed, such as "a third" or "thousands". |
+| `numbers_in_names` | Digits that are part of a name, an address or the like, such as FY2024, Q3 or 10x10. |
 | `words_in_scripts_without_spaces` | Where words start and end in scripts written without blanks. |
 | `numbers` | The numbers of the claim, where it also rests on something the check does not read. |
 
