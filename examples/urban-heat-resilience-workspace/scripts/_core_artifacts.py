@@ -45,7 +45,8 @@ def closure_identity(files: dict[str, bytes]) -> str:
 def json_document(data: bytes) -> dict[str, Any]:
     """Parse one JSON object, refusing duplicate keys, ``NaN``, ``Infinity``, deep nesting and too many values.
 
-    Does not check the fields or the size of ``data``. Raises ``EvidenceInvalid``.
+    Does not check the fields or the size of ``data``, and reads a number too large for a float, such as
+    ``1e999``, as infinity. Raises ``EvidenceInvalid``.
     """
     try:
         result = strict_json(data)
@@ -86,7 +87,8 @@ def validate_members(declared: Any, files: dict[str, bytes], record_name: str) -
     """Require the declared members and the record file to be exactly ``files``, each member as it was declared.
 
     Checks the digest, size and role of each member and the limits of ``validate_file_bounds``, and returns the
-    members by path. Does not read the record. Raises ``EvidenceInvalid``.
+    members by path. Does not read the record. Raises ``EvidenceInvalid``, or ``TypeError`` where a list or an
+    object stands in place of a text.
     """
     validate_file_bounds(files)
     members: dict[str, dict[str, Any]] = {}

@@ -9,10 +9,11 @@ Usage, from the checkout that is qualified:
 
 ``identity`` reads RELEASE_TAG, RELEASE_COMMIT and GITHUB_EVENT_NAME. It and ``history``
 need the full git history with ``origin/main`` and only the standard library. ``gate``
-needs the repository's development environment and a package index. It builds the wheel and the source archive twice, checks their names,
-members and metadata, and installs them with pip into new virtual environments, where
-``_core_probe.py`` uses them and ``_core_vectors.py`` runs the conformance vectors on
-the installed modules. DIR receives the two archives only after every check has passed.
+needs the repository's development environment and a package index. It builds the wheel
+and the source archive twice, checks their names, members and metadata, and installs
+them with pip into new virtual environments, where ``_core_probe.py`` uses them and
+``_core_vectors.py`` runs the conformance vectors on the installed modules. DIR receives
+the two archives only after every check has passed.
 """
 
 from __future__ import annotations
@@ -120,46 +121,51 @@ def identity(root: Path, environment: dict[str, str]) -> str:
 
 
 def history(root: Path) -> dict[str, int]:
-    """Require every outcome that main ever recorded for a shipped script, or the note of its replacement.
+    """Require every outcome that main ever recorded, or the ledger entry for its replacement.
 
     A vector file says itself how many vectors it has, so one that lost some looks whole to ``gate``. What
-    main held before is what no later change can rewrite: each line of each version of the file is still
-    there, or the ledger holds its hash. A commit that is not on main answers for main's versions up to
-    where it left main. Returns how many outcomes each script has now.
+    main held before is what no later change can rewrite: each line of each version of a file is still in
+    that file, or the file's ledger holds its hash. The versions are those along main's first parents that
+    the commit contains, so a commit that is not on main answers for what main had where it left main.
+    Returns how many outcomes each of main's files has now.
     """
     from tests import _conformance as conformance
 
-    def git(*arguments: str) -> bytes:
-        return subprocess.check_output(["git", "-C", str(root), *arguments])  # noqa: S603, S607
+    def git(*arguments: str) -> str:
+        return subprocess.check_output(["git", "-C", str(root), *arguments], encoding="utf-8")  # noqa: S603, S607
 
-    if git("rev-parse", "--is-shallow-repository").strip() != b"false":
+    if git("rev-parse", "--is-shallow-repository").strip() != "false":
         raise Refusal("the checkout is shallow; the recorded outcomes are compared with all of main's history")
-    left = git("merge-base", "HEAD", "refs/remotes/origin/main").decode("ascii").strip()
+    contained = set(git("rev-list", "HEAD").split())
     versions = collections.defaultdict(set)
-    for commit in git("rev-list", "--first-parent", left, "--", VECTORS).decode("ascii").split():
-        for row in git("ls-tree", commit, f"{VECTORS}/").decode("utf-8").splitlines():
+    for commit in git("rev-list", "--first-parent", "refs/remotes/origin/main", "--", VECTORS).split():
+        for row in git("ls-tree", commit, f"{VECTORS}/").splitlines() if commit in contained else ():
             fields, _, name = row.partition("\t")
-            versions[name].add(fields.split()[2])
+            if name.endswith(".json"):
+                versions[name].add(fields.split()[2])
     if not versions:
         raise Refusal(f"main has no version of {VECTORS} to compare the recorded outcomes with")
     counts, problems = {}, []
-    for stem in build_core.load_map(root)["scripts"]:
-        name = f"{VECTORS}/{stem}.json"
-        raw = (root / name).read_bytes() if (root / name).is_file() else None
-        lines = set(conformance.section_lines(raw, "vectors")) if raw is not None else set()
-        noted = {(entry["id"], entry["previous_sha256"]) for entry in conformance.ledger_of(raw)} if raw else set()
-        lost = set()
-        for blob in versions[name]:
-            for line in conformance.section_lines(git("cat-file", "blob", blob), "vectors"):
+    for name, blobs in sorted(versions.items()):
+        lines, noted, lost = set(), set(), set()
+        try:
+            if (root / name).is_file():
+                raw = (root / name).read_bytes()
+                lines.update(conformance.section_lines(raw, "vectors"))
+                noted.update((entry["id"], entry["previous_sha256"]) for entry in conformance.ledger_of(raw))
+        except ValueError as error:
+            problems.append(f"{name} cannot be read: {error}")
+            continue
+        for blob in blobs:
+            for line in conformance.section_lines(git("cat-file", "blob", blob).encode("utf-8"), "vectors"):
                 if line not in lines and (key := (json.loads(line)["id"], conformance.line_sha256(line))) not in noted:
                     lost.add(key[0])
         if lost:
-            problems.append(f"{stem}: recorded on main, but neither there nor noted as replaced: {len(lost)}, "
-                            f"the first {min(lost)}")
-        elif raw is not None:
-            counts[stem] = len(lines)
+            problems.append(f"{name}: neither in the file nor in its ledger: {len(lost)}, the first {min(lost)}")
+        counts[name] = len(lines)
     if problems:
-        raise Refusal("recorded outcomes are lost:\n  " + "\n  ".join(problems))
+        raise Refusal("outcomes that main recorded are lost; put them back as main had them:\n  "
+                      + "\n  ".join(problems))
     return counts
 
 
@@ -498,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Validated release identity: {PROJECT_NAME} {version}")
         elif args.command == "history":
             counts = history(REPO_ROOT)
-            print(f"{sum(counts.values())} recorded outcomes of {len(counts)} scripts; none that main had is lost")
+            print(f"{sum(counts.values())} recorded outcomes in {len(counts)} files; none that main had is lost")
         else:
             for name, digest in gate(REPO_ROOT, args.outdir).items():
                 print(f"{digest}  {name}")
