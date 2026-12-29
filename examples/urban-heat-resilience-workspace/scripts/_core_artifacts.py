@@ -33,14 +33,20 @@ def artifact_path(value: Any) -> str:
 
 
 def file_binding(data: bytes) -> dict[str, Any]:
+    """The SHA-256 and the size of some bytes, as a declared member states them."""
     return {"content_hash": "sha256:" + hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
 
 
 def closure_identity(files: dict[str, bytes]) -> str:
+    """One identifier for a set of files, from their paths and bytes. Checks neither the paths nor any limit."""
     return content_id("evidence-artifact-closure/v1", {path: file_binding(data) for path, data in sorted(files.items())})
 
 
 def json_document(data: bytes) -> dict[str, Any]:
+    """Parse one JSON object, refusing duplicate keys, ``NaN``, ``Infinity``, deep nesting and too many values.
+
+    Does not check the fields or the size of ``data``. Raises ``EvidenceInvalid``.
+    """
     try:
         result = strict_json(data)
     except ValueError as exc:
@@ -77,6 +83,11 @@ def validate_file_bounds(files: dict[str, bytes]) -> None:
 
 
 def validate_members(declared: Any, files: dict[str, bytes], record_name: str) -> dict[str, dict[str, Any]]:
+    """Require the declared members and the record file to be exactly ``files``, each member as it was declared.
+
+    Checks the digest, size and role of each member and the limits of ``validate_file_bounds``, and returns the
+    members by path. Does not read the record. Raises ``EvidenceInvalid``.
+    """
     validate_file_bounds(files)
     members: dict[str, dict[str, Any]] = {}
     for member in bounded_list(declared, maximum=MAX_FILES - 1):

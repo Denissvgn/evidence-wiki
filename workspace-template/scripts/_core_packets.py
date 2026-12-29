@@ -80,6 +80,11 @@ def strict_json(data: bytes) -> Any:
 
 
 def validate_delivery(files: dict[str, bytes], source_id: str) -> tuple[dict[str, Any], str]:
+    """Check the manifest, stated provenance and file digests of a packet delivery.
+
+    Returns the manifest and the path of the packet. Does not validate the packet or test what the provenance
+    states. Raises ``IntakeInvalid``.
+    """
     if MANIFEST not in files:
         raise IntakeInvalid("delivery_manifest_missing")
     manifest = strict_json(files[MANIFEST])

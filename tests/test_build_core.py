@@ -400,6 +400,18 @@ def test_every_public_function_and_class_with_methods_has_a_line_in_the_readme()
     assert sorted(listed) == sorted(functions)
 
 
+def test_every_public_function_and_class_describes_itself():
+    # From the source: Python gives a dataclass without a docstring one that only repeats its fields.
+    undescribed = []
+    for public, module in MAP["modules"].items():
+        for alias, (stem, name) in module["names"].items():
+            tree = ast.parse((SCRIPTS / f"{stem}.py").read_bytes())
+            defined = next((node for node in tree.body if getattr(node, "name", None) == name), None)
+            if defined is not None and not ast.get_docstring(defined):
+                undescribed.append(f"{public}.{alias}")
+    assert undescribed == []
+
+
 @pytest.fixture(scope="module")
 def artifacts(tmp_path_factory) -> tuple[Path, Path]:
     directory = tmp_path_factory.mktemp("artifacts")
