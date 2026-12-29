@@ -40,9 +40,11 @@
   as before. Temporal evaluation keeps ranking by counts.
 
 - **A quote that is cut inside a number or a word no longer verifies.** "4 degrees"
-  from "2.4 degrees", "effective" from "ineffective", or a quote that leaves out a
-  sign, percent sign or scale word, was `verified`. Its result is now `quote_cut`,
-  with `cut` set to `number` or `word`. So `verify_quotes.py` exits 1 and refuses
+  from "2.4 degrees", "effective" from "ineffective", "smokers" from
+  "non-smokers", "19 deaths" from "COVID-19 deaths", or a quote that leaves out a
+  sign, a percent sign, a scale word, a power or the other side of a product, was
+  `verified`. Its result is now `quote_cut`, with `cut` set to `number` or `word`.
+  So `verify_quotes.py` exits 1 and refuses
   `--write`, `question_resolve.py answer --require-grounding` refuses with
   `GROUNDING_QUOTE_INVALID`, the export reports `all_verified: false`, publication
   readiness returns `no_ship` for the answer, strict mode gives the claim
@@ -82,13 +84,17 @@
   `quote_not_found`. Not covered are PDF files, powers in LaTeX formulas such as
   `10^6` and raised text that comes from a style.
 - The checks on claims (`check_claims`, `claim_checks`, `find_contradictions.py`
-  and the search for passages) read cuts differently in these cases. Digits glued
-  behind a word of four or more letters, or one to three digits behind a year and
-  its full stop, are the number of a note and cut nothing: "insects12". The dash
-  of a range behind a sign is no minus sign: "10°C" from "5°–10°C". A decimal
-  point in front of a quote cuts its number ("5 percent" from ".5 percent"), as
-  does a sign in front of such a point (".45" from "−.45"), and a soft hyphen
-  inside a word cuts the word.
+  and the search for passages) read cuts differently in these cases. The number of
+  a note cuts nothing: digits glued behind a word of four or more letters
+  ("insects12"), and raised digits behind or in front of a word ("¹Excludes
+  people"). One to three digits behind a year and its full stop may be one, as in
+  "2019.13 However", which gives `quote_may_cut_number`. A hyphen joins its two
+  sides to one word, a dash does not, and the dash of a range behind a sign is no
+  minus sign: "10°C" from "5°–10°C". A decimal point in front of a quote cuts its
+  number ("5 percent" from ".5 percent"), as does a sign in front of such a point
+  (".45" from "−.45"). A power and a factor belong to their number: "10" from
+  "10⁶" and "3" from "3 × 4 cm" are cut. A soft hyphen inside a word cuts the
+  word. `docs/question-api.md` has the whole list.
 - A managed research session refuses a worker's draft with a quote that does not
   verify, as a whole, and nothing of it reaches the claims file. That was so for a
   quote that was not found or ambiguous. It is new for a cut quote: such a draft
