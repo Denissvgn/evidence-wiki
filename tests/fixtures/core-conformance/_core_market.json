@@ -1,5 +1,5 @@
 {
-"capture": {"commit": "81307d1cfc56d0c00ed915ffce75a2df42dad3b9", "dependencies": [["PyYAML", "6.0.3", {"with_libyaml": true}], ["tzdata", "2026.3"]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_market.py", "source_sha256": "8dac8916f41a30a968c169e33febbfced8d2793ff18052d4ce9767a7ac50578c", "tree": "6dab6687f8fc10da7684a3d0b9071ad1f1dc8f14"},
+"capture": {"commit": "f00c783cc7d4ad6c3d3fdda9f7195255bbdda4b0", "dependencies": [["PyYAML", "6.0.3", {"with_libyaml": true}], ["tzdata", "2026.3"]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_market.py", "source_sha256": "5f520c1d39cb71af0d79cd0ad4dccad752bb5462577f8c412d09503f16738445", "tree": "e91d027322bc86c786c741af3d2ae1e3e77e22b5"},
 "coverage": {"executed": 283, "statements": 284, "unreached": [{"lines": [79], "occurrence": null, "reason": "unreachable: the common parser has already refused every non-finite constant in the same bytes", "text": "parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid(\"invalid_market_decimal\")))"}]},
 "format": "evidence-wiki-conformance-vectors",
 "format_version": 6,
