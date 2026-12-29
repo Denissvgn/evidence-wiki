@@ -38,7 +38,8 @@ def canonical_handoff_payload(handoff: dict[str, Any]) -> bytes:
 def sign_handoff(handoff: dict[str, Any], secret: str) -> str:
     """The HMAC-SHA256 signature of ``task_id``, ``requested_by`` and ``chain_run_id``.
 
-    Covers no other field, and does not refuse an empty secret.
+    Covers no other field. One of the three that is missing or not text counts as empty, so a number there is not
+    covered either. Does not refuse an empty secret.
     """
     digest = hmac.new(secret.encode("utf-8"), canonical_handoff_payload(handoff), hashlib.sha256).hexdigest()
     return f"{SIGNATURE_PREFIX}{digest}"
@@ -58,10 +59,12 @@ def verify_handoff_signature(
     signature: str | None,
     secret: str | None,
 ) -> HandoffSignatureVerification:
-    """Compare a signature with the one that the secret gives for the three signed fields.
+    """Compare a signature with the one that ``sign_handoff`` gives for the same handoff and secret.
 
     The ``status`` is ``verified``, ``invalid``, ``unsigned`` without a signature, or ``unconfigured`` without a
-    handoff or a secret. Says nothing about other fields or about who holds the secret, and accepts an empty one.
+    handoff or a secret. Says nothing about what ``sign_handoff`` does not cover or about who holds the secret, and
+    accepts an empty one. Raises ``TypeError`` for a signature with characters outside ASCII and ``ValueError`` for a
+    secret with an unpaired surrogate.
     """
     if not handoff:
         return HandoffSignatureVerification(

@@ -223,12 +223,13 @@ To release:
    commit with the same version would pass every check too.
 
 `.github/workflows/publish-core.yml` then checks the tag, project name, version
-and changelog heading against the release commit, that the commit is on `main`,
-and that no recorded outcome which `main` ever had is lost without a note. It runs
-the checks of the core code, and uploads to PyPI the same two files that passed the
-`Core distribution` job of that run. The check for `main` is part of the tagged
-commit's own workflow, so it guards against a mistaken tag, not against someone
-who can push tags; only the environment's rules do that.
+and changelog heading against the release commit, and that the commit is on
+`main`. It checks that every recorded outcome that `main` ever had is still
+there, unless the file's `ledger` records its replacement. It runs the checks of
+the core code, and uploads to PyPI the same two files that passed the
+`Core distribution` job of that run. The checks against `main` are part of the
+tagged commit's own workflow, so they guard against a mistake, not against
+someone who can push tags; only the environment's rules do that.
 
 ## Documentation
 

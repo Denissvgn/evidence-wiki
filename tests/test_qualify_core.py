@@ -245,33 +245,33 @@ def test_outcomes_that_are_all_there_are_counted(recorded):
     before = total(recorded)
     commit_outcomes(recorded, add("new:one"))
     commit_outcomes(recorded)
-    assert TOOL.history(recorded) == {"_core_canonical": before + 1}
+    assert TOOL.history(recorded) == {RECORDED: before + 1}
 
 
 def test_an_outcome_that_main_lost_is_found_in_every_later_commit(recorded):
     line = first_line(recorded)
     commit_outcomes(recorded, lose)
     commit_outcomes(recorded, add("new:one"))  # as many as before
-    with pytest.raises(TOOL.Refusal, match=f"_core_canonical: .* replaced: 1, the first {json.loads(line)['id']}$"):
+    with pytest.raises(TOOL.Refusal, match=f"{RECORDED}: neither .*: 1, the first {json.loads(line)['id']}$"):
         TOOL.history(recorded)
     document = json.loads((recorded / RECORDED).read_bytes())
     document["vectors"].insert(0, json.loads(line))
     (recorded / RECORDED).write_bytes(conformance.render_file(document))
     commit_outcomes(recorded)
-    assert TOOL.history(recorded) == {"_core_canonical": len(document["vectors"])}
+    assert TOOL.history(recorded) == {RECORDED: len(document["vectors"])}
 
 
 @pytest.mark.parametrize("change,action", [(lose, "retire"), (alter_outcome, "restate")])
 def test_an_outcome_may_go_or_change_only_with_an_entry_for_its_line(recorded, change, action):
     line = first_line(recorded)
     commit_outcomes(recorded, change)
-    with pytest.raises(TOOL.Refusal, match="neither there nor noted as replaced"):
+    with pytest.raises(TOOL.Refusal, match="neither in the file nor in its ledger"):
         TOOL.history(recorded)
     commit_outcomes(recorded, note(action, line.replace("{", "{ ", 1)))  # the same vector, but not its line
-    with pytest.raises(TOOL.Refusal, match="neither there nor noted as replaced"):
+    with pytest.raises(TOOL.Refusal, match="neither in the file nor in its ledger"):
         TOOL.history(recorded)
     commit_outcomes(recorded, note(action, line))
-    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+    assert TOOL.history(recorded) == {RECORDED: total(recorded)}
 
 
 def test_every_version_of_an_outcome_needs_its_entry(recorded):
@@ -280,25 +280,43 @@ def test_every_version_of_an_outcome_needs_its_entry(recorded):
     second = first_line(recorded)
     commit_outcomes(recorded, lose)
     commit_outcomes(recorded, note("retire", second))
-    with pytest.raises(TOOL.Refusal, match="replaced: 1, "):
+    with pytest.raises(TOOL.Refusal, match="ledger: 1, "):
         TOOL.history(recorded)
     commit_outcomes(recorded, note("restate", first))
-    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+    assert TOOL.history(recorded) == {RECORDED: total(recorded)}
 
 
-def test_a_vector_file_that_is_gone_is_a_loss(recorded):
-    (recorded / RECORDED).unlink()
+@pytest.mark.parametrize("name", [None, "_core_other.json"])
+def test_a_vector_file_that_is_gone_or_renamed_is_a_loss(recorded, name):
+    if name is None:
+        (recorded / RECORDED).unlink()
+    else:
+        (recorded / RECORDED).rename(recorded / TOOL.VECTORS / name)
     commit_outcomes(recorded)
-    with pytest.raises(TOOL.Refusal, match="_core_canonical: "):
+    with pytest.raises(TOOL.Refusal, match=f"{RECORDED}: neither"):
+        TOOL.history(recorded)
+
+
+@pytest.mark.parametrize("raw", [b"", b"{}\n", b"\xff\n"])
+def test_a_vector_file_that_cannot_be_read_is_refused(recorded, raw):
+    (recorded / RECORDED).write_bytes(raw)
+    with pytest.raises(TOOL.Refusal, match=f"{RECORDED} cannot be read: "):
+        TOOL.history(recorded)
+
+
+def test_the_outcomes_of_a_script_that_no_longer_ships_are_held_too(recorded):
+    (recorded / BUILD.DISTRIBUTION / "module-map.json").unlink()
+    commit_outcomes(recorded, lose)
+    with pytest.raises(TOOL.Refusal, match=f"{RECORDED}: neither"):
         TOOL.history(recorded)
 
 
 def test_a_rehearsal_is_held_to_what_main_had_and_not_to_its_own_drafts(recorded):
     commit_outcomes(recorded, add("draft:one"), on_main=False)
     commit_outcomes(recorded, lambda document: document["vectors"][-1].update(expect={"value": "x"}), on_main=False)
-    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+    assert TOOL.history(recorded) == {RECORDED: total(recorded)}
     commit_outcomes(recorded, lose, on_main=False)
-    with pytest.raises(TOOL.Refusal, match="replaced: 1, "):
+    with pytest.raises(TOOL.Refusal, match="ledger: 1, "):
         TOOL.history(recorded)
 
 
@@ -309,7 +327,10 @@ def test_the_drafts_of_a_merged_branch_were_never_on_main(recorded):
     git(recorded, "checkout", "--quiet", "main")
     git(recorded, "merge", "--quiet", "--no-ff", "-m", "merge", "branch")
     commit_outcomes(recorded)
-    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+    assert TOOL.history(recorded) == {RECORDED: total(recorded)}
+    git(recorded, "checkout", "--quiet", "branch")  # a commit that main contains, but not along its first parents
+    assert TOOL.history(recorded) == {RECORDED: total(recorded)}
+    git(recorded, "checkout", "--quiet", "main")
     commit_outcomes(recorded, lambda document: document["vectors"].pop())
     with pytest.raises(TOOL.Refusal, match="the first draft:one"):
         TOOL.history(recorded)
@@ -319,7 +340,7 @@ def test_an_earlier_commit_is_not_held_to_what_main_recorded_later(recorded):
     commit = git(recorded, "rev-parse", "HEAD")
     commit_outcomes(recorded, add("later:one"))
     git(recorded, "checkout", "--quiet", commit)
-    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+    assert TOOL.history(recorded) == {RECORDED: total(recorded)}
 
 
 def test_outcomes_are_not_compared_with_a_part_of_the_history(recorded, tmp_path):
@@ -344,7 +365,7 @@ def test_a_main_without_recorded_outcomes_is_refused(recorded):
 def test_the_history_command_says_how_many_outcomes_there_are(recorded, monkeypatch, capsys):
     monkeypatch.setattr(TOOL, "REPO_ROOT", recorded)
     assert TOOL.main(["history"]) == 0
-    assert capsys.readouterr().out == f"{total(recorded)} recorded outcomes of 1 scripts; none that main had is lost\n"
+    assert capsys.readouterr().out == f"{total(recorded)} recorded outcomes in 1 files; none that main had is lost\n"
     git(recorded, "update-ref", "-d", "refs/remotes/origin/main")
     with pytest.raises(TOOL.Refusal, match="exited with 128"):
         TOOL.main(["history"])

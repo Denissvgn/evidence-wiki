@@ -104,7 +104,8 @@ class Budget:
 def parse(expression: str) -> ast.Expression:
     """Parse an expression, refusing every construct, call and literal outside the allowed set.
 
-    Evaluates nothing and does not check that the names exist. Raises ``ComputationInvalid``.
+    Evaluates nothing and does not check that the names exist. Raises ``ComputationInvalid``, or
+    ``UnicodeEncodeError`` for an unpaired surrogate, also one written as an escape.
     """
     require(type(expression) is str and bool(expression.strip())
             and len(expression.encode("utf-8")) <= MAX_EXPRESSION_BYTES, "computation_expression_bound")
@@ -166,7 +167,10 @@ def references(expression: str) -> set[str]:
 
 
 def arithmetic_policy(value: Any) -> dict:
-    """Check the mode, precision, scale and rounding of a policy and return a copy. Raises ``ComputationInvalid``."""
+    """Check the mode, precision, scale and rounding of a policy and return a copy.
+
+    Raises ``ComputationInvalid``, or ``TypeError`` where a list or an object stands in place of a text.
+    """
     require(type(value) is dict and set(value) == {"mode", "precision", "scale", "rounding"}, "computation_arithmetic_invalid")
     require(value["mode"] in {"exact", "rounded"} and value["rounding"] in ROUNDINGS, "computation_arithmetic_invalid")
     require(type(value["precision"]) is int and 8 <= value["precision"] <= MAX_DIGITS, "computation_precision_invalid")
@@ -211,9 +215,9 @@ class Evaluator:
         return self.numeric(self.context.divide, left, right)
 
     def render(self, value: Value) -> dict:
-        """Turn a ``Value`` into a dict of its type, text, rounding and lineage.
+        """Turn a ``Value`` into a dict of its type, value, rounding and lineage; a number is given as text.
 
-        Only here is the scale of the policy applied, to the ``formatted`` text. Raises ``ComputationInvalid``.
+        Only here is the scale of the policy applied, to the text under ``formatted``. Raises ``ComputationInvalid``.
         """
         raw = value.value
         if type(raw) is decimal.Decimal:
@@ -233,8 +237,9 @@ class Evaluator:
     def evaluate(self, expression: str, environment: dict[str, Value]) -> Value:
         """Compute an expression from a mapping of names to ``Value`` objects.
 
-        Does not check where the values come from, and returns what the mapping holds, unchecked, for an expression
-        that is only a name. Raises ``ComputationInvalid``.
+        Does not check where the values come from, and returns unchecked what the expression only names or picks
+        out of them. Raises ``ComputationInvalid``, and as ``parse`` does; ``AttributeError`` for something that is
+        no ``Value``, and ``KeyError`` for a table row without ``lower``, ``upper`` or ``value``.
         """
         tree = parse(expression)
         def boolean(item):

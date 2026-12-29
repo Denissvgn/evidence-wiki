@@ -293,7 +293,7 @@ or a subclass of `str` or `dict`, is refused in the same way.
 
 ### `canonical`
 
-- `canonical.canonical_bytes`: encodes a value as canonical JSON bytes; does not check any schema, and encodes a number used as a key like its text; raises `ValueError` for NaN, infinity, unpaired surrogates, cycles or integers of more than 4,300 digits, `RecursionError` for very deep nesting, and `TypeError` for values JSON cannot hold.
+- `canonical.canonical_bytes`: encodes a value as canonical JSON bytes; does not check any schema, and writes a number used as a key like its text but sorts it as a number, so use only text as keys; raises `ValueError` for NaN, infinity, unpaired surrogates, cycles or integers of more than 4,300 digits, `RecursionError` for very deep nesting, and `TypeError` for values JSON cannot hold.
 - `canonical.content_id`: computes the identifier of a value under a domain name; does not check the value or the domain; raises as `canonical_bytes` does.
 
 ### `claims`
@@ -352,7 +352,7 @@ not change them.
 ### `quotes`
 
 - `quotes.normalize_quote_text`: folds Unicode forms, quote marks, dashes, line-break hyphens, blanks and case; compares nothing; raises `TypeError` for non-text.
-- `quotes.quote_match`: counts a quote in a text exactly, and after folding only if there is no exact match; counts overlapping matches once and gives no verdict, and an empty quote matches; raises `TypeError` or `AttributeError` for non-text.
+- `quotes.quote_match`: counts a quote in a text exactly, and after folding only if there is no exact match; counts matches that do not overlap and gives no verdict, and an empty quote matches; raises `TypeError` or `AttributeError` for non-text.
 - `quotes.resolve_location_hint`: selects the title, the page, or the one section whose heading contains the hint or is contained in it, and the whole body without a hint; a heading of only blanks or soft hyphens matches no hint; returns no text when none or several match, and does not look for a quote; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 - `quotes.verify_quote`: decides whether a quote is found exactly once at the location named, as `quote_match` counts; does not require whole words or numbers, refuse an empty quote, or check that the record matches its source; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 
