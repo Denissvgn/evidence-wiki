@@ -246,6 +246,7 @@ NOTES_AND_SIGNS = [
     ("He named 'the crisis of 1848'\u00b9\u00b2 in it.", "the crisis of 1848", None),
     ("He named 'the crisis of 1848'\u00b9\u00b2", "the crisis of 1848", None),
     ("The \u2018\u00b9\u2074C dating\u2019 shows an age.", "C dating", "word"),
+    ("The \u2018\u00b9\u2074-C dating\u2019 shows an age.", "C dating", "word"),
     # A power belongs to its number or unit.
     ("We counted 1.2 \u00d7 10\u2076 cells in it.", "We counted 1.2", "number"),
     ("We counted 1.2 \u00d7 10\u2076 cells in it.", "10\u2076 cells in it", "number"),
@@ -253,6 +254,8 @@ NOTES_AND_SIGNS = [
     ("We counted 1.2 10\u2076 cells in it.", "10\u2076 cells in it", "number"),
     ("We counted 1.2 x 10^6 cells in it.", "We counted 1.2", "number"),
     ("We counted 1.2\u00b710\u2076 cells in it.", "We counted 1.2", "number"),
+    ("We counted 1.2 \u2219 10\u2076 cells in it.", "We counted 1.2", "number"),
+    ("We counted 1.2 \u2219 10\u2076 cells in it.", "10\u2076 cells in it", "number"),
     ("We counted 1.2*10**6 cells in it.", "We counted 1.2", "number"),
     ("We counted 1.2 \u00d7 10\u22126 of them in it.", "We counted 1.2", "number"),
     ("We counted 1.2 \u00d7 10\u22126 of them in it.", "10\u22126 of them", "number"),
@@ -428,6 +431,10 @@ NOTES_AND_SIGNS = [
     ("It was so\n-----\n5 people died there.", "5 people died there", None),
     # Elsewhere the last of them may be a minus sign.
     ("The odds fell (95% CI -0.52---0.11) in it.", "0.11) in it", "number"),
+    ("The odds fell (95% CI -5.2%---1.1%) in it.", "1.1%) in it", "number"),
+    ("It was kept at -20\u00b0C--80\u00b0C in it.", "80\u00b0C in it", "number"),
+    ("It was kept at -20\u00b0C---80\u00b0C in it.", "80\u00b0C in it", "number"),
+    ("It had 10\u00b2--10\u00b3 cells in it.", "10\u00b3 cells in it", "number"),
     ("Growth was --3.1% in all of May.", "3.1% in all of May", "number"),
     ("--3.1% was the growth in May.", "3.1% was the growth", "number"),
     ("Growth of (--$3.1) was seen in it.", "3.1) was seen in", "number"),

@@ -340,10 +340,14 @@ _DECIMAL = re.compile(rf"\d[{_POINTS}]\d")
 # The dash of a range is none. Its first number may end in a sign, as in "5°–10°C" and "5€–10€", in "a.m." or "p.m.",
 # or in a full stop, a quotation mark or an asterisk behind its last digit; the same mark in front of the dash of "-5 is
 # the one that opens. An arrow, "->5", and the marks of "~~5~~" are none either, and neither are two hyphens behind a
-# letter, "town--5", and more of them behind anything but a digit. Elsewhere the last one may be a minus sign.
+# word, "town--5", and three behind anything but a number and its sign. Elsewhere the last one may be a minus sign, as in
+# "-20°C--80°C".
+_HYPHEN_AS_SIGN = (
+    rf"(?<!(?<!°){_LETTER}-)(?<!(?<!°)[^\d{_RAISED_DIGITS}{_PERCENT}‰°{CURRENCIES}]--)(?<!\A--)-"
+)
 _SIGN = re.compile(
     rf"(?:[<＜≤≥≦≧⩽⩾≲≳≈≃≅±∓^＾]|(?<![-=])[>＞]|(?<=[<>])=|(?<!\d)[{_PERCENT}]"
-    rf"|(?:(?<![^\W\d_]-)(?<!\D--)(?<!\A--)-|(?<!~)~|[‐‑‒–−⁻－﹣～〜∼])"
+    rf"|(?:{_HYPHEN_AS_SIGN}|(?<!~)~|[‐‑‒–−⁻－﹣～〜∼])"
     rf"(?<![\w)\]{_PERCENT}‰°℃℉′″{_NOTES}][\s\S])(?<!(?i:[ap]\.m\.)[\s\S])"
     rf"(?<!\d[.\"'”’»*{CURRENCIES}][\s\S])(?<!\d\*\*[\s\S])(?<!\d\s[{CURRENCIES}][\s\S]))"
 )
@@ -437,7 +441,7 @@ _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰�
 # The two numbers of a range with what stands between them: "5–10%", "$5 million – $10 million", "5 to 10%", "5% to 10%",
 # "between 5 and 10". In "rose by 5% to 10 million" there is none: with a word between them both have the same unit, or only
 # the second one has any.
-_DASH = rf"(?:[-‐‑–—−~～〜{_APART}]{{1,2}}\n?|\s[-‐‑–—−~～〜{_APART}]{{1,2}}\s|から)"  # two in "5--10" and "−5–-3"
+_DASH = rf"(?:[-‐‑–—−~～〜{_APART}]{{1,3}}\n?|\s[-‐‑–—−~～〜{_APART}]{{1,3}}\s|から)"  # "5--10", "−5–-3", "-5---3"
 _TO = r"\s(?:to|bis|до|à|a(?!\s\d+-))\s"  # "de 5 a 10", but not "in 2005 a 42-percent cut"
 _AND = r"\s(?:and|und|et|y|и)\s"
 _DIGITS = r"\d(?:[\d.,]*\d)?"
@@ -902,7 +906,8 @@ def _is_note(raw: str, start: int, end: int) -> bool:
         return unit is None or (len(unit[0]) > 1 and raw[start] not in "²³⁴234")  # "12 miles⁵"
     if raised:
         # Behind "‘the crisis of 1848’¹²" it is no decimal, "48’12".
-        closed = before in ("'", "’", "‘") and not _is_word_character(raw[end : end + 1] or " ")
+        behind = raw[end : end + 1] or " "
+        closed = before in ("'", "’", "‘") and behind not in _HYPHENS and not _is_word_character(behind)
         return closed or (before not in ("⁻", "⁺") and _NOTE_IN_FRONT.match(raw, end) is not None)
     return raw[end : end + 1].isupper() and _LINE_START.search(raw, max(0, start - 9), start) is not None
 

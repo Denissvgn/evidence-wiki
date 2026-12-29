@@ -498,8 +498,8 @@ quote more of the text.
   - one to three plain digits behind a word of four or more letters:
     "insects12". Behind a unit the same holds for them as for raised ones;
   - a number behind `^`, if neither a number, a unit nor a single letter is in
-    front of it and no minus sign behind it: "insects^12". In brackets it always
-    is one: "2019^[3]^";
+    front of it and no minus sign behind it: "insects^12". In square brackets it
+    always is one: "2019^[3]^";
   - one to three plain digits behind a year (1000 to 2099) and its full stop, if
     a word with a capital, a heading, a list, an empty line or the end of the
     text comes next: "since 2019.13 However". They may be decimals all the same,
@@ -519,9 +519,10 @@ quote more of the text.
   "5°–10°C", "10€" from "5€–10€", "10. Mai" from "5.–10. Mai", "5 p.m." from "9
   a.m.–5 p.m.". Behind another full stop it is a minus sign: "20 °C" from "min.-20
   °C" is cut.
-- Two hyphens behind a letter are a dash: "5 miles" from "the town--5 miles". So
-  are three or more behind anything but a digit. Elsewhere the last one may be a
-  minus sign: "3.1%" from "--3.1%" is cut.
+- Two hyphens behind a word are a dash: "5 miles" from "the town--5 miles". So
+  are three, unless a number stands in front of them, and more than three always.
+  Elsewhere the last one may be a minus sign: "3.1%" from "--3.1%" and "0.11" from
+  "-0.52---0.11" are cut.
 - Only the retained text counts. Where it starts and where it ends cuts nothing.
   In a record that says it is incomplete, a quote that stands only cut in the
   retained text is `quote_cut` all the same, and its message says that it may
