@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -32,6 +32,8 @@ MAX_PAGES = 16
 MAX_OBSERVATIONS = 4096
 MAX_LISTINGS = 64
 ROUTES = ("sec-company-concept", "alpaca-stock-bars")
+# Refuses what is no number, whatever the caller's own settings make of it.
+_STRICT = Context(traps=[InvalidOperation])
 
 
 def profile_description() -> dict[str, Any]:
@@ -62,7 +64,7 @@ def decimal(value: Any) -> str:
     raw = str(value)
     require(len(raw) <= 128, "market_decimal_bound")
     try:
-        number = Decimal(raw)
+        number = Decimal(raw, _STRICT)
     except InvalidOperation as exc:
         raise EvidenceInvalid("invalid_market_decimal") from exc
     require(number.is_finite() and len(number.as_tuple().digits) <= 64 and abs(number.as_tuple().exponent) <= 32,
@@ -75,7 +77,7 @@ def provider_document(data: bytes) -> dict[str, Any]:
     # after that check to retain the provider's numeric decimal tokens exactly.
     json_document(data)
     try:
-        value = json.loads(data, parse_float=Decimal, parse_int=int,
+        value = json.loads(data, parse_float=lambda digits: Decimal(digits, _STRICT), parse_int=int,
                            parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid("invalid_market_decimal")))
     except (ValueError, RecursionError, UnicodeError, InvalidOperation) as exc:  # the last for an exponent out of range
         raise EvidenceInvalid("invalid_market_provider_json") from exc

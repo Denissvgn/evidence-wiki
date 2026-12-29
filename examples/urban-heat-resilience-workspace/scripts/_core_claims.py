@@ -120,18 +120,26 @@ FINDINGS = {
         ("quote_not_in_given_part", "unclear", "exact", "find_evidence",
          "The source is incomplete, and the part given does not hold the quote whole."),
         ("quote_cuts_number", "problem", "exact", "fix_quote",
-         "The quote starts or ends inside a number, or leaves out its sign, percent sign or scale word."),
-        ("quote_cuts_word", "problem", "exact", "fix_quote", "The quote starts or ends inside a word."),
+         "The quote starts or ends inside a number, leaves out its sign, percent sign, power, scale word or factor, or has a "
+         "raised digit as a plain one or the reverse, as 106 for 10⁶. A dash in front of a number can be taken for its sign, "
+         "as in 28 Dec.–5 Jan."),
+        ("quote_cuts_word", "problem", "exact", "fix_quote",
+         "The quote starts or ends inside a word, or cuts what a hyphen or a raised digit joins, as COVID from COVID-19 or 5 km "
+         "from 5 km²."),
         ("quote_may_cut_number", "unclear", "guess", "fix_quote",
          "What stands beside a number at an end of the quote may belong to it, as in 1 200, 2.4 m or the range 5–10%."),
         ("quote_short", "unclear", "guess", "fix_quote",
-         "The quote has fewer than 3 words or 12 characters and is no whole sentence or line."),
+         "The quote has fewer than 3 words or 12 characters, in a script without blanks 6, and is no whole sentence or line."),
         ("quote_ambiguous", "unclear", "exact", "fix_location",
-         "The quote stands more than once in the text or at the location named."),
+         "The quote stands more than once in the first text that holds it in the form that match names, or at the location "
+         "named."),
         ("quote_not_at_location", "problem", "exact", "fix_location", "The source holds the quote, but not at the location named."),
-        ("location_not_found", "problem", "exact", "fix_location", "The location named does not select exactly one part of the source."),
+        ("location_not_found", "problem", "exact", "fix_location",
+         "The location named does not select exactly one part of the source. A quote that the source does not hold is not "
+         "reported beside it."),
         ("location_not_in_given_part", "unclear", "exact", "find_evidence",
-         "The source is incomplete, and the part given has no such location."),
+         "The source is incomplete, and the part given has no such location. A quote that it does not hold is not reported "
+         "beside it."),
         ("quote_follows_negation", "unclear", "guess", "fix_quote", "The words in front of the quote may reverse its meaning."),
         ("quote_stops_before_negation", "unclear", "guess", "fix_quote",
          "The words right behind the quote may reverse its meaning."),
@@ -143,42 +151,52 @@ FINDINGS = {
         ("comparison_numbers_only", "note", "exact", "ask_person",
          "A source said to lack the quote holds the same words with other numbers."),
         ("number_only_in_source", "note", "exact", "fix_quote",
-         "The number is in a source the claim names, but in none of its quotes."),
+         "The number is in a source the claim names, but in no quote that stands whole where it is said to."),
         ("number_from_calculation", "note", "exact", "ask_person",
          "The number is the result of a recorded calculation. Whether that is the right calculation is not checked."),
-        ("number_rounded", "note", "guess", "none", "The evidence has a more exact number that rounds to this one."),
+        ("number_rounded", "note", "guess", "none",
+         "A quote, a source or a cited fact has a more exact number that rounds to this one."),
         ("number_unclear", "unclear", "guess", "check_number",
-         "The evidence has a number that may be this one, with another sign, unit, scale or notation, or in a name, or a "
-         "calculation gives it only by one of two ways to read its numbers."),
+         "The evidence has a number that may be this one, with another sign, unit, scale or notation, or in a name. Or the "
+         "number follows in an uncertain way: from two times, or from a calculation that takes a number with another sign, "
+         "gives one of another kind, such as points or a plain number for a percentage, or fits only one of two ways to read "
+         "its numbers. A fraction that no decimal gives exactly, such as ⅓, is unclear, too, where it is not found."),
         ("number_may_be_a_word", "unclear", "guess", "check_number",
-         "The evidence does not have the number in digits, but may have it as a word: the number is 12 or less, or the "
-         "evidence has number words that are not read, such as \"two hundred\" or \"two thirds\"."),
+         "The evidence does not have the number in digits, but may have it as a word: it is a whole number from 0 to 12, or a "
+         "quote or cited fact has number words that are not read, such as \"two hundred\" or \"two thirds\", in English, "
+         "French, German, Japanese, Russian or Spanish."),
         ("number_looks_computed", "unclear", "guess", "record_calculation",
-         "The number is not in the evidence but could follow from numbers in the quotes or cited facts."),
+         "The number is not in the evidence in digits, but could follow from numbers in the quotes or cited facts."),
         ("number_not_in_given_part", "unclear", "exact", "find_evidence",
-         "The number is not in the evidence, and a source named is incomplete."),
+         "The number was not found in the evidence in digits, and a source named is incomplete."),
         ("number_not_found", "problem", "guess", "fix_claim",
          "The number was looked for in digits and is neither in the evidence nor in a calculation. The source may still "
-         "write it in words."),
-        ("calculation_wrong", "problem", "exact", "fix_claim", "The calculation gives another result."),
+         "write it in words. A source whose id is unknown was not searched."),
+        ("calculation_wrong", "problem", "exact", "fix_claim",
+         "The calculation gives another result: the number is wrong, or the calculation is. The sign counts, and 25% counts as "
+         "25: a fall is (old - new) / old * 100."),
         ("calculation_input_not_found", "problem", "exact", "record_calculation",
-         "An input of the calculation is not in the quote or fact it names, or that quote does not stand in its source."),
+         "An input of the calculation is not in the quote or fact it names in digits, or not clearly one number there, or that "
+         "quote is missing or does not stand where it is said to."),
         ("calculation_not_allowed", "problem", "exact", "record_calculation",
-         "The calculation cannot be read or done. Its result and each input must be one number, not a time or a range such as "
-         "8:30 or 5 to 7. It may use only its inputs, all of them, + - * /, brackets and some numbers: 100 and 1000; 2, 3, 4, "
-         "7, 10, 12, 24, 52, 60 and 365 to multiply or divide by; and the number of inputs to divide by, for an average. It "
-         "is also refused if it divides by zero, has more than 16 operations, or takes something from itself or divides it by "
-         "itself, as in a - a."),
+         "The calculation cannot be read or done. Its result and each input must be one number in digits, not a time or a range "
+         "such as 8:30 or 5 to 7. It may use only its inputs, all of them, + - * /, brackets and some numbers: 100 and 1000; 2, "
+         "3, 4, 7, 10, 12, 24, 52, 60 and 365 to multiply or divide something by; and the number of inputs to divide by, for an "
+         "average. Every step has an input in it: a * 60 * 24, not 60 * 24 * a. It is also refused if it divides by zero, has "
+         "more than 16 operations, or takes something from itself or divides it by itself, as in a - a."),
         ("calculation_unused", "problem", "exact", "record_calculation",
-         "The text does not hold the result of the calculation, and has a number that the evidence does not show."),
+         "The text does not hold the result of the calculation in digits, and has a number that neither the evidence nor "
+         "another calculation shows."),
         ("calculation_not_needed", "unclear", "exact", "drop_calculation",
-         "The text does not hold the result of the calculation. The evidence shows every number that the text has in digits, "
-         "so either nothing needs the calculation, or it contradicts the text."),
-        ("answer_blank", "problem", "exact", "fix_claim", "The answer has no text."),
+         "The text does not hold the result of the calculation in digits. The evidence or another calculation shows every "
+         "number that the text has in digits, so the text has the result in words, or nothing needs the calculation, or it "
+         "contradicts the text."),
+        ("answer_blank", "problem", "exact", "fix_claim", "The answer has no text besides citations."),
         ("sentence_uncited", "problem", "guess", "fix_claim", "The sentence or table row cites no fact."),
         ("citation_unknown", "problem", "exact", "fix_claim", "The citation names a number that no fact has."),
         ("number_in_other_fact", "problem", "exact", "fix_claim",
-         "The number is in a fact the sentence does not cite, or follows by a recorded calculation from one."),
+         "No cited fact has the number in digits, but a fact the sentence does not cite has it, or it follows by a recorded "
+         "calculation from one."),
     )
 }  # fmt: skip
 
@@ -2122,8 +2140,9 @@ def check_numbers(request: Any) -> dict[str, Any]:
     """Check whether the numbers of texts without quotes are in the sources named for each text.
 
     The request and the result have the shapes ``schemas()["check_numbers"]`` gives. A number found anywhere in a
-    source is no finding, and a long source holds many numbers. Whether it means the same there is not checked. Only
-    digits are looked for in the sources: ``200`` is not found where one has "two hundred".
+    source is no finding, and a long source holds many numbers. Whether it means the same there is not checked. The
+    sources are searched for digits and for single English number words such as "twenty": ``200`` is not found where
+    one has "two hundred".
     """
     refused, sources = _prepared("check_numbers", request)
     if refused is not None:
@@ -2355,24 +2374,29 @@ def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
         **taken_from,
         number=described(
             text(128),
-            "The number as it is written where it is taken from, with its percent sign or scale word: 25% counts as "
-            "25 and 150 million as 150000000. Without them, it stands for the only number there that has these digits.",
+            "The number in digits, as it is written where it is taken from, with its minus sign if it has one. 25% counts as 25 "
+            "and 150 million as 150000000. Without percent sign or scale word, it stands for the number written with these "
+            "digits alone, else for the only one there that has them. For a single English number word from two to ninety, "
+            "write the digits, as 5 for five.",
         ),
     )
     return described(
         record(
             result=described(
                 text(128),
-                "The number that the text states, as it is written there, with its percent sign or scale word, as in "
-                "25% or 150 million. Without them, it stands for the only number of the text that has these digits, for a "
-                "percentage only where the inputs are percentages or the expression multiplies by 100. It may be what the "
-                "expression gives, rounded to the decimals it shows, as 31.3 million for 31260000.",
+                "The number that the text states, in digits as it is written there, with its minus sign if it has one, as in 25% "
+                "or 150 million. "
+                "Without percent sign or scale word, it stands for the number written with these digits alone, else for the only "
+                "one that has them, for a percentage only where the inputs are percentages or the expression multiplies by "
+                "100. It may be what the expression gives, rounded to the decimals it shows, as 31.3 million for 31260000, but "
+                "not to whole tens or hundreds, as 1,300 for 1260.",
             ),
             expression=described(
                 text(1024),
                 "How the result follows from the inputs: their names, + - * /, parentheses and the numbers 100 "
-                'and 1000, such as "(new - old) / old * 100". The numbers 2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 '
-                'may multiply or divide, and the number of inputs may divide, for an average such as "(a + b + c) / 3".',
+                'and 1000, such as "(new - old) / old * 100" for a rise and "(old - new) / old * 100" for a fall. The numbers '
+                "2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 may multiply or divide something that has an input, as in a * 60 * 24, "
+                'and the number of inputs may divide, for an average such as "(a + b + c) / 3".',
             ),
             inputs=described(
                 _core_requests.mapping(one_input, name=64, most=LIMITS["inputs_per_calculation"]),
@@ -2405,9 +2429,10 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
                     hint=described(
                         text(512),
                         'A page, as "page 3" or "p. 3", which is found by a line that holds nothing but its marker, '
-                        'such as "Page 3", "p. 3" or "<!-- page: 3 -->"; or a section, by the words of its Markdown '
-                        "heading, a part of them, or words that contain them. Exactly one part of the source must fit. For texts that are one page each, use "
-                        "text_index.",
+                        'such as "Page 3", "p. 3" or "<!-- page: 3 -->"; or a section, by the words of a heading that '
+                        "starts with #, a part of them, or words that contain them. Exactly one text of the source must have "
+                        "exactly one such part. A heading such as \"## Page 3\" is no page marker. For its part, and for texts "
+                        "that are one page each, give text_index, start and end instead.",
                     )
                 ),
                 "The page or the section that the quote is said to stand in.",
@@ -2472,7 +2497,10 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
         "check_numbers": {"statements": described(statements, "Texts without quotes, at least one.")},
         "compare_rounds": {
             "before": described(claims, "The claims as they were."),
-            "after": described(claims, "The claims as they are now. A claim is matched to an earlier one by its id."),
+            "after": described(
+                claims,
+                "The claims as they are now. A claim is matched to an earlier one by its id. One of the two lists may be empty.",
+            ),
         },
     }
     source = record(
@@ -2480,12 +2508,13 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
         complete=described(
             _core_requests.BOOLEAN,
             "true if texts hold the whole source. With false, a quote, a number or a hinted page or section that is "
-            "not found is reported as unclear, not as a problem, and whether the source lacks a quote is unknown.",
+            "not found is reported as unclear, not as a problem, and whether the source lacks a quote is unknown unless the "
+            "part given holds it.",
         ),
         texts=described(
             texts,
-            "The text of the source, in one string or in several. A location names a string by text_index; a hint "
-            "finds a page only where a line marks it.",
+            "The text of the source, in one string or in several. A quote must stand in one of them. A location names a "
+            "string by text_index; a hint finds a page only where a line marks it.",
         ),
     )
     sources = described(listing(source, LIMITS["sources"]), "The sources that the request refers to.")
@@ -2496,8 +2525,8 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
         "its quote, or that a source is any good.",
         "check_numbers": "Decides whether the numbers of texts without quotes are in the sources named for each "
         "text. Use it on summaries and other text that quotes nothing. A number found anywhere in a source passes; "
-        "whether it means the same there is not checked. Only digits are looked for: 200 is not found where a source has "
-        "two hundred.",
+        "whether it means the same there is not checked. Digits are looked for, and single English number words such as "
+        "twenty: 200 is not found where a source has two hundred.",
         "compare_rounds": "Checks an earlier and a later version of some claims and says what became of every "
         "earlier finding. Use it after a model revised claims that check_claims found fault with. It does not check "
         "that a new number or quote says the same as the one it replaced.",
@@ -2596,13 +2625,13 @@ def _finding_shape(seen: dict[str, Any]) -> dict[str, Any]:
         next_step=explained(
             "What to do next.",
             {
-                "fix_claim": "change the claim, statement or answer",
-                "fix_quote": "change the quote",
-                "fix_location": "change or drop the location",
+                "fix_claim": "change the claim, statement or answer, or a calculation of it that is wrong",
+                "fix_quote": "change the quote or its source",
+                "fix_location": "add, change or drop the location",
                 "find_evidence": "bring the missing part of a source, or other evidence",
                 "check_number": "compare the number with the evidence, and write it as the evidence does or correct it",
                 "record_calculation": "add or correct a calculation",
-                "drop_calculation": "leave the calculation out, or correct the text that contradicts it",
+                "drop_calculation": "leave the calculation out, write its result in digits, or correct the text that contradicts it",
                 "ask_person": "let a person judge",
                 "none": "nothing",
             },
@@ -2626,7 +2655,7 @@ def _number_shape(found: dict[str, str]) -> dict[str, Any]:
                 "percent": "a percentage",
                 "percentage_points": "percentage points",
                 "date": "a date",
-                "time": "a time of day",
+                "time": "a time of day, or a length of time written like one, as 1:40.91",
             },
         ),
         found=_core_requests.explained("Where the number was found.", found),
@@ -2657,7 +2686,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         status=explained(
             "Whether the source lacks the quote.",
             {
-                "absent": "it does",
+                "absent": "the quote was not found there, by the rules of match",
                 "present": "it holds the quote",
                 "unclear": "it holds the words with its numbers in another notation",
                 "unknown": "it is incomplete, and the part given does not hold the quote",
@@ -2673,7 +2702,8 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
                 _core_quotes._MATCH_TYPES,
                 (
                     "as written",
-                    "after Unicode forms, quote marks, dashes, blanks and letter case were made alike",
+                    "after Unicode forms, curly and straight quote marks, hyphens and dashes, blanks and letter case were "
+                    "made alike, but not « » or a minus sign",
                     "as normalized, with words joined that a hyphen breaks at the end of a line",
                 ),
                 strict=True,
@@ -2685,26 +2715,32 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         quote_sha256=digest,
         match=described(
             either(matched, null),
-            "Also set for a quote that was found only cut, which a finding then says. null if the quote was not found, "
-            "or stands only outside the location named.",
+            "Also set for a quote that was found only cut, except where the location named was not found. null if the quote was "
+            "not found, or stands only outside the location named.",
         ),
         position=described(
             either(record(**position), null),
-            "Where the quote stands, if it was found once and exactly as written; else null.",
+            "Where the quote stands, if it was found exactly as written and only once: at the location named or, without one, in "
+            "the first text that holds it as written; else null.",
         ),
         sentence=described(
-            either(text, null), "The sentence around the quote, in the form in which it was found, or null."
+            either(text, null),
+            "The sentence around the quote, at most 1,000 characters to each side, in the form in which it was found, or null.",
         ),
-        also_in_texts=described(listing(natural), "The other texts of the source that hold the quote whole, from 0."),
+        also_in_texts=described(
+            listing(natural),
+            "The other texts of the source that hold the quote whole in the form that match names, counted from 0. Empty where "
+            "the location named was found.",
+        ),
         comparisons=listing(comparison),
     )
     number = _number_shape(
         {
-            "evidence": "in a quote of the claim",
+            "evidence": "in a quote of the claim that stands whole where it is said to",
             "calculation": "it is the result of a recorded calculation",
             "rounded": "a quote or source has a more exact number that rounds to it",
-            "unclear": "a quote or source has a number that may be it",
-            "source": "in a source that is named, not in a quote",
+            "unclear": "it may be in a quote or source or follow from them, as the finding number_unclear says",
+            "source": "in a source that is named, but in no such quote",
             "maybe_computed": "not found, but it could follow from numbers of the quotes",
             "unknown": "not found, and a source is incomplete",
             "nowhere": "not found",
@@ -2759,7 +2795,7 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         ),
         outcome=described(either(own_outcome, null), "That of the later version; null if the claim was removed."),
         findings=described(listing(finding), "The findings about the later version."),
-        number_count=described(counts, "How many numbers the claim's text has."),
+        number_count=described(counts, "How many numbers in digits the claim's text has."),
         quote_count=described(counts, "How many quotes the claim has."),
         quote_length=described(counts, "How many characters its quotes have together."),
     )
@@ -2799,12 +2835,12 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
 # Every reason to refuse a request, and what it means.
 REFUSALS = {
     "field_missing": "A field that the request must have is missing.",
-    "field_unknown": "An object has a field that the request does not have.",
+    "field_unknown": "An object has a field that is not allowed there.",
     "field_type": "A value is of another type than its field takes.",
     "value_not_allowed": "A text is none of the values that its field takes.",
     "name_not_allowed": "A name in an object is not one that can be used there, for example as it is too long.",
     "too_short": "A text is shorter than its limit, or holds nothing that can be worked with.",
-    "too_long": "A text is longer than its limit.",
+    "too_long": "A text, or the line that a fact becomes, is longer than its limit.",
     "too_few": "A list or object has fewer entries than it needs.",
     "too_many": "A list or object has more entries than its limit.",
     "out_of_range": "A whole number is below or above its limits.",
@@ -2815,7 +2851,7 @@ REFUSALS = {
     "too_much_search": "The quotes and numbers ask for more searching than the limit: every quote is looked for in all of "
     "its source. Spread the claims over several requests, or give only the part of a source that they need.",
     "too_many_quotes": "The claims have more quotes than the limit.",
-    "too_many_numbers": "The texts have more numbers than the limit.",
+    "too_many_numbers": "The claims, statements or answer have more numbers than the limit.",
     "too_many_units": "The answer has more headings, table rows and sentences than the limit.",
     "too_many_citations": "The citations of the answer name more numbers than the limit.",
 }
@@ -2831,8 +2867,9 @@ _GAPS = {
     "choice_of_calculation": "Whether a recorded calculation is the right one for its number.",
     "words_in_scripts_without_spaces": "Where words start and end in scripts written without blanks.",
     "units": "Whether a number that was found has the same unit and stands for the same thing.",
-    "numbers_in_words": "Numbers that the checked text writes as words.",
-    "numbers_in_names": "Digits that are part of a name or an address.",
+    "numbers_in_words": "Numbers that the checked text writes as words. Some are not noticed, such as \"a third\" or "
+    "\"thousands\".",
+    "numbers_in_names": "Digits that are part of a name, an address or the like, such as FY2024, Q3 or 10x10.",
     "omissions": "Whether an important fact was left out.",
     "headings": "Whether a heading or lead-in that cites nothing is supported by the facts.",
     "relevance": "Whether a passage answers the question.",

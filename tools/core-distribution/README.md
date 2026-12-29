@@ -2,12 +2,12 @@
 
 The verification building blocks of [EvidenceWiki](https://github.com/Denissvgn/evidence-wiki)
 as a library. No module opens a workspace; each function works on the values it is
-given. Three of them can also read files of the installation. For a market delivery of
-prices, `market.validate_closure`, `snapshots.qualify_source` and
-`snapshots.verify_snapshot` read time zone data. For a source that holds a context
-packet, `snapshots.qualify_source` reads the files of the installed `llm-wiki-engine`,
-also when `snapshots.verify_snapshot` calls it. Requires Python 3.14 or newer on Linux
-or macOS.
+given. Three of them can also read files. For a market delivery of prices,
+`market.validate_closure`, `snapshots.qualify_source` and `snapshots.verify_snapshot`
+read time zone data, of the system or, if it has none, of the installed tzdata. For a
+source that holds a context packet, `snapshots.qualify_source` reads the files of the
+installed `llm-wiki-engine`, also when `snapshots.verify_snapshot` calls it. Requires
+Python 3.14 or newer on Linux or macOS.
 
 The package also checks what a model wrote. `claims` and `answers` check quotes, numbers
 and citations against the sources given to them, and `passages` picks the parts of long
@@ -51,8 +51,8 @@ verdict = quotes.verify_quote({"title": "Report"}, "The value was 23.99.", "valu
 verdict["result"]  # "verified"
 ```
 
-Offline snapshot verification refuses unless a qualifier for the captured sources
-is passed:
+Offline snapshot verification reports `valid` false unless a qualifier for the captured
+sources is passed:
 
 ```python
 from evidence_wiki_core import snapshots
@@ -82,10 +82,11 @@ result.value  # Decimal("2.4")
 ## Checking what a model wrote
 
 `claims`, `answers` and `passages` each take one request as plain data and return plain
-data. The schemas that `schemas()` returns describe every field.
+data. The schemas that `schemas()` returns name every field, and describe every field of
+a request.
 
-A claim comes with the quotes it rests on. A number that is in none of them needs a
-calculation:
+A claim comes with the quotes it rests on. A number that the source does not have needs
+a calculation:
 
 ```python
 from evidence_wiki_core import claims
@@ -112,25 +113,32 @@ result["outcome"]  # "note"
 [finding["code"] for finding in result["claims"][0]["findings"]]  # ["number_from_calculation"]
 ```
 
-`outcome` is the highest level among the findings. No outcome says that a claim is
-true:
+`outcome` is the highest level among the findings, and in `compare_rounds` at least
+`unclear` if an earlier finding has no place any more or no claim is left. No outcome
+says that a claim is true:
 
 | Outcome | Meaning | What to do |
 | --- | --- | --- |
-| `no_findings` | the rules found nothing | read `not_checked`: it names what no rule looked at |
-| `note` | nothing is wrong, something is worth knowing | nothing has to change |
+| `no_findings` | the rules found nothing | read `not_checked`, where a result has it: it names what no rule looked at |
+| `note` | nothing is wrong, something is worth knowing | nothing has to change, but `next_step` may name something to look at |
 | `unclear` | something may be wrong | follow `next_step`, or let a person look |
 | `problem` | something is wrong by the rule that found it | follow `next_step` and check again |
 | `refused` | the request was not answered | `refusal` says why and where |
 
+The results of `number_facts` and `find_passages` have no `outcome`; `refusal` says
+whether they were refused.
+
 A doubt is no error. Numbers are read in English, French, German, Japanese, Russian and
 Spanish, and a right claim can still be `unclear`, for example because the quote writes
-its number in words. The units of numbers are not compared: that 500 mg are not 500 µg
-is not noticed, and the same amount in another unit, as 0.5 g for 500 mg, is `unclear`.
+its number in words, or even a `problem`, as 20% for "one in five". The units of numbers
+are not compared: that 500 mg are not 500 µg is not noticed, and the same amount in
+another unit is `unclear`, as 0.5 g for 500 mg, or a `problem`, as 25.4 cm for 10 inches.
 
-Take a quote from the very text that you give as the source. It may differ in blanks,
-quotation marks, dashes and letter case, not in other signs: `The price is 5 euros` is
-not in `The price is **5 euros**`.
+Take a quote from the very text that you give as the source, sign by sign. Only this may
+differ: letter case, the number and kind of blanks (but not a blank for none), curly or
+straight quotation marks, a hyphen or dash for another (a minus sign is neither), a soft
+hyphen or a hyphen at a line end, and what Unicode counts as the same text, as `ﬁ` and
+`fi`, but not 106 for 10⁶. `The price is 5 euros` is not in `The price is **5 euros**`.
 
 `find_passages` picks what a model should read of a long source. Its `texts` are those
 of one source, so the place of a passage is a `location` for a quote from it:
@@ -172,14 +180,15 @@ An answer cites as `[1]`, `[1, 2]` or `[1-3]`; 【1】, 【1†name】, ［1］ 
 stands in a footnote is checked like any other sentence.
 
 After a model revised its claims, `claims.compare_rounds` says for every earlier finding
-whether it was corrected or only disappeared with its claim.
+whether it was corrected, is weaker, is still open, or only disappeared with its text.
 
 ## Command
 
 `python -m evidence_wiki_core` runs one check on a request it reads from standard
 input, and needs no extra. A program in another language, or one that runs on an
 older Python, can use it as a subprocess of a Python 3.14 that has the package. With
-`-I`, nothing in the current directory or in `PYTHONPATH` is imported instead of it.
+`-I`, nothing in the current directory or in `PYTHONPATH` is imported instead of it, but
+a package installed with `pip install --user` is not found either.
 
 The input is one JSON object in UTF-8, `{"operation": ..., "request": ...}`, of at
 most 64 MiB. The operations are `check_claims`, `check_numbers`, `compare_rounds`,
@@ -251,9 +260,11 @@ for a host that reads the schemas without running Python.
 What each function decides, what it leaves undecided, and what it raises. A value
 of the wrong Python type, as an argument or inside one (for example a list where
 parsed JSON or YAML should hold text), can raise `TypeError`, `AttributeError` or
-`KeyError` besides what is listed. Text with unpaired surrogates can raise
-`UnicodeEncodeError`, a subclass of `ValueError`. When the input is untrusted,
-catch these too. `ComputationInvalid`, `EvidenceInvalid`,
+`KeyError` besides what is listed. Text with unpaired surrogates, in an expression also
+written as an escape, can raise `UnicodeEncodeError`, a subclass of `ValueError`. When
+the input is untrusted, catch these too. The 4,300 digits named below are Python's
+default limit for integers as text. No result depends on the settings that your program
+has made for `decimal`. `ComputationInvalid`, `EvidenceInvalid`,
 `IntakeInvalid` and `SnapshotInvalid` are subclasses of `ValueError`. Import
 `EvidenceInvalid` from `errors`, `ComputationInvalid` from `computation` or
 `expressions`, `IntakeInvalid` from `packets` and `SnapshotInvalid` from `snapshots`.
@@ -277,7 +288,7 @@ Three results are easy to over-read:
 The functions of `answers`, `claims` and `passages` each take one request, a JSON
 value, and raise nothing for any of them: a request of the wrong form or over a limit
 is answered with `refusal`. A Python value that JSON has no type for, such as a tuple
-or a subclass of `str` or `dict`, is refused in the same way.
+or a value of a subclass of `str` or `dict`, is refused in the same way.
 
 - `answers.number_facts`: numbers facts and writes each as one line for a prompt; does not check the facts; raises nothing.
 - `answers.check_answer`: decides what each sentence and table row of an answer cites, and whether its numbers are in those facts or follow from a recorded calculation; does not check that a sentence follows from its fact, or that no important fact was left out; raises nothing.
@@ -285,8 +296,8 @@ or a subclass of `str` or `dict`, is refused in the same way.
 
 ### `artifacts`
 
-- `artifacts.closure_identity`: computes one identifier over paths and file bytes; does not check paths or bounds; raises `TypeError` for values that are not bytes and `ValueError` for a path with unpaired surrogates.
-- `artifacts.file_binding`: computes the SHA-256 and size of some bytes; says nothing about their content; raises `TypeError` for values that are not bytes.
+- `artifacts.closure_identity`: computes one identifier over paths and file bytes; does not check paths or bounds; raises `TypeError` for values that are not bytes-like and `ValueError` for a path with unpaired surrogates.
+- `artifacts.file_binding`: computes the SHA-256 and size of some bytes; says nothing about their content; raises `TypeError` for values that are not bytes-like.
 - `artifacts.json_document`: parses one JSON object, refusing duplicate keys, `NaN` and `Infinity`, nesting deeper than 64 and more than 250,000 values; does not check its fields or byte size, and reads a number too large for a float, such as `1e999`, as infinity; raises `EvidenceInvalid`.
 - `artifacts.validate_file_bounds`: checks a set of files for safe paths, a file that is also a folder, paths that differ only in letter case, and count, size and depth limits; does not check contents, or notice paths that differ only in Unicode form, which macOS treats as one, or that hold unpaired surrogates; raises `EvidenceInvalid`.
 - `artifacts.validate_members`: checks that the declared members and the record file are exactly the files given, with matching digests, sizes and known roles; does not read the record or judge a member's role; raises `EvidenceInvalid`.
@@ -299,7 +310,7 @@ or a subclass of `str` or `dict`, is refused in the same way.
 ### `claims`
 
 - `claims.check_claims`: decides for each claim whether its quotes stand whole in the sources they name, whether its numbers are in the evidence or follow from a recorded calculation, and whether the sources said to lack a quote lack it; does not check that a claim means the same as its quote, or that a source is any good; raises nothing.
-- `claims.check_numbers`: decides whether the numbers of texts without quotes are in the sources named for each text; looks only for digits in the sources, so 200 is not found where a source has "two hundred"; does not check that a number found there means the same; raises nothing.
+- `claims.check_numbers`: decides whether the numbers of texts without quotes are in the sources named for each text; looks in the sources for digits and for single English number words such as "twenty", so 200 is not found where a source has "two hundred"; does not check that a number found there means the same; raises nothing.
 - `claims.compare_rounds`: checks an earlier and a later version of claims and says what became of every earlier finding; does not check that a new number or quote says the same as the one it replaced; raises nothing.
 - `claims.schemas`: returns the JSON schemas of the requests and results of the three functions; validates nothing; raises nothing.
 
@@ -310,10 +321,10 @@ and numbers, and its findings have names of their own: `location_not_found` and
 
 `claims.FINDINGS` says for every code of a finding how serious it is, whether it
 follows from an exact rule or a guess, what it means and what to do next.
-`claims.LIMITS` holds the bounds of the requests of `claims`, `answers` and
-`passages`. The `schemas` functions say what a request must look like, with a
-description of each operation and field; the checks read these same objects, so do
-not change them.
+`claims.LIMITS` holds the main bounds of the requests of `claims`, `answers` and
+`passages`. The `schemas` functions say what a request must look like, with the bounds
+of each field and a description of each operation and field; the checks read these same
+objects, so do not change them.
 
 ### `computation`
 
@@ -322,21 +333,21 @@ not change them.
 - `computation.definition_id`: computes the identifier of a declaration; does not validate it; raises as `canonical_bytes` does.
 - `computation.schemas`: returns the JSON schemas of declarations and results; validates nothing; raises nothing.
 - `computation.validate_result`: checks that a result has the expected form and that its `result_id` matches its contents; does not recompute any value, validate the declaration inside it, or check its other identifiers or sources; raises `ComputationInvalid`.
-- `computation.validate_yaml`: refuses YAML that is too large, too deep or does not parse, and duplicate or non-text keys and aliases in a `computation` block at any depth, two `computation` keys in one mapping, counting those that YAML merge keys (`<<`) bring in, a mapping or list that is a key and has the tag `!!str` or `!!value`, and an alias that repeats a mapping or list holding such a block; does not refuse other aliases, among them one that repeats only the block's own value, or check the declaration itself; raises `ComputationInvalid`, or `RecursionError` for very deep nesting.
+- `computation.validate_yaml`: refuses YAML that is too large, too deep or has a syntax error, and duplicate or non-text keys and aliases in a `computation` block at any depth, two `computation` keys in one mapping, counting those that YAML merge keys (`<<`) bring in, a mapping or list that is a key and has the tag `!!str` or `!!value`, and an alias that repeats a mapping or list holding such a block; does not refuse other aliases, among them one that repeats only the block's own value and one inside the mapping or list that it repeats, or values that only loading refuses, such as the date 2020-99-99, or check the declaration itself; raises `ComputationInvalid`, or `RecursionError` for very deep nesting.
 
 ### `expressions`
 
 - `expressions.Budget`: counts the operations of the evaluators it is given to, 200,000 unless you set `remaining`, and is not reset between calls; does not limit time or memory; raises `ComputationInvalid` once they are used up.
-- `expressions.Evaluator`: its method `evaluate` computes an expression from a mapping of names to `Value` objects under the policy's mode, precision and rounding, but not its scale, which only `render` applies when it turns a `Value` into a dict; numbers should be `Decimal`, as `number` returns them; does not check where the values come from, and returns what the mapping holds, unchecked, when the expression is only a name; raises `ComputationInvalid`, `AttributeError` when it computes with a value that is not a `Value`, and `KeyError` for a row of a lookup table without `lower`, `upper` or `value`.
+- `expressions.Evaluator`: its method `evaluate` computes an expression from a mapping of names to `Value` objects under the policy's mode, precision and rounding, but not its scale, which only `render` applies, to the text in `formatted`, when it turns a `Value` into a dict; numbers should be finite `Decimal`s, as `number` returns them; does not check where the values come from, and returns what the mapping holds, unchecked, when the expression only names or picks it; raises `ComputationInvalid`, `AttributeError` when it computes with a value that is not a `Value`, and `KeyError` for a row of a lookup table without `lower`, `upper` or `value`.
 - `expressions.arithmetic_policy`: checks the mode, precision, scale and rounding of an arithmetic policy and returns a copy; does not apply it; raises `ComputationInvalid`.
 - `expressions.decimal_text`: writes a decimal number as text without trailing zeros after the decimal point, using an exponent only when plain form would pass the digit limit; does not round; raises `ComputationInvalid`.
 - `expressions.number`: reads an integer, decimal string or `Decimal` as a finite, bounded `Decimal`; does not accept floats; raises `ComputationInvalid`.
 - `expressions.parse`: parses an expression and refuses constructs, calls and literals outside the allowed set; does not evaluate it or check that names exist; raises `ComputationInvalid`, or `UnicodeEncodeError` for unpaired surrogates.
-- `expressions.references`: returns the data names and dotted fields an expression reads; does not report fields read with brackets or check that names exist; raises as `parse` does.
+- `expressions.references`: returns the data names and dotted fields an expression reads; does not report fields read with or behind brackets, or check that names exist; raises as `parse` does.
 
 ### `market`
 
-- `market.qualify_cutoff`: checks that a complete report's observations fit the given measurement, publication and retrieval times and, for prices, that identities and actions are not later than the cutoff; does not use the cutoff for filings or decide whether the source was available by it, so call `temporal.qualify_time` first; raises `EvidenceInvalid`, or `TypeError` or `AttributeError` when the publication or availability time is unknown.
+- `market.qualify_cutoff`: checks that a complete report's observations fit the given measurement, publication and retrieval times and, for prices, that identities and actions are not later than the cutoff; expects the report as `validate_closure` returned it; does not use the cutoff for filings or decide whether the source was available by it, so call `temporal.qualify_time` first; raises `EvidenceInvalid`, or `TypeError` or `AttributeError` when the publication or availability time is unknown or, for prices, the cutoff has no time zone.
 - `market.validate_captured`: checks that normalized metadata and its structured view match a market report; does not validate the original delivery; raises `EvidenceInvalid`.
 - `market.validate_closure`: checks a market delivery's files and shapes and lists missing scope as gaps with `complete` false, while `valid` stays true; does not authenticate the provider or establish availability; raises `EvidenceInvalid`.
 
@@ -346,13 +357,13 @@ not change them.
 
 ### `passages`
 
-- `passages.find_passages`: picks passages of some texts that share words with a question, each an exact slice with its place; does not decide that a passage answers the question; raises nothing.
+- `passages.find_passages`: picks passages of some texts that share words with a question, or returns all texts whole if together they have at most `width` times `count` characters, even if they share none; each is an exact slice with its place; does not decide that a passage answers the question; raises nothing.
 - `passages.schemas`: returns the JSON schemas of the request and the result of `find_passages`; validates nothing; raises nothing.
 
 ### `quotes`
 
-- `quotes.normalize_quote_text`: folds Unicode forms, quote marks, dashes, line-break hyphens, blanks and case; compares nothing; raises `TypeError` for non-text.
-- `quotes.quote_match`: counts a quote in a text exactly, and after folding only if there is no exact match; counts matches that do not overlap and gives no verdict, and an empty quote matches; raises `TypeError` or `AttributeError` for non-text.
+- `quotes.normalize_quote_text`: folds Unicode forms, quote marks, dashes, hyphens before a line feed, blanks and case; compares nothing; raises `TypeError` for non-text.
+- `quotes.quote_match`: counts a quote in a text exactly, and after folding only if there is no exact match; counts matches that do not overlap and gives no verdict, and an empty quote matches; can raise `TypeError` or `AttributeError` for non-text.
 - `quotes.resolve_location_hint`: selects the title, the page, or the one section whose heading contains the hint or is contained in it, and the whole body without a hint; a heading of only blanks or soft hyphens matches no hint; returns no text when none or several match, and does not look for a quote; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 - `quotes.verify_quote`: decides whether a quote is found exactly once at the location named, as `quote_match` counts; does not require whole words or numbers, refuse an empty quote, or check that the record matches its source; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 
@@ -360,7 +371,7 @@ not change them.
 
 - `records.Violation`: holds one violation as code, message, field, expected and actual value and advice, and `to_dict` returns them as a dict; the advice can name files and commands of an EvidenceWiki workspace that this package does not hold; checks nothing; raises nothing.
 - `records.split_record`: splits a record into frontmatter and body and reports unreadable frontmatter in its third value; does not check any field, or notice a key that occurs twice, of which the last one counts; raises `TypeError` or `AttributeError` for non-text.
-- `records.validate_normalized_record`: lists the contract violations that can be decided from one record, its manifest entries and configuration; does not read sidecar files or original evidence, so records that need them are reported as violations, and does not notice a frontmatter key that occurs twice; raises `TypeError` unless `usage_configured` is a `bool`, and `TypeError`, `ValueError` or `OverflowError` for some malformed frontmatter values.
+- `records.validate_normalized_record`: lists contract violations found in one record, its manifest entries and configuration, but not all: any text that is not blank passes as a date or as a `source_kind`; does not read sidecar files, so a missing or wrong one is not noticed, or original evidence, so a record that rests on it is reported as a violation; does not notice a frontmatter key that occurs twice; raises `TypeError` unless `usage_configured` is a `bool`, and `TypeError`, `ValueError` or `OverflowError` for some malformed frontmatter values.
 
 ### `signatures`
 
@@ -371,21 +382,30 @@ not change them.
 
 ### `snapshots`
 
-- `snapshots.qualify_source`: validates the market delivery and the context packets that the manifest or execution record of one source names; does not compare a file with the digest or size its execution record states, report other files or authenticate producers; raises `SnapshotInvalid`.
+- `snapshots.qualify_source`: validates the market delivery and the context packets that the manifest or execution record of one source names; does not compare a file with the digest or size its execution record states, report a file that record does not list, or authenticate producers; raises `SnapshotInvalid`.
 - `snapshots.verify_snapshot`: decides whether a bundle's historical bindings hold under your trust policy and returns a report; does not authorize current use; returns `valid` false with a reason for an invalid bundle, but does not catch every exception a `qualify_source` of your own can raise, so treat any exception as invalid.
 
 ### `structured`
 
-- `structured.anchor_value_matches`: compares a value with an expected one, numbers as decimals and text after folding; never matches objects or arrays; raises nothing for values parsed from JSON.
-- `structured.resolve_pointer`: follows a JSON pointer and returns the value or the reason it was not found; does not judge the value; raises `ValueError` only for an array index of more than 4,300 digits.
+- `structured.anchor_value_matches`: compares a value with an expected one, numbers as decimals and text after folding; never matches objects, arrays or values that are `Decimal` already; raises nothing for values parsed from JSON.
+- `structured.resolve_pointer`: follows a JSON pointer and returns an object with `ok` and the `value`, or the reason it was not found in `detail`; does not judge the value; raises `ValueError` only for an array index of more than 4,300 digits.
 - `structured.verify_anchor`: decides whether a pointer reaches a scalar equal to the expected value; does not check that the document belongs to any record; raises as `resolve_pointer` does.
 
 ### `temporal`
 
 - `temporal.availability_receipt`: checks that a receipt names the record's source and stated times and that its proof files match their digests; does not authenticate the receipt or check the revision against the record's files; raises `EvidenceInvalid`.
-- `temporal.qualify_time`: refuses a source whose stated times do not allow its use at a cutoff; does not show that those times are true, or refuse an unknown `mode`, which it treats like `current`; raises `EvidenceInvalid`.
+- `temporal.qualify_time`: refuses a source whose stated times do not allow its use at a cutoff; does not show that those times are true, or refuse an unknown `mode`, which it treats like `current`; raises `EvidenceInvalid`, or `TypeError` for a cutoff without a time zone.
 - `temporal.request_document`: checks the form of a temporal request and the number of its entries and returns it; does not run it or limit its total size; raises `EvidenceInvalid`.
-- `temporal.source_times`: parses a source's temporal claims and checks their order and referenced files; does not show that they are true; raises `EvidenceInvalid`.
+- `temporal.source_times`: parses a source's temporal claims and checks their order, as far as the availability is known, and referenced files; does not show that they are true; raises `EvidenceInvalid`.
+
+### Constants and classes
+
+Some modules also offer what their functions use or return:
+
+- limits: `computation.MAX_*` and `expressions.MAX_*`;
+- words of results: `quotes.RESULT_*`, `structured.RESULT_*`, `signatures.STATUS_*` and the type `structured.PointerFailureKind`;
+- names: `computation.SCHEMA` and `computation.RESULT_SCHEMA`, `expressions.FUNCTIONS` and `expressions.ROUNDINGS`, `packets.VALIDATOR`, `packets.SUPERSEDED_VALIDATORS` and `snapshots.SUPERSEDED_VALIDATORS`;
+- classes of returned objects: `signatures.HandoffSignatureVerification` and `structured.PointerResolution`.
 
 ## Recorded outcomes
 
@@ -394,9 +414,10 @@ chosen inputs, are recorded from the scripts the package is built from. A build 
 reproduce them exactly in the installed package, on Linux and macOS. They cover the
 chosen inputs, not every input.
 
-They hold for the PyYAML and tzdata versions installed when the build was checked,
-while the extras allow other versions; with PyYAML 6.0.2 built without LibYAML,
-for example, some YAML refusals read differently.
+They hold for Python 3.14 and for the PyYAML and tzdata versions installed when the
+build was checked, while the package allows other versions. With PyYAML built without
+LibYAML, for example, some YAML is refused that is accepted with it, and some refusals
+read differently.
 
 `evidence_wiki_core.identity()`, written by hand in the package's `__init__.py`,
 reports facts of the installation and has no recorded outcomes. Nor has the command,
@@ -432,8 +453,8 @@ cover the public modules' list of names, the package's own files or the build to
 so two core versions can share a digest. Install an
 `evidence-wiki` release, or check out a commit, and compare its value with yours;
 several commits share one digest when none of them changed these scripts. Releases of
-`evidence-wiki` up to 1.1.2 do not report the digest, and the second line raises
-`KeyError` there; compare with a commit instead.
+`evidence-wiki` up to 1.1.2 do not report the digest, and the second line raises an
+error there; compare with a commit instead.
 
 The digest identifies the source a build was made from. It is recorded at build
 time in `evidence_wiki_core`, so it does not prove that the installed files are
