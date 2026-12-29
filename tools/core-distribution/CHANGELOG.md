@@ -11,7 +11,7 @@
 - `evidence_wiki_core.identity()`: the version, the digest of the script source the
   build was generated from, the snapshot contracts it verifies, and the Python and
   Unicode versions it runs on. `evidence_wiki.contract()` reports the same digest
-  for the same source.
+  for the same source in releases of `evidence-wiki` after 1.1.2.
 - Type information (`py.typed`).
 - `claims`, `answers` and `passages`: checks on the quotes, numbers, comparisons
   and citations of what a model wrote, and a search for the passages that fit a

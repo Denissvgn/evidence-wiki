@@ -65,7 +65,7 @@ def changed(slug, **fields):
 
 
 # ----------------------------------------------------------------------------- schemas
-CASES.value("schemas", "request-and-result")
+CASES.value("schemas", "corrected-texts")
 
 # ----------------------------------------------------------------------------- split_words
 words("empty", "")
@@ -417,3 +417,7 @@ CASES.unreached("return False", "unreachable: the part that is asked about holds
 for name in ("_request_shape", "_result_shape"):
     CASES.unreached(f"def {name}(", "unreachable: the stem calls it only while it is loaded, before any vector runs; "
                                     "the vector of schemas holds all it builds")
+
+# ----------------------------------------------------------------------------- ledger
+TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
+CASES.retire("schemas:request-and-result", TEXTS)

@@ -1,5 +1,5 @@
 {
-"capture": {"commit": "f00c783cc7d4ad6c3d3fdda9f7195255bbdda4b0", "dependencies": [["PyYAML", "6.0.3", {"with_libyaml": true}]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_artifacts.py", "source_sha256": "eb60ba7e1c0e2f9908aa934dd27b15929a14b522fa8d3a94f0bc826c700c1a83", "tree": "e91d027322bc86c786c741af3d2ae1e3e77e22b5"},
+"capture": {"commit": "93b7efca6e86f5aa639c48a004d8519a58628500", "dependencies": [["PyYAML", "6.0.3", {"with_libyaml": true}]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_artifacts.py", "source_sha256": "eb60ba7e1c0e2f9908aa934dd27b15929a14b522fa8d3a94f0bc826c700c1a83", "tree": "041b4185e048f926383b68e4737f1aedb6705b31"},
 "coverage": {"executed": 50, "statements": 51, "unreached": [{"lines": [73], "occurrence": 3, "reason": "unencodable: reached only by file contents totalling over 64 MiB, which a vector, holding bytes as hex text, cannot carry", "text": "raise EvidenceInvalid(\"artifact_bound_exceeded\")"}]},
 "format": "evidence-wiki-conformance-vectors",
 "format_version": 6,

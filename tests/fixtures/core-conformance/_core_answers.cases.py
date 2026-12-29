@@ -56,7 +56,7 @@ def checked_request(slug, given):
 
 
 # ----------------------------------------------------------------------------- schemas
-CASES.value("schemas", "both-operations")
+CASES.value("schemas", "corrected-texts")
 
 # ----------------------------------------------------------------------------- number_facts: the lines
 numbered("texts-numbered-in-order", *FACTS)
@@ -676,3 +676,7 @@ checked("average-divides-by-the-number-of-inputs", "The mean was 4 [1].", ["2, 3
 for name in ("_request_schemas", "_result_schemas"):
     CASES.unreached(f"def {name}(", "unreachable: the stem calls it only while it is loaded, before any vector runs; "
                                     "the vector of schemas holds all it builds")
+
+# ----------------------------------------------------------------------------- ledger
+TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
+CASES.retire("schemas:both-operations", TEXTS)

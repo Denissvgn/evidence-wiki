@@ -1,5 +1,5 @@
 {
-"capture": {"commit": "f00c783cc7d4ad6c3d3fdda9f7195255bbdda4b0", "dependencies": [["PyYAML", "6.0.3", {"with_libyaml": true}]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_computation_contract.py", "source_sha256": "53eefdc28eec93d9ca0992f0f108b13424df827df6d0a1536ba71b0aa5f6cc91", "tree": "e91d027322bc86c786c741af3d2ae1e3e77e22b5"},
+"capture": {"commit": "93b7efca6e86f5aa639c48a004d8519a58628500", "dependencies": [["PyYAML", "6.0.3", {"with_libyaml": true}]], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_computation_contract.py", "source_sha256": "53eefdc28eec93d9ca0992f0f108b13424df827df6d0a1536ba71b0aa5f6cc91", "tree": "041b4185e048f926383b68e4737f1aedb6705b31"},
 "coverage": {"executed": 276, "statements": 276, "unreached": []},
 "format": "evidence-wiki-conformance-vectors",
 "format_version": 6,

@@ -1,5 +1,5 @@
 {
-"capture": {"commit": "f00c783cc7d4ad6c3d3fdda9f7195255bbdda4b0", "dependencies": [], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_canonical.py", "source_sha256": "c8280a4f9a39e4e6d4b4b45ecc29e65c853f7ba9673fed5bc4beee991cdfc6f6", "tree": "e91d027322bc86c786c741af3d2ae1e3e77e22b5"},
+"capture": {"commit": "93b7efca6e86f5aa639c48a004d8519a58628500", "dependencies": [], "implementation": "cpython", "pinned": {"int_max_str_digits": 4300, "recursion_limit": 1000}, "python": "3.14.7", "source": "workspace-template/scripts/_core_canonical.py", "source_sha256": "c8280a4f9a39e4e6d4b4b45ecc29e65c853f7ba9673fed5bc4beee991cdfc6f6", "tree": "041b4185e048f926383b68e4737f1aedb6705b31"},
 "coverage": {"executed": 2, "statements": 2, "unreached": []},
 "format": "evidence-wiki-conformance-vectors",
 "format_version": 6,

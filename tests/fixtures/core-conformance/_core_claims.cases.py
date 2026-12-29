@@ -71,13 +71,14 @@ def rounds(slug, before, after, sources):
 
 # ----------------------------------------------------------------------------- constants and schemas
 
-for name in ("LIMITS", "LEVELS", "FINDINGS", "NEGATIONS", "ABBREVIATIONS", "REFUSALS", "DOUBTED"):
+for name in ("LIMITS", "LEVELS", "NEGATIONS", "ABBREVIATIONS", "DOUBTED"):
     CASES.constant(name)
-CASES.value("schemas", "all")
-# The command ``describe`` prints these texts, and no function of the stem returns them.
-CASES.constant("_GAPS")
+CASES.value("schemas", "corrected-texts")
+# The command ``describe`` prints the texts of ``_GAPS``, and no function of the stem returns them.
+for name in ("FINDINGS", "REFUSALS", "_GAPS"):
+    CASES.constant(name, "corrected-texts")
 
-# The schemas are built once, while the module is loaded; ``schemas:all`` holds what these return.
+# The schemas are built once, while the module is loaded; what ``schemas`` returns holds what these return.
 for helper in ("_calculation_shape", "_request_schemas", "_result_shape", "_outcome_shape", "_finding_shape",
                "_number_shape", "_result_schemas"):
     CASES.unreached(f"def {helper}(", "unreachable: runs only while the module is loaded")
@@ -1930,3 +1931,8 @@ two(
     [OLD, claim("x", name="gone")],
     [printing("Printing takes 98 minutes.")],
 )
+
+# ----------------------------------------------------------------------------- ledger
+TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
+for vector_id in ("FINDINGS:value", "REFUSALS:value", "schemas:all", "_GAPS:value"):
+    CASES.retire(vector_id, TEXTS)

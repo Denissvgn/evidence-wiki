@@ -257,7 +257,7 @@ LEN_RULE = "len(raw) <= 128"
 FINITE = "number.is_finite()"
 DIGITS = "len(number.as_tuple().digits) <= 64"
 EXPONENT = "abs(number.as_tuple().exponent) <= 32"
-PARSE = "Decimal(raw)"
+PARSE = "Decimal(raw, _STRICT)"
 BAD_BOUND_DECIMAL = "market_decimal_bound"
 CASES.value("decimal", "int", args=[5])
 CASES.value("decimal", "negative-int", args=[-5])
@@ -332,7 +332,7 @@ refuse("provider_document", "too-deep", "invalid_evidence_json", COMMON_PARSE, b
 CASES.value("provider_document", "deep-at-the-common-limit", args=[b'{"a": ' + b"[" * 64 + b"]" * 64 + b"}"])
 
 # The common parser reads such a number as a float, so only the second parse can refuse it.
-PROVIDER_PARSE = ("json.loads(data, parse_float=Decimal, parse_int=int,\n"
+PROVIDER_PARSE = ("json.loads(data, parse_float=lambda digits: Decimal(digits, _STRICT), parse_int=int,\n"
                   "                           parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceInvalid(\"invalid_market_decimal\")))")
 for _slug, _token in (("positive-exponent", b"1e99999999999999999999999"), ("negative-exponent", b"1e-99999999999999999999999"),
                       ("negative-number-and-exponent", b"-1E-99999999999999999999999")):
@@ -1583,3 +1583,9 @@ for vector_id in (
     "validate_closure:page-with-a-decimal-exponent-beyond-the-parser",
 ):
     CASES.retire(vector_id, EXPONENT)
+STRICT = "what is no number is now refused whatever the decimal settings of the program are, so the guard has another text; guards were "
+for slug in ("not-a-number", "empty-text", "two-points", "comma", "exponent-beyond-the-parser"):
+    CASES.restate(f"decimal:{slug}", STRICT + '[["Decimal(raw)", null]]')
+for slug in ("positive-exponent", "negative-exponent", "negative-number-and-exponent"):
+    CASES.restate(f"provider_document:exponent-out-of-range-{slug}", STRICT + json.dumps(
+        [[PROVIDER_PARSE.replace("lambda digits: Decimal(digits, _STRICT)", "Decimal"), None]]))

@@ -452,8 +452,9 @@ def _request_shape() -> dict[str, Any]:
             ),
         ),
         "Picks the passages of some texts that share the most telling words with a question, each an exact slice "
-        "with its place, which starts and ends with whole words. Use it to cut long texts down to what a model should read. Passages are chosen by shared "
-        "words; no result says that one of them answers the question.",
+        "with its place, cut between words where that is possible. Use it to cut long texts down to what a model should read; "
+        "texts that are short together come back whole. Passages are chosen by shared words; no result says that one of them "
+        "answers the question.",
     )
     return _core_requests.document(shape)
 
@@ -472,7 +473,8 @@ def _result_shape() -> dict[str, Any]:
         matched_words=described(
             listing(text),
             "The words of the question that stand whole in the passage, in the form in which they are compared. "
-            "Empty where only parts of words were found.",
+            "In scripts without blanks they are pairs of characters, or single ones that stand alone. Empty where only parts of "
+            "words were found.",
         ),
     )
     return _core_claims._result_shape(

@@ -8,7 +8,7 @@ inside the selected profile rather than the shared execution record schema.
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from typing import Any
 
 from _core_artifacts import file_binding, json_document
@@ -25,6 +25,9 @@ METRICS = {
     "benchmark_return": "gross-close-price-return/v1",
     "max_drawdown": "maximum-peak-to-liquidation-equity-decline/v1",
 }
+# Whatever the caller's own settings are.
+_ARITHMETIC = Context(prec=80, rounding=ROUND_HALF_EVEN, Emin=-999_999, Emax=999_999, capitals=1, clamp=0, flags=[],
+                      traps=[InvalidOperation, DivisionByZero, Overflow])
 
 
 def require(condition: Any, reason: str) -> None:
@@ -61,7 +64,7 @@ def interval(value: Any) -> tuple:
 
 def inspect(payload: dict[str, Any], files: dict[str, bytes]) -> dict[str, Any] | None:
     """Recompute selected-profile outputs; preserve failed/incomplete observations."""
-    with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN)):
+    with localcontext(_ARITHMETIC):
         return _inspect(payload, files)
 
 
