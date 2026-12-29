@@ -301,6 +301,7 @@ class Evaluator:
                     used.extend([left, right])
                     a, b = left.value, right.value
                     require(type(a) is type(b) and type(a) in {decimal.Decimal, str, bool, type(None)}, "computation_comparison_type_mismatch")
+                    require(type(a) is not decimal.Decimal or (a.is_finite() and b.is_finite()), "computation_decimal_required")
                     if isinstance(comparison, (ast.Eq, ast.NotEq)):
                         passed = a == b if isinstance(comparison, ast.Eq) else a != b
                     else:
@@ -331,7 +332,7 @@ class Evaluator:
                         if lower <= target and (upper is None or target < upper):
                             return combine(number(row["value"]), *args, Value(None, frozenset({"table:" + args[0].value})))
                     raise ComputationInvalid("computation_lookup_outside_bounds")
-                require(all(type(arg.value) is decimal.Decimal for arg in args), "computation_decimal_required")
+                require(all(type(arg.value) is decimal.Decimal and arg.value.is_finite() for arg in args), "computation_decimal_required")
                 if name in {"min", "max"}:
                     return combine((min if name == "min" else max)(arg.value for arg in args), *args)
                 if name == "abs":
