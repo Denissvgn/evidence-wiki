@@ -65,6 +65,11 @@ ten of these works, with sentences quoted from them: `contradiction-answers` (Cr
 International, and for the two price bulletins the Open Government Licence v3.0; see `SOURCES.md`). The labels in the
 answers are the model's, not those of the authors.
 
+`tests/fixtures/retractions/crossref-works.jsonl` holds notices that the Crossref REST API listed about 30 published
+works, cut to DOIs, types, sources and dates (inventory entry `crossref-work-notices`). Crossref states that almost
+none of its metadata is subject to copyright and that it may be used for any purpose; see
+`tests/fixtures/retractions/SOURCES.md`.
+
 Runtime and development dependencies retain their own copyright and license
 terms. Dependency inventories and notices do not relicense those projects.
 

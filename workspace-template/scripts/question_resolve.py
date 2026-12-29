@@ -122,6 +122,8 @@ TERMINAL_STATUSES = ("answered", "human_review", "blocked", "deferred", "rejecte
 REVIEW_VERDICT_ACCEPTED = "accepted"
 REVIEW_VERDICT_REJECTED = "rejected"
 REVIEW_VERDICTS = (REVIEW_VERDICT_ACCEPTED, REVIEW_VERDICT_REJECTED)
+# The one review that may be recorded on an answered question; `_retractions.REVIEW_POLICY` is the same word.
+RETRACTION_REVIEW_POLICY = "retracted_source"
 # `grounding` is the only nested subcommand here, so `args.command` alone no longer names
 # the action. Reports and log entries carry the full spelling a host would type.
 GROUNDING_COMMAND = "grounding"
@@ -309,6 +311,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     review.add_argument("--note", default=None, help="Optional reviewer note retained with the entry.")
     review.add_argument("--model", default=None, help="Model the reviewer reports using. Recorded as reported; not verified.")
+    review.add_argument(
+        "--notices",
+        action="append",
+        default=None,
+        help="For --policy retracted_source: the notices id that lint or check_retractions.py printed. Repeatable.",
+    )
     review.add_argument(
         "--format",
         choices=("text", "json"),
@@ -2087,6 +2095,26 @@ def accepted_review_policies(entries: list[dict[str, str]]) -> set[str]:
     return {entry["policy"] for entry in entries if entry.get("verdict") == REVIEW_VERDICT_ACCEPTED}
 
 
+def read_notice_items(flagged: list[dict[str, Any]], notices: list[str] | None) -> list[str]:
+    """What the ids name, which the person gives for what they read; any other id is refused.
+
+    A look-up may have recorded more since then, and accepting must not reach it.
+    """
+    present = {source["notices_id"]: source for source in flagged}
+    if not notices or set(notices) - set(present):
+        shown = " ".join(source["description"] for source in flagged)
+        raise ResolveError(
+            EXIT_INVALID,
+            "REVIEW_NOTICES_MISMATCH",
+            "a retraction is accepted only for notices that were read: pass --notices with the id of each to "
+            f"question_resolve.py review (the library and MCP cannot accept one). Recorded now: {shown}",
+            details={"present": [
+                {key: source[key] for key in ("source_id", "notices_id", "description")} for source in flagged
+            ]},
+        )
+    return sorted({item for key in notices for item in present[key]["items"]})
+
+
 def record_human_reviews(
     page_path: Path,
     *,
@@ -2098,6 +2126,8 @@ def record_human_reviews(
     note: str | None = None,
     model: str | None = None,
     status_error_code: str,
+    flagged_sources: Callable[[Path], list[dict[str, Any]]] | None = None,
+    notices: list[str] | None = None,
 ) -> dict[str, Any]:
     """Append per-policy review entries and apply the resulting lifecycle transition.
 
@@ -2123,7 +2153,14 @@ def record_human_reviews(
         if frontmatter.get("type") != "question":
             raise ResolveError(EXIT_INVALID, "PAGE_INVALID", "page is not a question task record")
         status = frontmatter.get("status")
-        if status != "human_review":
+        declared = string_list_field(frontmatter, "human_review_policies")
+        # A retraction is found after the question was answered, so its acceptance need name no declared policy
+        # and may be recorded on an answered question too. ``flagged`` is empty unless a cited source is flagged.
+        flagged: list[dict[str, Any]] = []
+        accepted_items: list[str] = []
+        if flagged_sources is not None and policies == [RETRACTION_REVIEW_POLICY]:
+            flagged = flagged_sources(page_path)
+        if status != "human_review" and not (flagged and status == "answered"):
             raise ResolveError(
                 EXIT_INVALID,
                 status_error_code,
@@ -2133,15 +2170,14 @@ def record_human_reviews(
         if (
             verdict == REVIEW_VERDICT_ACCEPTED
             and isinstance(answered_by, str)
-            and answered_by.strip() == reviewed_by
+            and question_claim.compared_name(answered_by) == question_claim.compared_name(reviewed_by)
         ):
             raise ResolveError(
                 EXIT_INVALID,
                 "REVIEWER_INVALID",
                 f"{reviewed_by} wrote the answer to {slug} and cannot accept it",
-                details={"answered_by": reviewed_by},
+                details={"answered_by": answered_by.strip()},
             )
-        declared = string_list_field(frontmatter, "human_review_policies")
         retained = existing_human_reviews(frontmatter)
         already_accepted = accepted_review_policies(retained)
         if policies is None:
@@ -2149,6 +2185,20 @@ def record_human_reviews(
         else:
             selected = []
             for policy in policies:
+                if flagged:
+                    if verdict != REVIEW_VERDICT_ACCEPTED:
+                        selected.append(policy)
+                        continue
+                    accepted_items = read_notice_items(flagged, notices)
+                    if load_sibling_module("_retractions").covered(retained, accepted_items):
+                        raise ResolveError(
+                            EXIT_INVALID,
+                            "REVIEW_ALREADY_RECORDED",
+                            f"policy {policy} already has an accepted review of what is recorded now",
+                            details={"policy": policy},
+                        )
+                    selected.append(policy)
+                    continue
                 if policy not in declared:
                     raise ResolveError(
                         EXIT_INVALID,
@@ -2175,6 +2225,9 @@ def record_human_reviews(
                 entry["note"] = note
             if model:
                 entry["model"] = model
+            if flagged and verdict == REVIEW_VERDICT_ACCEPTED:
+                # The acceptance is of these notices, not of whatever a later look-up finds.
+                entry["accepted_notices"] = " | ".join(accepted_items)
             entry["reviewed_at"] = now
             appended.append(entry)
         entries = [*retained, *appended]
@@ -2196,6 +2249,8 @@ def record_human_reviews(
                 "human_review_approved",
                 "human_review_requested_at",
             )
+        elif flagged and RETRACTION_REVIEW_POLICY not in declared:
+            resulting_status = status
         elif all(policy in accepted_review_policies(entries) for policy in declared):
             # Every declared policy now has an accepted review. Write exactly the fields the
             # 0.2.4 approve path wrote so export and publication readiness need no schema change.
@@ -2227,7 +2282,7 @@ def record_human_reviews(
             "source_ids": existing_source_ids(frontmatter),
             "request_ids": [],
             "reviewer": reviewed_by,
-            "approved_at": now if resulting_status == "answered" else None,
+            "approved_at": now if fields.get("approved_at") else None,
             "review_verdict": verdict,
             "reviewed_policies": selected,
             "review_ref": review_ref,
@@ -2238,7 +2293,10 @@ def record_human_reviews(
         }
 
 
-def transition_review(page_path: Path, args: argparse.Namespace) -> dict[str, Any]:
+def transition_review(
+    page_path: Path, args: argparse.Namespace,
+    flagged_sources: Callable[[Path], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     policy = args.policy.strip()
     if not policy:
         raise ResolveError(EXIT_INVALID, "REVIEW_POLICY_UNKNOWN", "--policy must be a non-empty string")
@@ -2252,6 +2310,8 @@ def transition_review(page_path: Path, args: argparse.Namespace) -> dict[str, An
         note=(args.note or "").strip() or None,
         model=(getattr(args, "model", None) or "").strip() or None,
         status_error_code="STATUS_NOT_REVIEWABLE",
+        flagged_sources=flagged_sources,
+        notices=getattr(args, "notices", None),
     )
 
 
@@ -2467,7 +2527,8 @@ def _run_command(project_root: str | Path, args: argparse.Namespace) -> dict[str
         elif args.command == "approve":
             result = transition_approve(page_path, args)
         elif args.command == "review":
-            result = transition_review(page_path, args)
+            retractions = load_sibling_module("_retractions")
+            result = transition_review(page_path, args, lambda page: retractions.flagged_sources(root, config, page))
         elif args.command == GROUNDING_COMMAND:
             # Explicit, not left to the trailing `else`: that branch funnels anything
             # unrecognized into transition_resolution, which would then fail on an attribute
@@ -2693,6 +2754,7 @@ def run_review(
     review_ref: str | None = None,
     note: str | None = None,
     model: str | None = None,
+    notices: list[str] | None = None,
 ) -> dict[str, Any]:
     """Record one per-policy human review collected inside or outside the workspace."""
     return _run_command(
@@ -2706,6 +2768,7 @@ def run_review(
             review_ref=review_ref,
             note=note,
             model=model,
+            notices=notices,
         ),
     )
 
@@ -2812,6 +2875,7 @@ def dispatch_seam(args: argparse.Namespace) -> dict[str, Any]:
             review_ref=args.review_ref,
             note=args.note,
             model=args.model,
+            notices=args.notices,
         )
     if args.command == GROUNDING_COMMAND:
         return run_grounding_set(

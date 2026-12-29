@@ -828,7 +828,8 @@ class BoundedSubprocessExecutor:
     def invoke(self, attempt: ExecutionAttempt) -> dict[str, Any]:
         if self.profile.readability is not None and attempt.input_document.get("purpose") == "readability":
             raise ExecutionError("readability_guarded_handoff_required")
-        if self.profile.input_handoff is not None and attempt.input_document.get("purpose") == "repair":
+        if (self.profile.input_handoff is not None and attempt.input_document.get("purpose") == "repair"
+                and "repair_scope" in attempt.input_document):
             raise ExecutionError("protected_handoff_custody_required")
         return self._invoke(attempt)
 

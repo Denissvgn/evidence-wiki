@@ -317,6 +317,12 @@ integrations:
     enabled: false
     providers: []
     candidate_store_path: sources/discovery/candidates.jsonl
+  # Retraction notices of cited sources, from Crossref. Off by default, and switched by nothing but these keys.
+  # Without --live, scripts/check_retractions.py only reports what is stored; a look-up sends the DOI and nothing else.
+  retractions:
+    enabled: false
+    allow_network: false
+    max_age_days: 30
   retrieval:
     provider: lexical
     command: null

@@ -146,7 +146,7 @@ class LibraryApiNegotiationBlockTests(unittest.TestCase):
 
     def test_the_block_is_version_gated_rather_than_introspected(self):
         self.assertEqual({"version", "surface", "matrix_version", "operations", "cli_only", "timeout_policy"}, set(self.block))
-        self.assertEqual("72", self.block["version"])
+        self.assertEqual("73", self.block["version"])
         self.assertEqual(contract_module.LIBRARY_API_VERSION, self.block["version"])
         # A JSON payload cannot carry the declaration tuple, so the surface has to
         # arrive as a list on both sides of the CLI boundary.
@@ -209,6 +209,7 @@ class LibraryApiNegotiationBlockTests(unittest.TestCase):
             "sources.resume_capture",
             "source_requests.add",
             "source_requests.list",
+            "source_requests.search_proposals",
             "source_requests.fulfill",
             "source_requests.current",
             "source_requests.prepare_acquisition",
@@ -236,6 +237,7 @@ class LibraryApiNegotiationBlockTests(unittest.TestCase):
             "research.session.repair_progress",
             "research.session.resolution",
             "research.session.brief",
+            "research.session.search_proposals",
             "research.session.prepare_delivery",
             "research.session.deliver",
             "research.session.delivery_status",

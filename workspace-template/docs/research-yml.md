@@ -502,6 +502,10 @@ Defines optional external tooling behavior.
 - `discovery.providers`: explicit network authorization. Built-in IDs are `arxiv`, `openalex`, `github`, `search`, `standards`, `standards:iso-open-data`, `standards:eu-product-requirements`, `standards:uk-geospatial-register`, and `standards:nist`. The list also accepts the ID of any discovery provider supplied by an installed third-party distribution (see [provider-registration.md](provider-registration.md)).
 - `discovery.candidate_store_path`: workspace-relative JSONL path for proposed source candidates. Defaults to `sources/discovery/candidates.jsonl`.
 - `discovery.search`: required backend configuration when `search` is allowed. Its `provider` is `fixture`, `command`, or `http`; provider-specific command, fixture, endpoint, and environment-secret settings stay in this nested block.
+- `retractions.enabled`: whether cited sources are judged by their retraction notices. Defaults to `false`. See
+  [retraction-checks.md](retraction-checks.md).
+- `retractions.allow_network`: whether `check_retractions.py --live` may ask Crossref. Defaults to `false`.
+- `retractions.max_age_days`: how long a stored answer without a notice holds, from 1 to 3650. Defaults to 30.
 - `retrieval.provider`: retrieval engine name; `lexical` uses the bundled local engine.
 - `retrieval.command`: optional external provider command. Use list form for safest argument handling.
 - `retrieval.timeout_seconds`: provider timeout before `query_index.py` falls back to lexical retrieval.

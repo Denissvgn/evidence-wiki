@@ -789,11 +789,14 @@ class QuestionResolveTests(unittest.TestCase):
             for args in (
                 ("approve", *slug, "--reviewer", f" {author} "),
                 (*review, "accepted", "--reviewed-by", author),
+                ("approve", *slug, "--reviewer", author.upper()),
+                (*review, "accepted", "--reviewed-by", author[0].upper() + author[1:]),
+                (*review, "accepted", "--reviewed-by", chr(ord(author[0]) + 0xFEE0) + author[1:]),
             ):
-                with self.subTest(args[0]):
+                with self.subTest(args[0], reviewer=args[-1]):
                     code, payload, _ = self.run_resolve(target, *args)
                     self.assertEqual((2, "REVIEWER_INVALID"), (code, payload["error_code"]))
-                    self.assertIn(author, payload["message"])
+                    self.assertEqual(author, payload["details"]["answered_by"])
                     self.assertEqual(before, page.read_text(encoding="utf-8"))
 
             # Withdrawing one's own answer weakens no gate.
@@ -1873,6 +1876,8 @@ class QuestionResolveTests(unittest.TestCase):
             # approve/review record a reviewer principal rather than an agent id.
             ("questions.approve", "agent_id"),
             ("questions.review", "agent_id"),
+            # A retraction is accepted only on the command line, by a person who read the notices.
+            ("questions.review", "notices"),
             # `run_doctor(env=...)` injects a DoctorEnvironment to stub interpreter version
             # and optional imports. It is a test seam with no CLI flag behind it, so there
             # is no door to mirror; publishing it would put a test hook on the host API.

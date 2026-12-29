@@ -70,4 +70,5 @@ def retry_work(profile, records, pending):
         "defects": detached(previous["attempt"].get("input", {}).get("defects", [])),
         "predecessor_attempt_id": identifier, "predecessor_observation_ref": digest(final),
         "retry_after_utc": ready.isoformat(), "reason": "bounded_retry",
-        **{key: detached(previous[key]) for key in ("disagreement", "target_claim_id") if key in previous}}
+        **{key: detached(previous[key]) for key in ("disagreement", "target_claim_id", "refused_attempt_id")
+            if key in previous}}

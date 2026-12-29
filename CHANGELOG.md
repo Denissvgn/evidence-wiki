@@ -90,15 +90,21 @@
   does a sign in front of such a point (".45" from "−.45"), and a soft hyphen
   inside a word cuts the word.
 - A managed research session refuses a worker's draft with a quote that does not
-  verify and ends as `abstained` after that one draft, without a repair. That was
-  so for a quote that was not found or ambiguous. It is new for a cut quote: such a
-  draft was admitted, reviewed and could be accepted. Workers are now told to quote
-  whole words and whole numbers. A claim that is already in the claims file and
-  does not verify is no longer sent to a reviewer: it gets a permitted repair,
-  which is told the quote and why it failed, or stays unanswered. No repair is
-  paid for where the worker was given no failing source. Admission no longer
-  refuses a draft for a claim that the claims file already holds unchanged, such
-  as one an earlier release admitted; that claim stays unaccepted.
+  verify, as a whole, and nothing of it reaches the claims file. That was so for a
+  quote that was not found or ambiguous. It is new for a cut quote: such a draft
+  was admitted, reviewed and could be accepted. Where the policy permits a repair,
+  the session no longer ends there: a repair worker is told which quotes failed
+  and drafts again, and the redraft is admitted and reviewed like any other. Each
+  redraft is a repair cycle and costs as one, and the refused repair of a claim
+  counts toward that claim's two repairs. Without a permitted repair, or where a
+  source of the workspace may no longer be used, the run ends as `abstained`, as
+  before. Workers are now told to quote whole words and
+  whole numbers. A claim that is already in the claims file and does not verify is
+  no longer sent to a reviewer: it gets a permitted repair, which is told the quote
+  and why it failed, or stays unanswered. No repair is paid for where the worker
+  was given no failing source. Admission no longer refuses a draft for a claim that
+  the claims file already holds unchanged, such as one an earlier release admitted;
+  that claim stays unaccepted.
 
 ### Fixed
 
@@ -110,13 +116,33 @@
   text of a page only at such places, when it is normalized again; a quote of the
   run-together text is then `quote_not_found`. What the classification of a page
   reads is unchanged.
-
+- An agent can no longer accept its own answer under its name in another case:
+  `question_resolve.py approve` and `review` compare the reviewer with
+  `answered_by` without case, letter width and number of blanks.
+- A managed research session with a planner ended as `abstained` where its next
+  step was a repair without a target claim, such as after a failed review or for
+  missing coverage: no planner answer can name such a repair. The session now asks
+  for that repair without planning it.
 - Search finds documents for questions in any alphabet, not only for the letters
   a to z and digits, and finds "Straße" for "STRASSE". A source written wholly in
   another alphabet is no longer reported as empty.
 
 ### Added
 
+- A workspace can look up whether the papers it cites were retracted, with
+  `scripts/check_retractions.py --live`. It asks Crossref and sends the DOI and
+  nothing else. It is off until `integrations.retractions` in `research.yml` is
+  switched on. Then lint and `publication_readiness.py` name a retracted source
+  that an answered question cites and the answer is `no_ship`; a notice of
+  concern gives `attention_required`. A person can accept such an answer with
+  `question_resolve.py review --policy retracted_source --notices ID`, for the
+  notices that were read. A source without a recorded notice is not thereby
+  sound. See `workspace-template/docs/retraction-checks.md`.
+- While that switch is on, a managed research session pays for no review of a
+  claim on a retracted source or one with a notice of concern. It asks for a
+  repair from another source, or ends without one. Drafting and repairing
+  workers are not shown such a source. A look-up during an open session does not
+  end it.
 - `scripts/find_contradictions.py` finds claims that may contradict each other:
   grounded claims of answered questions and structured claims of wiki pages that
   state different values or deny one another in much the same words, or answer one
@@ -127,6 +153,20 @@
   person can file, which `lint.py` then reports as `claim_conflict`. It misses
   contradictions that share no words. No text of a claim or source with usage
   restrictions is shown. Command only; see `docs/contradictions.md`.
+
+- `scripts/propose_searches.py` says what to search for when a question or a
+  required coverage facet has no accepted source. It proposes searches with their
+  exact words for the services that `integrations.discovery` allows; without one,
+  the search is left to you. A person approves a search (`approve`, with other
+  words if needed) and only then `run` sends it, once and unchanged, through
+  `discover_sources.py`. A failed or interrupted request uses the approval up. An
+  approval records a name and does not prove that a person gave it. The proposals
+  are made from words, without a model, so some will not fit.
+  `session.search_proposals()`, `ws.source_requests.search_proposals()`,
+  `evidence-wiki agent search-proposals` and the MCP tool `search_proposals` return
+  them without storing or sending any. A host context needs the grant
+  `research_session.search_proposals`. `discover_sources.py search` has `--exact`.
+  See `docs/search-proposals.md`. Library API 73.
 
 - `verify_quotes.py` and `publication_readiness.py` report what the checks on
   claims find, in `claim_checks`: for example a number that no quote of the claim

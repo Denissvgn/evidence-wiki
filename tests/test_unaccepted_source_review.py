@@ -12,12 +12,8 @@ from tests import test_execution_session as reference
 COVERAGE_GRANTS = {"coverage_session.examine", "coverage_observation.observe", "retrieval_operations.search"}
 
 
-def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **options):
-    """Run one session whose workers' output ``changes`` edits, and return what it retained.
-
-    It runs to its end, or until it has dispatched work with the purpose ``until``. ``admitted`` is called with the
-    workspace once the first draft is admitted, before anything else happens to it.
-    """
+def prepared(tmp_path, monkeypatch, changes, options):
+    """A session's workspace, policy and execution, with workers whose output ``changes`` edits."""
     root, policy, execution, context = reference.fixture.__wrapped__(tmp_path, monkeypatch, SimpleNamespace(param=options))
     for config_ref in {"researcher", "repairer"} & set(execution.executor._commands):
         command = execution.executor._commands[config_ref]
@@ -26,6 +22,16 @@ def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **option
             "output=json.loads(result.stdout); " + changes + "; print(json.dumps(output))")
         execution.executor._commands[config_ref] = (*command[:-1], wrapper)
     context = replace(context, grants=context.grants | COVERAGE_GRANTS)
+    return root, policy, execution, context
+
+
+def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **options):
+    """Run one session whose workers' output ``changes`` edits, and return what it retained.
+
+    It runs to its end, or until it has dispatched work with the purpose ``until``. ``admitted`` is called with the
+    workspace once the first draft is admitted, before anything else happens to it.
+    """
+    root, policy, execution, context = prepared(tmp_path, monkeypatch, changes, options)
 
     def retained_attempts(session):
         return [row["data"] for row in native.retained(session) if row["kind"] == "execution_attempt"]
@@ -47,7 +53,8 @@ def drive(tmp_path, monkeypatch, changes, *, until=None, admitted=None, **option
                     break
             attempts = retained_attempts(session)
             originals = session.current()["accounting"]["original_outcomes"]
-            return SimpleNamespace(final=final, attempts=attempts, purposes=[row["purpose"] for row in attempts],
+            proposed = session.search_proposals()
+            return SimpleNamespace(final=final, attempts=attempts, proposed=proposed, purposes=[row["purpose"] for row in attempts],
                 limits=policy.to_dict()["continuation_limits"],
                 questions={question["slug"]: question["status"] for row in originals for question in row["questions"]})
 
@@ -61,6 +68,7 @@ def test_a_worker_that_forgot_its_links_repairs_them_before_the_review(tmp_path,
 
     assert run.final["outcome"] == "accepted", run.final
     assert run.purposes == ["generate", "repair", "evaluate"]
+    assert run.proposed["originals"] == run.proposed["proposals"] == []
     repair = run.attempts[1]
     assert repair["attempt"]["input"]["defects"] == [{"code": "strict_coverage_required", "claim_ids": ["observation"],
         "coverage_verdict": "blocked", "failed_facets": ["primary"], "accepted_source_ids": [],
@@ -73,6 +81,8 @@ def test_a_worker_that_never_links_its_source_costs_no_review(tmp_path, monkeypa
     assert run.final["outcome"] == "abstained", run.final
     assert run.limits["repair_cycles"] > 0
     assert run.purposes == ["generate"] + ["repair"] * run.limits["repair_cycles"]
+    # The session ends for want of a source for a required facet, so it says what to search for.
+    assert {target["facet_id"] for row in run.proposed["proposals"] for target in row["targets"]} == {None, "primary"}
 
 
 def test_a_targeted_repair_is_told_which_sources_it_may_quote(tmp_path, monkeypatch):

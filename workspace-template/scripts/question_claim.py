@@ -50,6 +50,7 @@ import argparse
 import json
 import math
 import sys
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -166,6 +167,15 @@ class ClaimError(ScriptRefusal):
             remediation=remediation,
             details=details,
         )
+
+
+def compared_name(name: str) -> str:
+    """The name of a person or agent as it is compared: without its case, letter width and number of blanks.
+
+    It keeps an agent from accepting its own work under a name that only looks different by chance. A name proves
+    nothing, and other look-alikes stay different.
+    """
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
 
 
 def timestamp_utc() -> str:

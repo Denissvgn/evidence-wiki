@@ -765,6 +765,21 @@ class ResearchSession:
         return current(self)
 
     @_boundary
+    def search_proposals(self):
+        """The searches for the originals that are not accepted. Reading them stores, approves and sends nothing."""
+        self._check("search_proposals")
+        accounting = self.current()["accounting"]
+        selected = self.policy.to_dict()["scope"]["question_ids"]
+        originals = [
+            {"original_id": row["original_id"], "question_slugs": [question["slug"] for question in row["questions"]]}
+            for row in accounting["original_outcomes"] if not row["accepted"] and row["original_id"] in selected
+        ]
+        slugs = list(dict.fromkeys(slug for row in originals for slug in row["question_slugs"]))
+        result = _load(self.root, "propose_searches").run_missing_evidence(self.root, question_slugs=slugs)
+        self._check("search_proposals")
+        return {**result, "originals": originals}
+
+    @_boundary
     def repair_progress(self, *, original_id=None, after_sequence=0, max_records=32):
         """Read historical repair effects and separately checked current approval."""
         self._check("repair_progress")

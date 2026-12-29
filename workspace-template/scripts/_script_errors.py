@@ -527,6 +527,32 @@ _REMEDIATIONS = {
         "Configure integrations.discovery.search with a fixture, command, or http provider."
     ),
     "SEARCH_PROVIDER_FAILED": "Check the configured command/fixture path and rerun.",
+    "SEARCH_STORE_INVALID": (
+        "Restore sources/discovery/search-proposals.jsonl from a backup, or move it away and propose again. An "
+        "approval in a restored file may have been used since: reject every approved search before you run one. "
+        "Do not repair the file by hand."
+    ),
+    "SEARCH_STORE_NOT_WRITTEN": (
+        "Restore write access or free space, look at the status with scripts/propose_searches.py list, then repeat "
+        "the command. The file is as it was before."
+    ),
+    "SEARCH_PROPOSAL_UNKNOWN": "Use an id that scripts/propose_searches.py list shows.",
+    "SEARCH_HAS_NO_SERVICE": (
+        "Search yourself and deliver what you find, or allow a fitting service in "
+        "integrations.discovery.providers and propose again."
+    ),
+    "SEARCH_ALREADY_DECIDED": "Run scripts/propose_searches.py list and act on the status it shows.",
+    "SEARCH_NOT_APPROVED": (
+        "Ask a person to approve the search with scripts/propose_searches.py approve. An approval counts for one "
+        "sending, so a search that was sent needs a new one."
+    ),
+    "SEARCH_SERVICE_CHANGED": (
+        "Restore the settings of the service, or propose again and have the new proposal approved."
+    ),
+    "SEARCH_REQUEST_DIFFERS": "Report this as a defect. The request was not sent and the approval was not used.",
+    "SEARCH_SESSION_ACTIVE": (
+        "Finish the managed session or wait for its end. Then a person can approve the search and send it."
+    ),
     "PROVIDER_FAILED": (
         "Pass a readable local fixture path for the discover_sources.py standards provider; that route "
         "reads explicit fixture snapshots only and never performs live standards-registry discovery."
@@ -731,13 +757,25 @@ _REMEDIATIONS = {
     ),
     "REVIEWER_INVALID": (
         "Pass a non-empty --reviewer value to approve, or --reviewed-by to review. The agent that wrote the answer "
-        "cannot accept it, so name a different reviewer."
+        "or proposed the search cannot accept it, so name a different reviewer."
     ),
     "REVIEW_POLICY_UNKNOWN": (
         "Pass --policy with one identifier from the question's human_review_policies; "
         "scripts/question_status.py --format json lists each question's human_review_pending_policies."
     ),
     "REVIEW_VERDICT_INVALID": "Pass --verdict accepted or --verdict rejected.",
+    "REVIEW_NOTICES_MISMATCH": (
+        "Read the notices that the refusal shows, then pass --notices with the id of each to "
+        "scripts/question_resolve.py review. Only that command accepts a retraction."
+    ),
+    "RETRACTION_LOOKUP_DISABLED": (
+        "A person turns on integrations.retractions.enabled and .allow_network in research.yml; "
+        "without --live, scripts/check_retractions.py reports what is stored."
+    ),
+    "RETRACTION_STORE_INVALID": (
+        "Repair sources/retractions.jsonl or restore it from a copy, then look up again; a retraction may be "
+        "hidden in what cannot be read."
+    ),
     "REVIEW_ALREADY_RECORDED": (
         "Reviews are append-only, so the accepted entry stands: review one of the question's still-pending "
         "policies instead. To overturn the acceptance, record --verdict rejected for the policy named in "

@@ -162,10 +162,14 @@ def next_examination(session, view, records, *, original_ids, kinds=("coverage",
     from .execution_session import _terminal_action
     coverage = registry.select("coverage")
     critic = registry.select("critic")
+    from .execution_retractions import marked_claims
+    marked = set(marked_claims(session).values())
     for original in view["accounting"]["original_outcomes"]:
         if original["original_id"] not in original_ids:
             continue
         for question in original["questions"]:
+            if question["slug"] in marked:  # no examination is paid for where a claim cannot be released
+                continue
             instruction = observe(session.root, question_slug=question["slug"],
                 source_ids=[row["source_id"] for row in view["execution"]["source_bindings"]])
             attempts = [row["data"] for row in records if row["kind"] == "execution_attempt"

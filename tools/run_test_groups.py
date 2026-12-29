@@ -66,11 +66,20 @@ ISOLATED_TESTS = frozenset({
     "tests/test_readability_execution.py::test_native_qualified_readability_keeps_scope_and_obtains_current_brief",
     "tests/test_readability_execution_material.py::test_hostile_readability_prose_cannot_be_applied_or_sign_a_review",
     "tests/test_readability_execution_material.py::test_native_qualified_readability_keeps_scope_and_obtains_current_brief",
+    "tests/test_refused_draft.py::"
+    "test_a_refused_draft_is_repaired_after_a_crash_between_its_two_records_and_a_failed_redraft",
+    "tests/test_refused_draft.py::"
+    "test_a_refused_first_draft_is_drafted_again_where_disagreement_is_resolved_and_work_planned",
+    "tests/test_refused_draft.py::test_a_refused_targeted_repair_is_repeated_up_to_the_two_repairs_of_its_claim",
+    "tests/test_refused_draft.py::test_no_redraft_is_paid_for_once_a_source_is_withdrawn",
     "tests/test_repair_continuations_refusal_reference.py::"
     "test_native_refuses_authenticated_wrong_source_or_computational_unit_repair",
+    "tests/test_retraction_session.py::test_a_claim_on_a_retracted_source_costs_no_review_and_is_repaired_from_another",
+    "tests/test_retraction_session.py::test_a_look_up_leaves_an_open_session_open_and_its_retraction_is_seen_next",
     "tests/test_review_services.py::test_actual_accepted_release_loses_only_expired_alternate_target_qualification",
     "tests/test_review_services.py::test_automatic_host_service_generation_review_and_exact_terminal_replay",
     "tests/test_review_services.py::test_predispatch_missing_runtime_service_uses_approved_actual_alternate",
+    "tests/test_search_proposals_session.py::test_a_proposal_and_a_decision_leave_an_open_session_open_through_its_draft",
     "tests/test_semantic_judging.py::test_public_finite_wrong_value_cannot_release_synthetic_model_passes",
     "tests/test_unattended_example.py::test_wheel_only_headless_repair_export_refresh_and_separate_fixture_authority",
     "tests/test_worker_passages.py::"

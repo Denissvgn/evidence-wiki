@@ -654,6 +654,9 @@ def recorded_human_reviews(frontmatter: dict[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             continue
         entry = {field: text_field(item, field) or None for field in HUMAN_REVIEW_ENTRY_FIELDS}
+        # Only an acceptance of retraction notices has this field: it says which were accepted.
+        if entry["policy"] == "retracted_source" and text_field(item, "accepted_notices"):
+            entry["accepted_notices"] = text_field(item, "accepted_notices")
         if entry["policy"] and entry["verdict"]:
             entries.append(entry)
     return entries

@@ -159,7 +159,10 @@ def validate_coordination(frontmatter):
         require(type(entries) is list and len(entries) <= 4096, "selective_question_coordination_invalid")
         required = {"policy", "verdict", "reviewed_by", "reviewed_at"}
         for entry in entries:
-            require(type(entry) is dict and required <= entry.keys() <= required | {"review_ref", "note", "model"},
+            optional = {"review_ref", "note", "model"}
+            if type(entry) is dict and entry.get("policy") == "retracted_source":
+                optional.add("accepted_notices")  # which retraction notices the review accepted
+            require(type(entry) is dict and required <= entry.keys() <= required | optional,
                     "selective_question_coordination_invalid")
             require(all(_nonempty(value) for value in entry.values()), "selective_question_coordination_invalid")
             require(entry["verdict"] in {"accepted", "rejected"}, "selective_question_coordination_invalid")
