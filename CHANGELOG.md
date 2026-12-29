@@ -721,6 +721,15 @@
   again refuses it when its text or warnings now differ. Finish orchestration sessions
   before you upgrade, and do not rebuild a record that a session in progress relies on.
 
+- Limit the memory of the process that reads a PDF with pypdf to 768 MiB. It had
+  limits for its time and for the size of the PDF, but none for memory, so another
+  fault like the one above could use up the memory of the host. Over the limit, the
+  PDF is a failed action with the reason "ran out of memory", also where pypdf itself
+  would go on with a part of the text. On macOS the process measures its own use and
+  can go over the limit for a moment. Poppler has no memory limit. No PDF within the
+  other limits is known to need as much: of 260 real ones, the largest use was 78 MB,
+  and one at the limits for pages and characters took 450 MB. No text changes.
+
 - Name the pages of a PDF whose text may be incomplete because pypdf left out content
   it could not read, such as a broken embedded form, or met too many forms. The text
   was left out without any notice; the record's `parse_warnings` now says so.
