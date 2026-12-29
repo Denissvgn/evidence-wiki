@@ -104,6 +104,10 @@ def _quote_forms(value: str) -> tuple[str, str, str]:
 
 
 def quote_match(text: str, quote: str) -> dict[str, Any]:
+    """Count a quote in a text as it is written or, if it is not there, with both texts folded.
+
+    Counts matches that do not overlap, and gives no verdict. An empty quote matches.
+    """
     exact_count = text.count(quote)
     if exact_count:
         return {"match_type": "exact", "occurrence_count": exact_count}
@@ -189,6 +193,11 @@ def resolve_anchor(
     body: str,
     location_hint: str | None,
 ) -> tuple[str | None, dict[str, Any]]:
+    """Select what a location hint names: the title, a page or one section; without a hint, the whole body.
+
+    A section matches when its heading contains the hint or the hint contains the heading. Returns the selected
+    text, or ``None`` when nothing or more than one part matches, and a description. Does not look for a quote.
+    """
     if not location_hint:
         return body, {"type": None, "label": None, "status": "not_requested"}
     normalized_hint = normalize_quote_text(location_hint)

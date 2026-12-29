@@ -21,6 +21,8 @@ STATUS_UNCONFIGURED = "unconfigured"
 
 @dataclass(frozen=True)
 class HandoffSignatureVerification:
+    """What a verification found: a ``status``, and an error for a signature that is missing or wrong."""
+
     status: str
     error_code: str | None = None
     message: str | None = None
@@ -34,11 +36,17 @@ def canonical_handoff_payload(handoff: dict[str, Any]) -> bytes:
 
 
 def sign_handoff(handoff: dict[str, Any], secret: str) -> str:
+    """The HMAC-SHA256 signature of ``task_id``, ``requested_by`` and ``chain_run_id``.
+
+    Covers no other field. One of the three that is missing or not text counts as empty, so a number there is not
+    covered either. Does not refuse an empty secret.
+    """
     digest = hmac.new(secret.encode("utf-8"), canonical_handoff_payload(handoff), hashlib.sha256).hexdigest()
     return f"{SIGNATURE_PREFIX}{digest}"
 
 
 def signature_details(status: str, *, signature_present: bool, configured: bool) -> dict[str, Any]:
+    """The three fields that a verification returns as its ``details``. Checks nothing."""
     return {
         "handoff_signature_status": status,
         "handoff_signature_configured": configured,
@@ -51,6 +59,13 @@ def verify_handoff_signature(
     signature: str | None,
     secret: str | None,
 ) -> HandoffSignatureVerification:
+    """Compare a signature with the one that ``sign_handoff`` gives for the same handoff and secret.
+
+    The ``status`` is ``verified``, ``invalid``, ``unsigned`` without a signature, or ``unconfigured`` without a
+    handoff or a secret. Says nothing about what ``sign_handoff`` does not cover or about who holds the secret, and
+    accepts an empty one. Raises ``TypeError`` for a signature with characters outside ASCII and ``ValueError`` for a
+    secret with an unpaired surrogate.
+    """
     if not handoff:
         return HandoffSignatureVerification(
             STATUS_UNCONFIGURED,

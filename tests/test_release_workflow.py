@@ -1177,17 +1177,19 @@ def test_core_release_checks_run_in_order_without_publishing_authority() -> None
             assert not {"if", "continue-on-error"} & set(step)
             if "actions/checkout@" in step.get("uses", ""):
                 assert step["with"]["ref"] == "${{ github.sha }}" and step["with"]["persist-credentials"] is False
-    # Only the identity check needs the history, to ask whether the commit is on main. With
-    # origin/main present the tests would also compare the tagged commit with main's tip.
+    # Only the first job needs the history, to ask whether the commit is on main and whether an outcome
+    # that main recorded is lost. With origin/main present the tests would also compare the tagged commit
+    # with main's tip.
     assert identity["steps"][0]["with"]["fetch-depth"] == 0
     assert "fetch-depth" not in tests["steps"][0]["with"]
     assert workflow["env"] == {"PYTHONUTF8": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
     assert tests["env"] == {"EVIDENCE_WIKI_EXPECTED_PYTHON": "3.14.7"} and "env" not in identity
     assert [step["name"] for job in (identity, tests) for step in job["steps"] if "env" in step] == [
         "Validate release identity"]
-    command = identity["steps"][-1]
+    command, history = identity["steps"][-2:]
     assert command["run"] == "python tools/qualify_core.py identity"
     assert command["env"] == {"RELEASE_TAG": "${{ inputs.release-tag }}", "RELEASE_COMMIT": "${{ github.sha }}"}
+    assert history["run"] == "python tools/qualify_core.py history"
 
 
 def test_core_release_runs_every_test_file_of_the_core_code() -> None:

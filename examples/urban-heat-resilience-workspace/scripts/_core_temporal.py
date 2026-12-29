@@ -46,6 +46,11 @@ def interval(value: Any, *, open_end: bool = False) -> tuple[datetime | None, da
 
 
 def source_times(record: dict[str, Any]) -> dict[str, Any]:
+    """Read the temporal claims of a source and check their order and the files they name.
+
+    Does not show that the claims are true. Raises ``EvidenceInvalid``, or ``TypeError`` where a list or an object
+    stands in place of a text.
+    """
     value = record["descriptor"]["temporal"]
     require(bool(value), "temporal_metadata_unsupported")
     temporal = exact_object(value, {"schema_version", "asserting_principal", "measurement", "published_at", "available_at",
@@ -96,6 +101,11 @@ def availability_receipt(body: Any, record: dict[str, Any]) -> dict[str, Any]:
 
 
 def request_document(value: Any) -> dict[str, Any]:
+    """Check the form of a temporal request and the number of its entries, and return it.
+
+    Does not run it or limit its total size. Raises ``EvidenceInvalid``, or ``TypeError`` where a list or an object
+    stands in place of a text.
+    """
     request = exact_object(value, {"schema_version", "mode", "cutoff", "checkpoint", "source_ids", "purpose", "consumer", "analysis"})
     require(request["schema_version"] == REQUEST_SCHEMA and request["mode"] in MODES, "temporal_request_unsupported")
     if request["mode"] == "current":
@@ -129,6 +139,11 @@ def request_document(value: Any) -> dict[str, Any]:
 
 
 def qualify_time(record: dict[str, Any], times: dict[str, Any], cutoff: datetime, mode: str) -> None:
+    """Refuse a source whose stated times do not allow its use at a cutoff.
+
+    ``times`` is what ``source_times`` returned, and ``cutoff`` needs a time zone. Does not show that the stated
+    times are true, and treats an unknown ``mode`` like ``current``. Raises ``EvidenceInvalid``.
+    """
     require(times["published"] is not None and times["available"] is not None, "temporal_availability_unknown")
     require(times["published"] <= cutoff and times["available"] <= cutoff, "temporal_future_publication")
     if mode != "historical-available":

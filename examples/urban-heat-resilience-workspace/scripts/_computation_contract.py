@@ -95,6 +95,7 @@ def pointer(value):
 
 
 def schemas():
+    """The JSON schemas of a declaration and of a result, by the values of ``SCHEMA`` and ``RESULT_SCHEMA``."""
     def obj(**properties):
         return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
     def text(maximum=4096):
@@ -227,6 +228,13 @@ def validate_reference(ref, definition):
 
 
 def declaration(value, config=None):
+    """Check a computation declaration and return a copy of it.
+
+    Checks its form, references and expressions and, with ``config``, that its input and output paths are allowed.
+    Does not check times, time zones, cron expressions or the names of lookup tables, reads no source and
+    computes nothing. Raises ``ComputationInvalid``, or ``UnicodeEncodeError`` for an expression with an unpaired
+    surrogate, also one written as an escape.
+    """
     bounded(value)
     try:
         validate_shape(value, schemas()[SCHEMA])
@@ -354,6 +362,7 @@ def declaration(value, config=None):
 
 
 def definition_id(value):
+    """The content identifier of a declaration. Does not check the declaration."""
     return content_id(SCHEMA, value)
 
 
@@ -385,6 +394,11 @@ def configuration_id(config):
 
 
 def validate_result(value):
+    """Check the form of a result and that its ``result_id`` matches its contents, and return it.
+
+    Recomputes nothing, so a wrong value under a matching identifier is accepted. Checks only the form of the
+    declaration inside the result, and neither its other identifiers nor its sources. Raises ``ComputationInvalid``.
+    """
     bounded(value)
     try:
         validate_shape(value, schemas()[RESULT_SCHEMA])

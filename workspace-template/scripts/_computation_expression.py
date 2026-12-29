@@ -33,6 +33,10 @@ def require(condition: bool, reason: str) -> None:
 
 
 def number(value: Any) -> decimal.Decimal:
+    """Read an integer, a decimal string or a ``Decimal`` as a finite ``Decimal`` within the limits.
+
+    Does not accept a float. Raises ``ComputationInvalid``.
+    """
     if type(value) is int:
         require(value.bit_length() <= 426, "computation_number_bound")
         value = str(value)
@@ -51,6 +55,10 @@ def number(value: Any) -> decimal.Decimal:
 
 
 def decimal_text(value: decimal.Decimal) -> str:
+    """Write a number as text without trailing zeros after the point, and without rounding it.
+
+    Uses an exponent only where the plain form has too many digits. Raises ``ComputationInvalid``.
+    """
     value = number(value)
     if value.is_zero():
         return "0"
@@ -70,6 +78,8 @@ def decimal_text(value: decimal.Decimal) -> str:
 
 @dataclass(frozen=True)
 class Value:
+    """A value, the data it rests on (``lineage``) and whether it was rounded on the way."""
+
     value: Any
     lineage: frozenset[str] = frozenset()
     rounded: bool = False
@@ -77,6 +87,11 @@ class Value:
 
 @dataclass
 class Budget:
+    """How many operations are left to the evaluators that share this budget. It is not reset between calls.
+
+    Limits neither time nor memory. Raises ``ComputationInvalid`` once the operations are used up.
+    """
+
     remaining: int = MAX_OPERATIONS
     consumed: int = 0
 
@@ -87,6 +102,11 @@ class Budget:
 
 
 def parse(expression: str) -> ast.Expression:
+    """Parse an expression, refusing every construct, call and literal outside the allowed set.
+
+    Evaluates nothing and does not check that the names exist. Raises ``ComputationInvalid``, or
+    ``UnicodeEncodeError`` for an unpaired surrogate, also one written as an escape.
+    """
     require(type(expression) is str and bool(expression.strip())
             and len(expression.encode("utf-8")) <= MAX_EXPRESSION_BYTES, "computation_expression_bound")
     try:
@@ -147,6 +167,10 @@ def references(expression: str) -> set[str]:
 
 
 def arithmetic_policy(value: Any) -> dict:
+    """Check the mode, precision, scale and rounding of a policy and return a copy.
+
+    Raises ``ComputationInvalid``, or ``TypeError`` where a list or an object stands in place of a text.
+    """
     require(type(value) is dict and set(value) == {"mode", "precision", "scale", "rounding"}, "computation_arithmetic_invalid")
     require(value["mode"] in {"exact", "rounded"} and value["rounding"] in ROUNDINGS, "computation_arithmetic_invalid")
     require(type(value["precision"]) is int and 8 <= value["precision"] <= MAX_DIGITS, "computation_precision_invalid")
@@ -156,6 +180,11 @@ def arithmetic_policy(value: Any) -> dict:
 
 @dataclass
 class Evaluator:
+    """Computes expressions in decimal arithmetic under a policy and within a budget of operations.
+
+    ``tables`` holds the rows of each table that ``bracket_lookup`` may read.
+    """
+
     policy: dict
     budget: Budget = field(default_factory=Budget)
     tables: dict = field(default_factory=dict)
@@ -186,6 +215,10 @@ class Evaluator:
         return self.numeric(self.context.divide, left, right)
 
     def render(self, value: Value) -> dict:
+        """Turn a ``Value`` into a dict of its type, value, rounding and lineage; a number is given as text.
+
+        Only here is the scale of the policy applied, to the text under ``formatted``. Raises ``ComputationInvalid``.
+        """
         raw = value.value
         if type(raw) is decimal.Decimal:
             rendered, rounded = decimal_text(raw), value.rounded
@@ -202,6 +235,12 @@ class Evaluator:
                 "value": raw, "formatted": None, "rounded": value.rounded, "lineage": sorted(value.lineage)}
 
     def evaluate(self, expression: str, environment: dict[str, Value]) -> Value:
+        """Compute an expression from a mapping of names to ``Value`` objects.
+
+        Does not check where the values come from, and returns unchecked what the expression only names or picks
+        out of them. Raises ``ComputationInvalid``, and as ``parse`` does; ``AttributeError`` for something that is
+        no ``Value``, and ``KeyError`` for a table row without ``lower``, ``upper`` or ``value``.
+        """
         tree = parse(expression)
         def boolean(item):
             require(type(item.value) is bool, "computation_boolean_required")

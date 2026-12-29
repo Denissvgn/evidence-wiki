@@ -334,6 +334,12 @@ def price_observations(request: Any, pages: list[dict[str, Any]], identities: li
 
 
 def validate_closure(source_id: str, files: dict[str, bytes]) -> dict[str, Any]:
+    """Check the files of a market delivery and return a report with its observations.
+
+    Scope that is missing is listed under ``completeness`` as gaps, with ``complete`` false, while ``valid`` stays
+    true. Does not authenticate the provider or show when the data became available. Raises ``EvidenceInvalid``,
+    or ``TypeError`` where a list or an object stands in place of a text.
+    """
     require(RECORD in files, "market_record_missing")
     document = exact_object(json_document(files[RECORD]), {"schema_version", "profile", "source_id", "route", "request",
                                                          "artifacts", "pages", "listings", "provenance"})

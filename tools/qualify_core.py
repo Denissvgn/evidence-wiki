@@ -4,14 +4,16 @@
 Usage, from the checkout that is qualified:
 
     python tools/qualify_core.py identity             # the release tag matches the event commit
+    python tools/qualify_core.py history              # no outcome that main ever recorded is lost
     python tools/qualify_core.py gate [--outdir DIR]  # build, inspect, install and use
 
-``identity`` reads RELEASE_TAG, RELEASE_COMMIT and GITHUB_EVENT_NAME and needs only
-the standard library. ``gate`` needs the repository's development environment and a
-package index. It builds the wheel and the source archive twice, checks their names,
-members and metadata, and installs them with pip into new virtual environments, where
-``_core_probe.py`` uses them and ``_core_vectors.py`` runs the conformance vectors on
-the installed modules. DIR receives the two archives only after every check has passed.
+``identity`` reads RELEASE_TAG, RELEASE_COMMIT and GITHUB_EVENT_NAME. It and ``history``
+need the full git history with ``origin/main`` and only the standard library. ``gate``
+needs the repository's development environment and a package index. It builds the wheel
+and the source archive twice, checks their names, members and metadata, and installs
+them with pip into new virtual environments, where ``_core_probe.py`` uses them and
+``_core_vectors.py`` runs the conformance vectors on the installed modules. DIR receives
+the two archives only after every check has passed.
 """
 
 from __future__ import annotations
@@ -116,6 +118,55 @@ def identity(root: Path, environment: dict[str, str]) -> str:
         if ancestor.returncode != 0:
             raise Refusal(f"release commit {commit} is not on main")
     return version
+
+
+def history(root: Path) -> dict[str, int]:
+    """Require every outcome that main ever recorded, or the ledger entry for its replacement.
+
+    A vector file says itself how many vectors it has, so one that lost some looks whole to ``gate``. What
+    main held before is what no later change can rewrite: each line of each version of a file is still in
+    that file, or the file's ledger holds its hash. The versions are those along main's first parents that
+    the commit contains, so a commit that is not on main answers for what main had where it left main.
+    Returns how many outcomes each of main's files has now.
+    """
+    from tests import _conformance as conformance
+
+    def git(*arguments: str) -> str:
+        return subprocess.check_output(["git", "-C", str(root), *arguments], encoding="utf-8")  # noqa: S603, S607
+
+    if git("rev-parse", "--is-shallow-repository").strip() != "false":
+        raise Refusal("the checkout is shallow; the recorded outcomes are compared with all of main's history")
+    contained = set(git("rev-list", "HEAD").split())
+    versions = collections.defaultdict(set)
+    for commit in git("rev-list", "--first-parent", "refs/remotes/origin/main", "--", VECTORS).split():
+        for row in git("ls-tree", commit, f"{VECTORS}/").splitlines() if commit in contained else ():
+            fields, _, name = row.partition("\t")
+            if name.endswith(".json"):
+                versions[name].add(fields.split()[2])
+    if not versions:
+        raise Refusal(f"main has no version of {VECTORS} to compare the recorded outcomes with")
+    counts, problems = {}, []
+    for name, blobs in sorted(versions.items()):
+        lines, noted, lost = set(), set(), set()
+        try:
+            if (root / name).is_file():
+                raw = (root / name).read_bytes()
+                lines.update(conformance.section_lines(raw, "vectors"))
+                noted.update((entry["id"], entry["previous_sha256"]) for entry in conformance.ledger_of(raw))
+        except ValueError as error:
+            problems.append(f"{name} cannot be read: {error}")
+            continue
+        for blob in blobs:
+            for line in conformance.section_lines(git("cat-file", "blob", blob).encode("utf-8"), "vectors"):
+                if line not in lines and (key := (json.loads(line)["id"], conformance.line_sha256(line))) not in noted:
+                    lost.add(key[0])
+        if lost:
+            problems.append(f"{name}: neither in the file nor in its ledger: {len(lost)}, the first {min(lost)}")
+        counts[name] = len(lines)
+    if problems:
+        raise Refusal("outcomes that main recorded are lost; put them back as main had them:\n  "
+                      + "\n  ".join(problems))
+    return counts
 
 
 def run(argv: list[str], *, cwd: Path) -> None:
@@ -443,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Qualify the evidence-wiki-core distribution.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("identity", help="Check the release tag, version and changelog of the event commit.")
+    commands.add_parser("history", help="Check that no outcome that main ever recorded is lost.")
     commands.add_parser("gate", help="Build, inspect, install and use the distribution.").add_argument(
         "--outdir", type=Path, help="A new or empty directory that receives the archives that passed.")
     args = parser.parse_args(argv)
@@ -450,6 +502,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "identity":
             version = identity(REPO_ROOT, dict(os.environ))
             print(f"Validated release identity: {PROJECT_NAME} {version}")
+        elif args.command == "history":
+            counts = history(REPO_ROOT)
+            print(f"{sum(counts.values())} recorded outcomes in {len(counts)} files; none that main had is lost")
         else:
             for name, digest in gate(REPO_ROOT, args.outdir).items():
                 print(f"{digest}  {name}")
