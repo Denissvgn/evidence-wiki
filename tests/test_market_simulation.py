@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
-from decimal import Inexact, localcontext
+from decimal import DefaultContext, Inexact, localcontext
 from unittest.mock import patch
 
 import pytest
@@ -129,6 +129,13 @@ def test_evaluation_roles_and_precision_remain_explicit(host, evaluation, fold):
     profile = report["records"][0]["market_simulation"]
     assert profile["evaluation"] == evaluation and profile["fold"] == fold
     assert report["records"][0]["held_out_role"] == ("training" if evaluation == "in-sample" else "held-out")
+
+
+def test_the_defaults_of_a_program_do_not_reach_the_calculation(host, monkeypatch):
+    body, files = host.simulation()
+    monkeypatch.setitem(DefaultContext.traps, Inexact, True)  # what every new context starts with
+    _report, assessment = host.assessment(body, files)
+    assert assessment["eligible"], assessment
 
 
 @pytest.mark.parametrize("change", ["control", "missing-profile", "unknown-profile", "downgrade", "performance", "evidence", "precision"])
