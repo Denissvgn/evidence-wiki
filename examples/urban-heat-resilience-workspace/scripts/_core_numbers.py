@@ -119,13 +119,13 @@ _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺−–", "012345
 _FRACTIONS = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"
 # Those that a decimal can be: ½ is 0.5.
 _DECIMAL_FRACTIONS = {
-    sign: Decimal(part.numerator) / part.denominator
+    sign: _ARITHMETIC.divide(part.numerator, part.denominator)
     for sign in _FRACTIONS
     if (part := Fraction(unicodedata.numeric(sign)).limit_denominator(10)).denominator in (2, 4, 5, 8, 10)
 }
 # The others have no end: ⅓ is 0.333... None of them is ever taken for a number that the evidence lacks.
 _ENDLESS_FRACTIONS = {
-    sign: _ARITHMETIC.divide(Decimal(part.numerator), Decimal(part.denominator)).quantize(Decimal("1e-28"))
+    sign: _ARITHMETIC.divide(part.numerator, part.denominator).quantize(Decimal("1e-28"), context=_ARITHMETIC)
     for sign in _FRACTIONS
     if sign not in _DECIMAL_FRACTIONS and (part := Fraction(unicodedata.numeric(sign)).limit_denominator(10))
 }
@@ -451,8 +451,7 @@ def _times_in(text: str) -> _Times:
         if measured:
             lengths.setdefault(measured)
         times = frozenset(
-            Decimal(h * 3600 + m * 60) + Decimal(s or 0)
-            for h, m, s in (_times_of(number) if number.kind != "date" else ())
+            Decimal(_in_seconds(*time)) for time in (_times_of(number) if number.kind != "date" else ())
         )
         if not times:
             last = None
@@ -1154,10 +1153,11 @@ def _composed(match: re.Match[str]) -> Number | None:
             reading = _reading(digits, ".")
             if reading is None or reading[2] or not reading[0] or (not scale and len(digits) == 1):
                 return None
-            size = Decimal(1).scaleb(OPEN_SCALES[scale] if scale else 0)
-            if reading[0] * size >= most:
+            size = Decimal(1).scaleb(OPEN_SCALES[scale] if scale else 0, _ARITHMETIC)
+            amount = _ARITHMETIC.multiply(reading[0], size)
+            if amount >= most:
                 return None
-            value, most = value + reading[0] * size, size
+            value, most = _ARITHMETIC.add(value, amount), size
     if _SIGN_BEFORE.search(text, max(0, start - 2), start) is not None:
         start -= 1
         if text[start] != "+":
@@ -1233,7 +1233,7 @@ def _length_of_time(match: re.Match[str]) -> Iterator[_PerhapsTime]:
         return
     # "1 h 30" is 90 minutes, and "8 Uhr 30" is no length of time.
     timed = match["minutes"] or (match["minute"] and len(match["minute"]) == 2 and match["hours"][1:] != "hr")
-    seconds = first * 3600 + minute * 60 + second if timed else None
+    seconds = _in_seconds(first, minute, second) if timed else None
     times: tuple[_Time, ...] = ()
     if first <= 24:
         time = first, minute, second if match["second"] else None
@@ -1254,7 +1254,7 @@ def _minutes_and_seconds(match: re.Match[str], *, timed: bool = True) -> Iterato
     if not timed:
         times = times[:1] if first <= 24 else ()
     for part in ("first", "only_second") if times else ():
-        yield match.start(part), times, first * 60 + second if timed else None
+        yield match.start(part), times, _in_seconds(0, first, second) if timed else None
 
 
 def _is_of_several(match: re.Match[str]) -> bool:
@@ -1270,11 +1270,17 @@ def _seconds_in(digits: str) -> Decimal | int:
     return int(digits) if digits.isdecimal() else Decimal(_in_ascii(digits).replace(",", "."))
 
 
+def _in_seconds(hours: int, minutes: int, seconds: Decimal | int | None) -> Decimal | int:
+    whole = hours * 3600 + minutes * 60
+    return _ARITHMETIC.add(whole, seconds) if isinstance(seconds, Decimal) else whole + (seconds or 0)
+
+
 def _colon_times(first: int, second: Decimal | int) -> tuple[_Time, ...]:
     """What "3:45" and "3:45.6" are if they are minutes and seconds: that, and the same digits as a time of the day."""
     whole = int(second)
     as_minutes = first // 60, first % 60, second
-    return ((first, whole, None if second == whole else second - whole), as_minutes) if first <= 24 else (as_minutes,)
+    part = None if second == whole else _ARITHMETIC.subtract(second, whole)
+    return ((first, whole, part), as_minutes) if first <= 24 else (as_minutes,)
 
 
 def _digits_of_a_time(match: re.Match[str]) -> Iterator[_PerhapsTime]:
@@ -1820,7 +1826,7 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
             return None
         if seen.value[0] == wanted.value:
             return UNCLEAR if wanted.mark or _is_short_year(seen) else SAME  # "2020 m" is no year
-        if _is_short_year(seen) and _is_year(wanted.text) and wanted.value % 100 == seen.value[0] % 100:
+        if _is_short_year(seen) and _is_year(wanted.text) and int(wanted.value) % 100 == seen.value[0] % 100:
             return UNCLEAR  # 12.03.58 can be in 1958
         return UNCLEAR if any(wanted.value == reading[2] for reading in (seen.value, *seen.others)) else None
     if seen.kind == "time":
@@ -2002,7 +2008,7 @@ def _measures(number: Number) -> list[tuple[str, Decimal, Decimal, int | None]]:
     seconds = number.seconds
     if number.kind == "time":
         hour, minute, second = number.value
-        seconds = hour * 3600 + minute * 60 + (second or 0)
+        seconds = _in_seconds(hour, minute, second)
     if seconds is not None:
         found = [("time", Decimal(0), Decimal(seconds), None)]
         if number.kind == "time" and second is None and ":" in number.text:  # "3:45" can be minutes and seconds

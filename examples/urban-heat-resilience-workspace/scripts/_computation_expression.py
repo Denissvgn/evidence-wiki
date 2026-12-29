@@ -284,7 +284,7 @@ class Evaluator:
                              ast.Mult: self.context.multiply, ast.Div: self.context.divide, ast.Pow: self.context.power}
                 if isinstance(node.op, ast.Pow):
                     exponent = number(right.value)
-                    require(exponent == exponent.to_integral_value() and abs(exponent) <= 32, "computation_power_bound")
+                    require(exponent == exponent.to_integral_value() and exponent.copy_abs() <= 32, "computation_power_bound")
                 return self.numeric(operators[type(node.op)], left, right)
             if isinstance(node, ast.BoolOp):
                 used = []
