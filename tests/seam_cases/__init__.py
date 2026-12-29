@@ -35,6 +35,7 @@ class SeamCase:
 
     ``volatile`` names dotted paths of mapping keys whose values are wall-clock or
     otherwise per-invocation (``"generated_at"``, ``"run_controller.checked_at"``).
+    In a list a number names the place (``"proposals.0.proposed_at"``).
     Each path must be present on both sides and is then blanked before the two
     documents are compared, so a field the seam drops entirely is still caught.
     Declare a path only when it genuinely cannot agree between two invocations.

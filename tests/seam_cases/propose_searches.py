@@ -1,8 +1,8 @@
 """Seam-conformance cases for ``propose_searches.py``.
 
-``propose`` writes, so the command and the seam get a copy of one prepared workspace each. An approval and a rejection
-carry the moment of the decision inside their row, where no field can be declared volatile, so their cases are
-refusals. One refusal comes from another script and has to reach the caller as that script raised it.
+Proposing, approving and rejecting write, so the command and the seam get a copy of one prepared workspace each. What
+each of them records at that moment, a time or an identifier, is declared volatile. One refusal comes from another
+script and has to reach the caller as that script raised it.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ def cases(workspace: Path) -> tuple[SeamCase, ...]:
     script = load_script("seam_case_propose_searches", SCRIPT)
     shared, unknown = str(workspace), "search-of-nobody"
     stored = script.run_propose(shared)["proposals"][0]["proposal_id"]
+    approve_cli, approve_seam = twin_copies(workspace, "approve")
+    reject_cli, reject_seam = twin_copies(workspace, "reject")
     guarded, _unused = twin_copies(workspace, "guarded")
     script.run_approve(guarded, proposal_id=stored, reviewer="Ana")
     _settings(Path(guarded), evidence_usage={"state_id": "host"})
@@ -42,7 +44,22 @@ def cases(workspace: Path) -> tuple[SeamCase, ...]:
             argv=("propose", "--project-root", propose_cli, "--slug", "glacier-depth", "--format", "json"),
             call=lambda module: module.run_propose(propose_seam, question_slugs=["glacier-depth"]),
             expect=SUCCESS,
+            volatile=("proposals.0.proposed_at",),
             note="on twin copies: a second call on one workspace finds the searches stored",
+        ),
+        SeamCase(
+            name="approval_of_a_search",
+            argv=("approve", "--project-root", approve_cli, "--proposal-id", stored, "--reviewer", "Ana", "--format", "json"),
+            call=lambda module: module.run_approve(approve_seam, proposal_id=stored, reviewer="Ana"),
+            expect=SUCCESS,
+            volatile=("proposals.0.approval.approval_id", "proposals.0.approval.approved_at"),
+        ),
+        SeamCase(
+            name="rejection_of_a_search",
+            argv=("reject", "--project-root", reject_cli, "--proposal-id", stored, "--reviewer", "Ana", "--format", "json"),
+            call=lambda module: module.run_reject(reject_seam, proposal_id=stored, reviewer="Ana"),
+            expect=SUCCESS,
+            volatile=("proposals.0.rejection.rejected_at",),
         ),
         SeamCase(
             name="list_shows_what_is_stored",
