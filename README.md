@@ -265,6 +265,15 @@ surface with `evidence-wiki contract`; see the [library API][library-api] for
 operation effects, lifetime and thread-safety rules. Orchestration retains the
 workspace's deployed controller subprocess. The package supplies no HTTP server.
 
+To check the quotes, numbers and citations of a model's text without a workspace,
+use the separate package [`evidence-wiki-core`][core-library]. Its base install has no
+dependencies, and it also runs as a command that reads and writes JSON:
+
+```sh
+python -m pip install evidence-wiki-core
+echo '{"operation": "describe", "request": {}}' | python -m evidence_wiki_core
+```
+
 ## Evidence, Permissions and Assurance
 
 Discovery proposes candidates; acquisition retrieves selected evidence. Their
@@ -411,6 +420,7 @@ with Anthropic Claude also contributing.
 [handoff]: https://github.com/Denissvgn/evidence-wiki/blob/main/workspace-template/docs/orchestrator-handoff.md
 [frameworks]: https://github.com/Denissvgn/evidence-wiki/blob/main/workspace-template/docs/frameworks.md
 [library-api]: https://github.com/Denissvgn/evidence-wiki/blob/main/docs/library-api.md
+[core-library]: https://github.com/Denissvgn/evidence-wiki/blob/main/tools/core-distribution/README.md
 [mcp]: https://github.com/Denissvgn/evidence-wiki/blob/main/workspace-template/docs/mcp-server.md
 [agent-contracts]: https://github.com/Denissvgn/evidence-wiki/blob/main/workspace-template/docs/agent-contracts.md
 [workspace-status]: https://github.com/Denissvgn/evidence-wiki/blob/main/workspace-template/docs/workspace-status.md
