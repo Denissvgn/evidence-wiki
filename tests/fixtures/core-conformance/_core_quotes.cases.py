@@ -171,6 +171,12 @@ norm("form-greek-ypogegrammeni", "\u1f80")
 norm("form-vietnamese-stacked", "\u1ec7")
 norm("form-vietnamese-decomposed", "e\u0323\u0302")
 norm("form-case-and-accent", "\u00c9COLE")
+# More than thirty marks in a row are put in order before NFKC does it, with the same result: a cedilla goes in front of
+# an acute, one sign can hold two marks, and a sign that is no mark ends what is sorted.
+norm("form-many-marks-in-a-row", "a" + "\u0301\u0327" * 16)
+norm("form-many-marks-in-a-row-that-fall-apart", "a" + "\u0344\u0327" * 16 + "b")
+norm("form-many-marks-in-a-row-around-another-sign", "a" + "\u0301\u0327" * 8 + "\u2026" + "\u0301\u0327" * 8)
+norm("form-thirty-marks-in-a-row", "a" + "\u0301\u0327" * 15)
 
 # Line-break hyphenation: a hyphen, optional blanks, one line feed, optional blanks. Only a line feed ends the line.
 HYPHEN_BREAKS = (("plain", "well-\nknown"), ("space-after-hyphen", "well- \nknown"), ("tab-after-hyphen", "well-\t\nknown"),
