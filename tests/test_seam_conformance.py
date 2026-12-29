@@ -227,18 +227,23 @@ def as_refusal(exc: Exception) -> Exception | None:
 
 
 def blank_volatile(document: Any, paths: tuple[str, ...]) -> tuple[Any, list[str]]:
-    """Blank each declared volatile path, reporting any that was not there to blank."""
+    """Blank each declared volatile path, reporting any that was not there to blank. A number is a place in a list."""
     normalized = copy.deepcopy(document)
     missing: list[str] = []
     for path in paths:
-        keys = path.split(".")
-        node = normalized
-        for key in keys[:-1]:
-            node = node.get(key) if isinstance(node, dict) else None
-        if isinstance(node, dict) and keys[-1] in node:
-            node[keys[-1]] = VOLATILE
+        node, spot = normalized, None
+        for key in path.split("."):
+            if spot is not None:
+                node = node[spot]
+            if isinstance(node, dict) and key in node:
+                spot = key
+            elif isinstance(node, list) and key.isdecimal() and int(key) < len(node):
+                spot = int(key)
+            else:
+                missing.append(path)
+                break
         else:
-            missing.append(path)
+            node[spot] = VOLATILE
     return normalized, missing
 
 
@@ -448,6 +453,14 @@ class SeamConformanceTests(unittest.TestCase):
                         self.check_success(enrollment, case, context)
                     else:
                         self.check_refusal(enrollment, case, context)
+
+
+def test_a_changing_field_inside_a_list_is_blanked_or_reported():
+    document = {"rows": [{"at": "09:00", "id": "a"}, {"id": "b"}]}
+    blanked, missing = blank_volatile(document, ("rows.0.at", "rows.1.at", "rows.2.at", "rows.at", "rows.0.id.at"))
+    assert blanked == {"rows": [{"at": VOLATILE, "id": "a"}, {"id": "b"}]}
+    assert missing == ["rows.1.at", "rows.2.at", "rows.at", "rows.0.id.at"]
+    assert document["rows"][0]["at"] == "09:00"
 
 
 def test_unsupported_fixture_does_not_skip_other_seams(monkeypatch):

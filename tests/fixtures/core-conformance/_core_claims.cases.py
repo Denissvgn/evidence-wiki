@@ -473,6 +473,293 @@ for slug, text, words in (
 ):
     quoted(slug, text, words)
 
+def both(slug, text, words):
+    """A quote as the text has it, and the same one with a blank more, which only a normalized form of the text holds."""
+    quoted(slug, text, words)
+    quoted(f"{slug}-normalized", text, words.replace(" ", "  ", 1))
+
+
+# The number of a note stands glued to a word once the tags around it are gone. It cuts nothing, unlike digits that belong
+# to a name, and the power of a unit.
+for slug, text, words in (
+    ("a-note-number-glued-to-a-word", "We found a decline in insects12 in all regions.", "a decline in insects"),
+    ("two-note-numbers-glued-to-a-word", "Numbers were lower in cities1,2.", "Numbers were lower in cities"),
+    ("a-note-number-glued-to-a-russian-word", "Там стало меньше насекомых12 в лесу.", "стало меньше насекомых"),
+    ("a-raised-note-behind-a-long-word", "We used the default parameters¹² in it.", "used the default parameters"),
+    ("a-plain-note-behind-a-word-that-ends-like-a-unit", "We used the default parameters12 in it.",
+     "used the default parameters"),
+    ("a-raised-note-behind-a-word-that-ends-like-a-unit", "We measured the trunk diameter³ of it.",
+     "measured the trunk diameter"),
+    ("a-note-behind-a-german-word-that-ends-like-a-unit", "Sie prüften alle Parameter¹ der Studie.",
+     "Sie prüften alle Parameter"),
+    ("a-note-behind-a-french-word-that-ends-like-a-unit", "On a vu tous les paramètres¹² ici.",
+     "a vu tous les paramètres"),
+    ("a-note-behind-a-russian-word-that-ends-like-a-unit", "Мы видели много параметров12 модели.",
+     "видели много параметров"),
+    ("a-note-too-large-for-a-power-behind-a-unit", "We walked for 12 miles¹² there.", "We walked for 12 miles"),
+    ("a-note-behind-a-second-that-is-no-unit", "They were gone within a second² there.", "gone within a second"),
+    ("cut-digit-that-belongs-to-a-short-name", "This is how the CO2 level rose.", "This is how the CO"),
+    ("cut-number-with-a-point-behind-a-name", "We saw it in version1.5 of them.", "We saw it in version"),
+    ("cut-four-digits-behind-a-name", "We used the sample1234 in it.", "We used the sample"),
+    ("cut-plain-power-of-a-unit", "An area of 3 metres2 was used.", "An area of 3 metres"),
+    ("cut-plain-power-of-a-spanish-unit", "Mide unos 5 centímetros2 en todo.", "Mide unos 5 centímetros"),
+    ("cut-power-of-a-portuguese-unit", "São 5 quilômetros² de terra.", "São 5 quilômetros"),
+    ("cut-plain-power-of-a-russian-unit", "Тут всего 5 километров2 земли.", "Тут всего 5 километров"),
+    ("cut-power-of-a-second", "It fell at 9.8 metres per second² there.", "9.8 metres per second"),
+    ("cut-plain-power-of-a-second", "It fell at 9.8 metres per second2 there.", "9.8 metres per second"),
+    ("cut-power-of-a-german-second", "Es fiel mit 9,8 Metern pro Sekunde² herab.", "9,8 Metern pro Sekunde"),
+    ("cut-negative-power-of-a-unit", "The forcing was 2.7 W m⁻² in all.", "forcing was 2.7 W m"),
+    ("cut-negative-power-with-a-minus-sign", "The forcing was 2.7 W m\u22122 in all.", "forcing was 2.7 W m"),
+    ("cut-negative-power-behind-a-caret", "It has 10 cm^-3 of them.", "It has 10 cm"),
+    ("cut-power-of-a-letter-behind-a-caret", "The value of R^2 was high in it.", "The value of R"),
+    ("a-note-behind-a-caret", "All of the insects^12 fell there.", "All of the insects"),
+    ("a-note-in-brackets-behind-a-caret", "It has declined since 2019^[3]^ in all.", "It has declined since 2019"),
+    ("a-note-behind-a-single-quotation-mark", "He named ‘the crisis of 1848’¹² in it.", "the crisis of 1848"),
+    ("a-note-behind-a-decade", "It was so in the 1990s³ and later.", "It was so in the 1990s"),
+    ("cut-charge-of-an-ion", "The levels of Ca²⁺ fell there.", "The levels of Ca"),
+    # It also stands in front of a word. The mass of an isotope is none, and neither is the number that starts a name.
+    ("a-raised-note-in-front-of-a-word", "¹Excludes people in care homes.", "Excludes people in care homes"),
+    ("a-raised-note-in-front-of-a-word-inside-a-line", "Notes: ¹As of May they are out.", "As of May they are out"),
+    ("a-raised-note-in-front-of-a-number", "¹2019 data are not final yet.", "2019 data are not final"),
+    ("a-raised-note-in-front-of-an-article", "¹A total of 12 people came by.", "A total of 12 people"),
+    ("a-raised-note-in-front-of-a-russian-letter", "¹В 2019 году их стало больше.", "В 2019 году их стало"),
+    ("two-raised-digits-in-front-of-a-short-word", "¹²In 2019 there were more of them.", "In 2019 there were more"),
+    ("a-plain-note-that-starts-a-text", "1Excludes people in care homes.", "Excludes people in care homes"),
+    ("a-plain-note-that-starts-a-line", "Totals\n12Excludes people in care homes.", "Excludes people in care homes"),
+    ("cut-number-that-starts-a-name", "3D printing is used in all of it.", "D printing is used"),
+    ("cut-mass-of-carbon", "The ¹⁴C dating shows an age.", "C dating shows an age"),
+    ("cut-mass-of-helium", "The ³He level shows an age.", "He level shows an age"),
+):
+    both(slug, text, words)
+
+# Plain digits behind a year and its full stop may be the number of a note or the decimals of an amount. What stands around
+# them tells which they are, and leaves a doubt where they seem to be a note.
+SINCE = "The area has declined since 2019.13 However, more is known."
+POWER_PLANTS = "The plants produce 1850.5 MW of power."
+for slug, text, words in (
+    ("may-cut-note-number-behind-a-year", SINCE, "has declined since 2019"),
+    ("may-cut-note-number-behind-a-year-and-its-full-stop", SINCE, "has declined since 2019."),
+    ("may-cut-note-number-behind-a-year-ends-the-text", "The area has declined since 2019.13", "has declined since 2019"),
+    ("may-cut-note-number-behind-a-year-ends-a-paragraph", "It declined since 2019.13\n\nmore than ever.",
+     "It declined since 2019"),
+    ("may-cut-note-number-in-front-of-a-heading", "It declined since 2019.13\n## Results", "It declined since 2019"),
+    ("may-cut-note-number-in-front-of-a-quotation-mark", "It declined since 2019.13 “We need more,” he said.",
+     "It declined since 2019"),
+    ("may-cut-note-number-behind-an-early-year", "They were free in 1776.13 However, the war went on.",
+     "They were free in 1776"),
+    ("may-cut-note-number-behind-a-date", "It fell until the 5.10.2019.13 More is known.", "until the 5.10.2019"),
+    ("may-cut-note-number-behind-a-date-and-its-full-stop", "It fell until the 5.10.2019.13 More is known.",
+     "until the 5.10.2019."),
+    ("may-cut-note-number-behind-a-russian-year", "Число падает с 2019.13 Однако известно больше.", "Число падает с 2019"),
+    ("cut-amount-in-front-of-a-small-letter", "It costs us 1999.95 euros in all.", "It costs us 1999"),
+    ("cut-amount-with-its-full-stop", "It costs us 1999.95 euros in all.", "It costs us 1999."),
+    ("cut-amount-in-front-of-a-scale-word", "Output reached 1850.5 Million tonnes.", "Output reached 1850"),
+    ("cut-amount-in-front-of-a-currency-code", "It costs us 1999.95 EUR in all.", "It costs us 1999"),
+    ("cut-amount-in-front-of-a-currency", "The mean fee was 1850.50 Euro there.", "The mean fee was 1850"),
+    ("cut-amount-in-front-of-a-currency-and-its-country", "The mean fee was 1850.50 US dollars there.",
+     "The mean fee was 1850"),
+    ("cut-amount-in-front-of-a-unit-with-capitals", POWER_PLANTS, "The plants produce 1850"),
+    ("cut-amount-with-its-full-stop-in-front-of-a-unit", POWER_PLANTS, "The plants produce 1850."),
+    ("cut-amount-behind-a-currency-sign", "It costs us $2019.13 In all it is more.", "It costs us $2019"),
+    ("cut-amount-behind-a-currency-code", "The mean fee was EUR 1999.95\nPayment is due.", "mean fee was EUR 1999"),
+    ("cut-amount-behind-an-abbreviated-currency", "The mean fee is Fr. 1850.50 For all of it.",
+     "The mean fee is Fr. 1850"),
+    ("cut-amount-behind-a-colon", "The fee in all: 1999.95\nIt is due.", "The fee in all: 1999"),
+    ("cut-amount-alone-in-its-line", "The fee in all\n1999.95\nIt is due.", "The fee in all\n1999"),
+    ("cut-amount-with-a-tolerance", "The hill is 1850.5 ± 3 high.", "The hill is 1850"),
+    ("cut-amount-with-its-error-in-brackets", "The methane rose to 1922.5 [±3.3] ppb.", "The methane rose to 1922"),
+    ("cut-amount-in-front-of-a-bracket", "The intake was 1850.5 (SD 320.4) kcal.", "The intake was 1850"),
+    ("cut-amount-in-front-of-another-one", "The two of them are 1850.5 1900.2 in all.", "The two of them are 1850"),
+    ("cut-amount-in-a-script-without-capitals", "यह सब 1850.5 रुपये का है।", "यह सब 1850"),
+):
+    both(slug, text, words)
+
+# A hyphen joins what stands on both sides of it to one word. A dash does not.
+COVID = "In May the COVID-19 deaths fell."
+RISK = "They took the risk—smokers had a lower risk."
+for slug, text, words in (
+    ("cut-behind-the-hyphen-of-a-word", "All non-smokers had a lower risk.", "smokers had a lower risk"),
+    ("cut-behind-the-typographic-hyphen-of-a-word", "All non\u2010smokers had a lower risk.", "smokers had a lower risk"),
+    ("cut-behind-the-fixed-hyphen-of-a-word", "All non\u2011smokers had a lower risk.", "smokers had a lower risk"),
+    ("cut-behind-the-hyphen-of-a-russian-word", "Кто-то из больных умер в мае.", "то из больных умер"),
+    ("cut-in-front-of-the-hyphen-of-a-word", "It is the well-known one of them.", "It is the well"),
+    ("cut-number-behind-the-hyphen-of-a-name", COVID, "19 deaths fell"),
+    ("cut-in-front-of-the-hyphen-of-a-name", COVID, "In May the COVID"),
+    ("cut-behind-the-hyphen-that-a-quote-ends-with", COVID, "In May the COVID-"),
+    ("cut-number-in-front-of-a-hyphen-and-a-word", "They follow a 5-year plan there.", "They follow a 5"),
+    ("an-em-dash-in-front-of-a-word", RISK, "smokers had a lower risk"),
+    ("an-em-dash-behind-a-word", RISK, "They took the risk"),
+    ("an-en-dash-between-two-words", "They took the risk–smokers had a lower risk.", "smokers had a lower risk"),
+    ("two-hyphens-between-two-words", "They took the risk--smokers had a lower risk.", "smokers had a lower risk"),
+    ("cut-behind-the-en-dash-of-a-prefix", "It is a non–small cell lung cancer.", "small cell lung cancer"),
+    ("cut-behind-the-en-dash-of-a-prefix-and-a-name", "The pre–COVID-19 levels were lower.", "COVID-19 levels were lower"),
+    ("cut-word-behind-a-hyphen-that-ends-a-line", "All non-\nsmokers had a lower risk.", "smokers had a lower risk"),
+    ("cut-number-behind-a-hyphen-that-ends-a-line", "In May the COVID-\n19 deaths fell.", "19 deaths fell"),
+    ("a-dash-that-ends-a-line", "They took the risk—\nsmokers had a lower risk.", "smokers had a lower risk"),
+    # A soft hyphen inside a word is no end of the word.
+    ("cut-behind-a-soft-hyphen", "The drug was in\u00adeffective in mice.", "effective in mice"),
+    ("cut-in-front-of-a-soft-hyphen", "The drug was in\u00adeffective in mice.", "The drug was in"),
+):
+    both(slug, text, words)
+# This one stands for a word that comes later.
+quoted("a-hyphen-in-front-of-a-blank", "Die Ein- und Ausfuhr sank im Mai.", "Die Ein- und Ausfuhr")
+both("a-hyphen-in-front-of-and", "Die Ein-\nund Ausfuhr sank im Mai.", "und Ausfuhr sank im Mai")
+
+# A percent or scale word belongs to its number, also with a note behind it and with the end of a line in it.
+for slug, text, words in (
+    ("cut-scale-word-with-a-raised-note", "The plan cost 5 million¹ in May.", "The plan cost 5"),
+    ("cut-scale-word-with-a-plain-note", "The plan cost 5 million12 in May.", "The plan cost 5"),
+    ("cut-percent-word-with-a-raised-note", "The prices rose by 5 percent¹ in May.", "The prices rose by 5"),
+    ("cut-percent-word-of-two-lines", "The prices rose by 5 per\ncent in May.", "The prices rose by 5"),
+    ("cut-percent-word-on-the-next-line", "The prices rose by 5 \npercent in May.", "The prices rose by 5"),
+    ("a-scale-word-without-its-note", "The plan cost 5 million¹ in May.", "The plan cost 5 million"),
+):
+    both(slug, text, words)
+quoted("a-capital-word-behind-an-empty-line-is-no-scale-word", "It was in 2005\n\nMillion is the name of a town.",
+       "It was in 2005")
+
+# So does a sign directly in front of it, of its currency or of its decimal point, and a plus sign behind it.
+for name, sign in (("less-than", "<"), ("more-than", ">"), ("at-most", "≤"), ("at-least", "≥"), ("about", "≈"),
+                   ("tilde", "~"), ("plus-minus", "±"), ("caret", "^"), ("less-than-or-equal", "<=")):
+    both(f"cut-sign-in-front-{name}", f"It was seen in {sign}1% of patients.", "1% of patients")
+NIGHT = "5 degrees at night"
+for slug, text, words in (
+    ("cut-raised-minus", "It was \u207b5 degrees at night.", NIGHT),
+    ("cut-typographic-hyphen-as-a-minus", "It was \u20105 degrees at night.", NIGHT),
+    ("cut-fixed-hyphen-as-a-minus", "It was \u20115 degrees at night.", NIGHT),
+    ("cut-minus-behind-an-opening-quotation-mark", 'He wrote "-5 degrees at night" down.', NIGHT),
+    ("cut-minus-in-front-of-a-leading-point", "We found r = −.45, p < .001.", ".45, p < .001"),
+    ("cut-minus-currency-sign-and-leading-point", "The value fell by -$.45 in May.", ".45 in May"),
+    ("cut-minus-behind-a-currency-sign", "It cost $-5 million in May.", "5 million in May"),
+    ("cut-less-than-in-front-of-a-leading-point", "We found p <.05 in all tests.", ".05 in all tests"),
+    ("cut-tilde-in-front-of-a-currency-sign", "It cost about ~$5 in all of May.", "$5 in all of May"),
+    ("cut-tilde-and-currency-sign", "It cost about ~$5 in all of May.", "5 in all of May"),
+    ("cut-percent-sign-in-front", "Enflasyon %12,5 olarak durdu.", "12,5 olarak durdu"),
+    ("cut-minus-behind-an-abbreviation", "The min.-20 °C of the night was low.", "20 °C of the night"),
+    ("cut-arabic-percent-sign", "The share was 5٪ in May of it.", "The share was 5"),
+    ("cut-plus-sign-behind-a-number", "People aged 65+ were asked.", "People aged 65"),
+    ("an-arrow-in-front-of-a-number", "They wrote ->5 people came in all.", "5 people came in all"),
+    ("marks-of-struck-out-text-around-a-number", "They wrote ~~5 people~~ in all.", "5 people"),
+    ("a-tag-in-front-of-a-number", "They wrote <b>5 people</b> in all.", "5 people"),
+    # What stands in front of a dash decides whether it is a minus sign.
+    ("a-range-with-degree-signs", "Models give a warming of 5°–10°C by then.", "10°C by then"),
+    ("a-range-with-currency-signs", "Tickets kosten 5€–10€ pro Person.", "10€ pro Person"),
+    ("a-range-with-currency-signs-and-blanks", "Tickets kosten 5 €–10 € pro Person.", "10 € pro Person"),
+    ("a-range-behind-an-abbreviation", "It is open 9 a.m.–5 p.m. on weekdays.", "5 p.m. on weekdays"),
+    ("a-range-of-ordinals", "Die Messe ist vom 5.–10. Mai dort.", "10. Mai dort"),
+    ("a-range-behind-a-quotation-mark", 'In all "5"-10 people came by.', "10 people came by"),
+    ("a-range-behind-bold-marks", "In all **5**–10 people came by.", "10 people came by"),
+    ("an-em-dash-in-front-of-a-number", "El pueblo —12 kilómetros al norte— es bello.", "12 kilómetros al norte"),
+    ("two-hyphens-in-front-of-a-number", "It is a town--5 miles from the coast.", "5 miles from the coast"),
+    ("cut-minus-behind-a-hyphen", "Growth was --3.1% in all of May.", "3.1% in all of May"),
+    ("cut-minus-behind-the-dash-of-a-range", "The odds fell (95% CI \u22120.52\u2013-0.11) in it.", "0.11) in it"),
+    ("cut-in-a-range-with-two-hyphens", "It was about 5--10% of all of them.", "10% of all of them"),
+    ("may-cut-in-front-of-two-hyphens", "It was about 5--10% of all of them.", "It was about 5"),
+    ("cut-minus-behind-two-hyphens", "The odds fell (95% CI -0.52--0.11) in it.", "0.11) in it"),
+    ("cut-minus-behind-three-hyphens", "The odds fell (95% CI -0.52---0.11) in it.", "0.11) in it"),
+    ("may-cut-in-front-of-three-hyphens", "The change was -0.52---0.11 in it.", "The change was -0.52"),
+    ("cut-minus-behind-a-percent-sign-and-hyphens", "The odds fell (95% CI -5.2%---1.1%) in it.", "1.1%) in it"),
+    ("cut-minus-behind-a-degree-sign-and-hyphens", "It was kept at -20°C--80°C in it.", "80°C in it"),
+    ("cut-power-behind-a-power-and-hyphens", "It had 10²--10³ cells in it.", "10³ cells in it"),
+    ("a-line-of-hyphens-in-front-of-a-number", "It was so\n-----\n5 people died there.", "5 people died there"),
+    ("cut-factor-in-front-of-a-bullet-sign", "We counted 1.2 ∙ 10⁶ cells in it.", "We counted 1.2"),
+    ("cut-power-behind-a-bullet-sign", "We counted 1.2 ∙ 10⁶ cells in it.", "10⁶ cells in it"),
+    ("cut-raised-digits-behind-a-quotation-mark", "The ‘¹⁴C dating’ shows an age.", "C dating"),
+    ("cut-raised-digits-and-hyphen-behind-a-quotation-mark", "The ‘¹⁴-C dating’ shows an age.",
+     "C dating"),
+    ("cut-in-front-of-a-raised-digit-inside-a-name", "The 5-HT²A receptor was blocked.", "The 5-HT"),
+    ("cut-behind-a-raised-digit-inside-a-name", "The 5-HT²A receptor was blocked.", "A receptor was blocked"),
+    # A point in front of a digit belongs to the number, unless it ends what stands in front of it.
+    ("cut-behind-a-leading-point", "The rate rose .5 percent in May.", "5 percent in May"),
+    ("a-full-stop-behind-a-bracket", "More is known (see Table 2).15 patients died.", "15 patients died"),
+    ("a-full-stop-behind-a-percent-sign", "It rose by 5%.15 patients died.", "15 patients died"),
+    ("a-full-stop-behind-a-quotation-mark", "He called it “safe”.15 patients died in May.", "15 patients died"),
+    # Between two digits these are decimal or thousands signs, too. A Japanese dot can also part a list.
+    ("cut-behind-a-middle-dot", "Mortality fell by 2·4% in 2019.", "4% in 2019"),
+    ("cut-in-front-of-a-middle-dot", "Mortality fell by 2·4% in 2019.", "Mortality fell by 2"),
+    ("cut-behind-a-dot-operator", "Mortality fell by 2\u22194% in 2019.", "4% in 2019"),
+    ("cut-behind-a-full-width-full-stop", "The price rose by 2．4% in 2019.", "4% in 2019"),
+    ("cut-behind-a-full-width-comma", "In all 1，200 patients took part.", "200 patients took part"),
+    ("cut-behind-an-arabic-decimal-sign", "In all ۲٫۴ degrees were seen.", "۴ degrees were seen"),
+    ("cut-behind-an-arabic-thousands-sign", "In all ١٬٢٠٠ patients came.", "٢٠٠ patients came"),
+    ("cut-behind-an-apostrophe-as-decimal-sign", "El paro subió un 2'4% en mayo.", "4% en mayo"),
+    ("may-cut-behind-a-japanese-dot", "The price rose by 2・4% in 2019.", "4% in 2019"),
+):
+    both(slug, text, words)
+
+# A number and what it is multiplied with are one number, and so are a number and its power. A dot between two numbers is a
+# product only in front of a power of ten.
+TILES = "We used tiles of 3 × 4 cm in it."
+CELLS = "We counted 1.2 × 10⁶ cells in it."
+FEW = "We counted 1.2 × 10\u22126 of them in it."
+for slug, text, words in (
+    ("cut-in-front-of-a-power-of-ten", CELLS, "We counted 1.2"),
+    ("cut-behind-the-factor-of-a-power-of-ten", CELLS, "10⁶ cells in it"),
+    ("a-number-with-its-power-of-ten", CELLS, "counted 1.2 × 10⁶ cells"),
+    ("cut-in-front-of-a-letter-and-a-power-of-ten", "We counted 1.2 x 10^6 cells in it.", "We counted 1.2"),
+    ("cut-in-front-of-a-dot-and-a-power-of-ten", "We counted 1.2·10⁶ cells in it.", "We counted 1.2"),
+    ("cut-in-front-of-asterisks-and-a-power-of-ten", "We counted 1.2*10**6 cells in it.", "We counted 1.2"),
+    ("cut-in-front-of-a-flat-power-of-ten", FEW, "We counted 1.2"),
+    ("cut-behind-the-factor-of-a-flat-power-of-ten", FEW, "10\u22126 of them"),
+    ("cut-in-front-of-a-power-of-ten-behind-a-bracket", "We saw (1.2 ± 0.3) × 10⁶ cells in it.", "We saw (1.2 ± 0.3)"),
+    ("cut-in-front-of-a-factor", TILES, "We used tiles of 3"),
+    ("cut-behind-a-factor", TILES, "4 cm in it"),
+    ("cut-in-front-of-a-power-that-lost-its-sign", "We counted 1.2 × 106 cells in it.", "We counted 1.2"),
+    ("cut-in-front-of-a-formula-sign", "We counted 1.2 \\times 10^6 cells in it.", "We counted 1.2"),
+    ("cut-in-front-of-a-russian-letter-as-sign", "Всего было 1,2 х 10¹² клеток.", "Всего было 1,2"),
+    ("a-dot-that-parts-two-things", "It was 28 December 2026 · 12 minutes to read", "It was 28 December 2026"),
+    ("cut-behind-a-caret", "The hole has 10^6 solar masses.", "6 solar masses"),
+    ("cut-in-front-of-two-asterisks", "The hole has 10**6 solar masses.", "The hole has 10"),
+    ("cut-in-front-of-a-letter-as-power", "There are 2^n of them in all.", "There are 2"),
+):
+    both(slug, text, words)
+
+# A quote with a plain digit where the text has a raised or lowered one says another number: 10⁶ is not 106. That holds in
+# both directions beside a digit and behind the point of a number, and not beside letters or behind a year.
+POWER = "There were 10⁶ cells in it."
+MOLAR = "A dose of 10⁻⁶ M was used."
+AGE = "The mean age was 45.¹³ However, more is known."
+for slug, text, words in (
+    ("a-power-quoted-as-it-is", POWER, "10⁶ cells in it"),
+    ("a-power-retyped-with-plain-digits", POWER, "106 cells in it"),
+    ("a-plain-number-quoted-as-a-power", "There were 106 cells in it.", "10⁶ cells in it"),
+    ("a-raised-minus-quoted-as-it-is", MOLAR, "a dose of 10⁻⁶ M"),
+    ("a-raised-minus-retyped", MOLAR, "10\u22126 M was used"),
+    ("a-minus-quoted-as-a-raised-one", "A dose of 10\u22126 M was used.", "10⁻⁶ M was used"),
+    ("a-raised-digit-in-front-of-a-number-retyped", "There were ¹12 people in all.", "112 people in all"),
+    ("a-lowered-digit-in-front-of-a-number-retyped", "The log₁₀2 of it is small.", "log102 of it is"),
+    ("a-lowered-digit-behind-a-number-retyped", "It is given in base 101₂ here.", "given in base 1012"),
+    ("cut-lowered-digit-behind-a-number", "It is given in base 101₂ here.", "given in base 101"),
+    ("a-lowered-digit-behind-letters-retyped", "The CO₂ level rose in May.", "CO2 level rose in May"),
+    ("lowered-digits-with-a-point-retyped", "The PM₂.₅ level rose in May.", "PM2.5 level rose in May"),
+    ("plain-digits-with-a-point-quoted-as-lowered-ones", "The PM2.5 level rose in May.", "PM₂.₅ level rose in May"),
+    ("a-note-behind-a-word-retyped", "All insects¹² fell there.", "insects12 fell there"),
+    ("a-note-behind-a-year-and-its-full-stop-retyped", "It declined since 2019.¹³ However, more is known.",
+     "declined since 2019.13 However"),
+    ("a-note-behind-a-year-retyped", "Cases rose in 2019¹³ and after.", "rose in 201913 and"),
+    ("a-note-behind-a-number-and-its-full-stop-retyped", AGE, "mean age was 45.13"),
+    ("a-note-behind-a-number-retyped-with-the-next-word", AGE, "mean age was 45.13 However"),
+    ("a-note-behind-a-number-and-a-comma-retyped", "The mean age was 45,¹³ which is low.", "mean age was 45,13"),
+    ("a-decimal-quoted-as-a-note", "The mean age was 45.13 However, more is known.", "mean age was 45.¹³"),
+    ("a-note-behind-an-amount-retyped", "The fee was $2019.¹³ However, more is known.", "The fee was $2019.13"),
+    ("a-number-in-front-of-its-full-stop-and-a-note", AGE, "mean age was 45"),
+    ("a-number-and-its-full-stop-in-front-of-a-note", AGE, "mean age was 45."),
+    ("a-number-with-its-full-stop-and-its-note", AGE, "mean age was 45.¹³"),
+    ("cut-inside-a-note", AGE, "mean age was 45.¹"),
+    ("a-power-at-another-place-of-the-quote", "It was 106 and 10⁶ there.", "10⁶ and 106 there"),
+    ("a-power-retyped-beside-the-plain-number", "There were 10⁶ cells. Later there were 106 cells.",
+     "there were 106 cells"),
+    ("a-note-and-a-stop-in-front-of-another", "The authors¹² saw that it rose in 2019¹³ and after.",
+     "The authors¹² saw that it rose in 2019"),
+    ("a-retyped-note-and-a-stop-in-front-of-another", "The authors¹² saw that it rose in 2019¹³ and after.",
+     "The authors12 saw that it rose in 2019"),
+):
+    both(slug, text, words)
+
+# Two dashes that each end a line, and a word that goes on in the next one.
+quoted("dashes-that-end-lines-hide-no-cut", "—\n–\n\nIt was mea-\nsured in a2 people here.", "measured in a")
+quoted("a-dash-that-ends-a-line-hides-no-note", "—\n\nIt was mea-\nsured in insects12 here.", "measured in insects")
+
 # Quotes of too few words.
 quoted("short", TEAM, "Two teams")
 quoted("short-number", TEAM, "48")
@@ -573,11 +860,38 @@ for slug, cut, rest, words in (
     ("digit-behind-many-amounts-with-a-minus-and-a-blank", "-€ 12 -US$ 12 -USD 12 -CHF\u00a012 -NZ$\u202f12 ",
      "then 12 is it", "12"),
     ("code-amount-behind-many-with-a-minus", "-USD 12 ", "then USD 12 was paid", "USD 12"),
+    ("word-with-a-note-number-behind-many-longer-words", "insects ", "all insect12 fell", "insect"),
+    ("word-with-a-note-number-behind-many-names", "insects12a ", "all insects12 fell", "insects"),
+    ("year-with-a-note-number-behind-many-amounts", "in 2019.5 km ", "in 2019.13 However", "in 2019"),
+    ("year-with-a-note-number-behind-many-amounts-normalized", "in 2019.5 km ", "in 2019.13 However", "IN 2019"),
+    ("year-and-full-stop-with-a-note-number-behind-many-amounts", "2019.5 km, ", "since 2019.13 However", "2019."),
+    ("number-behind-many-with-a-leading-point", ".5 percent, ", "then 5 percent", "5 percent"),
+    ("point-and-number-behind-many-with-a-minus", "−.45 or ", "then .45 is it", ".45"),
+    ("number-behind-many-with-a-sign", "<1% ~1% ≥1% ", "then 1% is it", "1%"),
+    ("number-behind-many-with-a-middle-dot", "2·4 ", "then 4 is it", "4"),
+    ("word-behind-many-hyphens", "non-smokers ", "the smokers", "smokers"),
+    ("word-in-front-of-a-dash-behind-many-hyphens", "risk-takers ", "the risk—takers", "risk"),
+    ("word-before-a-dash-behind-many-hyphens-normalized", "risk-takers ", "the risk—takers", "RISK"),
+    ("word-behind-many-soft-hyphens", "in\u00adeffective ", "an effective drug", "effective"),
+    ("word-in-front-of-many-soft-hyphens", "in\u00adeffective ", "it is in it", "in"),
+    ("number-behind-many-with-a-power-of-ten", "1.2 × 10⁶ ", "then 1.2 is it", "1.2"),
+    ("power-behind-many-with-a-factor", "1.2 × 10⁶ ", "then 10⁶ is it", "10⁶"),
+    ("power-behind-many-plain-numbers", "106 cells, ", "or 10⁶ cells then", "10⁶  cells"),
+    ("plain-number-behind-many-powers", "10⁶ cells, ", "or 106 cells then", "106  cells"),
+    ("word-and-number-behind-many-and-another-number", "insects1 fells, ", "insects2 fell, insects1 fell too",
+     "insects1 fell"),
+    ("bracket-behind-many-with-a-power-of-ten", "(1.2 ± 0.3) × 10⁶ ", "then (1.2 ± 0.3) is it", "(1.2 ± 0.3)"),
+    ("hyphen-at-the-end-behind-many-hyphens", "risk-takers ", "the risk- or loss-takers", "risk-"),
 ):
     quoted(slug, cut * 5 + rest, words)
 for slug, cut, words in (
     ("cut-at-every-one-of-many-places", "x1 ", "1"),
     ("cut-at-every-one-of-many-places-with-accents", "e\u0301 ", "e"),
+    ("cut-at-every-one-of-many-amounts-normalized", "in 2019.5 km ", "IN 2019"),
+    ("cut-at-every-one-of-many-hyphens-normalized", "risk-takers ", "RISK"),
+    ("cut-at-every-one-of-many-powers-of-ten-normalized", "of 1.2 × 10⁶ ", "of  1.2"),
+    ("a-note-at-every-one-of-many-years", "2019¹³ ", "2019"),
+    ("a-power-retyped-at-every-one-of-many-places", "10⁶ cells, ", "106  cells"),
 ):
     quoted(slug, cut * 6, words)
 
@@ -624,6 +938,12 @@ at("quote-only-cut-elsewhere-is-not-found-at-the-location", "efficient pump", {"
 at("quote-only-cut-elsewhere-is-not-found-in-the-given-part", "efficient pump", {"hint": "One"}, complete=False)
 quoted("quote-only-a-cut-number-elsewhere-is-not-found-at-the-location", "# One\nNo figures.\n# Two\nWe saw 312 birds there.",
        "12 birds there", {"hint": "One"})
+COUNTS = "# Counts\nThere were 10⁶ cells in it.\n# Other\nThere were 106 cells in it.\n"
+at("a-power-retyped-in-the-named-section", "There were 106 cells", {"hint": "Counts"}, COUNTS)
+at("a-plain-number-in-the-named-section", "There were 106 cells", {"hint": "Other"}, COUNTS)
+NOTED = "# Text\nInsects declined in all\nforests12 of it.\n# Costs\nThe fee was\n1999.95 euros.\n"
+at("a-note-number-in-the-named-section", "insects declined in all forests", {"hint": "Text"}, NOTED)
+at("cut-amount-in-the-named-section", "the fee was 1999", {"hint": "Costs"}, NOTED)
 at("quote-nowhere-with-a-location", "a quite different text", {"hint": "One"})
 at("quote-only-cut-at-the-location", "efficient pump", {"hint": "Two"})
 at("no-such-heading", RATE, {"hint": "Three"})
@@ -1496,9 +1816,13 @@ for slug, location in (("quote-not-in-the-given-part", None), ("location-not-in-
 
 
 CASES.unreached(
-    ("return None", 10),
+    ("return None", 15),
     "unreachable: _neutral lets only names, whole numbers, + - * /, a leading minus and parentheses through, so "
     "the parser builds no other kind of node",
+)
+CASES.unreached(
+    'return "".join(_ranges_of_marks())',
+    "unreachable: no input of check_claims asks for it, only the scripts for passages and proposed searches do",
 )
 
 

@@ -457,13 +457,15 @@ quote more of the text.
     minus sign or a hyphen, `<`, `>`, `≤`, `≥`, `≈`, `~`, `±`, `^`, or `%` as in
     "%12,5": "1% of patients" from "<1% of patients";
   - a `+` directly behind it: "65" from "65+";
-  - its power: "10" from "10⁶";
+  - its power: "10" from "10⁶". Raised digits behind a number other than 10 and
+    the single digits may be a power or a note, so "12" from "12⁶" stays
+    `verified`, and `claim_checks` says `quote_may_cut_number`;
   - the other side of a product: "3" and "4 cm" from "3 × 4 cm", "1.2" and "10⁶
     cells" from "1.2 × 10⁶ cells", "(1.2 ± 0.3)" from "(1.2 ± 0.3) × 10⁶". The
     signs are `×`, `\times` and an `x` between two blanks. In front of a power
     of ten they are also `·`, `∙`, `⋅`, `*`, `\cdot` and any other `x`: "2026 ·
     12 min read" is no product;
-  - a raised or lowered digit behind a digit: "101" from "101₂".
+  - a lowered digit behind it: "101" from "101₂".
 - A quote cuts a word (`word`) if it leaves out
   - some of its letters, or a digit that is glued to it: "CO" from "CO2";
   - what a hyphen joins to it: "smokers" from "non-smokers", "19 deaths" from
@@ -483,8 +485,9 @@ quote more of the text.
   directly beside a digit or behind the point of a number, in both directions:
   "106 cells" from "10⁶ cells", "10⁶ cells" from "106 cells", "112" from "¹12",
   "log102" from "log₁₀2", "10−6" from "10⁻⁶" and "45.13" from "45.¹³ However"
-  are `quote_cut` (`number`). Elsewhere it changes nothing: "CO2" and "CO₂", and
-  behind a year and its full stop "2019.13" and "2019.¹³".
+  are `quote_cut` (`number`). Elsewhere it changes nothing: "CO2" and "CO₂",
+  "PM2.5" and "PM₂.₅", and behind a year and its full stop "2019.13" and
+  "2019.¹³", but not behind an amount such as "$2019."
 - This shows on records of PDF files, which hold "106" where the paper prints
   10⁶. The record is what is checked, and a quote must not repair it silently:
   quote what the record says. Where the record is wrong, a person corrects the
@@ -493,11 +496,12 @@ quote more of the text.
   what it belongs to. These digits are read as one:
   - raised digits behind a word or number: "insects¹²", "45.¹³ However". Behind
     10, a single digit and a single letter they are a power, and behind a unit
-    if they start with 2, 3 or 4: "5 km²". "5 km¹" and "the 1990s³" have a note.
-    They belong to a formula or a name in "CO²", "NH³" and "5-HT²A". Directly
-    behind another number `claim_checks` says `quote_may_cut_number`. They are a
-    note as well behind the quotation mark that closes a number: "‘the crisis of
-    1848’¹²";
+    if they start with 2, 3 or 4: "5 km²". "5 km¹" and "the 1990s³" have a note,
+    and so has "within a second²", because a second is a unit only behind "per"
+    or `/`. They belong to a formula or a name in "CO²", "NH³" and "5-HT²A".
+    Directly behind another number `claim_checks` says `quote_may_cut_number`.
+    They are a note as well behind the quotation mark that closes a number:
+    "‘the crisis of 1848’¹²";
   - one to three plain digits behind a word of four or more letters:
     "insects12". Behind a unit the same holds for them as for raised ones;
   - a number behind `^`, if neither a number, a unit nor a single letter is in
@@ -508,24 +512,27 @@ quote more of the text.
     text comes next: "since 2019.13 However". They may be decimals all the same,
     so `claim_checks` says `quote_may_cut_number`. In front of anything else
     they are decimals, for example a small letter, a number, a bracket, a
-    currency or a unit such as MW: "1850" from "1850.5 (Table 2)" is cut. So
-    they are if a currency, a colon, `|` or `=` stands in front of the year, or
-    if both stand alone in their line, as in a table;
+    currency, a scale word such as "Million" or a unit such as MW: "1850" from
+    "1850.5 (Table 2)" is cut. So they are if a currency, a colon, `|` or `=`
+    stands in front of the year, or if both stand alone in their line, as in a
+    table;
   - raised digits in front of a number or a word: "¹Excludes people", "¹In
     2019", "¹²A total". In front of one or two letters they may name an isotope
-    instead: "¹⁴C", "³He", "²³Na";
+    instead: "¹⁴C", "³He", "²³Na". A number below 20 names one only of a light
+    element, so "¹As of May" and "¹²In 2019" have a note;
   - at the start of a line one or two plain digits in front of a word of four or
     more letters that starts with a capital: "1Excludes people".
 - Any other dash is no hyphen and cuts nothing: "smokers had a lower risk" from
   "the risk—smokers had a lower risk". Neither do an arrow ("->5"), and the dash
-  of a range behind a sign, a currency, an ordinal, "a.m." or "p.m.": "10°C" from
-  "5°–10°C", "10€" from "5€–10€", "10. Mai" from "5.–10. Mai", "5 p.m." from "9
-  a.m.–5 p.m.". Behind another full stop it is a minus sign: "20 °C" from "min.-20
-  °C" is cut.
+  of a range behind a sign, a currency, an ordinal, a quotation mark, an
+  asterisk, "a.m." or "p.m.": "10°C" from "5°–10°C", "10€" from "5€–10€", "10.
+  Mai" from "5.–10. Mai", "10 people" from "**5**–10 people", "5 p.m." from "9
+  a.m.–5 p.m.". Behind another full stop it is a minus sign: "20 °C" from
+  "min.-20 °C" is cut.
 - Two hyphens behind a word are a dash: "5 miles" from "the town--5 miles". So
   are three, unless a number stands in front of them, and more than three always.
-  Elsewhere the last one may be a minus sign: "3.1%" from "--3.1%" and "0.11" from
-  "-0.52---0.11" are cut.
+  Elsewhere the last one may be a minus sign: "3.1%" from "--3.1%", "0.11" from
+  "-0.52---0.11" and "80°C" from "-20°C--80°C" are cut.
 - Only the retained text counts. Where it starts and where it ends cuts nothing.
   In a record that says it is incomplete, a quote that stands only cut in the
   retained text is `quote_cut` all the same, and its message says that it may
@@ -540,7 +547,9 @@ quote more of the text.
   seen are:
   - a blank as a thousands separator, the other number of a range, and the dot
     `・` between two digits: "200" from "1 200", "5" from "5–10%"
-    (`claim_checks` says `quote_may_cut_number`);
+    (`claim_checks` says `quote_may_cut_number`, but not for a range with a unit,
+    a mark or a currency in front of its dash: "10 kg" from "5 kg–10 kg", "10€"
+    from "5€–10€");
   - a plus sign in front and a tolerance behind: "5" from "+5" or from "5±2";
   - a sign that stands apart or is a word: "5%" from "< 5%", "4 degrees" from
     "minus 4 degrees";
@@ -558,9 +567,9 @@ quote more of the text.
     from "5 × €10", "3" from "3 x4 cm", "(1.2 ± 0.3" from "(1.2 ± 0.3) × 10⁶";
   - a fraction, a time and a ratio: "2" from "1/2", "1" from "1 1/2", "8" from
     "8:30";
-  - digits that belong to a longer name or version: "COVID" from "COVID19",
-    "2019" from "2019.3 Professional" (`claim_checks` says
-    `quote_may_cut_number`);
+  - digits that belong to a longer name or version: "COVID" from "COVID19", and
+    "2019" from "2019.3 Professional", where `claim_checks` says
+    `quote_may_cut_number`;
   - a number that is glued to its word at the start of a line: "Months" from
     "12Months";
   - a name that is joined by a dash or an underscore: "19 deaths" from "COVID–19
@@ -697,6 +706,13 @@ resolution, lint and publication verdicts do not depend on it. A number that no
 quote holds is information. Do not read `verified` or `ship` as "nothing found".
 No finding does not mean that a claim is true: whether it means the same as its
 quote, and whether a source is right, are not checked.
+
+`quote_may_cut_number` is the doubt beside these two: what stands beside the
+quote may belong to its number, and the text does not show whether it does. That
+is so for one side of a range ("5" from "5–10%"), a blank between thousands
+("200" from "1 200"), raised digits behind a number ("in 2019" from "in 2019¹³")
+and plain digits behind a year ("since 2019" from "since 2019.13 However"). Look
+at the source, and quote more of it.
 
 ```json
 "claim_checks": {
