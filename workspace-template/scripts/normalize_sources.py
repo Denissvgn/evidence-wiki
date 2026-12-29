@@ -54,6 +54,9 @@ PDF_EXTRACTION_TIMEOUT_SECONDS = 120
 PDF_MAX_INPUT_BYTES = 100 * 1024 * 1024
 PDF_MAX_PAGES = 2_000
 PDF_MAX_OUTPUT_CHARS = 20_000_000
+PDF_MAX_MEMORY_BYTES = 768 * 1024 * 1024
+# How the pypdf helper says that it reached the memory limit.
+PDF_MEMORY_EXIT_CODE = 3
 # HTML extraction consumes at most this many bytes; the reader uses one extra
 # byte to detect truncation. No JS rendering, no remote asset fetching.
 HTML_MAX_BYTES = 2_000_000
@@ -2230,16 +2233,71 @@ import base64
 import io
 import json
 import logging
+import os
+import resource
 import sys
 import warnings
+import zlib
 
 warnings.simplefilter("ignore")
 
 pdf_path = sys.argv[1]
 max_pages = int(sys.argv[2])
 max_output_chars = int(sys.argv[3])
+max_memory_bytes = int(sys.argv[4])
+memory_exit_code = int(sys.argv[5])
 current_page = 0
 incomplete_pages = set()
+
+
+# pypdf can catch such an error and go on with a part of the text, so the first one ends this process.
+# zlib has an error of its own for a lack of memory, number -4.
+def stop_at_memory_error(_code, _offset, error):
+    if isinstance(error, MemoryError) or (isinstance(error, zlib.error) and str(error).startswith("Error -4 ")):
+        os._exit(memory_exit_code)
+
+
+monitor_id = 4  # Python sets other numbers aside for debuggers, coverage and profilers.
+sys.monitoring.use_tool_id(monitor_id, "memory limit")
+sys.monitoring.register_callback(monitor_id, sys.monitoring.events.RAISE, stop_at_memory_error)
+sys.monitoring.set_events(monitor_id, sys.monitoring.events.RAISE)
+
+
+def check_memory():
+    pass
+
+
+if sys.platform == "darwin":
+    # macOS keeps no process to a memory limit, so a thread looks at the highest use so far.
+    import ctypes
+    import threading
+    import time
+
+    usage = (ctypes.c_uint64 * 37)()  # struct rusage_info_v4; stays empty where a sandbox forbids the call
+    read_usage = ctypes.CDLL(None).proc_pid_rusage
+
+    def check_memory():
+        read_usage(os.getpid(), 4, usage)
+        highest_footprint = usage[30]
+        if max(highest_footprint, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) > max_memory_bytes:
+            os._exit(memory_exit_code)
+
+    def watch_memory():
+        while True:
+            check_memory()
+            time.sleep(0.05)
+
+    threading.Thread(target=watch_memory, daemon=True).start()
+else:
+    # Some interpreters reserve much address space at their start, so the limit is for what comes on top.
+    try:
+        with open("/proc/self/statm", encoding="ascii") as sizes:
+            reserved = int(sizes.read().split()[0]) * resource.getpagesize()
+    except OSError:
+        reserved = 0
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limit = reserved + max_memory_bytes
+    resource.setrlimit(resource.RLIMIT_AS, (limit if soft == resource.RLIM_INFINITY else min(soft, limit), hard))
 
 
 # pypdf leaves out page content it cannot read and only logs that.
@@ -2262,7 +2320,7 @@ logging.getLogger("pypdf").addHandler(SkippedContent(logging.WARNING))
 try:
     import pypdf
 
-    original = io.BytesIO(base64.b64decode(sys.stdin.buffer.read(200_000_000), validate=True)) if pdf_path == "-" else pdf_path
+    original = io.BytesIO(base64.b64decode(sys.stdin.buffer.read(), validate=True)) if pdf_path == "-" else pdf_path
     reader = pypdf.PdfReader(original, strict=False, root_object_recovery_limit=10_000)
     page_count = len(reader.pages)
     if page_count > max_pages:
@@ -2285,16 +2343,21 @@ try:
             )
         reading_pages.append(reading)
         layout_pages.append(layout)
-    reading_text = "".join(page + "\f" for page in reading_pages)
-    layout_text = "".join(page + "\f" for page in layout_pages)
-    print(json.dumps({
-        "reading_text": reading_text,
-        "layout_text": layout_text,
+    facts = json.dumps({
         "page_count": page_count,
         "incomplete_pages": sorted(incomplete_pages),
         "backend": "pypdf",
         "backend_version": getattr(pypdf, "__version__", "unknown"),
-    }, ensure_ascii=True, separators=(",", ":")))
+    }, ensure_ascii=True, separators=(",", ":"))
+    check_memory()
+    # Page by page, because the whole text in one piece needs several times the memory.
+    sys.stdout.write("{")
+    for name, pages in (("reading_text", reading_pages), ("layout_text", layout_pages)):
+        sys.stdout.write(f'"{name}":"')
+        for page in pages:
+            sys.stdout.write(json.dumps(page + "\f", ensure_ascii=True)[1:-1])
+        sys.stdout.write('",')
+    sys.stdout.write(facts[1:])
 except Exception as exc:
     message = f"{type(exc).__name__}: {exc}"[:2_000]
     print(json.dumps({"error": message}, ensure_ascii=True, separators=(",", ":")))
@@ -2325,6 +2388,8 @@ def run_pypdf_extractor(pdf_path: Path, pdf_label: str, extractor: PdfExtractor)
         "-" if snapshot is not None else str(pdf_path),
         str(PDF_MAX_PAGES),
         str(PDF_MAX_OUTPUT_CHARS),
+        str(PDF_MAX_MEMORY_BYTES),
+        str(PDF_MEMORY_EXIT_CODE),
     ]
     try:
         process = subprocess.run(  # noqa: S603 - exact interpreter, static helper, shell=False
@@ -2345,6 +2410,12 @@ def run_pypdf_extractor(pdf_path: Path, pdf_label: str, extractor: PdfExtractor)
         return PdfExtractionResult(
             "", "", 0, extractor.name, extractor.version,
             [f"{pdf_label}: pypdf extraction timed out after {PDF_EXTRACTION_TIMEOUT_SECONDS} seconds"], False,
+        )
+
+    if process.returncode == PDF_MEMORY_EXIT_CODE:
+        return PdfExtractionResult(
+            "", "", 0, extractor.name, extractor.version,
+            [f"{pdf_label}: pypdf extraction ran out of memory; the extraction limit is {PDF_MAX_MEMORY_BYTES} bytes"], False,
         )
 
     try:

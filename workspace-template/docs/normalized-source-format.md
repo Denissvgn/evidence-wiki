@@ -287,10 +287,15 @@ bounded passes per page:
   media and table captions.
 
 The helper has a 120-second timeout and refuses PDFs larger than 100 MiB, more
-than 2,000 pages, or more than 20,000,000 extracted characters per pass. Its
-structured result is validated before normalization. A missing pypdf install is
-a fatal setup error and, under `--format json`, is emitted on stderr through the
-shared error envelope. Where pypdf reports that it left out page content, such as an
+than 2,000 pages, more than 20,000,000 extracted characters per pass, or an
+extraction that needs more than 768 MiB of memory. Ordinary PDFs need far less.
+Linux enforces the memory limit, and a lower one that the host has set stays in
+force. macOS has no such limit for a process, so there the helper measures its own
+memory every 50 milliseconds and stops when it is over the limit; a single large
+step can go over it before that is noticed. The limit does not cover the Poppler
+backend. The helper's structured result is validated before normalization. A missing
+pypdf install is a fatal setup error and, under `--format json`, is emitted on stderr
+through the shared error envelope. Where pypdf reports that it left out page content, such as an
 embedded form it cannot read, `parse_warnings` names the pages whose text may be
 incomplete; `status` does not change for that reason. A corrupt, timed-out, or
 otherwise failed individual PDF is retained as a failed action in the

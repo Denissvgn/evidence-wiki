@@ -1,9 +1,11 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,7 +55,8 @@ def pdf_with_forms(form_font: str, invocations: int, contents: str = "6 0 R") ->
     return (pdf + f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF").encode("ascii")
 
 
-def tiny_pdf_bytes() -> bytes:
+def tiny_pdf_bytes(padding: bytes = b"") -> bytes:
+    """One readable page. ``padding`` stands between the objects and the table that finds them."""
     stream = (
         "BT\n"
         "/F1 18 Tf\n"
@@ -87,6 +90,7 @@ def tiny_pdf_bytes() -> bytes:
     for obj in objects:
         offsets.append(len(pdf))
         pdf += obj
+    pdf += padding
     xref_offset = len(pdf)
     pdf += f"xref\n0 {len(objects) + 1}\n".encode("ascii")
     pdf += b"0000000000 65535 f \n"
@@ -97,6 +101,95 @@ def tiny_pdf_bytes() -> bytes:
         f"startxref\n{xref_offset}\n%%EOF\n"
     ).encode("ascii")
     return pdf
+
+
+class PdfMemoryLimitTests(unittest.TestCase):
+    MIB = 1024 * 1024
+
+    @staticmethod
+    def large_pdf() -> bytes:
+        """pypdf loads the whole file, so its 90 MB do not fit into 100 MiB beside pypdf itself."""
+        return tiny_pdf_bytes(b"%" * 90_000_000 + b"\n")
+
+    def extract(self, content: bytes, limit: int = NORMALIZE.PDF_MAX_MEMORY_BYTES, **replaced):
+        with tempfile.TemporaryDirectory() as tmpdir, contextlib.ExitStack() as stack:
+            for name, value in {"PDF_MAX_MEMORY_BYTES": limit, **replaced}.items():
+                stack.enter_context(mock.patch.object(NORMALIZE, name, value))
+            pdf = Path(tmpdir) / "paper.pdf"
+            pdf.write_bytes(content)
+            return NORMALIZE.run_pypdf_extractor(pdf, "raw/pdf/paper.pdf", NORMALIZE.resolve_pdf_extractor("pypdf"))
+
+    def assert_refused(self, result, limit: int = NORMALIZE.PDF_MAX_MEMORY_BYTES):
+        self.assertEqual(
+            [f"raw/pdf/paper.pdf: pypdf extraction ran out of memory; the extraction limit is {limit} bytes"],
+            result.warnings,
+        )
+        self.assertEqual((False, "", "", 0), (result.extractor_ran, result.reading_text, result.layout_text, result.page_count))
+
+    def test_pdf_that_needs_more_memory_than_the_limit_is_refused(self):
+        small, limit = tiny_pdf_bytes(), 100 * self.MIB
+        usual = self.extract(small)
+
+        self.assertIn("A Tiny PDF Fixture For Normalization", usual.reading_text)
+        self.assertEqual(usual, self.extract(small, limit))
+        self.assertEqual(usual, self.extract(self.large_pdf()))
+        self.assert_refused(self.extract(self.large_pdf(), limit), limit)
+
+    def test_extraction_ends_at_the_limit_whatever_the_library_does(self):
+        for label, statement, expected in (
+            ("stays below the limit", "return 'All of the text.'", "All of the text."),
+            ("goes over it for a moment", "b'%' * (200 << 20); return 'All of the text.'", None),
+            ("catches the error", "return bytearray(1 << 62)", None),
+            ("catches the error of zlib", "raise zlib.error('Error -4 while decompressing data')", None),
+            ("catches another error", "raise zlib.error('Error -3 while decompressing data')", "A part of the text."),
+            ("goes on for long", "blocks = [b'%' * (index + (1 << 20)) for index in range(200)]; time.sleep(60)", None),
+        ):
+            library = f"""import time, zlib
+    class pypdf:
+        class PdfReader:
+            def __init__(self, *_arguments, **_options):
+                self.pages = [self]
+            def extract_text(self, **_options):
+                try:
+                    {statement}
+                except Exception:
+                    return 'A part of the text.'
+"""
+            program = NORMALIZE.PYPDF_EXTRACTION_PROGRAM.replace("import pypdf\n", library)
+            with self.subTest(label):
+                result = self.extract(b"%PDF", 100 * self.MIB, PYPDF_EXTRACTION_PROGRAM=program, PDF_EXTRACTION_TIMEOUT_SECONDS=50)
+                if expected is None:
+                    self.assert_refused(result, 100 * self.MIB)
+                else:
+                    self.assertEqual(expected + "\f", result.reading_text)
+
+    @unittest.skipUnless(sys.platform == "linux", "Only Linux keeps a process to a limit of its address space.")
+    def test_lower_limit_of_the_host_stays_in_force(self):
+        import resource
+
+        run, hard = subprocess.run, resource.getrlimit(resource.RLIMIT_AS)[1]
+
+        def lowered(*arguments, **options):
+            return run(*arguments, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (120 * self.MIB, hard)), **options)
+
+        with mock.patch.object(NORMALIZE.subprocess, "run", lowered):
+            self.assertTrue(self.extract(tiny_pdf_bytes()).extractor_ran)
+            self.assert_refused(self.extract(self.large_pdf()))
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and sysconfig.get_config_var("WITH_MIMALLOC"),
+        "Needs Linux and an interpreter with an allocator that reserves much address space.",
+    )
+    def test_address_space_that_the_interpreter_reserves_does_not_count(self):
+        run = subprocess.run
+
+        def reserving(arguments, **options):
+            arguments = [argument for argument in arguments if argument != "-I"]  # which ignores the variable
+            return run(arguments, env={**os.environ, "PYTHONMALLOC": "mimalloc"}, **options)
+
+        with mock.patch.object(NORMALIZE.subprocess, "run", reserving):
+            result = self.extract(tiny_pdf_bytes(), 100 * self.MIB)
+        self.assertTrue(result.extractor_ran, result.warnings)
 
 
 class PdfSuccessPathTests(unittest.TestCase):
@@ -143,8 +236,8 @@ class PdfSuccessPathTests(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertEqual(sys.executable, argv[0])
         self.assertEqual(["-I", "-B", "-c"], argv[1:4])
-        self.assertEqual(str(NORMALIZE.PDF_MAX_PAGES), argv[-2])
-        self.assertEqual(str(NORMALIZE.PDF_MAX_OUTPUT_CHARS), argv[-1])
+        limits = ("PDF_MAX_PAGES", "PDF_MAX_OUTPUT_CHARS", "PDF_MAX_MEMORY_BYTES", "PDF_MEMORY_EXIT_CODE")
+        self.assertEqual([str(getattr(NORMALIZE, limit)) for limit in limits], argv[-4:])
         self.assertEqual(NORMALIZE.PDF_EXTRACTION_TIMEOUT_SECONDS, run.call_args.kwargs["timeout"])
         self.assertEqual("Reading order.\f", result.reading_text)
         self.assertEqual("Layout order.\f", result.layout_text)
