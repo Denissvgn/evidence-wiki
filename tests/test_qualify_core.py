@@ -190,6 +190,166 @@ def test_a_git_command_that_fails_fails_the_identity_command(tmp_path, monkeypat
         TOOL.main(["identity"])
 
 
+# ----------------------------------------------------------------------------- the outcomes main recorded
+RECORDED = f"{TOOL.VECTORS}/_core_canonical.json"
+
+
+def commit_outcomes(root: Path, change=None, *, on_main: bool = True) -> None:
+    """Commit the checkout, after ``change`` to the recorded outcomes, and move ``main`` there unless told not to."""
+    if change is not None:
+        document = json.loads((root / RECORDED).read_bytes())
+        change(document)
+        (root / RECORDED).write_bytes(conformance.render_file(document))
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "--allow-empty", "-m", "outcomes")
+    if on_main:
+        git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+@pytest.fixture
+def recorded(tmp_path) -> Path:
+    """A repository whose ``main`` holds the module map and the recorded outcomes of one script."""
+    root = small_checkout(tmp_path / "recorded")
+    git(root, "init", "--quiet", "--initial-branch", "main")
+    commit_outcomes(root)
+    return root
+
+
+def lose(document: dict) -> None:
+    del document["vectors"][0]
+
+
+def add(name: str):
+    return lambda document: document["vectors"].append(document["vectors"][0] | {"id": name})
+
+
+def alter_outcome(document: dict) -> None:
+    document["vectors"][0]["expect"] = {"value": "another"}
+
+
+def note(action: str, line: str):
+    """The ledger entry for the first vector, which replaces ``line``."""
+    return lambda document: document["ledger"].append({
+        "action": action, "id": json.loads(line)["id"], "previous_sha256": conformance.line_sha256(line), "reason": "r"})
+
+
+def first_line(root: Path) -> str:
+    return conformance.section_lines((root / RECORDED).read_bytes(), "vectors")[0]
+
+
+def total(root: Path) -> int:
+    return len(json.loads((root / RECORDED).read_bytes())["vectors"])
+
+
+def test_outcomes_that_are_all_there_are_counted(recorded):
+    before = total(recorded)
+    commit_outcomes(recorded, add("new:one"))
+    commit_outcomes(recorded)
+    assert TOOL.history(recorded) == {"_core_canonical": before + 1}
+
+
+def test_an_outcome_that_main_lost_is_found_in_every_later_commit(recorded):
+    line = first_line(recorded)
+    commit_outcomes(recorded, lose)
+    commit_outcomes(recorded, add("new:one"))  # as many as before
+    with pytest.raises(TOOL.Refusal, match=f"_core_canonical: .* replaced: 1, the first {json.loads(line)['id']}$"):
+        TOOL.history(recorded)
+    document = json.loads((recorded / RECORDED).read_bytes())
+    document["vectors"].insert(0, json.loads(line))
+    (recorded / RECORDED).write_bytes(conformance.render_file(document))
+    commit_outcomes(recorded)
+    assert TOOL.history(recorded) == {"_core_canonical": len(document["vectors"])}
+
+
+@pytest.mark.parametrize("change,action", [(lose, "retire"), (alter_outcome, "restate")])
+def test_an_outcome_may_go_or_change_only_with_an_entry_for_its_line(recorded, change, action):
+    line = first_line(recorded)
+    commit_outcomes(recorded, change)
+    with pytest.raises(TOOL.Refusal, match="neither there nor noted as replaced"):
+        TOOL.history(recorded)
+    commit_outcomes(recorded, note(action, line.replace("{", "{ ", 1)))  # the same vector, but not its line
+    with pytest.raises(TOOL.Refusal, match="neither there nor noted as replaced"):
+        TOOL.history(recorded)
+    commit_outcomes(recorded, note(action, line))
+    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+
+
+def test_every_version_of_an_outcome_needs_its_entry(recorded):
+    first = first_line(recorded)
+    commit_outcomes(recorded, alter_outcome)
+    second = first_line(recorded)
+    commit_outcomes(recorded, lose)
+    commit_outcomes(recorded, note("retire", second))
+    with pytest.raises(TOOL.Refusal, match="replaced: 1, "):
+        TOOL.history(recorded)
+    commit_outcomes(recorded, note("restate", first))
+    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+
+
+def test_a_vector_file_that_is_gone_is_a_loss(recorded):
+    (recorded / RECORDED).unlink()
+    commit_outcomes(recorded)
+    with pytest.raises(TOOL.Refusal, match="_core_canonical: "):
+        TOOL.history(recorded)
+
+
+def test_a_rehearsal_is_held_to_what_main_had_and_not_to_its_own_drafts(recorded):
+    commit_outcomes(recorded, add("draft:one"), on_main=False)
+    commit_outcomes(recorded, lambda document: document["vectors"][-1].update(expect={"value": "x"}), on_main=False)
+    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+    commit_outcomes(recorded, lose, on_main=False)
+    with pytest.raises(TOOL.Refusal, match="replaced: 1, "):
+        TOOL.history(recorded)
+
+
+def test_the_drafts_of_a_merged_branch_were_never_on_main(recorded):
+    git(recorded, "checkout", "--quiet", "-b", "branch")
+    commit_outcomes(recorded, add("draft:one"), on_main=False)
+    commit_outcomes(recorded, lambda document: document["vectors"][-1].update(expect={"value": "x"}), on_main=False)
+    git(recorded, "checkout", "--quiet", "main")
+    git(recorded, "merge", "--quiet", "--no-ff", "-m", "merge", "branch")
+    commit_outcomes(recorded)
+    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+    commit_outcomes(recorded, lambda document: document["vectors"].pop())
+    with pytest.raises(TOOL.Refusal, match="the first draft:one"):
+        TOOL.history(recorded)
+
+
+def test_an_earlier_commit_is_not_held_to_what_main_recorded_later(recorded):
+    commit = git(recorded, "rev-parse", "HEAD")
+    commit_outcomes(recorded, add("later:one"))
+    git(recorded, "checkout", "--quiet", commit)
+    assert TOOL.history(recorded) == {"_core_canonical": total(recorded)}
+
+
+def test_outcomes_are_not_compared_with_a_part_of_the_history(recorded, tmp_path):
+    commit_outcomes(recorded, lose)
+    commit_outcomes(recorded, add("new:one"))
+    git(tmp_path, "clone", "--quiet", "--depth", "1", recorded.as_uri(), "shallow")
+    with pytest.raises(TOOL.Refusal, match="shallow"):
+        TOOL.history(tmp_path / "shallow")
+
+
+def test_a_main_without_recorded_outcomes_is_refused(recorded):
+    git(recorded, "checkout", "--quiet", "--orphan", "other")
+    git(recorded, "rm", "--quiet", "-r", "--cached", ".")
+    (recorded / "unrelated").write_text("x", encoding="utf-8")
+    git(recorded, "add", "unrelated")
+    git(recorded, "commit", "--quiet", "-m", "no outcomes")
+    git(recorded, "update-ref", "refs/remotes/origin/main", "HEAD")
+    with pytest.raises(TOOL.Refusal, match="no version of"):
+        TOOL.history(recorded)
+
+
+def test_the_history_command_says_how_many_outcomes_there_are(recorded, monkeypatch, capsys):
+    monkeypatch.setattr(TOOL, "REPO_ROOT", recorded)
+    assert TOOL.main(["history"]) == 0
+    assert capsys.readouterr().out == f"{total(recorded)} recorded outcomes of 1 scripts; none that main had is lost\n"
+    git(recorded, "update-ref", "-d", "refs/remotes/origin/main")
+    with pytest.raises(TOOL.Refusal, match="exited with 128"):
+        TOOL.main(["history"])
+
+
 # ----------------------------------------------------------------------------- the archives
 @pytest.fixture(scope="module")
 def archives(tmp_path_factory) -> tuple[Path, Path]:

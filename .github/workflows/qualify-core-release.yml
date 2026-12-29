@@ -33,7 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # The full history and origin/main are needed to refuse a commit that is not on main.
+      # The full history and origin/main are needed to refuse a commit that is not on main, and to
+      # compare the recorded outcomes with every version main had.
       - name: Check out the release commit with its history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +53,10 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: python tools/qualify_core.py identity
+
+      - name: Require every outcome that main recorded
+        shell: bash
+        run: python tools/qualify_core.py history
 
   release-tests:
     name: Core release tests
