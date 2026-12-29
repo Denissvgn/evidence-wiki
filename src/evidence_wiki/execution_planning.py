@@ -111,6 +111,9 @@ def proposed_action(session, view, records, owner_action):
             return owner_action
         from .execution_session import _terminal_action
         return _terminal_action(session,view,"blocked_external","qualification_unknown")
+    if owner_action["operation"] == "repair" and owner_action.get("claim_id") is None:
+        # No candidate names a repair without a target claim, so none is put to a planner.
+        return owner_action
     key=digest({"basis_id":view["basis_id"],"owner_action":owner_action})
     applications=[record["data"] for record in records if record["kind"]=="execution_planner_selection"
         and record["data"]["selection_key"]==key]

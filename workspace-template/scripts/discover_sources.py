@@ -48,11 +48,15 @@ try:
 except ImportError as exc:  # pragma: no cover - environment guard
     raise SystemExit("PyYAML is required to read research.yml") from exc
 
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 SCHEMA_VERSION = "1.0"
 EXIT_OK = 0
 EXIT_INVALID = 2
+# Set by a caller that may send one approved request and no other. It is called with the provider and the request
+# itself, a URL or a command line, right before the transport. A request it raises for is not sent. While it is set,
+# a request is sent once at most: a failed one is not repeated and a redirect is not followed.
+REQUEST_GUARD: Callable[[str, str | list[str]], None] | None = None
 DISCOVERY_COMMANDS = ("academic", "search", "legal", "github", "authors", "companions", "standards")
 
 # Trust tiers, ordered best (rank 0) to worst, from docs/source-discovery.md. The
@@ -835,6 +839,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--intent",
         choices=SEARCH_INTENTS,
         help="Override the inferred research intent used to plan queries (else from --request-id kind or --jurisdiction).",
+    )
+    search.add_argument(
+        "--exact",
+        action="store_true",
+        help="Plan the query text as it is, once, instead of the queries of the intent.",
     )
     search.add_argument(
         "--execute",
@@ -3383,6 +3392,29 @@ def run_standards_discovery(
     }
 
 
+# --- What an approved request adds to every transport -------------------------
+
+
+class _NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+def check_request(provider: str, request: str | list[str]) -> None:
+    if REQUEST_GUARD is not None:
+        REQUEST_GUARD(provider, request)
+
+
+def most_attempts(configured: int) -> int:
+    return configured if REQUEST_GUARD is None else 1
+
+
+def open_request(request: Request, timeout: float) -> Any:
+    if REQUEST_GUARD is None:
+        return urlopen(request, timeout=timeout)  # noqa: S310 - the callers build the URL
+    return build_opener(_NoRedirects).open(request, timeout=timeout)
+
+
 # --- GitHub transport --------------------------------------------------------
 
 
@@ -3409,7 +3441,7 @@ def github_headers() -> dict[str, str]:
 
 def urllib_github_transport(url: str, timeout: float, headers: dict[str, str]) -> bytes:
     request = Request(url, headers=headers)  # noqa: S310 - URL is built by GitHub provider helpers
-    with urlopen(request, timeout=timeout) as response:  # noqa: S310 - provider transport is HTTPS-only upstream
+    with open_request(request, timeout) as response:  # noqa: S310 - provider transport is HTTPS-only upstream
         return response.read()
 
 
@@ -3448,8 +3480,10 @@ def github_error_details() -> dict[str, Any]:
 def github_fetch_url(url: str) -> bytes:
     transport = active_github_transport()
     last_error: BaseException | None = None
-    for attempt in range(1, GITHUB_MAX_ATTEMPTS + 1):
+    attempts = most_attempts(GITHUB_MAX_ATTEMPTS)
+    for attempt in range(1, attempts + 1):
         github_wait_for_rate_limit()
+        check_request("github", url)
         try:
             payload = transport(url, GITHUB_TIMEOUT_SECONDS, github_headers())
             if not isinstance(payload, bytes):
@@ -3493,7 +3527,7 @@ def github_fetch_url(url: str) -> bytes:
                     ),
                     details=github_error_details(),
                 ) from exc
-            if attempt < GITHUB_MAX_ATTEMPTS and is_retryable_http_status(status):
+            if attempt < attempts and is_retryable_http_status(status):
                 continue
             raise DiscoverSourcesError(
                 "DISCOVERY_NETWORK_ERROR",
@@ -3503,11 +3537,11 @@ def github_fetch_url(url: str) -> bytes:
             ) from exc
         except (TimeoutError, URLError, OSError) as exc:
             last_error = exc
-            if attempt < GITHUB_MAX_ATTEMPTS:
+            if attempt < attempts:
                 continue
     raise DiscoverSourcesError(
         "DISCOVERY_NETWORK_ERROR",
-        f"GitHub request failed after {GITHUB_MAX_ATTEMPTS} attempt(s): {last_error}",
+        f"GitHub request failed after {attempts} attempt(s): {last_error}",
         remediation="Retry later, check network access, or lower request volume.",
         details=github_error_details(),
     )
@@ -3929,6 +3963,7 @@ def fixture_search_results(project_root: Path, search_cfg: dict[str, Any]) -> li
     rel = validate_search_relative_path(
         search_cfg.get("fixture_path"), "integrations.discovery.search.fixture_path"
     )
+    check_request("search", rel.as_posix())
     path = project_root / rel
     if not path.is_file():
         raise search_provider_failed(f"Search fixture file not found: {rel.as_posix()}")
@@ -3969,6 +4004,7 @@ def build_search_command(command: Any, query: str) -> list[str]:
 
 def command_search_results(search_cfg: dict[str, Any], query: str) -> list[dict[str, Any]]:
     argv = build_search_command(search_cfg.get("command"), query)
+    check_request("search", argv)
     try:
         completed = subprocess.run(  # noqa: S603 - command is explicit operator configuration, shell=False
             argv,
@@ -4028,7 +4064,9 @@ def http_search_results(search_cfg: dict[str, Any], request: dict[str, Any]) -> 
     transport = active_search_http_transport()
     last_error: BaseException | None = None
     payload: bytes | None = None
-    for attempt in range(1, SEARCH_HTTP_MAX_ATTEMPTS + 1):
+    attempts = most_attempts(SEARCH_HTTP_MAX_ATTEMPTS)
+    for attempt in range(1, attempts + 1):
+        check_request("search", url)
         try:
             payload = transport(url, SEARCH_HTTP_TIMEOUT_SECONDS, headers)
             break
@@ -4036,7 +4074,7 @@ def http_search_results(search_cfg: dict[str, Any], request: dict[str, Any]) -> 
             last_error = exc
             status = exc.code
             close_http_error(exc)
-            if attempt < SEARCH_HTTP_MAX_ATTEMPTS and is_retryable_http_status(status):
+            if attempt < attempts and is_retryable_http_status(status):
                 continue
             raise DiscoverSourcesError(
                 "DISCOVERY_NETWORK_ERROR",
@@ -4046,12 +4084,12 @@ def http_search_results(search_cfg: dict[str, Any], request: dict[str, Any]) -> 
             ) from exc
         except (TimeoutError, URLError, OSError) as exc:
             last_error = exc
-            if attempt < SEARCH_HTTP_MAX_ATTEMPTS:
+            if attempt < attempts:
                 continue
     if payload is None:
         raise DiscoverSourcesError(
             "DISCOVERY_NETWORK_ERROR",
-            f"Search provider request failed after {SEARCH_HTTP_MAX_ATTEMPTS} attempt(s): {last_error}",
+            f"Search provider request failed after {attempts} attempt(s): {last_error}",
             remediation="Retry later, check network access, or lower request volume.",
             details={"command": "search", "network_io_executed": True},
         )
@@ -4842,6 +4880,8 @@ def run_search_discovery(
     request_kind = lookup_request_kind(project_root, config, request_id) if request_id is not None else None
     intent = resolve_search_intent(getattr(args, "intent", None), request_kind, jurisdiction)
     planned_queries = build_search_query_plan(need, intent, jurisdiction, domain_allowlist, domain_blocklist)
+    if getattr(args, "exact", False):
+        planned_queries = [{**planned_queries[0], "query": need, "rationale": "The query text as it was given."}]
     discovery_id = None if request_id is not None else discovery_run_id("search", [need, intent])
     official_domains = search_official_domains(search_provider_config(discovery))
 
@@ -6147,7 +6187,7 @@ def redact_openalex_diagnostic(value: Any) -> str:
 
 def urllib_openalex_transport(url: str, timeout: float, headers: dict[str, str]) -> bytes:
     request = Request(url, headers=headers)  # noqa: S310 - URL is built by OpenAlex provider helpers
-    with urlopen(request, timeout=timeout) as response:  # noqa: S310 - provider transport is HTTPS-only upstream
+    with open_request(request, timeout) as response:  # noqa: S310 - provider transport is HTTPS-only upstream
         return response.read(OPENALEX_MAX_RESPONSE_BYTES + 1)
 
 
@@ -6191,9 +6231,11 @@ def openalex_fetch_url(
     transport = active_openalex_transport()
     last_error: BaseException | None = None
     safe_url = redact_openalex_diagnostic(url)
-    for attempt in range(1, OPENALEX_MAX_ATTEMPTS + 1):
+    attempts = most_attempts(OPENALEX_MAX_ATTEMPTS)
+    for attempt in range(1, attempts + 1):
         openalex_wait_for_rate_limit()
         reserve_academic_provider_request(budget_context, provider="openalex", attempt=attempt)
+        check_request("openalex", url)
         if budget_context is not None:
             budget_context["network_io_executed"] = True
         try:
@@ -6249,7 +6291,7 @@ def openalex_fetch_url(
                     remediation="Retry later, reduce request volume, or set OPENALEX_API_KEY for a larger usage budget.",
                     details=openalex_error_details(command),
                 ) from exc
-            if attempt < OPENALEX_MAX_ATTEMPTS and is_retryable_http_status(status):
+            if attempt < attempts and is_retryable_http_status(status):
                 continue
             raise DiscoverSourcesError(
                 "DISCOVERY_NETWORK_ERROR",
@@ -6259,12 +6301,12 @@ def openalex_fetch_url(
             ) from exc
         except (TimeoutError, URLError, OSError) as exc:
             last_error = exc
-            if attempt < OPENALEX_MAX_ATTEMPTS:
+            if attempt < attempts:
                 continue
     raise DiscoverSourcesError(
         "DISCOVERY_NETWORK_ERROR",
         (
-            f"OpenAlex request failed after {OPENALEX_MAX_ATTEMPTS} attempt(s): "
+            f"OpenAlex request failed after {attempts} attempt(s): "
             f"{redact_openalex_diagnostic(last_error)}"
         ),
         remediation="Retry later, check network access, or lower request volume.",
@@ -6556,7 +6598,7 @@ def _arxiv_headers() -> dict[str, str]:
 
 def _urllib_arxiv_transport(url: str, timeout: float, headers: dict[str, str]) -> bytes:
     request = Request(url, headers=headers)  # noqa: S310 - fixed HTTPS arXiv endpoint
-    with urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed provider endpoint
+    with open_request(request, timeout) as response:  # noqa: S310 - fixed provider endpoint
         return response.read(ARXIV_MAX_RESPONSE_BYTES + 1)
 
 
@@ -6579,9 +6621,11 @@ def _arxiv_fetch_url(
     transport = ARXIV_TRANSPORT or _urllib_arxiv_transport
     last_error: BaseException | None = None
     details = {"command": "academic", "provider": "arxiv", "network_io_executed": True}
-    for attempt in range(1, ARXIV_MAX_ATTEMPTS + 1):
+    attempts = most_attempts(ARXIV_MAX_ATTEMPTS)
+    for attempt in range(1, attempts + 1):
         _arxiv_wait_for_rate_limit()
         reserve_academic_provider_request(budget_context, provider="arxiv", attempt=attempt)
+        check_request("arxiv", url)
         if budget_context is not None:
             budget_context["network_io_executed"] = True
         try:
@@ -6617,7 +6661,7 @@ def _arxiv_fetch_url(
                     remediation="Retry later or lower --max-results.",
                     details=details,
                 ) from exc
-            if attempt < ARXIV_MAX_ATTEMPTS and is_retryable_http_status(status):
+            if attempt < attempts and is_retryable_http_status(status):
                 continue
             raise DiscoverSourcesError(
                 "DISCOVERY_NETWORK_ERROR",
@@ -6627,11 +6671,11 @@ def _arxiv_fetch_url(
             ) from exc
         except (TimeoutError, URLError, OSError) as exc:
             last_error = exc
-            if attempt < ARXIV_MAX_ATTEMPTS:
+            if attempt < attempts:
                 continue
     raise DiscoverSourcesError(
         "DISCOVERY_NETWORK_ERROR",
-        f"arXiv academic discovery failed after {ARXIV_MAX_ATTEMPTS} attempt(s): {last_error}",
+        f"arXiv academic discovery failed after {attempts} attempt(s): {last_error}",
         remediation="Retry later or check network access.",
         details=details,
     )
@@ -6949,6 +6993,15 @@ def _dedupe_academic_candidates(candidates: list[dict[str, Any]]) -> list[dict[s
     return deduped
 
 
+def arxiv_search_url(query: str, max_results: int) -> str:
+    asked = {"search_query": f"all:{query}", "start": 0, "max_results": max_results}
+    return f"{ARXIV_API_URL}?{urlencode({**asked, 'sortBy': 'relevance', 'sortOrder': 'descending'})}"
+
+
+def openalex_search_url(query: str, max_results: int) -> str:
+    return openalex_build_url(OPENALEX_WORKS_PATH, {"search": query, "per_page": max_results})
+
+
 def run_academic_discovery(
     project_root: Path,
     config: dict[str, Any],
@@ -6974,7 +7027,7 @@ def run_academic_discovery(
 
     for provider in args.provider:
         if provider == "arxiv":
-            url = f"{ARXIV_API_URL}?{urlencode({'search_query': f'all:{query}', 'start': 0, 'max_results': cap, 'sortBy': 'relevance', 'sortOrder': 'descending'})}"
+            url = arxiv_search_url(query, cap)
             records = _parse_arxiv_results(
                 _arxiv_fetch_url(url, budget_context=budget_context)
             )
@@ -6989,7 +7042,7 @@ def run_academic_discovery(
                 for record in records[:cap]
             ]
         else:
-            url = openalex_build_url(OPENALEX_WORKS_PATH, {"search": query, "per_page": cap})
+            url = openalex_search_url(query, cap)
             document = openalex_json_response(
                 openalex_fetch_url(
                     url,

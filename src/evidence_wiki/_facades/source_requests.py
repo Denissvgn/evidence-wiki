@@ -71,6 +71,13 @@ class SourceRequestsNamespace(Namespace):
         return self._call("source_requests", "run_list_requests", self._root,
                           statuses=statuses, kinds=kinds, scope=scope)
 
+    def search_proposals(self, *, question_slugs: list[str] | None = None) -> dict[str, Any]:
+        """The searches that ``propose_searches.py propose`` would store for missing evidence, and those it has.
+
+        Nothing is stored or sent. A person approves a search and has it sent with that command.
+        """
+        return self._call("propose_searches", "run_missing_evidence", self._root, question_slugs=question_slugs)
+
     def fulfill(self, *, request_id: str, source_id: str, match_scope: dict[str, str] | None = None,
                 require_scope: bool = False) -> dict[str, Any]:
         """Match a delivered manifest source; delegated claims remain contingent."""

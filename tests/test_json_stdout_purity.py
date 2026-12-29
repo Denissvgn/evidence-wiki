@@ -107,6 +107,7 @@ WORKSPACE_CASES: dict[str, tuple[Case, ...]] = {
     ),
     "fleet_status.py": (Case(("--target", "{ws}", "--format", "json"), DOCUMENT),),
     "intake_questions.py": (Case((*ROOT, "--from-file", "{batch}", "--format", "json"), DOCUMENT),),
+    "check_retractions.py": (Case((*ROOT, "--format", "json"), DOCUMENT),),
     "find_contradictions.py": (Case((*ROOT, "pairs", "--format", "json"), DOCUMENT),),
     "lint.py": (Case((*ROOT, "--format", "json"), DOCUMENT),),
     "normalize_sources.py": (
@@ -117,6 +118,7 @@ WORKSPACE_CASES: dict[str, tuple[Case, ...]] = {
     "orchestration_controller.py": (
         Case((*ROOT, "status", "--orchestration-id", "{orchestration}", "--format", "json"), DOCUMENT),
     ),
+    "propose_searches.py": (Case((*ROOT, "propose", "--format", "json"), DOCUMENT),),
     "publication_readiness.py": (Case((*ROOT, "--format", "json"), DOCUMENT),),
     "qualified_packet.py": (Case((*ROOT, "profiles", "--format", "json"), DOCUMENT),),
     "query_index.py": (Case((*ROOT, "retrieval", "--format", "json"), DOCUMENT),),

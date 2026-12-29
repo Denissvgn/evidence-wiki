@@ -105,11 +105,13 @@ _request_scope.py
 _requirements_bridge.py
 _retained_review_eligibility.py
 _retired_scripts.py
+_retractions.py
 _review_config.py
 _review_dependencies.py
 _review_dependency_contract.py
 _review_dependency_shapes.py
 _script_errors.py
+_search_proposals.py
 _selected_publication.py
 _snapshot_export.py
 _snapshot_qualifications.py
@@ -129,6 +131,7 @@ _workspace_locks.py
 _workspace_module_loader.py
 _yaml_safe.py
 aggregate_records.py
+check_retractions.py
 coverage_manifest.py
 discover_sources.py
 doctor.py
@@ -147,6 +150,7 @@ lint.py
 normalize_sources.py
 normalize_verify.py
 orchestration_controller.py
+propose_searches.py
 publication_readiness.py
 qualified_packet.py
 query_index.py

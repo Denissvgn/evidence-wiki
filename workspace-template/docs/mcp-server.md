@@ -73,6 +73,7 @@ that only read textual tool output.
 | `intake_questions` | `scripts/intake_questions.py --format json` | `batch` required; optional `dry_run` |
 | `export_answers` | `scripts/export_answers.py --format json` | optional `status: string[]` |
 | `source_requests_list` | `scripts/source_requests.py list --format json` | optional `status: ["open"\|"fulfilled"]`, `kind: string[]`, `scope: {string: string}` |
+| `search_proposals` | the searches of `scripts/propose_searches.py propose`, without storing them | optional `question_slugs: string[]` |
 
 ### Source Request Filters
 

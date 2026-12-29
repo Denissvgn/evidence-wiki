@@ -114,7 +114,8 @@ def _items(records):
 
 def _items_owned(records):
     attempts = {row["data"]["attempt"]["attempt_id"]: row["data"] for row in records if row["kind"] == "execution_attempt"}
-    applied = {row["data"]["attempt_id"] for row in records if row["kind"] == "execution_applied"}
+    applied = {row["data"]["attempt_id"] for row in records if row["kind"] == "execution_applied"
+        and row["data"].get("operation") != "draft_refused"}
     all_sources = {}
     ambiguous = False
     items = []

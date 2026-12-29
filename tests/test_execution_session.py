@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import json
@@ -60,11 +61,12 @@ from tests._execution_fixture import canonical as authenticated_bytes
 from tests._usage_fixture import UsageFixture
 from tests.test_draft_admission import draft_root as draft_fixture
 from tests.test_draft_admission import update_policy
+from tests.test_host_capture import profile
 from tests.test_research_session import GRANTS as SESSION_GRANTS
 from tests.test_run_policy import policy_document
 from tests.test_workflow_contracts import job as reference_job
 
-GRANTS = SESSION_GRANTS | {"research_session.intake_observation", "research_session.report", "telemetry.report",
+GRANTS = SESSION_GRANTS | {"research_session.search_proposals", "research_session.intake_observation", "research_session.report", "telemetry.report",
     "question_claim.run_claim", "question_resolve.run_answer", "strict_evidence.run_admit_document",
     "strict_evidence.run_operation.review", "source_inventory.run_inventory_report", "normalize_sources.run_normalization_report",
     "coverage_manifest.run_link", "coverage_manifest.run_evaluate", "evidence_usage.run_transact"} | {
@@ -85,6 +87,51 @@ class HostProtocolSimulationMeter(LocalMeter):
         return {**super().finalize(attempt, summary), "model_calls": 1}
 
 
+def second_source(root, proposal):
+    """Retain a second source and a claim of the proposal on it, before evidence usage is configured."""
+    data = b"Measured surface emissivity was 0.91.\n"
+    retrieved = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    captured = profile(data, capture_id="second", origin_url="https://example.org/second", retrieved_at=retrieved)
+    raw = root / "raw/web/second.md"
+    raw.write_bytes(data)
+    raw.with_name("second.md.provenance.yml").write_text(yaml.safe_dump({"host_capture": captured,
+        "checksum": captured["content_sha256"], "origin_url": captured["origin_url"], "retrieved_at": retrieved,
+        "license": captured["rights"]["license"]}))
+    owner("source_inventory").run_inventory_report(root, append_log=False)
+    records = [json.loads(line) for line in (root / "sources/manifest.jsonl").read_text().splitlines()]
+    source_id = next(record["id"] for record in records if "raw/web/second.md" in record["raw_paths"])
+    owner("normalize_sources").run_normalization_report(root, source_ids=[source_id], append_log=False)
+    normalized = root / "sources/normalized" / (owner("_normalized_contract").safe_source_id(source_id) + ".md")
+    note = root / "wiki/sources" / normalized.name
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("---\ntype: source\ncreated: '2026-10-03'\nupdated: '2026-10-03'\nsource_ids:\n  - " + source_id
+        + "\n---\n# Captured study\n\n" + data.decode())
+    claim = copy.deepcopy(proposal["inventory"]["claims"][0])
+    claim.update(id="supplement", text="Observed emissivity was 0.91.", units="Unitless emissivity.")
+    claim["evidence"][0].update(source_id=source_id, observed_at=retrieved, quote=data.decode().strip(),
+        record_sha256="sha256:" + hashlib.sha256(normalized.read_bytes()).hexdigest())
+    proposal["inventory"]["claims"].append(claim)
+    return source_id, normalized
+
+
+def deposit_second(root, authority, source_id, normalized):
+    """Permit the second source, and return its deposit, which a test can revoke."""
+    body, _ = authority.source(source_id, normalized=normalized.read_bytes())
+    descriptor = {"schema_version": "evidence-source-revision/v1", "source_id": source_id, "parents": [],
+        "normalized_path": normalized.relative_to(root).as_posix(), "evidence_root": "evidence", "temporal": {}}
+    files = {"source-record.json": authenticated_bytes(descriptor), descriptor["normalized_path"]: normalized.read_bytes(),
+        **{"evidence/" + path.relative_to(root).as_posix(): path.read_bytes() for path in (root / "raw/web").glob("second.md*")}}
+    revision = closure(files)
+    grant, scrub = body["grant"]["payload"], body["scrub"]["payload"]
+    grant["source_revision"], scrub["sanitized_revision"] = revision, revision
+    body.update(source_revision=revision, grant=authenticate(grant, "owner", "usage"),
+        scrub=authenticate(scrub, "runner", "scrubber"))
+    authority.transact(owner("_evidence_usage"), "deposit", body, files)
+    with (root / "index.md").open("a") as stream:
+        stream.write("- [Second study](wiki/sources/" + normalized.name + ")\n")
+    return body
+
+
 @pytest.fixture
 def fixture(tmp_path, monkeypatch, request=None):
     if os.name != "posix":
@@ -99,6 +146,19 @@ def fixture(tmp_path, monkeypatch, request=None):
     if options.get("semantic_finite"):
         from tests._semantic_fixture import prepare_native
         normalized = prepare_native(root, proposal, options)
+    others = []
+    if options.get("second_source"):
+        (root / "raw/web/second.html").write_text("<html><head><title>Second study</title></head>"
+            "<body>A second study measured solar reflectance as 0.74.</body></html>\n")
+        # Retrieved when the first capture was, so that a claim can move from one to the other as observed.
+        first = json.loads((root / "sources/manifest.jsonl").read_text().splitlines()[0])["provenance"]
+        (root / "raw/web/second.html.provenance.yml").write_text(yaml.safe_dump({"origin_url": "https://example.org/second",
+            "retrieved_at": first["retrieved_at"], "license": "CC0-1.0"}))
+        owner("source_inventory").run_inventory_report(root, append_log=False)
+        rows = [json.loads(line) for line in (root / "sources/manifest.jsonl").read_text().splitlines()]
+        added = next(row["id"] for row in rows if "raw/web/second.html" in row["raw_paths"])
+        owner("normalize_sources").run_normalization_report(root, source_ids=[added], append_log=False)
+        others.append((added, root / "sources/normalized" / (owner("_normalized_contract").safe_source_id(added) + ".md")))
     (root / "workspace-system.yml").write_bytes(initialized_metadata)
     template_root = shared_assets_root() / "workspace-template"
     for path in template_root.rglob("*"):
@@ -136,6 +196,7 @@ def fixture(tmp_path, monkeypatch, request=None):
         proposal["originals"][0]["question_slugs"].append("refinement")
         proposal["inventory"]["questions"].append({"slug": "refinement", "original_id": "q", "question": question})
         update_policy(root)
+    second = second_source(root, proposal) if options.get("second_claim") else None
     directory = tmp_path / "authority"
     directory.mkdir()
     authority = UsageFixture(directory, monkeypatch)
@@ -180,18 +241,23 @@ def fixture(tmp_path, monkeypatch, request=None):
         stream.write("\n- [Original question](wiki/questions/q.md)\n- [Captured study](wiki/sources/" + normalized.name + ")\n")
         if options.get("partial"):
             stream.write("- [Unavailable observation question](wiki/questions/unavailable.md)\n")
-    body, _ = authority.source(source_id, normalized=normalized.read_bytes())
-    descriptor = {"schema_version": "evidence-source-revision/v1", "source_id": source_id, "parents": [],
-        "normalized_path": normalized.relative_to(root).as_posix(), "evidence_root": "evidence", "temporal": {}}
-    files = {"source-record.json": authenticated_bytes(descriptor), descriptor["normalized_path"]: normalized.read_bytes()}
-    files.update({"evidence/" + path.relative_to(root).as_posix(): path.read_bytes()
-        for path in (root / "raw").rglob("*") if path.is_file() and not any(part.startswith(".") for part in path.relative_to(root).parts)})
-    revision = closure(files)
-    grant, scrub = body["grant"]["payload"], body["scrub"]["payload"]
-    grant["source_revision"], scrub["sanitized_revision"] = revision, revision
-    body.update(source_revision=revision, grant=authenticate(grant, "owner", "usage"), scrub=authenticate(scrub, "runner", "scrubber"))
     authority.transact(owner("_evidence_usage"), "initialize")
-    authority.transact(owner("_evidence_usage"), "deposit", body, files)
+    for name, record in [(source_id, normalized), *others]:
+        body, _ = authority.source(name, normalized=record.read_bytes())
+        descriptor = {"schema_version": "evidence-source-revision/v1", "source_id": name, "parents": [],
+            "normalized_path": record.relative_to(root).as_posix(), "evidence_root": "evidence", "temporal": {}}
+        files = {"source-record.json": authenticated_bytes(descriptor), descriptor["normalized_path"]: record.read_bytes()}
+        files.update({"evidence/" + path.relative_to(root).as_posix(): path.read_bytes()
+            for path in (root / "raw").rglob("*")
+            if path.is_file() and not any(part.startswith(".") for part in path.relative_to(root).parts)})
+        revision = closure(files)
+        grant, scrub = body["grant"]["payload"], body["scrub"]["payload"]
+        grant["source_revision"], scrub["sanitized_revision"] = revision, revision
+        body.update(source_revision=revision, grant=authenticate(grant, "owner", "usage"),
+            scrub=authenticate(scrub, "runner", "scrubber"))
+        authority.transact(owner("_evidence_usage"), "deposit", body, files)
+    if second is not None:
+        options.update(authority=authority, second=deposit_second(root, authority, *second))
     template = {"required_facets": [{"facet_id": "primary", "description": "Retain the observed primary study result.",
         "evidence_path": "official_guidance", "source_policy": "primary_or_official", "freshness_policy": "no_staleness_check",
         "identity_policy": "none", "min_sources": 1}]}
@@ -222,6 +288,8 @@ def fixture(tmp_path, monkeypatch, request=None):
         policy["source_rules"]["allow_partial"] = True
     if "allow_partial" in options:
         policy["source_rules"]["allow_partial"] = options["allow_partial"]
+    if "repair_cycles" in options:
+        policy["continuation_limits"]["repair_cycles"] = options["repair_cycles"]
     policy["budgets"].update(seconds=1800, model_calls=100, tokens=1000000, cost_limit="0")
     if options.get("semantic_finite"):
         from tests._semantic_fixture import build_native
@@ -649,6 +717,14 @@ def test_public_empty_authorized_extent_abstains_without_dispatch(fixture):
             result = session.run_until_terminal(request_id="drive", expected_basis_id=before["basis_id"], max_steps=64)
             assert result["terminal"] and result["outcome"] == "abstained"
             assert result["reason"] == "insufficient_evidence"
+            read = session.current()["basis_id"]
+            proposed = session.search_proposals()
+            slugs = [slug for original in proposed["originals"] for slug in original["question_slugs"]]
+            assert [row["original_id"] for row in proposed["originals"]] == result["accounting"]["original_ids"]
+            assert proposed["proposals"] and {row["status"] for row in proposed["proposals"]} == {"not_stored"}
+            assert {target["question_slug"] for row in proposed["proposals"] for target in row["targets"]} == set(slugs)
+            assert not (root / "sources/discovery/search-proposals.jsonl").exists()
+            assert session.current()["basis_id"] == read
             assert not any(row["kind"] == "execution_attempt" for row in execution.records(session))
 
 

@@ -79,6 +79,16 @@ python3 scripts/find_contradictions.py check --answers runs/contradictions/<slug
    contradiction; filing a page is their decision. `evidence_strength` is `contested` when the sources of an answer
    contradict each other.
 
+   Where `integrations.retractions.enabled` is true, look at the retraction notices of the cited sources. Use `--live`
+   only where `allow_network` is also true (`docs/retraction-checks.md`):
+
+```bash
+python3 scripts/check_retractions.py --live
+```
+
+   Tell the person about a `retracted` source or a `concern`, with the notice. Do not accept a `retracted_source`
+   review yourself. `unknown` and `none_recorded` do not show that a source is sound.
+
 3. Confirm citations resolve: the export must show every cited `source_id` with `in_manifest: true` and a `normalized_record`:
 
 ```bash

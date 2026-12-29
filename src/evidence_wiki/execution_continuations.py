@@ -59,6 +59,8 @@ GROUNDING_REASON = "strict_grounding_failed"
 UNRESOLVED = frozenset({"contested", "insufficient_evidence"})
 # So many characters of failing quotes are repeated to a worker. Its whole attempt is one journal record.
 NAMED_QUOTE_CHARACTERS = 16_384
+# So many bytes of its refused claims are shown to a worker again.
+REFUSED_CLAIM_BYTES = 49_152
 
 
 def current_gates(session, view, prepared, sources):
@@ -86,6 +88,13 @@ def current_gates(session, view, prepared, sources):
     profile, policy = session.execution.profile, session.policy.to_dict()
     scopes = profile.role_scopes
     repair = scopes is not None and any(scope.task_role == "repair" for scope in scopes.scopes)
+    from .execution_retractions import flagged_evidence, held_premises, unflagged
+    inventory = [claim, *prepared["snapshot"]["premises"]]
+    flagged = flagged_evidence(session, inventory)
+    if claim["id"] in {row["claim_id"] for row in flagged}:
+        # A claim on a retracted source fails the gate, and only another source of its own could repair it.
+        held = held_premises(session, inventory, {row["claim_id"] for row in flagged})
+        mechanical, repair = "fail", repair and claim["id"] not in held and bool(unflagged(session, sources))
     plan = profile.disagreement
     aux = view["qualification"].get("auxiliary_profiles", [])
     adjudicator = plan.adjudicator_config_ref if plan is not None else None
@@ -215,6 +224,88 @@ def grounding_defect(session, claims, source_ids):
         "failed_evidence": failed}
 
 
+def refused_draft(session, records, view, attempt_id, packets):
+    """The claims of a refused draft that a worker may see again, and which of their quotes were refused.
+
+    These are the claims of the draft's original. One goes back only if every source that it and its premises name is
+    among ``packets``, those permitted for the attempt. None goes back, and no quote of the draft, once a source that
+    the refused attempt read is not among them: a quote that is not found may be a sentence of any of those.
+    """
+    application = next(row["data"] for row in records if row["kind"] == "execution_application"
+        and row["data"]["attempt_id"] == attempt_id)
+    original = next(row for row in view["accounting"]["original_outcomes"] if row["original_id"] == application["original_id"])
+    slugs = {question["slug"] for question in original["questions"]}
+    given = [packet["source_id"] for packet in packets]
+    permitted, claims = set(), []
+    # A claims document names each premise before the claim that rests on it.
+    for claim in application["proposal"]["inventory"]["claims"]:
+        if {item["source_id"] for item in claim["evidence"]} <= set(given) and set(claim["premises"]) <= permitted:
+            permitted.add(claim["id"])
+            if claim["question_slug"] in slugs:
+                claims.append(claim)
+    strict = owner("_strict_evidence")
+    config = strict.configuration(session.root)
+    held = owner("_draft_admission").held_claims(
+        owner("_evidence_revision").capture_workspace(session.root), strict.resolve_policy(session.root, config))
+    # Admission judged what the claims file did not hold already.
+    defect = grounding_defect(session, [claim for claim in claims if claim not in held], given)
+    if source_withdrawn(_attempt_input(records, attempt_id), packets):
+        return [], without_quotes(defect)
+    return claims, defect
+
+
+def _attempt_data(records, attempt_id):
+    return next(row["data"] for row in records
+        if row["kind"] == "execution_attempt" and row["data"]["attempt"]["attempt_id"] == attempt_id)
+
+
+def _attempt_input(records, attempt_id):
+    return _attempt_data(records, attempt_id)["attempt"]["input"]
+
+
+def source_withdrawn(attempt_input, packets):
+    """Whether an attempt read a source that is not among these packets, or not as it was then."""
+    kept = {(packet["source_id"], packet["record_sha256"]) for packet in packets}
+    return any((source["source_id"], source["record_sha256"]) not in kept for source in attempt_input["sources"])
+
+
+def without_quotes(defect):
+    """A defect that only says which pieces of evidence did not verify, and how."""
+    if "failed_evidence" not in defect:
+        return defect
+    return {**defect, "failed_evidence": [{key: row[key] for key in ("claim_id", "evidence_index", "source_id", "result")}
+        for row in defect["failed_evidence"]]}
+
+
+def earlier_defects(records, attempt_id, packets):
+    """What a refused attempt was asked to repair. Its redraft is asked for the same again, as far as it may be."""
+    attempt_input = _attempt_input(records, attempt_id)
+    defects = attempt_input["defects"]
+    if "refused_attempt_id" in _attempt_data(records, attempt_id):
+        # The last defect of a redraft names the refused quotes of the draft before it.
+        defects = defects[:-1]
+    if source_withdrawn(attempt_input, packets):
+        defects = [without_quotes(defect) for defect in defects]
+    given = {packet["source_id"] for packet in packets}
+    listed = ("accepted_source_ids", "unaccepted_source_ids")
+    return [{**defect, **{key: [name for name in defect[key] if name in given] for key in listed if key in defect}}
+        for defect in defects]
+
+
+def add_refusal(evidence, records, attempt_id, defect):
+    """To the evidence of a targeted repair, the refused quotes, and the readability findings it was asked to repair."""
+    evidence["refused_draft"] = defect
+    asked = _attempt_input(records, attempt_id)["repair_scope"]["defect_evidence"]
+    if "presentation_findings" in asked:
+        evidence["presentation_findings"] = asked["presentation_findings"]
+
+
+def claims_shown_again(claims, defect):
+    """All the claims where they fit, else those that the defect names, else none."""
+    named = [claim for claim in claims if claim["id"] in defect["claim_ids"]]
+    return next(chosen for chosen in (claims, named, []) if size_of(chosen) <= REFUSED_CLAIM_BYTES)
+
+
 def repair_points(action, claims, records):
     """The quotes and the words that a repair is about, for ``proposal_sources`` to find in the sources.
 
@@ -275,7 +366,11 @@ def repair_evidence(session, claim_id, prepared, sources):
         coverage_state(session, claim["question_slug"]), [claim], source_ids)}
     grounding = {} if GROUNDING_REASON not in native_failures else {
         "grounding": grounding_defect(session, [claim], source_ids)}
+    from .execution_retractions import flagged_evidence, retraction_defect
+    flagged = flagged_evidence(session, [claim], inventory=[claim, *prepared["snapshot"]["premises"]])
+    retraction = {} if not flagged else {"retraction": retraction_defect(flagged)}
     return {"first_pass_criteria": [{"verdicts": detached(row["verdicts"])} for row in projection["reviews"]],
         "historical_prose": "withheld_current_closure_not_established",
         "investigation_count": len(investigations),
-        "native_failures": native_failures, **coverage, **grounding, "authorized": False, "evidence_accepted": False}
+        "native_failures": native_failures, **coverage, **grounding, **retraction,
+        "authorized": False, "evidence_accepted": False}

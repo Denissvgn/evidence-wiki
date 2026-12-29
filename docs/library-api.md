@@ -564,6 +564,7 @@ findings are information. They change no `result`, `all_verified` or
 | `normalize.sources` | `ws.normalize.sources(source_ids=None, *, all_sources=False, dry_run=False, force=False, append_log=False, pdf_extractor=None, max_sources=128, allow_external=False, max_manifest_bytes=1048576, max_manifest_records=1000, max_entries=10000, max_input_bytes=16777216, operation_control=None)` |
 | `source_requests.add` | `ws.source_requests.add(*, kind, query_or_identifier, rationale, priority="medium", question_slugs=None, scope=None)` |
 | `source_requests.list` | `ws.source_requests.list(*, statuses=None, kinds=None, scope=None)` |
+| `source_requests.search_proposals` | `ws.source_requests.search_proposals(*, question_slugs=None)` |
 | `source_requests.fulfill` | `ws.source_requests.fulfill(*, request_id, source_id, match_scope=None, require_scope=False)` |
 | `source_requests.prepare_acquisition` | `ws.source_requests.prepare_acquisition(*, request_id, alternative_ids=(), run_id=None)` |
 | `source_requests.reconcile_acquisition` | `ws.source_requests.reconcile_acquisition(*, request_id, acquisition_ref)` |
@@ -1110,6 +1111,7 @@ The schema is available through `evidence_wiki.claim_diagnostics.schema_document
 | checked local publication | `session.deliver(*, request_id, proposal)` |
 | historical delivery status | `session.delivery_status(*, request_id)` |
 | receipt-only delivery reconciliation | `session.reconcile_delivery(*, request_id)` |
+| searches for missing evidence | `session.search_proposals()` |
 | session lifetime | `session.close()` or a context manager |
 
 These operations require an active `HostContext` with selected mutation control
@@ -1147,13 +1149,39 @@ repair cannot change coverage, so it can only stop quoting the source.
 
 A session admits a worker's draft only if every quote and anchor in it verifies. A
 draft with a quote that is cut inside a number or a word, is not found or is
-ambiguous is refused whole. The run then ends as `abstained` with
-`unsupported_claim`, after that one draft and without a repair. A repair draft is
-refused the same way. For a cut quote this is new: before, such a claim was
-admitted, reviewed and could be accepted. Workers that draft or repair are told to
-quote whole words and whole numbers as the source has them. A claim that the
-claims file already holds unchanged is not judged again here: a draft beside it is
-admitted, and the claim stays unaccepted.
+ambiguous is refused whole, and nothing of it reaches the claims file. For a cut
+quote this is new: before, such a claim was admitted, reviewed and could be
+accepted. Workers that draft or repair are told to quote whole words and whole
+numbers as the source has them. A claim that the claims file already holds
+unchanged is not judged again here: a draft beside it is admitted, and the claim
+stays unaccepted.
+
+Where the policy permits a repair, a refused draft does not end the run: the next
+step asks a repair worker to draft again. Each redraft is a repair cycle and costs
+as any other model call. It is admitted and reviewed like any other draft. The run
+ends as `abstained` with `unsupported_claim` where `revise` is not permitted or
+granted, no repair cycle is left, a profile with role scopes has no repair role, or
+no claim that could be repeated has a failing quote. It ends so as well, without a
+redraft, where a source of the workspace may no longer be used: strict evidence
+then approves no claim. Every other refusal of a draft ends the run as before.
+
+The repair input holds under `defects` what the refused draft was asked to repair,
+and last a defect with code `strict_grounding_failed` that names the refused quotes.
+Under `refused_claims` it holds what the refused draft claimed for the questions of
+its original. A claim is left out whole, with its failing quotes, if it or a premise
+names a source that the new attempt is not given, also where it cites another source
+that the attempt is given. If no other quote failed, the run ends. If a source that
+the refused attempt read is no longer given as it was, no claim and no quote is
+repeated: the defects then name only claim, evidence index, source and result. That
+happens when a source is withdrawn while a failed redraft waits for its retry. Above
+49,152 bytes only the claims that the defects name are repeated, and if those do not
+fit either, none.
+
+With a `DisagreementPlan` a refused first draft is drafted again without a target
+claim, before any reviewer. Such a redraft needs no protected input handoff, which is
+for targeted repairs. A refused targeted repair takes the next repair cycle with the
+same target, up to the two that each claim has. Its refused quotes are also under
+`repair_scope.defect_evidence.refused_draft`.
 
 A claim that is already in the claims file and has the native reason
 `strict_grounding_failed`, for example one admitted by an earlier release, is not
@@ -1166,6 +1194,37 @@ beyond 16,384 characters in all are not repeated. No repair is tried for a claim
 that is `contested` or `insufficient_evidence`, or where the worker was given none
 of the failing sources. With a `DisagreementPlan` the same
 entries are under `repair_scope.defect_evidence.grounding`.
+
+Where `integrations.retractions` is on, a claim on a source that is retracted or
+has a notice of concern is not sent to a reviewer either, whether it stands in the
+claims file or comes from a draft, and it is not examined for coverage or
+counter-evidence. A premise counts. It takes the same path: a partial result where
+the policy allows one, else a repair from another source, else `abstained`, with
+`insufficient_evidence` where every permitted source is marked. With a
+`DisagreementPlan` there is no partial result, and a claim that cannot be repaired
+ends the run as `rejected`, `mechanical_failure`. A claim that a calculation takes
+as its premise is not repaired. Where the setting or the stored records cannot be
+read, the run pays for nothing and ends as `abstained`, `mechanical_failure`. A
+direct `host_job` for work on a marked claim is refused with
+`RESEARCH_SOURCE_SCOPE_UNSUPPORTED`. The repair input has `source_retracted`, with
+the claim, source, status and notices; with a `DisagreementPlan` it is under
+`repair_scope.defect_evidence.retraction`, and only another source that the claim
+already cites can repair it. Workers that draft or repair are not shown a marked
+source. An accepted review on an answered question counts as it does for
+publication. A look-up during a session does not end it, and the next step reads
+the new answer. A mark that is recorded after a review was paid for still stops the
+release. See `workspace-template/docs/retraction-checks.md`.
+
+When a session ends because a source is missing, `session.search_proposals()` says
+what to search for. Call it after `insufficient_evidence`, and after
+`unsupported_claim`, which is also the reason when a required facet has no source.
+It returns searches, with their exact words, for the originals that are not
+accepted, and is empty where no source is missing. It needs the grant
+`research_session.search_proposals`, stores and sends nothing, and changes no
+document of the session. To have one sent, run
+`scripts/propose_searches.py propose` for these questions and let a person approve
+it. No library call approves or sends a search. See
+[Searches For Missing Evidence](../workspace-template/docs/search-proposals.md).
 
 The integrating host supplies an immutable `ExecutionProfile`, an executor,
 `QualifiedEvaluators`, `HostReviewSigner` and a stable protected observer key.

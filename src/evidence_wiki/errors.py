@@ -290,6 +290,8 @@ ERROR_FAMILIES: dict[str, type[EvidenceWikiError]] = {
     # CLI mutation. Keep these in the existing workspace/configuration family:
     # pack refresh/adopt are intentionally not an embeddable library API.
     "DOMAIN_PACK_": ConfigError,
+    # A retraction look-up that the workspace does not permit, or a stored file that cannot be read.
+    "RETRACTION_": ConfigError,
     # Concurrency.
     "LOCK_UNAVAILABLE": LockError,
     # Claim lifecycle.
@@ -373,7 +375,7 @@ ERROR_FAMILIES: dict[str, type[EvidenceWikiError]] = {
     "SIDECAR_MISSING": SourceError,
     # Discovery candidates and the provider budgets discovery spends.
     "ACADEMIC_PROVIDER_": ProviderError,
-    "SEARCH_PROVIDER_": ProviderError,
+    "SEARCH_": ProviderError,
     "CANDIDATE_": ProviderError,
     "JURISDICTION_": ProviderError,
     # Run execution: budgets the run controller enforces, and how a runner ended.

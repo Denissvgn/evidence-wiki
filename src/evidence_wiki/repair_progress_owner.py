@@ -89,10 +89,13 @@ def _current_owned(session, *, original_id, after_sequence, max_records, live):
     if original_id is not None and (type(original_id) is not str or original_id not in originals):
         fail("original_scope_invalid")
     attempts = [item["data"] for item in records if item["kind"] == "execution_attempt"
-        and item["data"].get("retry_purpose", item["data"].get("purpose")) == "repair" and (original_id is None or item["data"]["original_id"] == original_id)]
+        and item["data"].get("retry_purpose", item["data"].get("purpose")) == "repair" and (original_id is None or item["data"]["original_id"] == original_id)
+        # The redraft of a refused first draft repairs no claim, so it is no row of targeted repairs.
+        and ("target_claim_id" in item["data"] or "refused_attempt_id" not in item["data"])]
     rows = []
     applications = {item["data"]["attempt_id"]: item["data"] for item in records if item["kind"] == "execution_application"}
-    applied = {item["data"]["attempt_id"]: item["data"] for item in records if item["kind"] == "execution_applied"}
+    applied = {item["data"]["attempt_id"]: item["data"] for item in records if item["kind"] == "execution_applied"
+        and item["data"].get("operation") != "draft_refused"}
     observations = {item["data"]["attempt_id"]: item["data"] for item in records if item["kind"] == "execution_observation"}
     for row in attempts[after_sequence:after_sequence + max_records]:
         attempt_id = row["attempt"]["attempt_id"]

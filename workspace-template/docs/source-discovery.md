@@ -328,7 +328,7 @@ read-only jurisdiction inspection:
 
 ```bash
 python3 scripts/discover_sources.py academic   --request-id ID [--run-id RUN_ID] --provider arxiv [--provider openalex] [--query TEXT] --max-results N --format json
-python3 scripts/discover_sources.py search     --query TEXT [--intent paper|code|dataset|legal|web] [--request-id ID] [--domain-allow DOMAIN] [--domain-block DOMAIN] [--jurisdiction TEXT] [--execute] --max-results N
+python3 scripts/discover_sources.py search     --query TEXT [--exact] [--intent paper|code|dataset|legal|web] [--request-id ID] [--domain-allow DOMAIN] [--domain-block DOMAIN] [--jurisdiction TEXT] [--execute] --max-results N
 python3 scripts/discover_sources.py legal      --jurisdiction TEXT --topic TEXT --max-results N
 python3 scripts/discover_sources.py github     --query TEXT --max-results N
 python3 scripts/discover_sources.py authors    --source-id SOURCE_ID [--discover-publications] [--run-id RUN_ID] --max-results N
@@ -523,6 +523,13 @@ provides the official-source-first terms and the explicit-before-execute boundar
 With `--execute`, each planned query is run through the configured provider and
 the deduplicated candidates are aggregated, capped at `--max-results`, and
 appended to `sources/discovery/candidates.jsonl`.
+
+With `--exact`, the plan is the query text as it is, once, instead of the queries
+of the intent.
+
+A question or a required facet without a source gives its own searches:
+`scripts/propose_searches.py` proposes them with their exact words, and sends one
+only after a person approved it ([search-proposals.md](search-proposals.md)).
 
 ### Provider-neutral interface
 

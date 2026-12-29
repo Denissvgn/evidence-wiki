@@ -254,6 +254,16 @@ def test_unprojected_question_directory_material_changes_global_and_claim_basis(
     assert deleted_basis != edited_basis
 
 
+def test_the_store_of_proposed_searches_is_no_dependency_of_a_claim(workspace_projection):
+    files, project = workspace_projection
+    baseline = project()
+    files["sources/discovery/search-proposals.jsonl"] = b"{}\n"
+    files[".locks/search-proposals.lock"] = b""
+    assert project() == baseline
+    files["sources/discovery/candidates.jsonl"] = b"{}\n"
+    assert project()[1] != baseline[1]
+
+
 def test_unrelated_declared_question_edit_preserves_claim_basis(workspace_projection):
     files, project = workspace_projection
     before, before_basis = project()
