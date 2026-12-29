@@ -143,6 +143,7 @@ def one(evidence_text, claim_text, quoted, **options):
         ("It stands on the pages 10-30 there.", "It STANDS on the pages 10", ["quote_may_cut_number"]),
         # The two numbers of a range belong together.
         ("Output rose by 5–10% in the whole year.", "10% in the whole year", ["quote_may_cut_number"]), ("Output rose by 5–10% in the whole year.", "Output rose by 5", ["quote_may_cut_number"]), ("Output rose by 5% – 10% in it.", "Output rose by 5%", ["quote_may_cut_number"]),
+        ("Output rose by 5--10% in it.", "Output rose by 5", ["quote_may_cut_number"]), ("Output rose by 5 -- 10% in it.", "Output rose by 5", ["quote_may_cut_number"]), ("The change was −0.52–-0.11 in it.", "The change was −0.52", ["quote_may_cut_number"]),
         ("Output rose by 5 to 10% in the whole year.", "10% in the whole year", ["quote_may_cut_number"]), ("Output rose by 5 bis 10% in it.", "Output rose by 5", ["quote_may_cut_number"]), ("It lay between 5 and 10% in the whole year.", "10% in the whole year", ["quote_may_cut_number"]), ("It lay between 5 and 10% in it.", "It lay between 5", ["quote_may_cut_number"]),
         ("It cost $5-$10 in the whole year.", "$10 in the whole year", ["quote_may_cut_number"]), ("Sales rose by 5% to 412 million euros.", "Sales rose by 5%", []), ("Sales rose by 5% to $412 million in all.", "$412 million in all", []), ("It had 5 cars and 10% in the whole year.", "10% in the whole year", []),
         ("It fell to a low. -10% in the whole year", "-10% in the whole year", []), ("The plan costs 5-million euros in all.", "The plan costs 5", ["quote_cuts_number"]),
@@ -619,7 +620,7 @@ NOTED = [
     "insects12", "insects¹²", "the US¹", "in 2019.13 However", "in 2019.13 km", "2019¹³", "45.¹³", "10⁶", "1.2 × 10⁶", "Ca²⁺", "\n1Excludes", "¹Excludes",
     "cities1,2", "cities¹,²", "risk—", "risk—\n", "–5", "5–10", "non-", "mea-\n", "—12", "insects¹²—", "<b>", ">5", " ", " ", "\n", ".", "smokers", "MW", "5€",
     "non–", "Non–\n", "COVID- \n ", "risk–\n", "low-and ", "low-\nor ", "x-y ", "19", "in 2019.13 (", "\n¹A ", "¹²In ", "¹⁰Be ", "1990s³", "3 × 4", "1.2 × 106", "(1)", "2'4", "5٪", "cm^-3",
-    "a-\n¹Excl", "ies¹⁻³", "risk— \n saw", "risk‒which",
+    "a-\n¹Excl", "ies¹⁻³", "risk— \n saw", "risk‒which", "town--5", "5--10", "--3", "\n---\n", "‘1848’¹²", "2∙4", "2019^[3]^",
 ]  # fmt: skip
 
 
@@ -663,7 +664,7 @@ def test_the_signs_for_notes_and_dashes_change_no_place():
 
 @pytest.mark.parametrize(
     "unit",
-    ["¹,", "a¹", "¹a", "1¹", "—1", "—\n", "— ", "-a", "1·", "1^", ">1", "1,", "5 per ", "<a ", "<a =", "2019.1 ", "2019.1, 1 ", "2019.1 (", "insects12 ", "45.¹³ ", "a–", "non–", "a-\n", "- \n ", "-and ", "-\nor ", "1×", "1 x ", "\\times ", "(1) × ", "m^-3 ", "1'", "1٪", "¹A "],
+    ["¹,", "a¹", "¹a", "1¹", "—1", "—\n", "— ", "-a", "1·", "1^", ">1", "1,", "5 per ", "<a ", "<a =", "2019.1 ", "2019.1, 1 ", "2019.1 (", "insects12 ", "45.¹³ ", "a–", "non–", "a-\n", "- \n ", "-and ", "-\nor ", "1×", "1 x ", "\\times ", "(1) × ", "m^-3 ", "1'", "1٪", "¹A ", "a--", "1--", "1’¹", "1^["],
 )  # fmt: skip
 def test_signs_beside_words_and_numbers_take_no_time(unit):
     text = unit * (200_000 // len(unit)) + "¹⁺ We saw 12.4 degrees in May."

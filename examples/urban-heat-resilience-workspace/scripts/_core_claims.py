@@ -293,8 +293,9 @@ _AMOUNT_WORDS = "|".join(
 # Other signs, and the blank that an invisible one leaves, make a product only with a power of ten, as in "1.2 · 10⁶":
 # there is "2026 · 12 min read". In text that lost the place of the power, its minus sign still shows it: "1.2 · 10−6".
 _POWER = rf"(?:[⁻⁺]?[{_RAISED_DIGITS}]|\^|\*\*)"
+_DOTS = "·∙⋅"
 _SECOND_FACTOR = re.compile(
-    rf"(?:\s?(?:×|\\times)\s?|\s[xXхХ]\s)\d|\s?(?:[xXхХ·⋅*]|\\cdot)\s?10(?:{_POWER}|[-−–]\d)"
+    rf"(?:\s?(?:×|\\times)\s?|\s[xXхХ]\s)\d|\s?(?:[xXхХ{_DOTS}*]|\\cdot)\s?10(?:{_POWER}|[-−–]\d)"
 )
 # The same from behind: a sign as one character, with what a look back from it has to show, and perhaps a blank. Also
 # the sign of a power, "10**6"; "^" is one of the signs directly in front of a number.
@@ -302,16 +303,17 @@ _FIRST_FACTOR = r"(?:(?<=[\d)\]][\s\S])|(?<=[\d)\]]\s[\s\S]))"
 _BEFORE_FACTOR = (
     rf"(?:×{_FIRST_FACTOR}|s(?<=\\times))", rf"(?:[×xXхХ]{_FIRST_FACTOR}|s(?<=\\times))\s", r"\d\*\*",
 )  # fmt: skip
-_BEFORE_POWER_OF_TEN = tuple(rf"(?:[xXхХ·⋅*]{_FIRST_FACTOR}|t(?<=\\cdot)){blank}" for blank in ("", r"\s"))
+_BEFORE_POWER_OF_TEN = tuple(rf"(?:[xXхХ{_DOTS}*]{_FIRST_FACTOR}|t(?<=\\cdot)){blank}" for blank in ("", r"\s"))
 _BEHIND_FACTOR, _BEHIND_DOT = (
     re.compile("|".join(f"(?<={sign})" for sign in signs)) for signs in (_BEFORE_FACTOR, _BEFORE_POWER_OF_TEN)
 )
 _BEHIND_BLANK = re.compile(r"(?<=\d\s)")
 _POWER_OF_TEN = re.compile(rf"10(?:(?P<raised>{_POWER})|[-−–]\d)")
 _FLAT_POWER_OF_TEN = re.compile(r"10[-−+]?\d")
-_FLAT_SECOND_FACTOR = re.compile(rf"(?:\s?(?:[xXхХ·⋅*]|\\cdot)\s?|(?<=\d)\s){_FLAT_POWER_OF_TEN.pattern}")
+_FLAT_SECOND_FACTOR = re.compile(rf"(?:\s?(?:[xXхХ{_DOTS}*]|\\cdot)\s?|(?<=\d)\s){_FLAT_POWER_OF_TEN.pattern}")
+_CARET = re.compile(r"\^(?=[^\s\[])")  # "2019^[3]^" has the number of a note
 _BELONGS_TO_NUMBER = re.compile(
-    rf"[+＋](?!\d)|\^(?=\S)|\*\*[-+−]?\d|(?![{_RAISED_DIGITS}]){RAISED}|\s10{_POWER}|{_SECOND_FACTOR.pattern}"
+    rf"[+＋](?!\d)|{_CARET.pattern}|\*\*[-+−]?\d|(?![{_RAISED_DIGITS}]){RAISED}|\s10{_POWER}|{_SECOND_FACTOR.pattern}"
     rf"|(?:{_GAP}|[-‐‑])(?:[{_PERCENT}‰]|(?={_LETTER})(?i:{_AMOUNT_WORDS})(?!{_LETTER}))"
 )
 _MAY_BELONG_TO_NUMBER = re.compile(rf"\s?{OPEN_SCALE}|[ \u00a0\u202f\u2009]\d{{3}}(?!\d)|{_NOTE}|[・･](?=\d)")
@@ -319,7 +321,6 @@ _PERHAPS_DECIMALS = re.compile(rf"\.?{_PERHAPS_A_NOTE}")
 # "can" is a part of "can't", and "m" of "m⁻²" and "m^-2". Without the minus sign only units and single letters have a
 # power.
 _BELONGS_TO_WORD = re.compile(rf"['’][tT](?!{_LETTER})|⁻[{_RAISED_DIGITS}]|\^\{{?[-−]\d")
-_CARET = re.compile(r"\^(?=\S)")
 _MORE_NUMBER_WORDS = frozenset(
     "half twice double doubled triple tripled quarter dozen thousand million billion".split()
 )
@@ -332,16 +333,18 @@ _SENTENCE_END = re.compile(
 )
 _QUOTATION_MARK = re.compile("[\"'”’»“‘«]")
 _NEXT = re.compile(r"\s*+(\S?)")
-_POINTS = ".,·．，٫٬'’"
+_POINTS = f".,{_DOTS}‧．，٫٬'’"
 _POINT_OF_NUMBER = re.compile(r"\d[.,]")
 _DECIMAL = re.compile(rf"\d[{_POINTS}]\d")
 # A sign directly in front of a number: a minus sign, a comparison, "about", a power, or the percent sign of Turkish.
 # The dash of a range is none. Its first number may end in a sign, as in "5°–10°C" and "5€–10€", in "a.m." or "p.m.",
 # or in a full stop, a quotation mark or an asterisk behind its last digit; the same mark in front of the dash of "-5 is
-# the one that opens. An arrow, "->5", and the marks of "~~5~~" and "--5" are none either.
+# the one that opens. An arrow, "->5", and the marks of "~~5~~" are none either, and neither are two hyphens behind a
+# letter, "town--5", and more of them behind anything but a digit. Elsewhere the last one may be a minus sign.
 _SIGN = re.compile(
     rf"(?:[<＜≤≥≦≧⩽⩾≲≳≈≃≅±∓^＾]|(?<![-=])[>＞]|(?<=[<>])=|(?<!\d)[{_PERCENT}]"
-    rf"|(?:(?<!-)-|(?<!~)~|[‐‑‒–−⁻－﹣～〜∼])(?<![\w)\]{_PERCENT}‰°℃℉′″{_NOTES}][\s\S])(?<!(?i:[ap]\.m\.)[\s\S])"
+    rf"|(?:(?<![^\W\d_]-)(?<!\D--)(?<!\A--)-|(?<!~)~|[‐‑‒–−⁻－﹣～〜∼])"
+    rf"(?<![\w)\]{_PERCENT}‰°℃℉′″{_NOTES}][\s\S])(?<!(?i:[ap]\.m\.)[\s\S])"
     rf"(?<!\d[.\"'”’»*{CURRENCIES}][\s\S])(?<!\d\*\*[\s\S])(?<!\d\s[{CURRENCIES}][\s\S]))"
 )
 # A decimal point with nothing in front of it, as in ".5 percent", and not the full stop in "(see Table 2).15 patients".
@@ -434,7 +437,7 @@ _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰�
 # The two numbers of a range with what stands between them: "5–10%", "$5 million – $10 million", "5 to 10%", "5% to 10%",
 # "between 5 and 10". In "rose by 5% to 10 million" there is none: with a word between them both have the same unit, or only
 # the second one has any.
-_DASH = rf"(?:[-‐‑–—−~～〜{_APART}]\n?|\s[-‐‑–—−~～〜{_APART}]\s|から)"
+_DASH = rf"(?:[-‐‑–—−~～〜{_APART}]{{1,2}}\n?|\s[-‐‑–—−~～〜{_APART}]{{1,2}}\s|から)"  # two in "5--10" and "−5–-3"
 _TO = r"\s(?:to|bis|до|à|a(?!\s\d+-))\s"  # "de 5 a 10", but not "in 2005 a 42-percent cut"
 _AND = r"\s(?:and|und|et|y|и)\s"
 _DIGITS = r"\d(?:[\d.,]*\d)?"
@@ -898,7 +901,9 @@ def _is_note(raw: str, start: int, end: int) -> bool:
         unit = _UNIT_AT_END.search(raw, max(0, start - 16), start)
         return unit is None or (len(unit[0]) > 1 and raw[start] not in "²³⁴234")  # "12 miles⁵"
     if raised:
-        return before not in ("⁻", "⁺") and _NOTE_IN_FRONT.match(raw, end) is not None
+        # Behind "‘the crisis of 1848’¹²" it is no decimal, "48’12".
+        closed = before in ("'", "’", "‘") and not _is_word_character(raw[end : end + 1] or " ")
+        return closed or (before not in ("⁻", "⁺") and _NOTE_IN_FRONT.match(raw, end) is not None)
     return raw[end : end + 1].isupper() and _LINE_START.search(raw, max(0, start - 9), start) is not None
 
 

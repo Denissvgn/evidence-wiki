@@ -239,6 +239,13 @@ NOTES_AND_SIGNS = [
     ("El paro subió un 2'4% en marzo.", "El paro subió un 2", "number"),
     ("El paro subió un 2'4% en marzo.", "El paro subió un 2'", "number"),
     ("In the summer of '69 it was hot.", "69 it was hot", None),
+    *((f"Mortality fell by 2{dot}4% in 2019.", "4% in 2019", "number") for dot in "\u2219\u22c5\u2027"),
+    # A quotation mark behind a number, with the number of a note behind it, is no decimal sign.
+    ("He named \u2018the crisis of 1848\u2019\u00b9\u00b2 in it.", "the crisis of 1848", None),
+    ("Er nannte \u201adie Krise von 1848\u2018\u00b9\u00b2 darin.", "die Krise von 1848", None),
+    ("He named 'the crisis of 1848'\u00b9\u00b2 in it.", "the crisis of 1848", None),
+    ("He named 'the crisis of 1848'\u00b9\u00b2", "the crisis of 1848", None),
+    ("The \u2018\u00b9\u2074C dating\u2019 shows an age.", "C dating", "word"),
     # A power belongs to its number or unit.
     ("We counted 1.2 \u00d7 10\u2076 cells in it.", "We counted 1.2", "number"),
     ("We counted 1.2 \u00d7 10\u2076 cells in it.", "10\u2076 cells in it", "number"),
@@ -273,7 +280,7 @@ NOTES_AND_SIGNS = [
     ("The halo has 1.2\\times10^12 of them.", "10^12 of them", "number"),
     *(
         (f"The halo has 1.2{sign}10^12 of them.", quote, "number")
-        for sign in (" \u00b7 ", " \u22c5 ", " * ", " \\cdot ", "\\cdot")
+        for sign in (" \u00b7 ", " \u22c5 ", " \u2219 ", " * ", " \\cdot ", "\\cdot")
         for quote in ("The halo has 1.2", "10^12 of them")
     ),
     *(
@@ -310,6 +317,8 @@ NOTES_AND_SIGNS = [
     ("The dose was 5 mg day^\u22121 in all.", "The dose was 5 mg day", "word"),
     ("The dose was 5 mg day^{-1} in all.", "The dose was 5 mg day", "word"),
     ("We saw fewer insects^12 in all of it.", "We saw fewer insects", None),
+    ("It has declined since 2019^[3]^ in all.", "It has declined since 2019", None),
+    ("It covers 5 km^[3]^ in all of it.", "It covers 5 km", None),
     # The number of a note behind a year, or the decimals of an amount.
     ("They were free in 1776.13 However, the war went on.", "They were free in 1776.", None),
     ("They were free in 1776.13 However, the war went on.", "They were free in 1776", None),
@@ -414,6 +423,17 @@ NOTES_AND_SIGNS = [
     ("Die Messe ist vom 5.\u201310. Mai dort.", "10. Mai dort", None),
     ("El pueblo \u201412 kilómetros al norte\u2014 no.", "12 kilómetros al norte", None),
     ("It is a town--5 miles from the coast.", "5 miles from the coast", None),
+    ("It is a town---5 miles from the coast.", "5 miles from the coast", None),
+    ("---\n5 people died there.", "5 people died there", None),
+    ("It was so\n-----\n5 people died there.", "5 people died there", None),
+    # Elsewhere the last of them may be a minus sign.
+    ("The odds fell (95% CI -0.52---0.11) in it.", "0.11) in it", "number"),
+    ("Growth was --3.1% in all of May.", "3.1% in all of May", "number"),
+    ("--3.1% was the growth in May.", "3.1% was the growth", "number"),
+    ("Growth of (--$3.1) was seen in it.", "3.1) was seen in", "number"),
+    ("About 5--10% of all of them fell.", "10% of all of them fell", "number"),
+    ("The odds fell (95% CI -0.52--0.11) in it.", "0.11) in it", "number"),
+    ("The odds fell (95% CI \u22120.52\u2013-0.11) in it.", "0.11) in it", "number"),
     ("He called it \u201csafe\u201d.15 patients died in May.", "15 patients died", None),
 ]
 
