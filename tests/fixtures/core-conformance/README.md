@@ -43,7 +43,8 @@ conformance.define_tests(__file__, globals())
      for a public class: a class is covered by vectors that call its constructor
      (`CASES.value("Budget", "defaults")`), its public methods each by their own
      (`target="Budget.tick"`).
-   - `CASES.constant(name)` for every public module-level constant.
+   - `CASES.constant(name)` for every public module-level constant;
+     `CASES.constant(name, slug)` once its outcome was withdrawn, whose id cannot return.
    - `CASES.refusal(target, slug, ..., raises="stem.Error", message="...", guard=...)`;
      `raises=` is a full class reference (`stem.X`, `builtins.KeyError`).
    - `CASES.exclude(name, "<category>: <reason>")`, `CASES.refusal_only(name, reason)`,

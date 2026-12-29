@@ -43,6 +43,7 @@ RECORD = value({
 })
 ENV = {"record": RECORD, "amount": value(Decimal("3"), "source:/three"),
        "keyed": value({Decimal("1"): Decimal("5")}, "source:/keyed"), "listed": value([Decimal("1")], "source:/listed")}
+NOT_FINITE = {"nan": value(Decimal("NaN")), "infinite": value(Decimal("Infinity"))}
 LINEAGE = {"a": value(Decimal("1"), "a"), "b": value(Decimal("2"), "b"), "c": value(True, "c"),
            "t": value(True, "t"), "f": value(False, "f"), "i": value(Decimal("0"), "i"),
            "xs": value([Decimal("7")], "xs"), "s": value("1.5", "s"), "p": value(Decimal("2"), "p"),
@@ -59,7 +60,7 @@ STRING_1025 = "'" + "é" * 512 + "a'"
 
 # Conditions of ``number``, which refuses on behalf of most of the stem.
 IS_DECIMAL = "type(value) is decimal.Decimal"
-IS_FINITE = "value.is_finite()"
+IS_FINITE = ("value.is_finite()", 1)
 NUMBER_TEXT = "NUMBER.fullmatch(value) is not None"
 TEXT_EXPONENT = "abs(int(exponent[0])) <= MAX_EXPONENT"
 DECIMAL_EXPONENT = "abs(parts.exponent) <= MAX_EXPONENT"
@@ -370,10 +371,12 @@ def refuses(slug, expression, message, guard, environment=None, receiver=None, r
                   raises=raises, message=message, guard=guard, setup=setup, backstop=backstop)
 
 
-POWER = "abs(exponent) <= 32"
+POWER = "exponent.copy_abs() <= 32"
 BOOLEAN = "type(item.value) is bool"
 COMPARE = "type(a) in {decimal.Decimal, str, bool, type(None)}"
 ORDERED = "type(a) in {decimal.Decimal, str}"
+FINITE = "a.is_finite() and b.is_finite()"
+FINITE_ARGUMENTS = "arg.value.is_finite()"
 ROUND = "-18 <= args[1].value <= 18"
 ROWS = "1 <= len(table) <= 128"
 INDEX = "0 <= index < len(raw)"
@@ -423,7 +426,12 @@ evaluates("clamp-above", "clamp(12, 0, 10)")
 evaluates("clamp-below", "clamp(-5, 0, 10)")
 evaluates("clamp-equal-bounds", "clamp(7, 3, 3)")
 refuses("min-boolean", "min(True, 1)", "computation_decimal_required",
-        "all(type(arg.value) is decimal.Decimal for arg in args)")
+        "all(type(arg.value) is decimal.Decimal and arg.value.is_finite() for arg in args)")
+# Python itself decides by the settings of the program whether comparing a NaN raises or is false.
+for slug, text, guard in (("less-than-nan", "1 < nan", FINITE), ("nan-equal", "nan == nan", FINITE),
+                          ("compare-infinity", "infinite > 1", FINITE), ("min-nan", "min(1, nan)", FINITE_ARGUMENTS),
+                          ("clamp-infinity", "clamp(infinite, 0, 1)", FINITE_ARGUMENTS)):
+    refuses(slug, text, "computation_decimal_required", guard, NOT_FINITE)
 refuses("abs-arity", "abs(1, 2)", "computation_function_arity", ("len(args) == 1", 2))
 refuses("clamp-inverted-bounds", "clamp(1, 5, 0)", "computation_clamp_invalid", "args[1].value <= args[2].value")
 refuses("clamp-arity", "clamp(1, 2)", "computation_clamp_invalid", "len(args) == 3")
@@ -537,3 +545,15 @@ evaluates("lineage-through-min", "min(a, b)", LINEAGE)
 evaluates("lineage-through-clamp", "clamp(a, lo, hi)", LINEAGE)
 evaluates("lineage-through-round-places", "round(a, p)", LINEAGE)
 evaluates("lineage-through-lookup-target", "bracket_lookup('t', a)", LINEAGE, receiver=new(policy(), tables=ONE_ROW))
+
+# ----------------------------------------------------------------------------- ledger
+SECOND_FINITE = "a check of the same text now stands below this one, which so needs an occurrence number; "
+for vector_id in ("number:decimal-nan", "number:decimal-negative-infinity"):
+    CASES.restate(vector_id, SECOND_FINITE + 'guards were [["value.is_finite()", null]]')
+for vector_id in ("number:str-nan", "Evaluator.evaluate:decimal-nan"):
+    CASES.restate(vector_id, SECOND_FINITE + 'backstops were [["value.is_finite()", null]]')
+for slug in ("power-over-limit", "negative-power-over-limit"):
+    CASES.restate(f"Evaluator.evaluate:{slug}", "the size of the exponent no longer follows the decimal settings of the "
+                  'program, so the guard has another text; guards were [["abs(exponent) <= 32", null]]')
+CASES.restate("Evaluator.evaluate:min-boolean", "the check of the arguments now refuses a NaN and infinity as well, so the "
+              'guard has another text; guards were [["all(type(arg.value) is decimal.Decimal for arg in args)", null]]')
