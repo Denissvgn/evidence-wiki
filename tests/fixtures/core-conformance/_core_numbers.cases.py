@@ -51,6 +51,9 @@ read("sign-after-a-blank-makes-a-negative", "five -3 and (-4) and [−2]")
 read("no-sign-after-a-word-bracket-or-percent", "a-3 b)-4 c]-5 6-7 8%-9%")
 read("dash-after-per-mille-is-a-range", "5‰-7‰")
 read("only-the-last-of-two-signs", "--5 +-6")
+# A carriage return in front of a line feed belongs to the line end; places are those of the text as it is given.
+for slug, end in (("windows-line-ends", "\r\n"), ("two-returns-in-front-of-line-feeds", "\r\r\n")):
+    read(f"numbers-with-{slug}", "It cost 5\nmillion in 3 March\n2020.\n\n1\n200 of them, 12.4\n%.".replace("\n", end))
 read("sign-apart-from-its-digits-is-none", "10 - 3")
 read("sign-before-a-currency-sign-counts", "-$3 and $-4")
 read("sign-before-every-currency-sign", "\u2212\u20ac5.50, (-\u00a32), +$3, -\u00a54, -\u20bd6, -\u20b97")
@@ -2349,5 +2352,7 @@ look('points-inside-a-longer-row-are-no-date', 'version 2.3.5.98',
      n('1998', '1998'))
 
 CASES.exclude("NumberIndex", "covered-through: NumberIndex.relation builds one for every vector")
+for name in ("_scales_named", "_has_alone"):
+    CASES.unreached(f"def {name}(", "unreachable: no public name of the stem asks for it, only the checks on calculations with a table do")
 CASES.unreached("key=lambda way: (-len(way), way)",
                 "unreachable: sorts the month names while the module is loaded, and no call sorts them again")

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from typing import Any, Literal
 
 import _core_quotes
@@ -67,8 +67,11 @@ _JSON_TYPE_NAMES = {
     bool: "boolean",
     int: "number",
     float: "number",
+    Decimal: "number",
     type(None): "null",
 }
+# How a ``Decimal`` is written, whatever the caller's own context is.
+_WRITTEN = Context(capitals=1)
 
 
 @dataclass(frozen=True)
@@ -268,8 +271,11 @@ def resolve_pointer(obj: Any, pointer: str) -> PointerResolution:
 
 
 def is_scalar(value: Any) -> bool:
-    """True for the JSON values an anchor may cite: string, number, boolean, null."""
-    return value is None or isinstance(value, (str, int, float, bool))
+    """True for the JSON values an anchor may cite: string, number, boolean, null.
+
+    A number may be a ``Decimal``, as ``json.loads(text, parse_float=Decimal)`` gives it.
+    """
+    return value is None or isinstance(value, (str, int, float, bool, Decimal))
 
 
 def canonical_scalar(value: Any) -> str | None:
@@ -283,6 +289,8 @@ def canonical_scalar(value: Any) -> str | None:
         return "true" if value else "false"
     if value is None:
         return "null"
+    if isinstance(value, Decimal):
+        return _WRITTEN.to_sci_string(value)
     if isinstance(value, (int, float, str)):
         return str(value)
     return None
@@ -314,7 +322,7 @@ def _normalize_text(value: str) -> str:
     return _core_quotes.normalize_quote_text(value)
 
 
-def _decimal_matches(target: int | float, expected_text: str) -> bool:
+def _decimal_matches(target: int | float | Decimal, expected_text: str) -> bool:
     expected_decimal = parse_decimal(expected_text)
     if expected_decimal is None:
         return False
@@ -322,7 +330,7 @@ def _decimal_matches(target: int | float, expected_text: str) -> bool:
         # `Decimal(str(target))`, never `Decimal(target)`: the float constructor would
         # compare against 0.1's full binary expansion rather than the 0.1 the record
         # says and every reader sees.
-        target_decimal = Decimal(str(target))
+        target_decimal = target if isinstance(target, Decimal) else Decimal(str(target))
     except InvalidOperation:
         return False
     if not target_decimal.is_finite():
@@ -356,7 +364,7 @@ def expected_matches(target: Any, expected: Any) -> bool:
         return False
     if isinstance(target, bool) or target is None:
         return expected_text.strip().casefold() == target_canonical
-    if isinstance(target, (int, float)):
+    if isinstance(target, (int, float, Decimal)):
         return _decimal_matches(target, expected_text)
     return _normalize_text(target) == _normalize_text(expected_text)
 

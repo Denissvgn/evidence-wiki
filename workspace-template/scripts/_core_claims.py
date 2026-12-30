@@ -22,7 +22,7 @@ import re
 import unicodedata
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 from functools import cached_property, lru_cache
@@ -30,6 +30,7 @@ from itertools import islice
 from typing import Any
 
 import _computation_expression
+import _core_numbers
 import _core_quotes
 import _core_requests
 from _core_numbers import (
@@ -122,12 +123,13 @@ FINDINGS = {
         ("quote_cuts_number", "problem", "exact", "fix_quote",
          "The quote starts or ends inside a number, leaves out its sign, percent sign, power, scale word or factor, or has a "
          "raised digit as a plain one or the reverse, as 106 for 10⁶. A dash in front of a number can be taken for its sign, "
-         "as in 28 Dec.–5 Jan."),
+         "as in the town –12 km north."),
         ("quote_cuts_word", "problem", "exact", "fix_quote",
          "The quote starts or ends inside a word, or cuts what a hyphen or a raised digit joins, as COVID from COVID-19 or 5 km "
-         "from 5 km²."),
+         "from 5 km². The number of a note behind a unit is taken for a power, as in 12 miles²."),
         ("quote_may_cut_number", "unclear", "guess", "fix_quote",
-         "What stands beside a number at an end of the quote may belong to it, as in 1 200, 2.4 m or the range 5–10%."),
+         "What stands beside a number at an end of the quote may belong to it, as in 1 200 or 2.4 m, or the number is one end "
+         "of a range, as in 5–10%, 5 mg-10 mg or 28 Dec.–5 Jan."),
         ("quote_short", "unclear", "guess", "fix_quote",
          "The quote has fewer than 3 words or 12 characters, in a script without blanks 6, and is no whole sentence or line."),
         ("quote_ambiguous", "unclear", "exact", "fix_location",
@@ -158,23 +160,25 @@ FINDINGS = {
          "A quote, a source or a cited fact has a more exact number that rounds to this one."),
         ("number_unclear", "unclear", "guess", "check_number",
          "The evidence has a number that may be this one, with another sign, unit, scale or notation, or in a name. Or the "
-         "number follows in an uncertain way: from two times, or from a calculation that takes a number with another sign, "
-         "gives one of another kind, such as points or a plain number for a percentage, or fits only one of two ways to read "
-         "its numbers. A fraction that no decimal gives exactly, such as ⅓, is unclear, too, where it is not found."),
+         "number follows in an uncertain way: from two times, or from a calculation that takes or gives a number with another "
+         "sign, as -25% for a fall by 25%, gives one of another kind, such as points or a plain number for a percentage, gives it "
+         "only in the thousands, millions or billions that a table may count in, where its inputs have no unit or scale of their "
+         "own, or fits only one of two ways to read its numbers. A fraction that no decimal gives exactly, such as ⅓, is "
+         "unclear, too, where it is not found."),
         ("number_may_be_a_word", "unclear", "guess", "check_number",
-         "The evidence does not have the number in digits, but may have it as a word: it is a whole number from 0 to 12, or a "
-         "quote or cited fact has number words that are not read, such as \"two hundred\" or \"two thirds\", in English, "
-         "French, German, Japanese, Russian or Spanish."),
+         "The evidence does not have the number in digits, but may have it as a word: a quote or cited fact has number words "
+         "that are not read and may stand for it, such as \"two hundred\" or \"two thirds\", in English, French, German, "
+         "Japanese, Russian or Spanish, or it is a whole number from 0 to 12 and no source is incomplete."),
         ("number_looks_computed", "unclear", "guess", "record_calculation",
          "The number is not in the evidence in digits, but could follow from numbers in the quotes or cited facts."),
         ("number_not_in_given_part", "unclear", "exact", "find_evidence",
          "The number was not found in the evidence in digits, and a source named is incomplete."),
         ("number_not_found", "problem", "guess", "fix_claim",
-         "The number was looked for in digits and is neither in the evidence nor in a calculation. The source may still "
-         "write it in words. A source whose id is unknown was not searched."),
+         "The number was looked for in digits and is neither in the evidence nor in a calculation from it. The source may "
+         "still write it in words. A source whose id is unknown was not searched."),
         ("calculation_wrong", "problem", "exact", "fix_claim",
-         "The calculation gives another result: the number is wrong, or the calculation is. The sign counts, and 25% counts as "
-         "25: a fall is (old - new) / old * 100."),
+         "The calculation gives another result: the number is wrong, or the calculation is. 25% counts as 25. A result that has "
+         "only another sign is number_unclear, if no other calculation gives the number: a fall is (old - new) / old * 100."),
         ("calculation_input_not_found", "problem", "exact", "record_calculation",
          "An input of the calculation is not in the quote or fact it names in digits, or not clearly one number there, or that "
          "quote is missing or does not stand where it is said to."),
@@ -276,8 +280,10 @@ _INSIDE_WORDS = f"{_HYPHENS}−"  # the minus sign as in "m−2"
 # they are, and these signs take their places in what is normalized from it (``_Text.marked``). Plain digits behind a
 # year may be decimals after all.
 _NOTE, _PERHAPS_A_NOTE, _LONE_DASH, _LONE_DASH_AT_LINE_END = "\x10", "\x11", "\x12", "\x13"
-_NOTES = f"{_NOTE}{_PERHAPS_A_NOTE}"
-_APART = f"{_NOTES}{_LONE_DASH}{_LONE_DASH_AT_LINE_END}"
+# The same for the dash of a range that would else join two words, "5 mg-10 mg". A quote that ends there has one side of it.
+_RANGE, _RANGE_AT_LINE_END = "\x14", "\x15"
+_NOTES, _RANGES = f"{_NOTE}{_PERHAPS_A_NOTE}", f"{_RANGE}{_RANGE_AT_LINE_END}"
+_APART = f"{_NOTES}{_LONE_DASH}{_LONE_DASH_AT_LINE_END}{_RANGES}"
 # The end of a line with the blanks around it, which normalizing takes away behind a hyphen.
 _BLANK = "[ \t\u00a0\u00ad\u2000-\u200a\u202f\u205f\u3000]"
 _LINE_BREAK = rf"(?:{_BLANK}*+\n{_BLANK}*+)"
@@ -457,31 +463,68 @@ _PLAIN_GROUP_BEFORE = re.compile(r"(?<![\d.,])\d{1,3}[ \u00a0\u202f\u2009]\Z")
 _PLAIN_GROUP_AFTER = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})*\Z")
 _FLAT_POWER, _RAISED_POWER = re.compile(r"[-−+]\d"), re.compile("[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]")
 # The two numbers of a range with what stands between them: "5–10%", "$5 million – $10 million", "5 to 10%", "5% to 10%",
-# "between 5 and 10". In "rose by 5% to 10 million" there is none: with a word between them both have the same unit, or only
-# the second one has any.
-_DASH = rf"(?:[-‐‑–—−~～〜{_APART}]{{1,3}}\n?|\s[-‐‑–—−~～〜{_APART}]{{1,3}}\s|から)"  # "5--10", "−5–-3", "-5---3"
+# "between 5 and 10", "5 mg-10 mg", "28 Dec.–5 Jan.". In "rose by 5% to 10 million" there is none: with a word between
+# them both have units of one kind, or only the second one has any. A dash with a blank in front of it alone is a minus
+# sign, and one at the start of a line is that of a list.
+_DASH_SIGNS = f"-‐‑–—−~～〜{_APART}"
+_DASHES = f"[{_DASH_SIGNS}]{{1,3}}"  # "5--10", "−5–-3", "-5---3"
+_DASH = rf"(?:{_DASHES}(?:{_SOFT_HYPHEN}+|{_LINE_BREAK}|\s)?|(?P<apart>[^\S\n]{_DASHES}\s)|から)"
 _TO = r"\s(?:to|bis|до|à|a(?!\s\d+-))\s"  # "de 5 a 10", but not "in 2005 a 42-percent cut"
 _AND = r"\s(?:and|und|et|y|и)\s"
-_DIGITS = r"\d(?:[\d.,]*\d)?"
+_COUNT = r"[.,]?\d(?:[\d.,]*\d)?(?::\d\d)?"  # also "9:00"
 _LARGE_SIGNS = "百千万萬亿億兆"
+_SCALES_IN_RANGE = (*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS, *filter(str.isascii, OPEN_SCALES))
+# Any other word behind a number: a unit, what is counted, the name of a month, "p.m.", or the end of an ordinal.
+_UNIT_LETTER, _UNIT_ENDS = (rf"[^\W\d_{_RAISED_DIGITS}{_LOWERED_DIGITS}{SPACELESS}]", rf"(?![^\W{SPACELESS}])\.?")
+_OWN_UNIT = rf"(?:[ap]\.m\.|[°µμ]?{_UNIT_LETTER}{{1,16}}+(?:/{_UNIT_LETTER}{{1,8}}+){{0,3}}[²³]?{_UNIT_ENDS})"
 _UNIT_IN_RANGE = (
-    rf"(?:\s?(?:[{_PERCENT}‰]|(?:{'|'.join(sorted([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS], key=len, reverse=True))}"
-    rf"|{'|'.join(filter(str.isascii, OPEN_SCALES))})(?!\w)\.?|[{_LARGE_SIGNS}]))?"
+    rf"(?:\s?(?:[{_PERCENT}‰{CURRENCIES}]|(?:{'|'.join(sorted(_SCALES_IN_RANGE, key=len, reverse=True))})(?!/{_LETTER}){_UNIT_ENDS}"
+    rf"|[{_LARGE_SIGNS}]|°(?!{_LETTER})|{_OWN_UNIT}))?"
 )
+_WITHOUT_A_KIND = frozenset((*_SCALES_IN_RANGE, *_PERCENT, "‰", *CURRENCIES, *_LARGE_SIGNS))
+_MONTH_NAMES = frozenset(name.rstrip(".").casefold() for names in MONTHS for name in names)
+_KINDS_OF_UNITS = {
+    "day": _MONTH_NAMES,
+    "hour": ("am", "pm", "a.m", "p.m"),
+    "place": ("st", "nd", "rd", "th"),
+    "degree": ("°", "°c", "°f"),
+}
+_PLURALS = ("s", "es", "e", "n", "en", "er", "a", "а", "и", "ы", "я", "ов")
+_MONEY_WORD = re.compile(rf"{CURRENCY_CODES}|{_core_numbers._CURRENCY_WORDS}", re.IGNORECASE)
 _MONEY = rf"(?:[{CURRENCIES}]\s?|(?:{CURRENCY_CODES})\s?)?"
+_MONTH = rf"(?:{'|'.join(sorted(_MONTH_NAMES, key=len, reverse=True))})\b"
+_NTH = rf"(?:(?P<nth>\.)|(?:st|nd|rd|th)(?=\s{_MONTH}))?"  # "28. Dez.", "28th Dec"
 _FIRST_OF_RANGE = re.compile(
-    rf"(?:(?P<between>\b(?:between|zwischen|entre|между)\s)?(?P<number>{_MONEY}{_DIGITS}))(?P<unit>{_UNIT_IN_RANGE})"
+    rf"(?:(?P<between>\b(?:between|zwischen|entre|между)\s)?(?P<number>{_MONEY}{_COUNT})){_NTH}(?P<unit>{_UNIT_IN_RANGE})"
     rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND})){_MONEY}\Z",
     re.IGNORECASE,
 )
 _SECOND_OF_RANGE = re.compile(
-    rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND}))(?P<number>{_MONEY}{_DIGITS})(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE
+    rf"(?:{_DASH}|(?P<to>{_TO})|(?P<and>{_AND}))(?P<number>{_MONEY}{_COUNT}){_NTH}(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE
 )
-_AMOUNT_AT_START = re.compile(rf"(?P<number>{_MONEY}{_DIGITS})(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE)
+_AMOUNT_AT_START = re.compile(rf"(?P<number>{_MONEY}{_COUNT}){_NTH}(?P<unit>{_UNIT_IN_RANGE})", re.IGNORECASE)
 _AMOUNT_AT_END = re.compile(
-    rf"(?P<between>\b(?:between|zwischen|entre|между)\s)?(?P<number>{_MONEY}(?<![\d.,]){_DIGITS})(?P<unit>{_UNIT_IN_RANGE})\Z",
+    rf"(?P<between>\b(?:between|zwischen|entre|между)\s)?(?P<number>{_MONEY}(?<![\d.,]){_COUNT}){_NTH}(?P<unit>{_UNIT_IN_RANGE})\Z",
     re.IGNORECASE,
 )
+# The same for days as English writes them: "Dec. 28–Jan. 5", "Dec 28, 2019-Jan 5, 2020".
+_DAY = rf"\b{_MONTH}\.?\s\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s\d{{4}})?(?!\d)"
+_DAY_AT_START, _DAY_AT_END = (re.compile(pattern, re.IGNORECASE) for pattern in (_DAY, rf"{_DAY}\Z"))
+_FIRST_DAY = re.compile(rf"{_DAY}(?:{_DASH}|{_TO})\Z", re.IGNORECASE)
+_SECOND_DAY = re.compile(rf"(?:{_DASH}|{_TO}){_DAY}", re.IGNORECASE)
+# A hyphen or dash behind a number with a unit, an ordinal or a day, and in front of another number or day, with what
+# stands in front of it from the last digit on. It seems to join words or to be a sign: "5 mg-10 mg", "28 Dec.–5 Jan.". Of
+# two dashes the second one can be a minus sign.
+_DASH_OF_RANGE = re.compile(
+    rf"(?P<front>\d(?!\d){_NTH}(?:\s?(?P<unit>{_OWN_UNIT})|(?<=\.)))[-‐‑–‒—−](?P<end>{_LINE_BREAK})?"
+    rf"(?={_MONEY}{_COUNT}{_NTH.replace('?P<nth>', '?P<other_nth>')}(?:\s?(?P<other>{_OWN_UNIT}))?)"
+    rf"|(?P<day>\d(?!\d)(?:st|nd|rd|th)?)[-‐‑](?P<day_end>{_LINE_BREAK})?(?=[^\W\d_])(?={_DAY})",
+    re.IGNORECASE,
+)
+_BEHIND_RANGE = re.compile(rf"[{_RANGES}]{_SOFT_HYPHEN}*{_MONEY}\Z", re.IGNORECASE)
+_LONGEST_LINE_BREAK = 32
+# A number that ends a name, as in "COVID-19 COVID-19", has no unit behind it.
+_NUMBER_OF_NAME = re.compile(rf"{_LETTER}[-‐‑]{_LINE_BREAK}?\d{{1,8}}\Z")
 _YEAR = re.compile(r"(?:1[89]|20)\d\d")
 # 1兆2,300億 and 3万5000 go on behind each of these signs.
 _PART_BEHIND = re.compile(rf"\d[{_LARGE_SIGNS}](?=\d)")
@@ -575,10 +618,15 @@ def _trimmed(text: str, start: int, end: int) -> tuple[int, int]:
 
 
 class _Text:
-    """One text of a source and what is made of it, each once: its forms, its numbers, its lines."""
+    """One text of a source and what is made of it, each once: its forms, its numbers, its lines.
 
-    def __init__(self, raw: str) -> None:
-        self.raw = raw
+    ``raw`` is the text as it is written, with a line feed alone where ``given`` has a carriage return in front of it, so
+    that no rule sees a difference. Every place is one in ``raw``, except where a request gives it or a result shows it.
+    """
+
+    def __init__(self, given: str) -> None:
+        self.given = given
+        self.raw, self._returns = _core_numbers._with_line_feeds(given)
         self._forms: tuple[str, str, str] | None = None
         self._numbers: NumberIndex | None = None
         self._lines: str | None = None
@@ -649,7 +697,14 @@ class _Text:
         def dash(found: re.Match[str]) -> str:
             return _LONE_DASH_AT_LINE_END + _SOFT_HYPHEN * len(found[1]) if found[1] else _LONE_DASH
 
+        def dash_of_range(found: re.Match[str]) -> str:
+            front, end = found["front"] or found["day"], found["end"] or found["day_end"] or ""
+            if len(end) > _LONGEST_LINE_BREAK or not _is_dash_of_range(found):
+                return found[0]
+            return front + (_RANGE_AT_LINE_END if end else _RANGE) + _SOFT_HYPHEN * len(end)
+
         text = _PLAIN_NOTE.sub(note, self._with_hyphens)
+        text = _DASH_OF_RANGE.sub(dash_of_range, text)
         if not text.isascii():
             text = _RAISED_NOTE.sub(note, text)
         text = _TAG.sub(rf"\1{_LONE_DASH}", _JOINS_NOTHING.sub(dash, text))
@@ -665,16 +720,17 @@ class _Text:
             self._numbers = NumberIndex(self.raw)
         return self._numbers
 
-    def named_part(self, hint: str) -> tuple[tuple[int, int] | None, str]:
+    def named_part(self, hint: str, *, headings: bool = True) -> tuple[tuple[int, int] | None, str]:
         """Where the page or section that ``resolve_anchor`` selects starts and ends, and the status of the hint.
 
         A title is no part of a text, so a hint that means the title is never found, and no more of a text would help.
+        Without ``headings`` a page counts only where a line of its own marks it.
         """
         if not hint or _core_quotes.resolve_anchor({}, "", hint)[1]["type"] == "title":
             return None, "never"
         if self._markers is None or self._headings is None:
             self._markers, self._headings = _core_quotes._page_markers(self.raw), _core_quotes._headings(self.raw)
-        page = _core_quotes._page_span(self.raw, hint, self._markers)
+        page = _core_quotes._page_span(self.raw, hint, self._markers, self._headings if headings else [])
         span, anchor = _core_quotes._section_span(self.raw, hint, self._headings) if page is None else page
         return span, anchor["status"]
 
@@ -699,8 +755,25 @@ class _Text:
             self._breaks.append(self._breaks[-1] + self.raw.count("\n", start, start + _BLOCK))
         return self._breaks[block] + self.raw.count("\n", block * _BLOCK, place) + 1
 
+    def place(self, given: int) -> int:
+        """The place in ``raw`` of one in the text as given."""
+        return given - bisect_left(range(len(self._returns)), given, key=lambda index: self._returns[index] + index)
+
+    def shown(self, start: int, end: int) -> str:
+        """A part of the text as given."""
+        return self.given[self._as_given(start) : self._as_given(end)]
+
     def position(self, index: int, start: int, end: int) -> dict[str, int]:
-        return {"text_index": index, "start": start, "end": end, "line": self.line(start)}
+        """A place as a result shows it."""
+        return {
+            "text_index": index,
+            "start": self._as_given(start),
+            "end": self._as_given(end),
+            "line": self.line(start),
+        }
+
+    def _as_given(self, place: int) -> int:
+        return place + bisect_left(self._returns, place)
 
 
 class _Part:
@@ -752,7 +825,7 @@ def _in_step(marked: _Text, step: int, form: str) -> str | None:
     """A form of a text with signs, if every place in it is the same as in the form without them."""
     beside = marked.form(step)
     if step == 2:  # it has no hyphen that stands at the end of a line, and so no dash there
-        beside = beside.replace(_LONE_DASH_AT_LINE_END, "")
+        beside = beside.replace(_LONE_DASH_AT_LINE_END, "").replace(_RANGE_AT_LINE_END, "")
     return beside if len(beside) == len(form) else None
 
 
@@ -789,16 +862,18 @@ class _Source:
         """The one part of the source that a location selects."""
         if "text_index" in location:
             index, start, end = location["text_index"], location["start"], location["end"]
-            return (
-                self._part(index, start, end)
-                if index < len(self.texts) and start < end <= len(self.texts[index].raw)
-                else None
-            )
+            if index >= len(self.texts) or not start < end <= len(self.texts[index].given):
+                return None
+            start, end = map(self.texts[index].place, (start, end))
+            return self._part(index, start, max(end, start + 1))
         hint = location["hint"]
         if hint not in self._hinted:
-            spans = [(index, text.named_part(hint)[0]) for index, text in enumerate(self.texts)]
-            parts = [(index, *span) for index, span in spans if span is not None]
-            self._hinted[hint] = self._part(*parts[0]) if len(parts) == 1 else None
+            named = [(index, *text.named_part(hint, headings=False)) for index, text in enumerate(self.texts)]
+            if all(status == "not_found" for *_, status in named):
+                named = [(index, *text.named_part(hint)) for index, text in enumerate(self.texts)]
+            parts = [(index, *span) for index, span, _ in named if span is not None]
+            once = len(parts) == 1 and all(status != "ambiguous" for *_, status in named)
+            self._hinted[hint] = self._part(*parts[0]) if once else None
         return self._hinted[hint]
 
     def lacks(self, hint: str) -> bool:
@@ -812,7 +887,7 @@ class _Source:
 
     def seen(self, index: int, start: int, end: int) -> dict[str, Any]:
         text = self.texts[index]
-        return {"source": self.id, **text.position(index, start, end), "text": text.raw[start:end]}
+        return {"source": self.id, **text.position(index, start, end), "text": text.shown(start, end)}
 
 
 # --------------------------------------------------------------------------- findings
@@ -998,29 +1073,97 @@ def _may_cut_number(text: str, start: int, end: int) -> bool:
     """Whether what stands beside a passage may belong to a number at one of its ends, as in 1 200, 2.4 m or 5–10 %."""
     if _PERHAPS_DECIMALS.match(text, end):  # "since 2019|.13 However" and "since 2019.|13 However"
         return True
+    if any(sign in text[end - 1 : end + 1] + text[start] for sign in _RANGES):
+        return True
+    if _BEHIND_RANGE.search(text, max(0, start - 2 * _LONGEST_LINE_BREAK), start):
+        return True
     before = _THREE_DIGITS.match(text, start) and _PLAIN_GROUP_BEFORE.search(text, max(0, start - 5), start)
     before = before or (text[start].isdecimal() and _MIDDLE_DOT_BEFORE.search(text, max(0, start - 2), start))
     after = _MAY_BELONG_TO_NUMBER.match(text, end) if text[end - 1].isdecimal() else None
     if after and after.group()[-1].isdecimal():  # digits, which make a group of thousands only after three or fewer
         after = _PLAIN_GROUP_AFTER.search(text, max(start, end - 20), end)
-    if not before and (second := _AMOUNT_AT_START.match(text, start)) is not None:
-        first = _FIRST_OF_RANGE.search(text, max(0, start - _LONGEST_AMOUNT), start)
-        before = first is not None and _is_range(first, first, second)
-    if not after and (second := _SECOND_OF_RANGE.match(text, end)) is not None:
-        first = _AMOUNT_AT_END.search(text, max(0, end - _LONGEST_AMOUNT), end)
-        after = first is not None and _is_range(first, second, second)
+    # Where a passage takes in the dash of a range, that looks like a sign: "-10 mg" of "5 mg-10 mg".
+    before = before or _is_second_of_range(text, start)
+    if not before and text[start] in _DASH_SIGNS:
+        before = _goes_on_as_range(text, start - text[max(0, start - 1) : start].isspace())
+    after = after or _goes_on_as_range(text, end)
+    if not after and text[end - 1] in _DASH_SIGNS:
+        after = _is_second_of_range(text, end + text[end : end + 1].isspace())
     return bool(before or after)
+
+
+def _is_second_of_range(text: str, start: int) -> bool:
+    """Whether the second number or day of a range starts at a place."""
+    low = max(0, start - _LONGEST_AMOUNT)
+    if (second := _AMOUNT_AT_START.match(text, start)) is not None:
+        first = _FIRST_OF_RANGE.search(text, low, start)
+        return first is not None and _is_range(first, first, second)
+    return _DAY_AT_START.match(text, start) is not None and _FIRST_DAY.search(text, low, start) is not None
+
+
+def _goes_on_as_range(text: str, end: int) -> bool:
+    """Whether the first number or day of a range ends at a place."""
+    low = max(0, end - _LONGEST_AMOUNT)
+    if (second := _SECOND_OF_RANGE.match(text, end)) is not None:
+        first = _AMOUNT_AT_END.search(text, low, end)
+        return first is not None and _is_range(first, second, second)
+    return _SECOND_DAY.match(text, end) is not None and _DAY_AT_END.search(text, low, end) is not None
 
 
 def _is_range(first: re.Match[str], between: re.Match[str], second: re.Match[str]) -> bool:
     """Whether two numbers with what stands between them are a range, and no change to a value."""
-    units = [match["unit"].strip(" \u00a0\u202f\u2009.").casefold() for match in (first, second)]
+    one, other = (match["unit"].strip().strip(".") for match in (first, second))
     if between["and"] and not first["between"]:
+        return False
+    if first["nth"] and not second["nth"]:  # "vom 5. bis 10. Mai"
         return False
     if (between["to"] or "").strip().casefold() == "a" and _YEAR.fullmatch(first["number"] + first["unit"]):
         if _YEAR.fullmatch(second["number"]) is None:
             return False  # "In 2005 a 42 percent cut was made", but "de 2005 a 2010"
-    return not (between["to"] or between["and"]) or units[0] in ("", units[1])
+    if not one:
+        return True
+    known = one.casefold() in _WITHOUT_A_KIND
+    if between["apart"] and not (known or "/" in one or _kind_of_unit(one)):
+        return False  # "We asked 12 patients – 5 patients refused."
+    return _are_alike(one, other) or (known and not (between["to"] or between["and"]))
+
+
+def _is_dash_of_range(found: re.Match[str]) -> bool:
+    """Whether a dash that ``_DASH_OF_RANGE`` finds joins no word and is no sign."""
+    text = found.string
+    if found["day"] is not None:
+        return _DAY_AT_END.search(text, max(0, found.start() - 24), found.end("day")) is not None
+    if found["nth"] and not found["other_nth"]:
+        return False
+    one, other = ((found[name] or "").strip(".") for name in ("unit", "other"))
+    if one and _kind_of_unit(one) is None and _NUMBER_OF_NAME.search(text, max(0, found.start() - 16), found.start() + 1):
+        return False
+    return not one or _are_alike(one, other)
+
+
+def _are_alike(one: str, other: str) -> bool:
+    """Whether two units can stand in one range: "5 mg-10 mg", "1 pill-2 pills", "28 Dec.–5 Jan.", "9am-5pm", "90 min–2 h"."""
+    if "/" not in one:
+        other = other.partition("/")[0]  # "5 mg-10 mg/kg"
+    one_kind = _kind_of_unit(one)
+    if one_kind is not None and one_kind == _kind_of_unit(other):
+        return True
+    one, other = one.casefold(), other.casefold()
+    return one == other or (len(one) > 2 and other.startswith(one) and other[len(one) :] in _PLURALS)
+
+
+@lru_cache(maxsize=1024)
+def _kind_of_unit(written: str) -> str | None:
+    """What a unit measures, or what else a word behind a number says about it. A normalized form has "gb" for "GB"."""
+    plain = written.casefold()
+    for kind, names in _KINDS_OF_UNITS.items():
+        if plain in names:
+            return kind
+    if _MONEY_WORD.fullmatch(plain) is not None:
+        return "money"
+    if (measure := _core_numbers._MEASURE.fullmatch(written)) is not None:
+        return _core_numbers._unit_of(measure[1])[0]
+    return _core_numbers._KINDS_BY_SIGN.get(plain) if written == plain else None
 
 
 def _hides_power(raw: str, form: str, end: int) -> bool:
@@ -1047,17 +1190,20 @@ class _Hit:
     """A quote that stands whole in some texts: the form it matches in, and the number, form and places of each.
 
     The second form is the one that shows what stands beside the places, which may have signs (``_Text.beside``).
+    ``others`` are the numbers of the texts behind the first one, and of those that hold it in a later form only.
     """
 
     step: int
     needle: str
     places: list[tuple[int, str, str, list[int]]]
+    others: list[int]
 
 
 @dataclass(frozen=True, slots=True)
 class _Broken:
-    """The first place where a quote is only a part of a longer word or number."""
+    """The first place where a quote is only a part of a longer word or number, and the text it is in."""
 
+    text: _Text
     step: int
     needle: str
     form: str
@@ -1209,22 +1355,45 @@ def _marks() -> str:
     return "".join(_ranges_of_marks())
 
 
-def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_Hit | None, _Broken | None]:
+def _look_up(
+    source: _Source, quote: str, part: _Part | None = None, *, in_all_texts: bool = False
+) -> tuple[_Hit | None, _Broken | None]:
     """Look for a quote as ``quote_match`` does, form by form, but only where it stands whole.
 
-    ``part`` limits the search to a part of one text; what stands beside the part still shows what a quote cuts. The
-    number of a note and a dash seem to belong to what they stand beside. Where they may be what cuts a quote, the same
-    form of the text is gone through once more with signs for them.
+    ``part`` limits the search to a part of one text; what stands beside the part still shows what a quote cuts. With
+    ``in_all_texts`` the texts that lack the quote in the form in which it is found are searched in the later ones, too.
+    """
+    broken: _Broken | None = None
+    steps = _by_form(source, quote, part)
+    for step, needle, places, cut in steps:
+        broken = broken or cut
+        if places:
+            others = [index for index, *_ in places[1:]]
+            if in_all_texts and len(places) < len(source.texts):
+                others += [index for _, _, more, _ in steps for index, *_ in more]
+            return _Hit(step, needle, places, sorted(others)), broken
+    return None, broken
+
+
+def _by_form(
+    source: _Source, quote: str, part: _Part | None
+) -> Iterator[tuple[int, str, list[tuple[int, str, str, list[int]]], _Broken | None]]:
+    """For each form: its number, the quote in it, the texts with whole places (``_Hit``), and the first cut place.
+
+    A text that has a whole place in one form is not searched in the later ones. The number of a note and a dash seem to
+    belong to what they stand beside. Where they may be what cuts a quote, the same form of the text is gone through once
+    more with signs for them.
     """
     given = _Text(quote)
     needles = [given.form(step) for step in range(3)]
-    broken: _Broken | None = None
+    found: set[int] = set()
     for step, needle in enumerate(needles):
         if not needle:
             continue
         places = []
+        broken: _Broken | None = None
         for index, text in enumerate(source.texts):
-            if part is not None and index != part.index:
+            if index in found or (part is not None and index != part.index):
                 continue
             form, start, end = (text.form(step), 0, len(text.form(step))) if part is None else part.region(step)
             if part is None and step and needle == needles[step - 1] and form == text.form(step - 1):
@@ -1239,13 +1408,16 @@ def _look_up(source: _Source, quote: str, part: _Part | None = None) -> tuple[_H
                 if len(more) > len(whole):
                     seen, whole = beside, more
             shown = form if step else text.raw
+            if not step and (text.given is not text.raw or given.given is not given.raw):
+                # As written means that the line ends are the same, too.
+                whole = [at for at in whole if text.shown(at, at + len(needle)) == quote]
+                cut = cut if cut is not None and text.shown(cut[0], cut[0] + len(needle)) == quote else None
             if whole:
+                found.add(index)
                 places.append((index, shown, seen, whole))
             if cut is not None and broken is None:
-                broken = _Broken(step, needle, shown, *cut)
-        if places:
-            return _Hit(step, needle, places), broken
-    return None, broken
+                broken = _Broken(text, step, needle, shown, *cut)
+        yield step, needle, places, broken
 
 
 def _around(text: str, start: int, end: int) -> tuple[int, int]:
@@ -1289,13 +1461,13 @@ class _Evidence:
         self.given, self.path, self.stands = given, path, False
         self.may_stand = False  # it is not in the given part of a source that is incomplete
         self.findings: list[dict[str, Any]] = []
-        self.quote: str = given["quote"]
+        self.quote = _core_numbers._with_line_feeds(given["quote"])[0]
         self._text: _Text | None = None  # the one that the quote stands in
         self._at: tuple[_Source, int, int] | None = None  # where it stands there as written, or stands first
         self._same_words: _SameWords | None = None
         self.result: dict[str, Any] = {
             "source": given["source"],
-            "quote_sha256": _core_requests.text_sha256(self.quote),
+            "quote_sha256": _core_requests.text_sha256(given["quote"]),
             "match": None,
             "position": None,
             "sentence": None,
@@ -1330,6 +1502,15 @@ class _Evidence:
         """The number of the quote that a number of a calculation stands for."""
         return self.numbers.meant(given)
 
+    def has_alone(self, number: Number) -> bool:
+        """Whether a number stands in the quote without a word behind it that says what it counts."""
+        return self.numbers._has_alone(number)
+
+    @cached_property
+    def scales(self) -> frozenset[int]:
+        """The scales that the quote names for numbers without one, as in "Revenue ($m)"."""
+        return _core_numbers._scales_named(self.quote)
+
     @property
     def decimal_sign(self) -> str | None:
         """The decimal sign that the quote shows or, if it shows none, its text."""
@@ -1345,8 +1526,8 @@ class _Evidence:
         if misplaced:
             unseen = not source.complete and "hint" in location and source.lacks(location["hint"])
             self._note("location_not_in_given_part" if unseen else "location_not_found", "location")
-        hit, broken = _look_up(source, self.quote, part)
-        if part is not None and hit is None and broken is None and _look_up(source, self.quote)[0] is not None:
+        hit, broken = _look_up(source, self.given["quote"], part, in_all_texts=part is None)
+        if part is not None and hit is None and broken is None and _look_up(source, self.given["quote"])[0] is not None:
             self._note("quote_not_at_location", "location")
             return
         self.may_stand = hit is None and not source.complete
@@ -1364,10 +1545,10 @@ class _Evidence:
         if hit.step == 0:
             self._at = source, index, start
         self.result["match"] = _core_quotes._MATCH_TYPES[hit.step]
-        self.result["also_in_texts"] = [other for other, *_ in hit.places[1:]]
+        self.result["also_in_texts"] = hit.others
         once = len(places) == 1
         if once:
-            self.result["sentence"] = form[first:last]
+            self.result["sentence"] = form[first:last] if hit.step else text.shown(first, last)
             if hit.step == 0:
                 self.result["position"] = text.position(index, start, end)
         elif not misplaced:
@@ -1386,7 +1567,7 @@ class _Evidence:
         if broken is not None:
             first, last = _around(broken.form, broken.start, broken.start + len(broken.needle))
             self.result["match"] = _core_quotes._MATCH_TYPES[broken.step]
-            self.result["sentence"] = broken.form[first:last]
+            self.result["sentence"] = broken.form[first:last] if broken.step else broken.text.shown(first, last)
         if not source.complete:
             self._note("quote_not_in_given_part", "quote")
         elif broken is None:
@@ -1403,7 +1584,7 @@ class _Evidence:
             return
         if blank:
             return
-        hit, _ = _look_up(other, self.quote)
+        hit, _ = _look_up(other, self.given["quote"])
         if hit is not None:
             index, _, _, places = hit.places[0]
             row["status"] = "present"
@@ -1613,6 +1794,11 @@ _TIMES_A_HUNDRED = re.compile(r"\*[\s(]*100(?!\d)|(?<!\w)100[\s)]*[*/]|/\s*\([^(
 # such as percentage points for a percentage, or comes from a number with the other sign. That is a doubt even where the
 # evidence has the number of the text.
 DOUBTED = "doubted"
+# The same doubt for a calculation that gives the number only with the other sign or in the scale of its table, and for one
+# whose own result has the other sign, as -25% for "fell by 25%". Beside one that gives the number as it is, the first is
+# wrong and the second not used.
+_ALMOST, _OPPOSITE = "almost", "opposite"
+_BESIDE_A_RIGHT_ONE = {_ALMOST: "calculation_wrong", _OPPOSITE: "calculation_unused"}
 
 
 def _neutral(expression: str, names: dict[str, str]) -> str | None:
@@ -1729,10 +1915,15 @@ def _calculation(
         of_percents |= bool({number.kind, meant.kind} & {"percent", "points"})
         open_signs |= number.kind != "number" and meant.kind == "number"  # the evidence does not show the sign
     named = number_meant(stated, numbers)
+    result_turned = named is None and (named := number_meant(turned(stated), numbers)) is not None  # "fell by 25%" for -25%
     standing = SAME if named is None else _may_stand_for(stated, named, of_percents, expression)
-    standing = DOUBTED if signs_turned else standing
+    standing = DOUBTED if signs_turned or result_turned else standing
     try:
         relation = _gives_with_money(expression, inputs, stated if named is None else named)
+        if relation is None and named is not None and _gives_perhaps(expression, inputs, named):
+            relation, standing = UNCLEAR, _ALMOST
+        if result_turned and relation is not None:
+            standing = _ALMOST if _gives_with_money(expression, inputs, stated) is None else _OPPOSITE
         if relation is None and named is not None and compare_numbers(stated, named) != SAME:
             named, relation = None, _gives_with_money(expression, inputs, stated)
     except _computation_expression.ComputationInvalid:  # a division by zero, or a number too large
@@ -1741,7 +1932,22 @@ def _calculation(
         return "calculation_wrong", None, UNCLEAR
     if named is None:
         return "calculation_unused", None, UNCLEAR
-    return None, named, standing if standing == DOUBTED or relation == SAME and not open_signs else UNCLEAR
+    in_doubt = standing == DOUBTED or standing in _BESIDE_A_RIGHT_ONE
+    return None, named, standing if in_doubt or relation == SAME and not open_signs else UNCLEAR
+
+
+def _calculations(
+    given: list[dict[str, Any]], numbers: list[Number], evidence: dict[int, Any], key: str
+) -> list[tuple[str | None, Number | None, str]]:
+    """``_calculation`` for each of several."""
+    found = [_calculation(calculation, numbers, evidence, key) for calculation in given]
+    certain = [number for _, number, standing in found if number is not None and standing == SAME]
+    return [
+        (_BESIDE_A_RIGHT_ONE[standing], None, UNCLEAR)
+        if standing in _BESIDE_A_RIGHT_ONE and any(compare_numbers(number, other) == SAME for other in certain)
+        else (code, number, standing)
+        for code, number, standing in found
+    ]
 
 
 def _may_stand_for(stated: Number, named: Number, of_percents: bool, expression: str) -> str:
@@ -1837,6 +2043,41 @@ def _gives_with_money(expression: str, inputs: dict[str, tuple[Number, Any]], st
     return found
 
 
+def _gives_perhaps(expression: str, inputs: dict[str, tuple[Number, Any]], named: Number) -> bool:
+    """Whether a number of the text may follow from a calculation that gives another one.
+
+    The result may have the other sign: "it fell by 25%" is right for -25%, and "it rose by 25%" is wrong. Or the inputs are
+    from a table that counts in thousands or millions: 4.91 and 2.31 are "$7.2 million".
+    """
+    return any(
+        _gives(expression, scaled, by_scale(meant)) is not None
+        for meant in (named, turned(named))
+        for scaled in _in_thousands_or_more(inputs, meant)
+    ) or (_gives_with_money(expression, inputs, turned(named)) is not None)
+
+
+def _in_thousands_or_more(
+    inputs: dict[str, tuple[Number, Any]], named: Number
+) -> Iterator[dict[str, tuple[Number, Any]]]:
+    """The inputs with each scale that the table they are from may count in, if they can be from one.
+
+    They have no scale themselves, and no word behind them says what they count. A quote that names a scale, as in "Revenue
+    ($m)", leaves only that. Without one, full numbers of thousands are not from such a table. A ratio or a percentage has
+    no scale, and does not fit then. ``named`` is what they should give, which has to be a number of thousands or more.
+    """
+    told = frozenset().union(*(held.scales for _, held in inputs.values()))
+    in_full = _core_numbers._is_in_full(named, 1 if told else 2) and not _YEAR.fullmatch(named.text)
+    if by_scale(named) is named and not named.bare and not in_full:
+        return
+    for number, held in inputs.values():
+        if number.kind != "number" or number.bare or number.mark or not held.has_alone(number):
+            return
+        if not told and _core_numbers._is_in_full(number, 1):
+            return
+    for shift in sorted(told) or (3, 6, 9, 12):
+        yield {name: (_core_numbers._times(number, shift), held) for name, (number, held) in inputs.items()}
+
+
 def _gives_by_scale(expression: str, inputs: dict[str, tuple[Number, Any]], stated: Number, letters: set[str]) -> bool:
     """Whether an expression gives a number if some letters are read as scales."""
     scaled = {name: (_scaled(number, letters), held) for name, (number, held) in inputs.items()}
@@ -1868,6 +2109,10 @@ def _values_of(text: str) -> list[Decimal]:
     return [number.value.copy_abs() for number in read_numbers(text) if number.kind not in ("date", "time")]
 
 
+# The codes for a number that no rule finds, with a source that is complete and with one that is not.
+_MISSING = ("number_not_found", "number_not_in_given_part")
+
+
 def _kind_of(number: Number) -> str:
     """The kind of a number as results name it."""
     return "percentage_points" if number.kind == "points" else number.kind
@@ -1886,19 +2131,20 @@ class _Numbers:
     def judge(self, number: Number, text: str) -> tuple[str, str | None, dict[str, Any] | None]:
         """Where a number of a text was found, the code of the finding this leads to, and the place in a source for it."""
         found = self._judge(number)
-        if found[1] == "number_not_found" and (year := full_year(number, text)) is not None:
+        missing = found[1] in _MISSING
+        if missing and (year := full_year(number, text)) is not None:
             return self._judge(year)
-        if found[1] == "number_not_found" and (parts := parts_of_list(number)):  # perhaps each in another quote
+        if missing and (parts := parts_of_list(number)):  # perhaps each in another quote
             if all(self._judge(part)[0] in ("evidence", "source", UNCLEAR) for part in parts):
                 return UNCLEAR, "number_unclear", None
-        if found[1] == "number_not_found" and self._has_times_apart(number, text):
+        if missing and self._has_times_apart(number, text):
             return UNCLEAR, "number_unclear", None  # a calculation takes no times
-        if found[1] == "number_not_found" and (count := count_behind_month(number, text)) is not None:
+        if missing and (count := count_behind_month(number, text)) is not None:
             code = self._judge(count)[1]
             in_words = code == "number_may_be_a_word" and any(near.has_count_in_words(count) for near in self._not_read)
-            if in_words or code not in ("number_may_be_a_word", "number_not_found"):
+            if in_words or code not in ("number_may_be_a_word", *_MISSING):
                 return UNCLEAR, "number_unclear", None  # "In March 12 patients"
-        if found[1] == "number_not_found" and is_endless_fraction(number):
+        if missing and is_endless_fraction(number):
             return UNCLEAR, "number_unclear", None
         if found[1] == "number_unclear" and (years := two_years(number, text)) is not None:
             if any(years in near.years for near in self._not_read):  # "2019-2020" for "2019/20"
@@ -1937,6 +2183,8 @@ class _Numbers:
     def _calculated(self, number: Number) -> str | None:
         """Whether a calculation gives a number, and how certain that is."""
         found = {standing for result, standing in self._results if compare_numbers(number, result) == SAME}
+        if not found.isdisjoint(_BESIDE_A_RIGHT_ONE):
+            return DOUBTED
         return next((standing for standing in (SAME, DOUBTED, UNCLEAR) if standing in found), None)
 
     def _judge_in_sources(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
@@ -1959,20 +2207,23 @@ class _Numbers:
         return self._judge_missing(number)
 
     def _judge_missing(self, number: Number) -> tuple[str, str, None]:
-        """What a number is that the evidence does not have in any form."""
-        if number.kind not in ("date", "time") and self._could_follow(number):
+        """What a number is that the evidence does not have in any form.
+
+        What a quote may have in another way comes first, also where a source is incomplete.
+        """
+        plain = number.kind not in ("date", "time")
+        if plain and self._could_follow(number):
             return "maybe_computed", "number_looks_computed", None
-        if not self._complete:
-            return "unknown", "number_not_in_given_part", None
+        if plain and (self._without_scale(number) or any(text.has_year(number) for text in self._not_read)):
+            return UNCLEAR, "number_unclear", None
+        found, code = ("nowhere", "number_not_found") if self._complete else ("unknown", "number_not_in_given_part")
         whole = number.kind == "number" and number.value == number.value.to_integral_value()
         if whole and 0 <= number.value <= 12:
-            return "nowhere", "number_may_be_a_word", None
-        in_words = any(text.has_words_for(number) for text in self._not_read)
-        if number.kind in ("date", "time"):
-            return "nowhere", "number_may_be_a_word" if in_words else "number_not_found", None
-        if self._without_scale(number) or any(text.has_year(number) for text in self._not_read):
-            return UNCLEAR, "number_unclear", None
-        return "nowhere", "number_may_be_a_word" if in_words else "number_not_found", None
+            # The part of a source that is missing may have a small number, too, so there a quote has to have its word.
+            in_words = self._complete or any(text.has_count_in_words(number) for text in self._not_read)
+        else:
+            in_words = any(text.has_words_for(number) for text in self._not_read)
+        return found, "number_may_be_a_word" if in_words else code, None
 
     def _without_scale(self, number: Number) -> bool:
         return any(quoted.numbers.has_without_scale(number) for quoted in self._near)
@@ -2077,8 +2328,8 @@ def _check_claim(claim: dict[str, Any], path: str, sources: dict[str, _Source]) 
     perhaps = {index: item for index, item in enumerate(evidence) if item.may_stand}
     stated = read_numbers(text)
     results: list[tuple[Number, str]] = []
-    for index, given in enumerate(claim["calculations"]):
-        code, number, standing = _calculation(given, stated, near | perhaps, "evidence_index")
+    judged = _calculations(claim["calculations"], stated, near | perhaps, "evidence_index")
+    for index, (given, (code, number, standing)) in enumerate(zip(claim["calculations"], judged, strict=True)):
         if code is not None:
             findings.append(_finding(code, f"{path}/calculations/{index}"))
         elif number is not None and perhaps.keys().isdisjoint(
@@ -2396,7 +2647,8 @@ def _calculation_shape(**taken_from: dict[str, Any]) -> dict[str, Any]:
                 "How the result follows from the inputs: their names, + - * /, parentheses and the numbers 100 "
                 'and 1000, such as "(new - old) / old * 100" for a rise and "(old - new) / old * 100" for a fall. The numbers '
                 "2, 3, 4, 7, 10, 12, 24, 52, 60 and 365 may multiply or divide something that has an input, as in a * 60 * 24, "
-                'and the number of inputs may divide, for an average such as "(a + b + c) / 3".',
+                'and the number of inputs may divide, for an average such as "(a + b + c) / 3". Numbers of a table that counts in '
+                'millions become full ones with 1000 twice: "(a + b) * 1000 * 1000".',
             ),
             inputs=described(
                 _core_requests.mapping(one_input, name=64, most=LIMITS["inputs_per_calculation"]),
@@ -2430,9 +2682,10 @@ def _request_schemas() -> dict[str, dict[str, Any]]:
                         text(512),
                         'A page, as "page 3" or "p. 3", which is found by a line that holds nothing but its marker, '
                         'such as "Page 3", "p. 3" or "<!-- page: 3 -->"; or a section, by the words of a heading that '
-                        "starts with #, a part of them, or words that contain them. Exactly one text of the source must have "
-                        "exactly one such part. A heading such as \"## Page 3\" is no page marker. For its part, and for texts "
-                        "that are one page each, give text_index, start and end instead.",
+                        "starts with #, a part of them, or words that contain them. A heading that is nothing but the name of a "
+                        "page, such as \"## Page 3\", marks it where no line without # does. The source must have exactly one "
+                        "such part in all of its texts. For texts that are one page each, give text_index, start and end "
+                        "instead.",
                     )
                 ),
                 "The page or the section that the quote is said to stand in.",
@@ -2729,8 +2982,8 @@ def _result_schemas() -> dict[str, dict[str, Any]]:
         ),
         also_in_texts=described(
             listing(natural),
-            "The other texts of the source that hold the quote whole in the form that match names, counted from 0. Empty where "
-            "the location named was found.",
+            "The other texts of the source that hold the quote whole, in the form that match names or a looser one, counted "
+            "from 0. Empty where the location named was found.",
         ),
         comparisons=listing(comparison),
     )
@@ -2867,8 +3120,9 @@ _GAPS = {
     "choice_of_calculation": "Whether a recorded calculation is the right one for its number.",
     "words_in_scripts_without_spaces": "Where words start and end in scripts written without blanks.",
     "units": "Whether a number that was found has the same unit and stands for the same thing.",
-    "numbers_in_words": "Numbers that the checked text writes as words. Some are not noticed, such as \"a third\" or "
-    "\"thousands\".",
+    "numbers_in_words": "Numbers and amounts that the checked text writes as words, such as \"twenty\", \"a third\" or "
+    "\"thousands\". Not every such word is noticed, and none in languages other than English, French, German, Japanese, "
+    "Russian and Spanish.",
     "numbers_in_names": "Digits that are part of a name, an address or the like, such as FY2024, Q3 or 10x10.",
     "omissions": "Whether an important fact was left out.",
     "headings": "Whether a heading or lead-in that cites nothing is supported by the facts.",
@@ -2935,7 +3189,7 @@ def _described(sources: dict[str, _Source]) -> list[dict[str, Any]]:
             "id": source.id,
             "complete": source.complete,
             "texts": [
-                {"sha256": _core_requests.text_sha256(text.raw), "characters": len(text.raw)} for text in source.texts
+                {"sha256": _core_requests.text_sha256(text.given), "characters": len(text.given)} for text in source.texts
             ],
         }
         for source in sources.values()

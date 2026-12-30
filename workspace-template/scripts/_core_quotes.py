@@ -31,11 +31,12 @@ _QUOTE_NORMALIZATION_TRANSLATION = str.maketrans(
         "—": "-",  # em dash
     }
 )
-_LINE_BREAK_HYPHEN_RE = re.compile(r"-[ \t]*\n[ \t]*")
+# In front of the line feed that ends a line, a carriage return may stand.
+_LINE_BREAK_HYPHEN_RE = re.compile(r"-[ \t\r]*\n[ \t]*")
 # The second run of blanks belongs to the separator, so one run cannot be split two ways.
-_PAGE_ANCHOR_RE = re.compile(
-    r"(?im)^[ \t]*(?:<!--[ \t]*)?(?:page|p\.)[ \t]*(?:[:#-][ \t]*)?(\d+)(?:[ \t]*-->)?[ \t]*$"
-)
+_PAGE_NAME = r"(?:page|p\.)[ \t]*(?:[:#-][ \t]*)?(\d+)"
+_PAGE_ANCHOR_RE = re.compile(rf"(?im)^[ \t]*(?:<!--[ \t]*)?{_PAGE_NAME}(?:[ \t]*-->)?[ \t\r]*$")
+_PAGE_NAME_RE = re.compile(_PAGE_NAME, re.IGNORECASE)
 # The title is taken run by run, never rescanning blanks; a heading of only blanks keeps the last as its title.
 _HEADING_RE = re.compile(r"(?m)^(#{1,6})[ \t]+(?=[^ \t\n]|[ \t]$)(.(?:[ \t]*+[^ \t\n]++)*+)[ \t]*$")
 # More marks in a row than Unicode's stream-safe form allows, with what NFKC turns into marks. Other signs that are
@@ -119,8 +120,12 @@ def quote_match(text: str, quote: str) -> dict[str, Any]:
     return {"match_type": None, "occurrence_count": 0}
 
 
-def _page_markers(body: str) -> list[re.Match[str]]:
-    return list(_PAGE_ANCHOR_RE.finditer(body))
+# A line that names a page: where it starts and ends, and the number.
+_Marker = tuple[int, int, str]
+
+
+def _page_markers(body: str) -> list[_Marker]:
+    return [(marker.start(), marker.end(), marker.group(1)) for marker in _PAGE_ANCHOR_RE.finditer(body)]
 
 
 def _headings(body: str) -> list[tuple[re.Match[str], str]]:
@@ -128,23 +133,34 @@ def _headings(body: str) -> list[tuple[re.Match[str], str]]:
     return [(heading, normalize_quote_text(heading.group(2))) for heading in _HEADING_RE.finditer(body)]
 
 
-# A span is where a part of a body starts and ends. A caller that asks for many parts of one body passes its markers or
+# A span is where a part of a body starts and ends. A caller that asks for many parts of one body passes its markers and
 # headings, which are then looked for once.
 def _page_span(
-    body: str, location_hint: str, markers: list[re.Match[str]] | None = None
+    body: str,
+    location_hint: str,
+    markers: list[_Marker] | None = None,
+    headings: list[tuple[re.Match[str], str]] | None = None,
 ) -> tuple[tuple[int, int] | None, dict[str, Any]] | None:
-    requested = re.fullmatch(r"(?:page|p\.)[ \t]*(?:[:#-][ \t]*)?(\d+)", location_hint.strip(), re.IGNORECASE)
+    requested = _PAGE_NAME_RE.fullmatch(location_hint.strip())
     if requested is None:
         return None
     page_number = requested.group(1)
     markers = _page_markers(body) if markers is None else markers
-    matching = [(index, marker) for index, marker in enumerate(markers) if marker.group(1) == page_number]
+    if all(number != page_number for *_, number in markers):
+        # Where no line of its own names the page, a heading that is nothing but its name does: "## Page 3".
+        named = [
+            (heading.start(), heading.end(), name.group(1))
+            for heading, title in (_headings(body) if headings is None else headings)
+            if (name := _PAGE_NAME_RE.fullmatch(title)) is not None
+        ]
+        markers = sorted([*markers, *named])
+    matching = [index for index, (*_, number) in enumerate(markers) if number == page_number]
     if len(matching) != 1:
         status = "not_found" if not matching else "ambiguous"
         return None, {"type": "page", "label": f"page {page_number}", "status": status}
-    index, marker = matching[0]
-    end = markers[index + 1].start() if index + 1 < len(markers) else len(body)
-    return (marker.end(), end), {"type": "page", "label": f"page {page_number}", "status": "matched"}
+    index = matching[0]
+    end = markers[index + 1][0] if index + 1 < len(markers) else len(body)
+    return (markers[index][1], end), {"type": "page", "label": f"page {page_number}", "status": "matched"}
 
 
 def page_anchor(body: str, location_hint: str) -> tuple[str | None, dict[str, Any]] | None:
@@ -195,7 +211,8 @@ def resolve_anchor(
 ) -> tuple[str | None, dict[str, Any]]:
     """Select what a location hint names: the title, a page or one section; without a hint, the whole body.
 
-    A section matches when its heading contains the hint or the hint contains the heading. Returns the selected
+    A page is named by a line that holds nothing else, "Page 3", or by a heading that does, "## Page 3", where no such
+    line is. A section matches when its heading contains the hint or the hint contains the heading. Returns the selected
     text, or ``None`` when nothing or more than one part matches, and a description. Does not look for a quote.
     """
     if not location_hint:

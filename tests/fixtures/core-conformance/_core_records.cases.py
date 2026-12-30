@@ -1179,6 +1179,18 @@ vn("aliases-past-the-limit", GROWN)
 for slug, levels in (("below-the-limit", 2), ("past-the-limit", 5)):
     fields = [line.replace("grown_", '"grown_').replace(": ", '": ', 1) for line in GROWN.split("\n")[1:1 + levels]]
     vn(f"record-with-fields-of-aliases-{slug}", record().replace("{", "{" + ", ".join(fields) + ", ", 1))
+# A key that one mapping holds twice is named, for loading keeps the last value without a word.
+vn("repeated-key", record().replace("{", '{"status": "failed", ', 1))
+vn("repeated-key-with-windows-line-ends", record().replace("{", '{"status": "failed", ', 1).replace("\n", "\r\n"))
+vn("repeated-key-of-an-inner-mapping", record().replace('"normalizer": {', '"normalizer": {"name": "x", ', 1))
+vn("repeated-keys-inside-a-list", record().replace("{", '{"authors": [{"name": "A", "name": "B"}, {"name": "C"}], ', 1))
+vn("repeated-key-behind-an-alias", "---\na: &x {k: 1, k: 2}\nb: *x\n---\nbody\n")
+vn("repeated-merge-keys", "---\na: &x {k: 1}\nb: {<<: *x, <<: *x}\n---\nbody\n")
+vn("one-key-in-two-spellings", "---\n1: a\n0x1: b\n---\nbody\n")
+vn("one-key-of-two-types", '---\n1: a\n"1": b\n---\nbody\n')
+vn("a-key-that-is-a-list", "---\n? [a, b]\n: 1\n---\nbody\n")
+vn("more-repeated-keys-than-are-named", "---\n" + "".join(f"k{number}: 1\nk{number}: 2\n" for number in range(25)) + "---\nbody\n")
+vn("repeated-key-below-long-names", "---\n" + f"{'a' * 80}: {{{'b' * 80}: {{k: 1, k: 2}}}}" + "\n---\nbody\n")
 vn("empty-text", "")
 vn("empty-frontmatter", "---\n---\nbody\n")
 vn("wrong-type-and-format", record(frontmatter(type="other", normalized_format=9)))

@@ -1379,6 +1379,36 @@ def test_german_words_for_large_numbers_are_seen():
         assert not N.has_number_words(text), text
 
 
+def test_parts_and_large_amounts_in_words_are_seen():
+    for text in (
+        "A third of them left.", "a tenth", "Two thirds left", "Thousands came", "hundreds of people", "tens of thousands", "Dozens left", "tenfold", "a two-fold rise", "quadrupled",
+        "Tausende kamen", "Hunderte Menschen", "ein Drittel", "vierfach", "des milliers", "une centaine", "un tiers", "un dixième", "ein Fünftel", "una tercera parte", "miles de personas", "cientos", "un tercio", "сотни людей", "миллионы", "треть", "数千人", "何百人",
+    ):  # fmt: skip
+        assert N.has_number_words(text), text
+    for text in ("The third place", "a third man came", "It is miles away", "several folders", "einfach", "Er war einmal", "le dixième jour", "первый раз", "以上です"):
+        assert not N.has_number_words(text), text
+
+
+def test_a_number_in_full_may_stand_in_a_table_without_its_zeros():
+    for text, number, expected in (
+        ("Revenue | 412.3 | 2,345 |", "412,300,000", True), ("Revenue | 1,234 |", "1,234,000", True), ("Revenue | 412.3 |", "412,400,000", False), ("It had 412.3 pages", "412,300,000", False),
+        ("Table 2", "2,000", False), ("Table 25", "25,000,000", False), ("Revenue | 412.3 |", "412,300,001", False), ("Revenue | 412.3 |", "412,300,000%", False),
+    ):  # fmt: skip
+        assert N.NumberIndex(text).has_without_scale(one(number)) is expected, (text, number)
+
+
+def test_a_text_names_the_scale_of_its_numbers():
+    for text, expected in (
+        ("Revenue ($m)", {6}), ("in thousands", {3}), ("in millions, except per share", {6}), ("(millions)", {6}), ("$ thousands", {3}), ("USD bn", {9}), ("USDm", {6}), ("$ m", {6}), ("in € m", {6}), ("m€", {6}), ("in £k and $bn", {3, 9}), ("($000s)", {3}), ("in 000s", {3}),
+        ("Umsatz in Mio. €", {6}), ("Umsatz, Mio. €", {6}), ("TEUR", {3}), ("Umsatz in T€", {3}), ("en millones de euros", {6}), ("en miles de euros", {3}), ("en milliers", {3}), ("тыс. руб.", {3}), ("売上高（百万円）", {6}), ("亿元", {8}),
+        ("Thousands of dollars", {3}), ("USD, millions", {6}), ("(£ 000)", {3}), ("в миллионах рублей", {6}), ("Umsatz Mio. €", {6}), ("T€ 4.911", {3}), ("m€ 4.91", {6}), ("(miles de euros)", {3}), ("en milliers d'euros", {3}),
+        ("North: CHF 1'200'000. South: CHF 3’400’000.", set()), ("two billion dollars", set()), ("a million dollars", set()), ("deux millions d'euros", set()), ("Distance in miles", set()), ("(miles)", set()), ("Class B $4.91", set()), ("Product K $491", set()), ("5 miles de euros", set()),
+        ("5 million people", set()), ("5 million euros", set()), ("$5 million", set()), ("It cost $5m", set()), ("5 m€", set()), ("850 T€", set()), ("24万人", set()), ("The $5-million plan", set()),
+        ("A million people live there", set()), ("in a million years", set()), ("in T cells", set()), ("length in m", set()), ("It is 5 miles", set()), ("the man in the mill", set()),
+    ):  # fmt: skip
+        assert N._scales_named(text) == expected, text
+
+
 def test_only_digits_of_one_number_make_up_a_composed_one():
     for text, values in (
         ("1兆2,300億5,000万", ["1230050000000"]), ("3万500", ["30500"]), ("3千5百", ["3500"]), ("2万5", ["2", "5"]), ("3万20000", ["3", "20000"]), ("5千5百万", ["5", "5"]), ("3万2024年", ["3", "2024"]), ("3万5,", ["3", "5"]),

@@ -24,6 +24,7 @@ from functools import cached_property
 from typing import Any
 
 import _core_claims
+import _core_numbers
 import _core_requests
 from _core_claims import LIMITS
 from _core_numbers import (
@@ -218,6 +219,15 @@ class _Fact:
         """The number of the fact that a number of a calculation stands for, as a percentage if its name says so."""
         share = None if self._percentages is None else self._percentages.meant(given)
         return self._numbers.meant(given) if share is None else share
+
+    def has_alone(self, number: Number) -> bool:
+        """Whether a number stands in the fact without a word behind it that says what it counts."""
+        return self._numbers._has_alone(number)
+
+    @cached_property
+    def scales(self) -> frozenset[int]:
+        """The scales that the fact names for numbers without one, as in "Revenue ($m)"."""
+        return _core_numbers._scales_named(self.line)
 
     @property
     def decimal_sign(self) -> str | None:
@@ -691,6 +701,11 @@ class _Scope(_core_claims._Numbers):
         self._elsewhere = [
             (result, used) for result, standing, used in results if standing == SAME and not used <= inside
         ]
+        self._against = [
+            result
+            for result, standing, used in results
+            if standing in _core_claims._BESIDE_A_RIGHT_ONE and not used <= inside
+        ]
 
     def _values(self) -> Iterable[list[Decimal]]:
         return (self._facts[fact].values for fact in self._scope)
@@ -710,10 +725,15 @@ class _Scope(_core_claims._Numbers):
         close: dict[str, int] = {}
         for fact in self._scope:
             found = self._facts[fact].relation(number)
-            if found == SAME:
-                return "evidence", None, None
             if found is not None:
                 close.setdefault(found, fact)
+            if found == SAME:
+                break
+        if not close.keys().isdisjoint((SAME, ROUNDED)):
+            if any(compare_numbers(number, result) == SAME for result in self._against):
+                return "unclear", "number_unclear", None  # a calculation from other facts speaks against it
+        if SAME in close:
+            return "evidence", None, None
         if calculated == SAME:
             return "calculation", "number_from_calculation", None
         for relation in (ROUNDED, UNCLEAR):
@@ -745,9 +765,9 @@ def _calculations(
     """The results of the calculations that hold, and the findings about the others."""
     results: _Results = []
     findings = []
-    for index, calculation in enumerate(given):
+    judged = _core_claims._calculations(given, stated, facts, "fact_number")
+    for index, (calculation, (code, number, standing)) in enumerate(zip(given, judged, strict=True)):
         used = frozenset(source["fact_number"] for source in calculation["inputs"].values())
-        code, number, standing = _core_claims._calculation(calculation, stated, facts, "fact_number")
         if code is not None:
             findings.append(_core_claims._finding(code, f"/calculations/{index}"))
         elif number is not None:

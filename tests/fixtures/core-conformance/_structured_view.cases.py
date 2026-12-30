@@ -109,9 +109,11 @@ for slug, pointer, expected in (
         ("crlf-in-expected-detail", "/supplier_quote/price", "a\r\nb"), ("non-ascii-in-expected-detail", "/supplier_quote/price", "日本"),
         ("lone-surrogate-in-expected-detail", "/supplier_quote/price", "\ud800")):
     CASES.value("resolve_anchor", f"mismatch-{slug}", args=[{}, "unused", pointer, expected], kwargs={"loaded": RESOLVED})
-for slug, expected in (("list", ["23.99 EUR"]), ("dict", {"a": 1}), ("bytes", b"x"), ("decimal", Decimal("1")), ("tuple", ("a",))):
+for slug, expected in (("list", ["23.99 EUR"]), ("dict", {"a": 1}), ("bytes", b"x"), ("tuple", ("a",))):
     CASES.value("resolve_anchor", f"mismatch-expected-not-scalar-{slug}", args=[{}, "unused", "/supplier_quote/price", expected],
                 kwargs={"loaded": RESOLVED})
+for slug, pointer, expected in (("number", "/supplier_quote/amount", Decimal("23.990")), ("text", "/supplier_quote/price", Decimal("23.99"))):
+    CASES.value("resolve_anchor", f"an-expected-decimal-beside-a-{slug}", args=[{}, "unused", pointer, expected], kwargs={"loaded": RESOLVED})
 for slug, pointer in (("object", "/supplier_quote"), ("array", "/list"), ("document", ""), ("empty-object", "/empty_object"),
                       ("empty-array", "/empty_array"), ("nested-array", "/items/2")):
     CASES.value("resolve_anchor", f"target-not-scalar-{slug}", args=[{}, "unused", pointer, "x"], kwargs={"loaded": RESOLVED})
@@ -806,3 +808,4 @@ MOVED_GUARD = ("guards changed when code moved to _core_structured: the guard na
 CASES.restate("resolve_anchor:target-int-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"str(value)\", null]]")
 CASES.restate("resolve_anchor:expected-int-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"str(value)\", null]]")
 CASES.restate("resolve_anchor:index-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"int(token)\", null]]")
+CASES.retire("resolve_anchor:mismatch-expected-not-scalar-decimal", "withdrawn: a Decimal is a number like any other now")

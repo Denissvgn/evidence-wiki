@@ -418,6 +418,229 @@ def test_a_hint_that_two_texts_have_selects_nothing():
     assert codes(checked) == ["location_not_found"]
 
 
+def test_a_hint_that_one_text_has_twice_selects_no_part_of_another_text():
+    twice, once = "# One\nThe rate is 12 here.\n# One\nmore", "# One\nThe rate is 12 there."
+    for texts in ((twice, once), (once, twice)):
+        given = claim("x", quote("s", "The rate is 12 there", {"hint": "One"}))
+        for complete in (True, False):
+            assert codes(check([source("s", *texts, complete=complete)], given)[0]) == ["location_not_found"]
+
+
+def test_a_line_that_marks_a_page_comes_before_a_heading_in_another_text():
+    line, heading = "Page 3\nThe rate is 12 here.", "## Page 3\nThe rate is 12 there."
+    for texts, quoted, expected in (
+        ((line, heading), "The rate is 12 here", []), ((heading, line), "The rate is 12 here", []), ((heading, line), "The rate is 12 there", ["quote_not_at_location"]),
+        ((heading, "nothing"), "The rate is 12 there", []), ((heading, heading), "The rate is 12 there", ["location_not_found"]), ((line, line), "The rate is 12 here", ["location_not_found"]),
+    ):  # fmt: skip
+        assert codes(check([source("s", *texts)], claim("x", quote("s", quoted, {"hint": "page 3"})))[0]) == expected, texts
+
+
+def test_every_other_text_with_the_quote_is_listed_in_whatever_form_it_has_it():
+    quoted = 'He said "the inter-national drug works" twice.'
+    texts = (
+        "He said “the inter-national drug works” twice.", quoted, "nothing of it", quoted.upper(),
+        'He said "the inter-\nnational drug works" twice.', 'He said "the inter-national drug works" twice, 12.4.', quoted,
+    )  # fmt: skip
+    evidence = check([source("s", *texts)], claim("x", quote("s", quoted)))[0]["evidence"][0]
+    assert (evidence["match"], evidence["position"]["text_index"]) == ("exact", 1)
+    assert evidence["also_in_texts"] == [0, 3, 4, 6]
+    # A copy that is cut there is none, and a named location makes the question pointless.
+    assert check([source("s", "The rate is 12 here", "The rate is 12.4 here")], claim("x", quote("s", "The rate is 12")))[0]["evidence"][0]["also_in_texts"] == []
+    given = quote("s", quoted, {"text_index": 1, "start": 0, "end": len(quoted)})
+    assert check([source("s", *texts)], claim("x", given))[0]["evidence"][0]["also_in_texts"] == []
+
+
+def windows(text):
+    return text.replace("\n", "\r\n")
+
+
+def in_windows(text, place):
+    """Where a place of a text is once its line feeds have carriage returns in front of them."""
+    return place + text.count("\n", 0, place)
+
+
+def test_windows_line_ends_change_no_finding():
+    choose = random.Random(17)  # noqa: S311
+    pieces = [
+        "inter-\nnational", "COVID-\n19", "5\nmillion", "5 mg-\n10 mg", "risk—\nlow", "12.4", "smokers", "the drug", "works", "# One", "\nPage 3\n",
+        "\n## Page 4\n", "- item", "not", "$3 million", "1\n200", "3 March\n2020", "insects12", ".\n\n", ".", "\n", "\n", "1. ", "|", "2019.13\nHowever",
+    ]  # fmt: skip
+    different = found_some = 0
+    for _ in range(700):
+        text = " ".join(choose.choice(pieces) for _ in range(choose.randrange(2, 14)))
+        start = choose.randrange(len(text) - 1)
+        end = min(len(text), start + choose.randrange(4, 40))
+        quoted = text[start:end]
+        location = choose.choice([None, None, {"hint": "page 3"}, {"hint": "One"}, {"text_index": 0, "start": start, "end": end}])
+        evidence = quote("s", quoted, location, ["other"])
+        number = choose.choice(["It was 5 million.", "It was 12.", "In March 2020 it was 200.", "It was 10 mg of 12.4."])
+        plain = check([source("s", text), source("other", text[::-1] + text)], claim(number, evidence))[0]
+        moved = location
+        if location and "start" in location:
+            moved = {"text_index": 0, "start": in_windows(text, start), "end": in_windows(text, end)}
+        for asked in (windows(quoted), quoted):
+            there = [source("s", windows(text)), source("other", windows(text[::-1] + text))]
+            other = check(there, claim(number, {**evidence, "quote": asked, "location": moved}))[0]
+            place, given = other["evidence"][0]["position"], plain["evidence"][0]["position"]
+            exact = other["evidence"][0]["match"] == "exact"
+            if asked == quoted and "\n" in quoted:  # its line ends are others, so it is not found as written
+                assert not exact and place is None
+                different += given is not None
+                continue
+            assert codes(other) == codes(plain), (text, quoted, location)
+            assert [row["found"] for row in other["numbers"]] == [row["found"] for row in plain["numbers"]]
+            if place is not None:  # a slice of the text as given, which is what the quote says
+                assert there[0]["texts"][0][place["start"] : place["end"]] == asked
+                assert place == {**given, "start": in_windows(text, given["start"]), "end": in_windows(text, given["end"])}
+                assert other["evidence"][0]["sentence"] in there[0]["texts"][0]
+                found_some += 1
+            assert (place is None) is (given is None) and exact is (plain["evidence"][0]["match"] == "exact")
+            for finding in other["findings"]:
+                if finding["seen"] is not None:
+                    where = finding["seen"]
+                    texts = {one["id"]: one["texts"][0] for one in there}
+                    assert texts[where["source"]][where["start"] : where["end"]] == where["text"]
+    assert different > 20 and found_some > 150
+
+
+def test_a_place_between_a_carriage_return_and_its_line_feed_raises_nothing():
+    text = "One line.\r\nTwo lines.\r\r\nThree lines.\r\n"
+    for start in range(len(text)):
+        for end in {start + 1, min(start + 2, len(text)), len(text)}:
+            location = {"text_index": 0, "start": start, "end": end}
+            checked = check([source("s", text)], claim("x", quote("s", "Two lines.", location)))[0]
+            assert set(codes(checked)) <= {"quote_not_at_location", "location_not_found", "quote_short", "quote_not_found"}
+            whole = start <= 11 and end >= 21
+            assert (checked["evidence"][0]["position"] is not None) is whole, (start, end)
+
+
+def test_the_numbers_of_a_text_with_windows_line_ends_have_their_places():
+    text = "It cost 5\r\nmillion.\r\r\nIn 3 March\r\n2020 it was 12.4."
+    result = answer("check_numbers", request("check_numbers", [source("s", "5 million, 3 March 2020, 12.4")], statements=[{"id": "a", "text": text, "source_ids": ["s"]}]))
+    rows = result["statements"][0]["numbers"]
+    assert [row["found"] for row in rows] == ["source"] * 3
+    assert [text[row["start"] : row["end"]] for row in rows] == [row["text"] for row in rows] == ["5\r\nmillion", "3 March\r\n2020", "12.4"]
+
+
+HALVES = [
+    (one, between, other)
+    for one, other in (
+        ("5 mg", "10 mg"), ("5mg", "10mg"), ("5 km", "10 km"), ("5 people", "10 people"), ("5 kg/m²", "10 kg/m²"), ("90 min", "2 h"), ("5 years", "10 years"),
+        ("9am", "5pm"), ("9 a.m.", "5 p.m."), ("28 Jan", "5 Feb"), ("28 Dec.", "5 Jan."), ("28. Dez.", "5. Jan."), ("28 дек.", "5 янв."), ("Jan 28", "Feb 5"),
+        ("Dec. 28", "Jan. 5"), ("5 USD", "10 USD"), ("5K", "10K"), ("5 million", "10 million"), ("5th", "8th"), ("5%", "10%"), ("$5M", "$10M"), ("5", "10 mg"),
+        ("10 °C", "15 °C"), ("5°", "10°C"), ("5€", "10€"), ("5 €", "10 €"), ("9:00am", "5:00pm"), ("9am", "5:30pm"), ("5 mg", "10 mg/kg"), ("Dec 28, 2019", "Jan 5, 2020"), ("December 28th", "January 5th"), ("28th Dec", "5th Jan"),
+        ("1 pill", "2 pills"), ("5 mg/kg/day", "10 mg/kg/day"), (".5 mg", "1 mg"), ("1 mg", ".5 mg"), ("5 euros", "10 euros"),
+    )
+    for between in ("-", "–", "\u2011", " – ", "-\n", " to ")
+    if between != " – " or one not in ("5 people", "1 pill")  # there it may part two statements
+]  # fmt: skip
+HALVES += [("3", "- ", "5 years"), ("5", "-", "10"), ("5.", "–", "10. May")]
+
+
+@pytest.mark.parametrize("first, between, second", HALVES)
+def test_either_half_of_a_range_is_a_doubt_and_no_cut(first, between, second):
+    text = f"It is said that {first}{between}{second} were seen there in all."
+    for quoted in (f"It is said that {first}", f"{second} were seen there in all"):
+        for asked in (quoted, quoted.swapcase(), quoted.replace(" ", "  ")):
+            assert one(text, "x", asked) == ["quote_may_cut_number"], asked
+    assert one(text, "x", text) == []
+    if between.strip() and between != " to ":  # with the dash, which looks like a minus sign then
+        dash = between.strip()
+        for quoted in (f"It is said that {first}{between.rstrip()}", f"{dash}{between.partition(dash)[2]}{second} were seen there in all"):
+            assert one(text, f"It was {dash}10 mg.", quoted)[0] == "quote_may_cut_number", quoted
+
+
+@pytest.mark.parametrize(
+    "first, between, second, cuts",
+    [
+        # a minus sign
+        ("0.5", " -", "3.2 and", (None, "number")), ("5.1%", " -", "3.2%", (None, "number")), ("10 °C", " -", "15 °C", (None, "number")), ("from 10 to", " -", "5 mg", (None, "number")),
+        ("in all", " -", "5 mg", (None, "number")), ("ca.", " -", "5 mg", (None, "number")), ("min.", "-", "20 °C", (None, "number")), ("5", "--", "10 mg", ("may", "number")), ("5 mg", "--", "10 mg", ("may", "may")), ("3", " -", "5 years", (None, "number")), ("-5.2 kg", " -", "3.4 kg", (None, "number")), ("−2.1 kg", "\t−", "3.4 kg", (None, "number")), ("point 7", " −", "420 m", (None, "number")),
+        ("of 2019", "\n-", "3.4 kg", (None, "number")), ("2019.", " -", "5 years", (None, "number")),
+        # one word or name
+        ("COVID", "-", "19", ("word", "word")), ("28", "-", "Feb-2024", ("word", "word")), ("28-Feb", "-", "2024", ("word", "word")), ("on 28", "-", "Feb 5 people", ("word", "word")), ("737 MAX", "-", "8 jets", ("word", "word")),
+        ("5 mg", "-", "based", ("word", "word")), ("10", "-", "year-old", ("word", "word")), ("5 W m", "-", "2", ("word", "word")), ("of COVID-19 COVID", "-", "19 COVID", ("word", "word")), ("Jan", "-", "Feb 2024", ("word", "word")),
+        # two statements
+        ("Model 3 car", "-", "5 cards", ("word", "word")), ("5 people", " – ", "10 refused", (None, None)), ("12 people", " – ", "5 people", (None, None)), ("5 people", " to ", "10 cities", (None, None)), ("5. A", " ", "0.6.0 release", (None, None)), ("5 people", " and ", "10 people", (None, None)),
+    ],
+)  # fmt: skip
+def test_what_only_looks_like_a_range_is_none(first, between, second, cuts):
+    text = f"It is said that {first}{between}{second} were seen there in all."
+    for cut, quoted in zip(cuts, (f"It is said that {first}", f"{second} were seen there in all"), strict=True):
+        for asked in (quoted, quoted.swapcase()):
+            expected = {None: [], "may": ["quote_may_cut_number"]}.get(cut, [f"quote_cuts_{cut}"])
+            assert one(text, "x", asked) == expected, asked
+
+
+def test_the_units_of_a_range_are_known_in_every_letter_case():
+    table = C._core_numbers._UNIT_TABLE
+    signs = {row[0]: [] for row in table}
+    for kind, _size, written, _names in table:
+        signs[kind] += [sign for sign in written.split() if sign[0].isascii() and sign[-1] not in "²³23"]
+    pairs = [(one, other) for found in signs.values() for one, other in itertools.pairwise(found)]
+    assert len(pairs) > 30
+    for one_unit, other_unit in pairs:
+        for between in ("-", "–", " – "):
+            text = f"It had 5 {one_unit}{between}10 {other_unit} in all of it."
+            for quoted in (f"It had 5 {one_unit}", f"10 {other_unit} in all of it"):
+                for asked in (quoted, quoted.swapcase(), quoted.replace(" ", "  ")):
+                    assert [code for code in one(text, "x", asked) if code != "quote_short"] == ["quote_may_cut_number"], (text, asked)
+
+
+def test_what_stands_in_front_of_the_first_number_hides_no_range():
+    for front in ("Dose range:", '{"dose":', "Dose range: ", "(", "12(3):", "=", "at ", "Group 2:", "Day 1:", "12:30:1"):
+        for between, unit in (("-", " mg"), ("-", ""), ("–", " mg")):
+            text = f"The {front}5{unit}{between}10 mg was used in it."
+            assert one(text, "x", f"The {front}5{unit}")[-1] == "quote_may_cut_number", text
+
+
+def test_what_only_the_dash_of_a_range_keeps_from_being_cut_is_a_doubt():
+    # Whatever the units are: a rule that lets a quote end at such a dash also has to say that it has one side only.
+    units = ("mg", "m/s", "t/ha", "m/min", "B/s", "M/s", "k/day", "T/m", "million/year", "km/h", "cells", "Pillen", "GB", "MWh", "°C", "a.m.", "ml", "m²", "", "k", "Mio.", "dilution", "€", "USD", "Std", "µg/m³", "h", "Dec.", "th")  # fmt: skip
+    choose, met = random.Random(23), 0  # noqa: S311
+    for _ in range(4000):
+        one_unit, other_unit = choose.choice(units), choose.choice(units)
+        if choose.random() < 0.5:
+            other_unit = one_unit
+        gaps = [choose.choice(["", " ", " ", "\n", "\u00a0"]) if unit else "" for unit in (one_unit, other_unit)]
+        front = choose.choice(["In all ", "Group 2:", "In 2019 ", "In all of it $", "At 9:30 ", "It was ", "COVID-19: "])
+        sign = choose.choice(["-", "-", "\u2011", "-\n", "- \n  ", "- "])  # an en dash joins no words, whatever stands there
+        numbers = [choose.choice(["5", "10", "1:10", "9:30", "2,5", ".5", "1,200"]) for _ in range(2)]
+        first, second = f"{front}{numbers[0]}{gaps[0]}{one_unit}", f"{numbers[1]}{gaps[1]}{other_unit} in all of the runs"
+        text = f"{first}{sign}{second}."
+        source = C._Source({"id": "s", "complete": True, "texts": [text]})
+        if (marked := source.texts[0].marked) is not None and any(sign in marked.raw for sign in C._NOTES):
+            continue  # "10Pillen" at the start of a line may have the number of a note
+        for quoted in (first, second, first + sign.rstrip(), sign.lstrip() + second):
+            for asked in (quoted, quoted.replace(" ", "  "), quoted.upper()):
+                hit = C._look_up(source, asked)[0]
+                if hit is None:  # it is cut, or not found
+                    continue
+                place, form = hit.places[0][3][0], source.texts[0].form(hit.step)
+                if C._cut(form, place, place + len(hit.needle)) is not None:
+                    met += 1
+                    assert "quote_may_cut_number" in one(text, "x", asked), (text, asked)
+    assert met > 2000
+
+
+@pytest.mark.parametrize("quoted", ["The absorptivity was 5000 M", "The absorptivity is 5 T", "It was 5 S", "It took 5 W m"])
+def test_a_unit_with_a_power_of_minus_one_is_no_side_of_a_range(quoted):
+    text = f"{quoted}-1 cm-1 at 280 nm, or {quoted}-1 min-1 there, or {quoted}-10 kg."
+    for asked in (quoted, quoted.upper(), quoted.replace(" ", "  ")):
+        assert "quote_cuts_word" in one(text, "x", asked), asked
+
+
+def test_two_items_of_a_list_are_no_range():
+    text = "- They lost 5 kg\n- 3 kg came back\n– 12 of them left in 2019\n– 2020 was better"
+    for quoted in ("They lost 5 kg", "- They lost 5 kg", "3 kg came back", "- 3 kg came back", "12 of them left in 2019", "2020 was better"):
+        assert [code for code in one(text, "x", quoted) if code != "quote_short"] == [], quoted
+
+
+def test_a_negative_number_with_its_sign_is_no_half_of_a_range():
+    for text, quoted in (("Mean change: -5.2 kg -3.4 kg in the arms", "-3.4 kg in the arms"), ("Weight\t−2.1 kg\t−3.4 kg\tin the arms", "−3.4 kg\tin the arms"), ("It was from -5 to -3 in the arms", "-3 in the arms"), ("It was −5–−3 in the arms", "−3 in the arms")):  # fmt: skip
+        assert one(text, "x", quoted) == [], quoted
+
+
 def test_a_whole_place_is_found_behind_many_cut_ones():
     for cut, rest, quoted, expected in (
         ("x1 ", "total 1 item", "1", ["quote_short"]),
@@ -664,7 +887,7 @@ def test_the_signs_for_notes_and_dashes_change_no_place():
 
 @pytest.mark.parametrize(
     "unit",
-    ["¹,", "a¹", "¹a", "1¹", "—1", "—\n", "— ", "-a", "1·", "1^", ">1", "1,", "5 per ", "<a ", "<a =", "2019.1 ", "2019.1, 1 ", "2019.1 (", "insects12 ", "45.¹³ ", "a–", "non–", "a-\n", "- \n ", "-and ", "-\nor ", "1×", "1 x ", "\\times ", "(1) × ", "m^-3 ", "1'", "1٪", "¹A ", "a--", "1--", "1’¹", "1^["],
+    ["¹,", "a¹", "¹a", "1¹", "—1", "—\n", "— ", "-a", "1·", "1^", ">1", "1,", "5 per ", "<a ", "<a =", "2019.1 ", "2019.1, 1 ", "2019.1 (", "insects12 ", "45.¹³ ", "a–", "non–", "a-\n", "- \n ", "-and ", "-\nor ", "1×", "1 x ", "\\times ", "(1) × ", "m^-3 ", "1'", "1٪", "¹A ", "a--", "1--", "1’¹", "1^[", "1a-", "1 mg-", "1 mg-2 mg ", "1 -", "1.-", "Jan 28-Feb 5 ", "9am-5pm ", "1 kg-1 km ", "1 mg-\n"],
 )  # fmt: skip
 def test_signs_beside_words_and_numbers_take_no_time(unit):
     text = unit * (200_000 // len(unit)) + "¹⁺ We saw 12.4 degrees in May."
@@ -932,6 +1155,21 @@ def test_a_sum_that_only_rounds_to_whole_zeros_does_not_count():
     assert one(text, "It was 100 in all.", text) == ["number_not_found"]
     given = [calculation("100", "a + b", a="60.4", b="36")]
     assert "calculation_wrong" in one(text, "It was 100 in all.", text, calculations=given)
+
+
+@pytest.mark.parametrize(
+    "quoted, claimed, expected",
+    [
+        ("There were two hundred left.", "200 were left.", "number_may_be_a_word"), ("Two thirds of them left.", "67% left.", "number_may_be_a_word"), ("Trois personnes sont restées.", "3 were left.", "number_may_be_a_word"),
+        ("It opens at noon every day.", "It opens at 12:00.", "number_may_be_a_word"), ("Revenue | 1,234 | 2,345 |", "It earned $1.2 million.", "number_unclear"), ("Revenue | 412.3 | 2,345 |", "It earned $412,300,000.", "number_unclear"),
+        ("It rose in 2020/21 again.", "It rose in 2021.", "number_unclear"), ("It ran in 2019 and in 2020 again.", "It ran in 2019-20.", None), ("It ran from 8:00 to 22:00.", "It ran for 14 hours.", "number_unclear"),
+        ("Many were left there.", "3 were left.", "number_not_in_given_part"), ("Many were left there.", "200 were left.", "number_not_in_given_part"), ("Many were left there.", "In March 12 patients were left.", "number_not_in_given_part"),
+        ("Many were left there.", "It opens at 12:00.", "number_not_in_given_part"),
+    ],
+)  # fmt: skip
+def test_an_incomplete_source_hides_nothing_that_the_quote_shows(quoted, claimed, expected):
+    found = one(quoted, claimed, quoted, complete=False)
+    assert [code for code in found if code != "quote_short"] == ([] if expected is None else [expected])
 
 
 def test_a_number_missing_from_an_incomplete_source_is_never_called_wrong():
@@ -1350,6 +1588,88 @@ def test_a_loss_may_be_given_without_its_sign():
     text = "The result went from -$3 million to -$5 million, and the share from -2.5% to -4%."
     given = calculation("$2 million", "b - a", a="$4 million", b="$6 million")
     assert one(text, "The loss grew by $2 million.", text, calculations=[given])[0] == "calculation_input_not_found"
+
+
+YEARS = "Output was 120 tonnes in 2024 and 90 tonnes in 2025. North scored 81.4 and South 79."
+
+
+@pytest.mark.parametrize(
+    "text, result, expression, expected",
+    [
+        ("Output fell by 25%.", "25%", "(new - old) / old * 100", ["number_unclear"]),
+        ("Output fell by 25%.", "-25%", "(new - old) / old * 100", ["number_unclear"]),
+        ("Output fell by 25%.", "25%", "(old - new) / old * 100", ["number_from_calculation"]),
+        ("Output changed by -25%.", "-25%", "(new - old) / old * 100", ["number_from_calculation"]),
+        ("Output changed by -25%.", "25%", "(old - new) / old * 100", ["number_unclear"]),
+        ("Output fell by 35%.", "35%", "(new - old) / old * 100", ["calculation_wrong", "number_not_found"]),
+        ("Output fell by 35%.", "-35%", "(new - old) / old * 100", ["calculation_wrong", "number_not_found"]),
+        ("Output fell by 61%.", "25%", "(new - old) / old * 100", ["calculation_wrong", "number_not_found"]),
+        ("Output fell a lot.", "-25%", "(new - old) / old * 100", ["calculation_not_needed"]),
+        ("Output fell a lot.", "25%", "(new - old) / old * 100", ["calculation_wrong"]),
+    ],
+)
+def test_a_result_with_the_other_sign_is_a_doubt_and_no_mistake(text, result, expression, expected):
+    assert one(YEARS, text, YEARS, calculations=[calculation(result, expression, new="90", old="120")]) == expected
+
+
+def test_a_calculation_with_the_other_sign_is_wrong_beside_a_right_one():
+    text = "Arm A: 100; arm B: 75."
+    pair = [calculation("25", expression, a="100", b="75") for expression in ("a - b", "b - a")]
+    for given, wrong in ((pair, 1), (pair[::-1], 0)):
+        found = check([source("s", text)], claim("It changed by 25.", quote("s", text), calculations=given))[0]
+        assert codes(found) == ["calculation_wrong", "number_from_calculation"]
+        assert found["findings"][0]["place"]["path"] == f"/claims/0/calculations/{wrong}"
+    assert one(text, "It changed by 25.", text, calculations=[pair[0]] * 2) == ["number_from_calculation"]
+    assert one(text, "It changed by 25.", text, calculations=[pair[1]] * 2) == ["number_unclear"]
+    # One that is right as stated, but not as the claim has it, is not.
+    as_stated = calculation("-25", "b - a", a="100", b="75")
+    assert one(text, "It fell by 25.", text, calculations=[as_stated]) == ["number_unclear"]
+    assert one(text, "It fell by 25.", text, calculations=[as_stated, pair[0]]) == ["calculation_not_needed", "number_from_calculation"]
+    table = "Revenue ($m): North 4.91, South 2.31"
+    pair = [calculation("$7.2 million", expression, a="4.91", b="2.31") for expression in ("(a + b) * 1000 * 1000", "a + b")]
+    assert one(table, "It is $7.2 million.", table, calculations=pair) == ["calculation_wrong", "number_from_calculation"]
+
+
+def test_a_number_that_the_quote_has_is_doubted_if_its_calculation_gives_the_other_sign():
+    text = "It scored 25 here, 100 there and 75 elsewhere."
+    given = calculation("25", "b - a", a="100", b="75")
+    assert one(text, "It is 25 better.", text, calculations=[given]) == ["number_unclear"]
+
+
+@pytest.mark.parametrize(
+    "text, claimed, expression, expected",
+    [
+        ("Revenue ($m): North 4.91, South 2.31", "$7.2 million", "a + b", ["number_unclear"]), ("Revenue ($m): North 4.91, South 2.31", "$7,220,000", "a + b", ["number_unclear"]),
+        ("Revenue ($m): North 4.91, South 2.31", "$7.2 million", "(a + b) * 1000 * 1000", ["number_from_calculation"]), ("Revenue ($m): North 4.91, South 2.31", "$7.3 million", "a + b", ["calculation_wrong", "number_not_found"]),
+        ("Revenue: North 4.91, South 2.31", "$2.6 billion", "a - b", ["number_unclear"]), ("Revenue ($m): North 4.91, South 2.31", "$2.6 billion", "a - b", ["calculation_wrong", "number_not_found"]), ("Revenue ($m): North 4.91, South 2.31", "$2.6 million less", "b - a", ["number_unclear"]),
+        # They count something, or have a scale of their own.
+        ("It sold 4.91 tonnes and 2.31 tonnes.", "7.2 million", "a + b", ["calculation_wrong", "number_not_found"]), ("It sold 4.91 million and 2.31 million.", "7.2 billion", "a + b", ["calculation_wrong", "number_looks_computed"]),
+    ],
+)  # fmt: skip
+def test_a_calculation_may_take_the_numbers_of_a_table_without_its_scale(text, claimed, expression, expected):
+    numbers = {"a": "4.91", "b": "2.31"} if "million" not in text else {"a": "4.91 million", "b": "2.31 million"}
+    stated = claimed.removesuffix(" less")
+    found = one(text, f"It is {claimed}.", text, calculations=[calculation(stated, expression, **numbers)])
+    assert found[0] == expected[0] and len(found) == len(expected), found
+
+
+@pytest.mark.parametrize(
+    "text, claimed, result, expression, inputs, expected",
+    [
+        # The number stands in the quote as well, or a more exact one does.
+        ("There are 3 million users. Arm A: 1; arm B: 2.", "There are 3 million users.", "3 million", "a + b", ("1", "2"), ["number_unclear"]), ("There are 3.04 million users. Arm A: 1; arm B: 2.", "There are 3 million users.", "3 million", "a + b", ("1", "2"), ["number_unclear"]),
+        # The inputs are full numbers, the result has no scale, or the quote names another one.
+        ("It was $4.6 billion. North: $1,200,000. South: $3,400,000.", "It was $4.6 billion.", "$4.6 billion", "a + b", ("1,200,000", "3,400,000"), ["calculation_wrong"]), ("In 2000 it was so. Counts: 1, 3.", "In 2000 it was so.", "2000", "(a + b) / 2", ("1", "3"), ["calculation_wrong"]),
+        ("Index: 100; 125.", "Growth was 25 million.", "25 million", "(b - a) / a * 100", ("100", "125"), ["calculation_wrong", "number_not_found"]), ("Index: 10; 5.", "It was 2 million.", "2 million", "a / b", ("10", "5"), ["calculation_wrong", "number_not_found"]),
+        ("North: CHF 1'200'000. South: CHF 3'400'000.", "It was CHF 4.6 billion.", "CHF 4.6 billion", "a + b", ("1'200'000", "3'400'000"), ["calculation_wrong", "number_not_found"]),
+        ("Revenue ($m): North 5,000; South 2,310.", "It was $7.31 billion.", "$7.31 billion", "a + b", ("5,000", "2,310"), ["number_unclear"]), ("Revenue ($m): North 12.5; South 7.5.", "It was $20,000,000.", "$20,000,000", "a + b", ("12.5", "7.5"), ["number_unclear"]),
+        ("Umsatz in T€: Nord 4.911; Süd 2.309.", "Es waren 7,22 Millionen Euro.", "7,22 Millionen Euro", "a + b", ("4.911", "2.309"), ["number_unclear"]),
+        ("Revenue in $m: 100; 125.", "It rose by $25 thousand.", "$25 thousand", "b - a", ("100", "125"), ["calculation_wrong", "number_not_found"]), ("Revenue in $m: 100; 125.", "It rose by $25 million.", "$25 million", "b - a", ("100", "125"), ["number_unclear"]),
+    ],
+)  # fmt: skip
+def test_only_numbers_that_can_be_from_a_table_have_its_scale(text, claimed, result, expression, inputs, expected):
+    given = calculation(result, expression, **dict(zip("ab", inputs, strict=True)))
+    assert one(text, claimed, text, calculations=[given]) == expected
 
 
 def test_a_reading_that_cannot_be_computed_is_passed_over():

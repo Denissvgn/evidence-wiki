@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import itertools
+import time
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,7 @@ CASES = [
     ("invalid-yaml", "---\ntype: [unclosed\n---\nbody\n", None, {}),
     ("not-a-mapping", "---\n- a\n- b\n---\nbody\n", None, {}),
     ("empty-frontmatter", "---\n---\nbody\n", None, {}),
+    ("repeated-key", record_text().replace("\nstatus:", "\nstatus: failed\nstatus:", 1), None, {}),
     ("wrong-type", record_text({"type": "other"}), None, {}),
     ("format-unsupported", record_text({"normalized_format": 9}), None, {}),
     ("format-not-int", record_text({"normalized_format": "1"}), None, {}),
@@ -279,6 +281,44 @@ def test_the_cases_reach_every_kind_of_violation(tmp_path):
             "invalid_usage_revision_claim", "conflicting_usage_revision_claims",
             "workspace_usage_policy_not_authoritative", "host_capture_original_or_qualifications_invalid",
             "capture_normalization_original_or_stored_consistency_invalid"} <= reasons
+
+
+@each_tree
+def test_a_frontmatter_key_that_a_mapping_holds_twice_is_reported(tree):
+    core = fresh(tree, "_core_records")
+
+    def fields(added: str) -> list[str]:
+        text = record_text().replace("\n---\n", f"\n{added}---\n", 1)
+        found = core.validate_normalized_record(text, manifest_by_id=manifest_for(None), usage_configured=False)
+        assert {violation.code for violation in found} <= {core.FRONTMATTER_INVALID}
+        assert all(violation.field in violation.message for violation in found)
+        return [violation.field for violation in found]
+
+    assert fields("extra: 1\n") == []
+    assert fields(f"source_id: {SOURCE_ID}\n") == ["source_id"]
+    assert fields("extra: {a: 1, b: {c: 1, c: 2}, a: 2}\n") == ["extra.b.c", "extra.a"][::-1]
+    assert fields("extra: [{a: 1, a: 1, a: 1}, {a: 1}]\n") == ["extra.a"]
+    assert fields("base: &b {a: 1}\nextra: [*b, *b, {<<: *b, a: 2}]\nmore: {<<: *b, <<: *b}\n") == []
+    assert fields("extra: {1: a, '1': b}\n") == []
+
+
+@pytest.mark.parametrize(("depth", "repeats"), [(600, 3_000), (300, 20_000)])
+def test_repeated_keys_below_many_others_take_no_time(depth, repeats):
+    core = fresh(TREES[0], "_core_records")
+    many = ", ".join("k: 1" for _ in range(repeats))
+    text = record_text().replace("\n---\n", f"\nx: {'{\"\": ' * depth}{{{many}}}{'}' * depth}\n---\n", 1)
+    started = time.process_time()
+    [found] = core.validate_normalized_record(text, manifest_by_id=manifest_for(None), usage_configured=False)
+    assert found.field == "…" + "." * 119 + "k" and time.process_time() - started < 5
+
+
+def test_repeated_keys_below_long_names_take_little_room():
+    core = fresh(TREES[0], "_core_records")
+    many = ", ".join(f"k{number}: 1, k{number}: 2" for number in range(3_000))
+    text = record_text().replace("\n---\n", f"\n? {'a' * 100_000}\n: {{{many}}}\n---\n", 1)
+    found = core.validate_normalized_record(text, manifest_by_id=manifest_for(None), usage_configured=False)
+    assert len(found) == 20 and found[0].field.startswith("…aaa") and found[0].field.endswith("a.k0")
+    assert sum(len(str(violation.to_dict())) for violation in found) < 20_000
 
 
 @each_tree

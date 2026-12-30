@@ -26,6 +26,8 @@ _FAILURE_TEXT_LIMIT = 500
 # or ten times the document's length where that is more. Without a limit a few hundred bytes of
 # nested aliases or merge keys grow tenfold per line.
 _ALIAS_GROWTH_LIMIT = 100_000
+# So many repeated keys are named, and so many characters of the names in front of one.
+_MOST_REPEATED, _LONGEST_PATH = 20, 120
 
 
 class _AliasGrowthError(yaml.YAMLError):
@@ -156,6 +158,51 @@ def compose_current(stream: str | bytes) -> Any:
         return yaml.compose(stream, Loader=SafeLoader)
     except yaml.YAMLError:
         return yaml.compose(stream, Loader=yaml.SafeLoader)
+
+
+def _repeated_keys(text: str) -> list[str]:
+    """The first keys that a mapping in some YAML has written more than once, each behind the keys above it: ``host.name``.
+
+    Loading keeps the last value of such a key. ``text`` has to be YAML that loads. Two ways to write one key, as 1 and 0x1,
+    are not compared.
+    """
+    # Each node comes with the key in front of it and what that key came with, so that no path is built before it is needed.
+    pending: list[tuple[Any, Any]] = [(compose_current(text), None)]
+    met: set[int] = set()  # an alias shows a node again, which repeats no key
+    repeated: dict[str, None] = {}
+    while pending and len(repeated) < _MOST_REPEATED:
+        node, above = pending.pop()
+        if id(node) in met:
+            continue
+        met.add(id(node))
+        below: list[tuple[Any, Any]] = []
+        if isinstance(node, yaml.SequenceNode):
+            below = [(child, above) for child in node.value]
+        elif isinstance(node, yaml.MappingNode):
+            seen: dict[tuple[str, str], int] = {}
+            for key, child in node.value:
+                if not isinstance(key, yaml.ScalarNode):
+                    continue
+                name = key.tag, key.value
+                seen[name] = seen.get(name, 0) + 1
+                if seen[name] == 2 and key.tag != "tag:yaml.org,2002:merge":
+                    repeated.setdefault(_key_path((key.value, above)))
+                if not isinstance(child, yaml.ScalarNode):
+                    below.append((child, (key.value, above)))
+        pending += reversed(below)
+    return list(repeated)[:_MOST_REPEATED]
+
+
+def _key_path(key: Any) -> str:
+    """A key behind those above it, with the last characters of a path that is long."""
+    names: list[str] = []
+    length = 0
+    while key is not None and length <= _LONGEST_PATH:
+        name, key = key
+        names.append(name[-_LONGEST_PATH - 1 :])
+        length += len(names[-1]) + 1
+    path = ".".join(reversed(names))
+    return path if key is None and len(path) <= _LONGEST_PATH else "…" + path[-_LONGEST_PATH:]
 
 
 def split_frontmatter_block(text: str) -> tuple[str | None, str]:

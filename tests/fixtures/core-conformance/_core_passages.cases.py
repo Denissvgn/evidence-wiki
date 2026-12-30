@@ -294,8 +294,8 @@ for slug, number, between in (("start-is-not-at-the-larger-sign-of-a-japanese-nu
 MILLIONS = [(at, "million") for at in (1100, 1600, 2100, 2600, 3100)]
 found("start-moves-out-to-take-in-the-number-of-the-match",
       [placed(3500, (550, "3.75 million"), (595, "alpha"), *MILLIONS)], "alpha million", count=1)
-# A second "million" near the end of the window leaves no room in front.
-found("number-of-the-match-is-left-out-where-there-is-no-room",
+# A second "million" near the end of the window leaves no room in front, so the one with its number is left out.
+found("match-whose-number-does-not-fit-is-left-out",
       [placed(3500, (550, "3.75 million"), (595, "alpha"), (673, "million"), *MILLIONS)], "alpha million", count=1)
 # The start gives up a run of letters, which makes room at the end.
 found("end-moves-out-to-take-in-the-scale-word-of-the-match",
@@ -411,6 +411,23 @@ changed("count-is-a-float", count=1.0)
 given("first-wrong-field-is-named", {"count": 0, "width": 1, "query": "", "texts": [],
                                      "schema_version": "evidence-find-passages-request/v1"})
 
+# A match that is a part of "COVID-19" is shown with all of it, or else left to another passage.
+# The window opens 42 characters before "spring", and COVID would end two characters before its end.
+AROUND = "spring" + (" it is said that" * 5)[:72]
+for slug, text in (
+    ("match-of-a-longer-name-in-the-middle", LONG + "In spring COVID-19 spread. " + LONG),
+    ("match-of-a-longer-name-near-the-end-of-the-window", LONG + AROUND + " COVID-19 spread. " + LONG),
+    ("match-of-a-longer-name-that-does-not-fit", "spring " + "x" * 114 + " COVID-19 spread in it. " + LONG),
+):
+    found(slug, [text], "spring COVID", count=2)
+found("match-at-the-end-of-a-longer-run", ["Report. " * 5 + "part-" * 50 + "ferry and then " + LONG], "ferry", count=1)
+found("only-match-inside-a-run-wider-than-a-passage", [LONG + "part-" * 60 + "ferry" + "-part" * 60 + " " + LONG], "ferry", count=1)
+# A line end parts no number, no range and no product, and neither do Windows line ends.
+for slug, end in (("", "\n"), ("-with-windows-line-ends", "\r\n")):
+    for name, before, behind in (("number", "5", "million"), ("range", "5 mg-", "10 mg"), ("product", "3 ×", "4 cm"), ("days", "28 Dec.–", "5 Jan.")):
+        text = LONG + "steel " + "it is " * 13 + f"{before}{end}{behind} in all of it. " + LONG
+        found(f"{name}-in-two-lines{slug}", [text], "steel", count=1)
+
 # ----------------------------------------------------------------------------- lines no vector runs
 CASES.unreached("return False", "unreachable: the part that is asked about holds a match or reaches one, and no blank "
                                 "is a part of a match, so more than blanks stands between the two places")
@@ -421,3 +438,5 @@ for name in ("_request_shape", "_result_shape"):
 # ----------------------------------------------------------------------------- ledger
 TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
 CASES.retire("schemas:request-and-result", TEXTS)
+CASES.retire("find_passages:number-of-the-match-is-left-out-where-there-is-no-room",
+             "withdrawn: a match whose number does not fit beside it is left to another passage now")
