@@ -460,6 +460,30 @@ CASES.refusal("verify_anchor", "index-over-text-digit-limit", args=[DOC, "/list/
               message="Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use "
                       "sys.set_int_max_str_digits() to increase the limit", guard=TO_INDEX)
 
+# ----------------------------------------------------------------------------- decimals
+# A Decimal is a number like any other: a program that reads JSON may ask for them.
+AMOUNTS = {"price": Decimal("23.990"), "count": Decimal("3"), "large": Decimal("1E+3"), "small": Decimal("0.00000001"),
+           "none": Decimal("NaN"), "endless": Decimal("Infinity"), "below": Decimal("-0")}
+for name, value in AMOUNTS.items():
+    CASES.value("is_scalar", f"a-decimal-{name}", args=[value])
+    CASES.value("canonical_scalar", f"a-decimal-{name}", args=[value])
+for slug, target, expected in (
+    ("a-decimal-and-its-text", Decimal("23.990"), "23.990"), ("a-decimal-and-a-shorter-text", Decimal("23.990"), "23.99"),
+    ("a-decimal-and-a-float", Decimal("0.1"), 0.1), ("a-float-and-a-decimal", 0.1, Decimal("0.1")),
+    ("a-decimal-and-an-integer", Decimal("3"), 3), ("an-integer-and-a-decimal", 3, Decimal("3.0")),
+    ("a-decimal-and-a-truth-value", Decimal("1"), True), ("a-truth-value-and-a-decimal", True, Decimal("1")),
+    ("two-decimals", Decimal("1.50"), Decimal("1.5")), ("two-decimals-that-differ", Decimal("1.50"), Decimal("1.6")),
+    ("a-decimal-that-is-no-number-and-itself", Decimal("NaN"), Decimal("NaN")), ("a-text-and-a-decimal", "1.5", Decimal("1.5")),
+    ("a-large-decimal-and-its-digits", Decimal("1E+3"), "1000"), ("a-decimal-and-nothing", Decimal("1"), None),
+):
+    CASES.value("expected_matches", slug, args=[target, expected])
+CASES.value("resolve_pointer", "a-decimal-holds-nothing", args=[{"d": Decimal("1.5")}, "/d/x"])
+CASES.value("resolve_pointer", "a-document-that-is-a-decimal", args=[Decimal("1.5"), ""])
+CASES.value("resolve_pointer", "a-pointer-that-is-a-decimal", args=[DOC, Decimal("1")])
+CASES.value("resolve_pointer", "a-pointer-that-is-no-text-into-a-decimal", args=[Decimal("1"), 7])
+for slug, expected in (("a-decimal", Decimal("23.99")), ("text", "23.990"), ("another-decimal", Decimal("24"))):
+    CASES.value("verify_anchor", f"a-decimal-of-the-document-and-{slug}", args=[AMOUNTS, "/price", expected])
+
 # ----------------------------------------------------------------------------- ledger
 for vector_id in ("is_scalar:not-scalar-decimal", "canonical_scalar:not-scalar-decimal", "resolve_pointer:non-container-decimal",
                   "resolve_pointer:pointer-not-text-decimal", "resolve_pointer:pointer-not-text-names-the-document-kind-other",

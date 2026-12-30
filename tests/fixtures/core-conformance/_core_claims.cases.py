@@ -73,9 +73,11 @@ def rounds(slug, before, after, sources):
 
 for name in ("LIMITS", "LEVELS", "NEGATIONS", "ABBREVIATIONS", "DOUBTED"):
     CASES.constant(name)
-for name in ("FINDINGS", "schemas"):
-    CASES.exclude(name, "unencodable: the texts in its value were corrected, and the new value can only be recorded once they are on the default branch")
+CASES.value("schemas", "texts-with-ranges-of-units")
 CASES.constant("REFUSALS", "corrected-texts")
+# The command ``describe`` prints the texts of ``_GAPS``, and no function of the stem returns them.
+for name in ("FINDINGS", "_GAPS"):
+    CASES.constant(name, "texts-with-ranges-of-units")
 
 # The schemas are built once, while the module is loaded; what ``schemas`` returns holds what these return.
 for helper in ("_calculation_shape", "_request_schemas", "_result_shape", "_outcome_shape", "_finding_shape",
@@ -341,6 +343,22 @@ checked(
     "lines-counted-past-the-first-block",
     [source("s", "x" * 65_536 + "\n\nThe rate is 12 here.")],
     claim("x", quote("s", "The rate is 12")),
+)
+# Windows line ends make no difference. A place is one of the text as it is given, and a quote is exact only with them.
+WINDOWS = "One line.\r\nThe mea-\r\nsurement shows 5\r\nmillion cells.\r\n\r\nPage 3\r\nThe rate is 12 here.\r\n"
+quoted("windows-line-end-in-the-quote", WINDOWS, "shows 5\r\nmillion cells")
+quoted("windows-line-end-only-in-the-text", WINDOWS, "shows 5\nmillion cells")
+quoted("windows-line-end-inside-a-word", WINDOWS, "The measurement shows 5 million")
+quoted("windows-line-end-behind-a-hyphen-hides-no-cut", WINDOWS, "surement shows 5 million")
+quoted("windows-line-end-hides-no-scale-word", WINDOWS, "measurement shows 5")
+quoted("windows-line-ends-and-a-page", WINDOWS, "The rate is 12 here.", {"hint": "page 3"})
+quoted("windows-line-ends-and-a-span", WINDOWS, "The rate is 12",
+       {"text_index": 0, "start": WINDOWS.index("The rate"), "end": len(WINDOWS)})
+quoted("two-returns-in-front-of-a-line-feed", "It was mea-\r\r\nsured in 24 cells.", "was measured in 24 cells")
+checked(
+    "also-in-other-texts-in-other-forms",
+    [source("s", PRINT.upper(), PRINT, "nothing", PRINT.replace(" ", "\n"), PRINT + "x", TEAM)],
+    claim("x", quote("s", PRINT)),
 )
 quoted("sentence-cut-off-at-its-reach", "word " * 210 + "a quote of words " + "more " * 210, "a quote of words")
 
@@ -682,6 +700,60 @@ for slug, text, words in (
 ):
     both(slug, text, words)
 
+# Between two numbers with units of one kind, or two days, a hyphen or dash is that of a range, and so is a word. A quote
+# with one side of the range is a doubt.
+for name, first, between, second in (
+    ("units", "5 mg", "-", "10 mg"),
+    ("units-of-one-kind", "90 min", "–", "2 h"),
+    ("units-with-slashes", "5 mg/kg/day", "-", "10 mg/kg/day"),
+    ("units-that-go-on", "5 mg", "-", "10 mg/kg"),
+    ("units-like-a-scale", "5 m/s", "-", "10 m/s"),
+    ("units-in-the-next-line", "5\nmg", "-", "10\nmg"),
+    ("a-line-end", "5 mg", "-\n", "10 mg"),
+    ("blanks-around-the-dash", "5 mg", " – ", "10 mg"),
+    ("a-word-between", "5 mg", " to ", "10 mg"),
+    ("units-in-capitals", "5 GB", "-", "10 TB"),
+    ("a-colon-in-front", "group 2:5 mg", "-", "10 mg"),
+    ("degree-signs", "5°", "–", "10°C"),
+    ("currency-signs", "5€", "–", "10€"),
+    ("currency-signs-and-blanks", "5 €", "–", "10 €"),
+    ("currency-words", "5 euros", "-", "10 euros"),
+    ("singular-and-plural", "1 pill", "-", "2 pills"),
+    ("counted-things", "5 people", "-", "10 people"),
+    ("clock-times", "9am", "-", "5pm"),
+    ("clock-times-with-points", "9 a.m.", "–", "5 p.m."),
+    ("clock-times-with-minutes", "9:00am", "-", "5:30pm"),
+    ("ordinals", "5.", "–", "10. Mai"),
+    ("days", "28 Dec.", "–", "5 Jan."),
+    ("days-behind-months", "Jan 28", "-", "Feb 5"),
+    ("days-with-years", "Dec 28, 2019", "-", "Jan 5, 2020"),
+    ("days-with-ordinals", "28th Dec", "-", "5th Jan"),
+    ("one-unit-only", "3", "- ", "5 years"),
+):
+    both(f"start-of-a-range-with-{name}", f"It is said that {first}{between}{second} were seen.", f"It is said that {first}")
+    both(f"end-of-a-range-with-{name}", f"They say {first}{between}{second} were seen there.", f"{second} were seen there")
+DOSES = "They took 5 mg-10 mg of it each day."
+both("both-sides-of-a-range-with-units", DOSES, "They took 5 mg-10 mg of it")
+both("first-side-of-a-range-with-its-dash", DOSES, "They took 5 mg-")
+both("second-side-of-a-range-with-its-dash", DOSES, "-10 mg of it each day")
+# These are none: a minus sign, a name, a power of minus one, units of two kinds, two statements and the items of a list.
+LOSSES = "Mean change: -5.2 kg -3.4 kg in the arms."
+for slug, text, words in (
+    ("cut-minus-behind-a-unit-and-a-blank", LOSSES, "3.4 kg in the arms"),
+    ("a-negative-number-with-its-sign-behind-a-unit", LOSSES, "-3.4 kg in the arms"),
+    ("cut-minus-of-the-next-line", "It was so in all of 2019\n-3.4 kg in the arms.", "3.4 kg in the arms"),
+    ("cut-name-behind-the-same-name", "Of COVID-19 COVID-19 deaths are a part.", "19 deaths are a part"),
+    ("cut-power-of-minus-one", "The absorptivity was 5000 M-1 cm-1 at 280 nm.", "The absorptivity was 5000 M"),
+    ("cut-between-two-things-that-are-not-alike", "The Model 3 car-5 cards bundle is new.", "The Model 3 car"),
+    ("cut-day-of-a-date-with-hyphens", "It is said that 28-Feb-2024 was cold.", "It is said that 28"),
+    ("two-hyphens-behind-a-unit", "They took 5 mg--10 mg of it.", "10 mg of it"),
+    ("two-statements-with-a-dash", "We asked 12 people – 5 people refused.", "We asked 12 people"),
+    ("a-range-beside-a-step-and-an-amount", "They took 5 mg-10 mg of it, in step 5.-10 mg.", "10 mg of it"),
+    ("a-step-and-a-dash-in-front-of-an-amount", "It is written in step 5. – 10 mg of it.", "10 mg of it"),
+    ("items-of-a-list-with-units", "- They lost 5 kg\n- 3 kg came back\n", "3 kg came back"),
+):
+    both(slug, text, words)
+
 # A number and what it is multiplied with are one number, and so are a number and its power. A dot between two numbers is a
 # product only in front of a power of ten.
 TILES = "We used tiles of 3 × 4 cm in it."
@@ -953,6 +1025,10 @@ at("empty-span", RATE, span(5, 5))
 at("end-past-the-text", RATE, span(0, 5000))
 at("page-marker", RATE, {"hint": "p. 3"}, "Page 2\nThe rate is 9.\n<!-- page: 3 -->\nThe rate is 12 here.\n")
 at("no-such-page", RATE, {"hint": "page 7"}, "Page 2\nThe rate is 12 here.\n")
+PAGE_LINE, PAGE_HEADING = "Page 3\nThe rate is 12 here.", "## Page 3\nThe rate is 12 there."
+at("page-that-only-a-heading-names", RATE, {"hint": "page 3"}, "Page 2\nThe rate is 9.\n" + PAGE_HEADING)
+checked("page-line-comes-before-a-heading-of-another-text", [source("s", PAGE_HEADING, PAGE_LINE)],
+        claim("x", quote("s", "rate is 12 here", {"hint": "page 3"}), quote("s", "rate is 12 there", {"hint": "page 3"})))
 at("heading-not-in-the-given-part", RATE, {"hint": "Three"}, complete=False)
 at("page-not-in-the-given-part", RATE, {"hint": "page 7"}, complete=False)
 at("title-hint-of-an-incomplete-source", RATE, {"hint": "title"}, complete=False)
@@ -961,6 +1037,11 @@ at("span-of-an-incomplete-source", RATE, span(0, 5000), complete=False)
 checked(
     "hint-that-two-texts-have",
     [source("s", "# One\nThe rate is 12", "# One\nmore")],
+    claim("x", quote("s", RATE, {"hint": "One"})),
+)
+checked(
+    "hint-that-one-text-has-twice-and-another-once",
+    [source("s", "# One\nmore\n# One\nmore", "# One\nThe rate is 12")],
     claim("x", quote("s", RATE, {"hint": "One"})),
 )
 checked(
@@ -1182,7 +1263,12 @@ for slug, claimed in (("german-number-word", "Drei Menschen starben."),
                       ("french-number-word", "Trois personnes sont venues."),
                       ("russian-number-word", "Пришли три человека."),
                       ("spanish-number-word", "Vinieron tres personas."),
-                      ("german-word-for-one-is-not-listed", "Ein Mensch starb.")):
+                      ("german-word-for-one-is-not-listed", "Ein Mensch starb."),
+                      ("part-in-words", "A third of them left."), ("large-amount-in-words", "Thousands of them left."),
+                      ("multiple-in-words", "The sum grew tenfold."), ("german-part-in-words", "Ein Fünftel ging fort."),
+                      ("french-part-in-words", "Un dixième est parti."),
+                      ("spanish-part-in-words", "La tercera parte se fue."),
+                      ("ordinal-that-is-no-part", "The third of them left.")):
     number(f"a-claim-with-a-{slug}", claimed, COST, COST)
 number("word-number-of-the-quote", "2 teams want it.", "Two teams asked for another.")
 number("date-in-the-quote", "It opened on 3 May 2024.", "The hall opened on 3 May 2024.",
@@ -1225,6 +1311,12 @@ said("a-phrase-that-counts-nothing-is-no-number-word", "It enrolled 35 patients.
 said("number-words-do-not-doubt-a-date", "It opened on 4 June 2023.", "It opened after two hundred days.")
 said("number-words-in-the-source-outside-the-quote", "200 were left.", "Many left.",
      "There were two hundred left. Many left.")
+
+# An incomplete source hides nothing that the quote shows, but its missing part may have a small number.
+said("number-words-beside-a-part-of-a-source", "200 were left.", "There were two hundred left.", complete=False)
+said("small-number-in-words-beside-a-part-of-a-source", "3 were left.", "Trois personnes sont restées.", complete=False)
+said("small-number-that-the-missing-part-may-have", "3 were left.", "Many were left there.", complete=False)
+said("number-without-its-scale-beside-a-part-of-a-source", "It earned $1.2 million.", "Revenue | 1,234 | 2,345 |", complete=False)
 
 # A table can give its numbers in thousands or millions and say so only in its head.
 said("number-that-a-table-has-without-its-scale", "It earned $1.2 million.", "Revenue | 1,234 | 2,345 |")
@@ -1646,6 +1738,35 @@ summed_up("a-certain-calculation-beside-a-wrong-one", "It rose by $50.",
 summed_up("a-certain-calculation-beside-an-uncertain-one", "It rose by 50.",
           calculation("50", "b - a", a="150", b="200"), calculation("50", "c - d", c="70", d="20"),
           text="It was 150M and then 200M. Of 70 seats 20 are free.")
+# A result with the other sign is a doubt: "it fell by 25%" for -25%. Beside a calculation that gives the number it is wrong.
+FALL = "Output was 120 in 2024 and 90 in 2025."
+for slug, claimed, given in (
+    ("a-fall-given-as-a-negative-change", "Output fell by 25%.", [("25%", "(b - a) / a * 100")]),
+    ("a-fall-whose-result-has-the-sign", "Output fell by 25%.", [("-25%", "(b - a) / a * 100")]),
+    ("a-fall-whose-result-has-the-sign-beside-a-right-one", "Output fell by 25%.",
+     [("-25%", "(b - a) / a * 100"), ("25%", "(a - b) / a * 100")]),
+    ("a-negative-result-without-its-sign", "Output changed by -25%.", [("25%", "(a - b) / a * 100")]),
+    ("a-result-that-is-wrong-with-either-sign", "Output fell by 35%.", [("35%", "(b - a) / a * 100")]),
+    ("a-result-with-the-other-sign-beside-a-right-one", "Output fell by 25%.",
+     [("25%", "(b - a) / a * 100"), ("25%", "(a - b) / a * 100")]),
+):
+    summed_up(slug, claimed, *(calculation(result, expression, a="120", b="90") for result, expression in given), text=FALL)
+# So is one that fits only with the scale of the table that its inputs are from, if the quote names no other one.
+for slug, claimed, words, first, second in (
+    ("a-sum-in-the-scale-of-a-table", "$7.2 million", "Revenue ($m): North 4.91; South 2.31.", "4.91", "2.31"),
+    ("a-sum-in-a-scale-that-no-one-names", "$7.2 billion", "Revenue: North 4.91; South 2.31.", "4.91", "2.31"),
+    ("a-wrong-sum-in-another-scale-than-that-of-the-table", "$7.2 billion", "Revenue ($m): North 4.91; South 2.31.", "4.91", "2.31"),
+    ("a-sum-in-full-of-a-table-in-millions", "$20,000,000", "Revenue ($m): North 12.5; South 7.5.", "12.5", "7.5"),
+    ("a-sum-of-full-thousands-in-millions", "$7.31 billion", "Revenue ($m): North 5,000; South 2,310.", "5,000", "2,310"),
+    ("a-sum-in-thousands-of-euros", "7,22 Millionen Euro", "Umsatz in T€: Nord 4.911; Süd 2.309.", "4.911", "2.309"),
+    ("a-wrong-sum-of-full-numbers", "$4.6 billion", "North: $1,200,000. South: $3,400,000.", "1,200,000", "3,400,000"),
+    ("a-wrong-sum-of-full-numbers-with-apostrophes", "CHF 4.6 billion", "Nord: CHF 1'200'000. Süd: CHF 3'400'000.", "1'200'000", "3'400'000"),
+    ("a-wrong-sum-of-numbers-that-count-something", "7.2 million", "It sold 4.91 tonnes and 2.31 tonnes.", "4.91", "2.31"),
+    ("a-wrong-sum-beside-an-amount-in-words", "$4.6 billion", "It lost a thousand dollars. North: 1,200,000. South: 3,400,000.", "1,200,000", "3,400,000"),
+):
+    summed_up(slug, f"It was {claimed} in all.", calculation(claimed, "a + b", a=first, b=second), text=words)
+summed_up("a-ratio-that-has-no-scale", "Growth was 25 million.", calculation("25 million", "(b - a) / a * 100", a="100", b="125"),
+          text="Index: 100; 125.")
 TABLE = "| | Revenue ($m) | | North | 4.91 | | South | 2.31 |"
 summed_up("a-sum-from-a-table-whose-head-has-the-scale", "Together $7.22m.",
           calculation("$7.22m", "a + b", a="4.91", b="2.31"), text=TABLE)
@@ -1810,7 +1931,7 @@ for slug, location in (("quote-not-in-the-given-part", None), ("location-not-in-
 
 
 CASES.unreached(
-    ("return None", 15),
+    ("return None", 16),
     "unreachable: _neutral lets only names, whole numbers, + - * /, a leading minus and parentheses through, so "
     "the parser builds no other kind of node",
 )

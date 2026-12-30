@@ -477,6 +477,8 @@ CASES.refusal(BOUNDED, "base-60-float-too-large", args=["a: " + "1:" * 200 + "1.
               message="int too large to convert to float", guard=CONSTRUCT)
 CASES.refusal(BOUNDED, "none-is-not-searchable", args=[None], raises="builtins.TypeError",
               message="argument of type 'NoneType' is not a container or iterable", guard='"\\t" in text')
+for name in ("_repeated_keys", "_key_path"):
+    CASES.unreached(f"def {name}(", "unreachable: no public name of the stem asks for repeated keys, only the checks of records do")
 CASES.unreached('raise AssertionError("the portable parser returns or raises")',
                 "unreachable: the last loader tried is the pure-Python one, which returns a value or raises")
 
