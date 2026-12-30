@@ -56,7 +56,7 @@ def checked_request(slug, given):
 
 
 # ----------------------------------------------------------------------------- schemas
-CASES.value("schemas", "corrected-texts")
+CASES.exclude("schemas", "unencodable: the texts in its value were corrected, and the new value can only be recorded once they are on the default branch")
 
 # ----------------------------------------------------------------------------- number_facts: the lines
 numbered("texts-numbered-in-order", *FACTS)
@@ -680,3 +680,4 @@ for name in ("_request_schemas", "_result_schemas"):
 # ----------------------------------------------------------------------------- ledger
 TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
 CASES.retire("schemas:both-operations", TEXTS)
+CASES.retire("schemas:corrected-texts", TEXTS)

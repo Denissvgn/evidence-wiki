@@ -27,7 +27,7 @@ from typing import Any
 
 from _core_bounds import EvidenceInvalid, digest, require
 from _html_usability_profile import HTML_USABILITY_FIELD, evaluate_html_usability, valid_html_usability_version
-from _yaml_safe import _LOADER_FAILURES, _failure_text
+from _yaml_safe import _LOADER_FAILURES, _failure_text, _repeated_keys
 from _yaml_safe import _safe_load_bounded as safe_load
 
 # Contract version stamped into records and accepted when reading them. `normalizer`
@@ -164,6 +164,26 @@ def split_record(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
     if not isinstance(frontmatter, dict):
         return None, body, "frontmatter must be a mapping"
     return frontmatter, body, None
+
+
+def _repeated_key_violations(text: str) -> list[Violation]:
+    """A violation for each key of a readable record's frontmatter that one mapping holds more than once.
+
+    Loading keeps the last value and says nothing, while a reader may see the first.
+    """
+    lines = re.split(r"\r\n?|\n", text)
+    closing_index = next(index for index in range(1, len(lines)) if lines[index].strip() == "---")
+    return [
+        Violation(
+            FRONTMATTER_INVALID,
+            f"Frontmatter key `{name}` occurs more than once; only its last value is read.",
+            field=name,
+            expected="each key once",
+            actual="repeated key",
+            remediation=f"Keep `{name}` once, with the right value.",
+        )
+        for name in _repeated_keys("\n".join(lines[1:closing_index]))
+    ]
 
 
 def effective_format_version(frontmatter: dict[str, Any]) -> int | None:
@@ -1190,7 +1210,7 @@ def validate_normalized_record(
     for the codebase-analysis intake profile. ``usage_configured`` says whether usage
     control is configured for the record's workspace.
 
-    The result is what ``_normalized_contract.validate_document`` reports for the same
+    The result is what ``_normalized_contract.validate_record`` reports for the same
     record with no project root, when ``usage_configured`` agrees with the workspace,
     except for the checks that read files: the sidecar a ``structured_view`` block binds,
     a sidecar the record does not declare, and whether the record lives at the path its
@@ -1221,7 +1241,7 @@ def validate_normalized_record(
     config = config or {}
     record = _manifest_entry(manifest_by_id, frontmatter)
 
-    violations = check_frontmatter(frontmatter)
+    violations = [*_repeated_key_violations(text), *check_frontmatter(frontmatter)]
     if declares_host_capture(record, frontmatter):
         violations.extend(Violation(HOST_CAPTURE_INVALID, reason, field="host_capture", remediation=HOST_CAPTURE_REMEDIATION)
                           for reason in unattested_host_capture_issues(record, frontmatter))

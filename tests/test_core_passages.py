@@ -298,31 +298,47 @@ def test_a_rest_of_a_stretch_shorter_than_32_characters_is_left_alone():
 
 
 def whole_words(text, matches, start, low, high, width):
-    """The window at ``start`` when each of its ends that is inside a word gives up the part of it, up to 128 characters.
+    """The window at ``start``, where an end inside a word gives up the part of it, or takes the rest of it in.
 
-    The next blank inwards ends it, else the next place that is not inside a word, else such a place outwards. These texts
-    have no numbers to cut.
+    An end goes to the next blank inwards, else to one outwards, else to the next place that is not inside a word, inwards
+    or outwards, over 128 characters at most, and not over a match. A match whose word does not fit is left out, unless the
+    window can start later. These texts have no numbers to cut.
     """
-    end = min(high, start + width)
-    shown = [match for match in matches if start <= match[0] and match[1] <= end]
-    if not shown:
-        return start, end
+    shown = [match for match in matches if start <= match[0] and match[1] <= min(high, start + width)]
 
-    def apart(place):
-        return not re.fullmatch(r"\w\w", text[place - 1 : place + 1]) or place == 0
+    def is_inside(place, kind):
+        return 0 < place < len(text) and re.fullmatch(kind + kind, text[place - 1 : place + 1]) is not None
 
-    if start and re.fullmatch(r"\S\S", text[start - 1 : start + 1]):
-        places = [place for place in range(start, min(shown[0][0], start + 128) + 1) if apart(place)]
-        places = [place for place in places if text[place - 1].isspace()] or places
-        before = range(start - 1, max(low, start - 128, shown[-1][1] - width) - 1, -1)
-        start = (places or [place for place in before if apart(place)] or [start])[0]
-        end = min(end, start + width)
-    if re.fullmatch(r"\S\S", text[end - 1 : end + 1]):
-        places = [place for place in range(end, max(shown[-1][1], end - 128) - 1, -1) if apart(place)]
-        places = [place for place in places if text[place : place + 1].isspace()] or places
-        behind = range(end + 1, min(high, start + width, end + 128) + 1)
-        end = (places or [place for place in behind if apart(place)] or [end])[0]
-    return start, end
+    def first(places, blank):
+        at_blank = [place for place in places if text[place + blank : place + blank + 1].isspace()]
+        return next((place for place in [*at_blank, *places] if not is_inside(place, r"\w")), None)
+
+    def nearest(inwards, outwards, blank):
+        found = [first(places, blank) for places in (inwards, outwards)]
+        blanks = [place for place in found if place is not None and text[place + blank : place + blank + 1].isspace()]
+        return next((place for place in [*blanks, *found] if place is not None), None)
+
+    while shown:
+        opens, closes, begin = shown[0][0], shown[-1][1], start
+        if is_inside(start, r"\S"):
+            outwards = range(start - 1, max(low, start - 128, closes - width) - 1, -1)
+            begin = nearest(range(start, min(opens, start + 128) + 1), outwards, -1)
+            if begin is None and opens - start <= 128:
+                shown = shown[1:]
+                continue
+            begin = start if begin is None else begin
+        end = min(high, start + width, begin + width)
+        if not is_inside(end, r"\S"):
+            return begin, end
+        outwards = range(end + 1, min(high, begin + width, end + 128) + 1)
+        whole = nearest(range(end, max(closes, end - 128) - 1, -1), outwards, 0)
+        if whole is not None or end - closes > 128:
+            return begin, end if whole is None else whole
+        later = first(range(end + 1, min(high, closes + 128) + 1), 0)
+        if later is not None and (begin := first(range(max(begin, later - width), opens + 1), -1)) is not None:
+            return begin, later
+        shown = shown[:-1]
+    return start, min(high, start + width)
 
 
 def reference(texts, query, width, count):
@@ -456,6 +472,70 @@ def test_the_first_passage_of_one_text_is_its_excerpt_without_cut_words():
 
 def is_cut(text, place):
     return 0 < place < len(text) and not text[place - 1].isspace() and not text[place].isspace()
+
+
+@pytest.mark.parametrize("room", range(-6, 9))
+def test_a_word_of_the_question_that_goes_on_behind_its_match_is_shown_whole_or_not_at_all(room):
+    # The window of 128 characters starts 42 before "spring"; "COVID" would end ``room`` characters before its end.
+    between = " it is said that"[: 128 - 42 - len("spring") - len("COVID") - room]
+    between = between.ljust(128 - 42 - len("spring") - len("COVID") - room, "x")[:-1] + " "
+    text = "word " * 60 + "spring" + between + "COVID-19 spread" + " more" * 60
+    passage = find([text], "spring COVID", 128, 1)["passages"][0]
+    assert not is_cut(text, passage["start"]) and not is_cut(text, passage["end"]), passage["text"]
+    assert "spring" in passage["matched_words"] and len(passage["text"]) <= 128
+    assert passage["text"].count("COVID-19") == ("covid" in passage["matched_words"])
+    if room >= 0:  # the window starts later, for there is room in front of "spring"
+        assert "covid" in passage["matched_words"]
+
+
+def test_a_match_that_cannot_be_shown_whole_is_left_to_another_passage():
+    text = "spring " + "x" * 114 + " COVID-19 spread in it" + " more" * 60
+    first, second = find([text], "spring COVID", 128, 2)["passages"]
+    assert (first["matched_words"], second["matched_words"]) == (["spring"], ["covid"])
+    assert first["text"].split()[-1] == "x" * 114 and "COVID-19" in second["text"]
+
+
+@pytest.mark.parametrize("width", [128, 150, 200, 240, 300])
+def test_an_end_is_whole_although_the_match_is_part_of_a_longer_run(width):
+    text = "Report. " * 5 + "part-" * 50 + "ferry and then " + "nothing more happened here " * 20
+    passage = find([text], "ferry", width, 1)["passages"][0]
+    assert passage["matched_words"] == ["ferry"] and not is_cut(text, passage["end"]), passage["text"]
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r\r\n"])
+@pytest.mark.parametrize(
+    "before, behind", [("5 mg-", "10 mg"), ("28 Dec.–", "5 Jan."), ("3 ×", "4 cm"), ("5", "× 10⁶"), ("5", "million"), ("5", "to 10%"), ("5 to", "10%"), ("5 mg –", "10 mg")]
+)  # fmt: skip
+def test_no_end_of_a_passage_parts_what_a_line_end_breaks(before, behind, end):
+    met = 0
+    for room in range(60, 100):
+        text = "word " * 40 + "steel " + "x" * (room % 7 + 1) + " it is" * (room // 6) + f" {before}{end}{behind} in all of it" + " more" * 60
+        for query in ("steel", "steel more", "all more"):
+            for passage in find([text], query, 128, 3)["passages"]:
+                assert text[passage["start"] : passage["end"]] == passage["text"]
+                shown = passage["text"].strip()
+                # "5 to" and "3 ×" show that something goes on, and so does "to 10%".
+                ends = [f" {before.rstrip('-–×to ')}", *([f" {before}"] if before[-1] in "-–" else [])]
+                assert not shown.endswith(tuple(ends)), (room, query)
+                assert not shown.startswith(behind) or behind == "to 10%", (room, query)
+                met += f"{before}{end}{behind}" in shown
+    assert met > 40
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_a_line_end_parts_no_number_of_a_passage(end):
+    choose = random.Random(19)  # noqa: S311
+    for _ in range(300):
+        words = []
+        for _ in range(choose.randrange(70, 160)):
+            words += ["5", "million"] if choose.random() < 0.06 else [choose.choice(["steel", "costs", "firms", "in", "the", "north"])]
+        lines = [" ".join(words[at : at + 6]) for at in range(0, len(words), 6)]
+        text = end.join(lines)
+        for passage in find([text], choose.choice(["steel million", "costs firms"]), choose.randrange(128, 180), 2)["passages"]:
+            assert text[passage["start"] : passage["end"]] == passage["text"]
+            assert passage["line"] == text.count("\n", 0, passage["start"]) + 1
+            shown = passage["text"].split()
+            assert shown[0] != "million" and shown[-1] != "5", passage["text"]
 
 
 def test_a_passage_starts_and_ends_with_whole_words_and_can_be_quoted():

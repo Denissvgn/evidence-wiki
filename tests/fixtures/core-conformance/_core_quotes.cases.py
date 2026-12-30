@@ -182,8 +182,7 @@ norm("form-thirty-marks-in-a-row", "a" + "\u0301\u0327" * 15)
 HYPHEN_BREAKS = (("plain", "well-\nknown"), ("space-after-hyphen", "well- \nknown"), ("tab-after-hyphen", "well-\t\nknown"),
                  ("blanks-around-the-break", "well-\t \n \tknown"), ("space-before-next-line", "well-\n known"),
                  ("tab-before-next-line", "well-\n\tknown"), ("two-line-feeds", "well-\n\nknown"),
-                 ("two-line-feeds-with-blanks", "well-\n \n known"), ("crlf", "well-\r\nknown"), ("cr", "well-\rknown"),
-                 ("cr-before-lf", "well-\r\n\nknown"), ("line-separator", "well-\u2028known"),
+                 ("two-line-feeds-with-blanks", "well-\n \n known"), ("cr", "well-\rknown"), ("line-separator", "well-\u2028known"),
                  ("paragraph-separator", "well-\u2029known"), ("next-line", "well-\x85known"),
                  ("vertical-tab", "well-\x0bknown"), ("form-feed", "well-\x0cknown"), ("hyphen-after-the-break", "well\n-known"),
                  ("space-before-hyphen", "well -\nknown"), ("double-hyphen", "well--\nknown"),
@@ -201,6 +200,7 @@ HYPHEN_BREAKS = (("plain", "well-\nknown"), ("space-after-hyphen", "well- \nknow
                  ("hyphen-run-before-break", "a---\nb"), ("blanks-only-after-hyphen-then-text", "a-   b"))
 for slug, text in HYPHEN_BREAKS:
     norm(f"break-{slug}", text)
+CASES.value("normalize_quote_text", "break-cr-before-lf", args=["well-\r\n\nknown"])
 
 # Lone surrogates, non-BMP characters, very long inputs.
 for slug, text in (("lone-high-surrogate", "\ud800"), ("lone-low-surrogate", "\udfff"), ("surrogate-inside-word", "a\ud800b"),
@@ -317,7 +317,7 @@ for slug, text, quote in (
         ("miss-accent-dropped", "caf\u00e9", "cafe"), ("miss-accent-added", "cafe", "caf\u00e9"), ("miss-wrong-accent", "caf\u00e9", "caf\u00e8"),
         ("miss-hyphen-vs-space", "well-known", "well known"), ("miss-space-vs-hyphen", "well known", "well-known"),
         ("miss-hyphen-vs-nothing", "well-known", "wellknown"), ("miss-hyphen-break-vs-space", "ex-\nample", "ex ample"),
-        ("miss-hyphen-break-with-a-blank-line", "ex-\n\nample", "example"), ("miss-hyphen-break-with-crlf", "ex-\r\nample", "example"),
+        ("miss-hyphen-break-with-a-blank-line", "ex-\n\nample", "example"),
         ("miss-hyphen-break-with-cr", "ex-\rample", "example"), ("miss-hyphen-break-line-separator", "ex-\u2028ample", "example"),
         ("miss-hyphen-break-zero-width-space", "ex-\u200b\nample", "example"), ("miss-hyphen-break-hyphen-after-line-feed", "ex\n-ample", "example"),
         ("miss-hyphen-break-with-a-space-before-hyphen", "ex -\nample", "example"), ("miss-hyphen-break-double-hyphen", "ex--\nample", "example"),
@@ -438,16 +438,15 @@ MARKERS = (("plain", "Page 3"), ("lower", "page 3"), ("upper", "PAGE 3"), ("p-do
 for slug, marker in MARKERS:
     CASES.value("page_anchor", f"marker-{slug}", args=[f"intro\n{marker}\nbody three\nPage 4\nbody four\n", "page 3"])
 for slug, marker in (("in-a-sentence", "see page 3"), ("with-trailing-text", "Page 3 of 10"), ("with-leading-text", "On Page 3"),
-                     ("with-period", "Page 3."), ("heading", "# Page 3"), ("list-item", "- Page 3"), ("quoted", "> Page 3"),
+                     ("with-period", "Page 3."), ("list-item", "- Page 3"), ("quoted", "> Page 3"),
                      ("two-numbers", "Page 3 4"), ("no-number", "Page"), ("pg", "pg 3"), ("p-no-dot", "p 3"), ("decimal", "Page 3.1"),
                      ("range", "Page 3-4"), ("letter-suffix", "Page 3a"), ("double-separator", "Page ::3"), ("negative", "Page -3 -"),
                      ("comment-with-text", "<!-- page 3 note -->"), ("comment-doubled-open", "<!-- <!-- page 3 -->"),
                      ("two-spaces-in-comment-close", "<!-- page 3 --> x"), ("code-fence", "```page 3"), ("not-at-line-start", "x Page 3"),
                      ("non-breaking-space-prefix", "\u00a0Page 3"), ("non-breaking-space-before-number", "Page\u00a03"),
-                     ("fullwidth-letters", "\uff30\uff41\uff47\uff45 3"), ("crlf-terminated", "Page 3\r"), ("form-feed-prefix", "\x0cPage 3")):
+                     ("fullwidth-letters", "\uff30\uff41\uff47\uff45 3"), ("form-feed-prefix", "\x0cPage 3")):
     CASES.value("page_anchor", f"not-a-marker-{slug}", args=[f"intro\n{marker}\nbody\n", "page 3"])
-# Line ends: only a line feed ends a marker line; a carriage return belongs to the line.
-CASES.value("page_anchor", "crlf-body-has-no-markers", args=["Page 1\r\none\r\nPage 2\r\ntwo\r\n", "page 1"])
+# Line ends: a carriage return alone ends no line.
 CASES.value("page_anchor", "crlf-body-with-an-lf-marker-among-them", args=["Page 1\r\none\nPage 2\ntwo\r\n", "page 2"])
 CASES.value("page_anchor", "cr-only-body-has-no-markers", args=["Page 1\rone\rPage 2\rtwo\r", "page 2"])
 CASES.value("page_anchor", "line-separator-body-has-no-markers", args=["Page 1\u2028one\u2028Page 2\u2028two", "page 1"])
@@ -671,7 +670,6 @@ CASES.value("resolve_anchor", "page-hint-found", args=[FRONT, BODY, "page 1"])
 CASES.value("resolve_anchor", "page-hint-found-p-dot", args=[FRONT, BODY, "p.2"])
 CASES.value("resolve_anchor", "page-hint-found-capital", args=[FRONT, BODY, "Page 2"])
 CASES.value("resolve_anchor", "page-hint-not-found", args=[FRONT, BODY, "page 9"])
-CASES.value("resolve_anchor", "page-hint-not-found-is-not-retried-as-a-section", args=[FRONT, "# Page 9\nx\n", "page 9"])
 CASES.value("resolve_anchor", "page-hint-ambiguous", args=[FRONT, "Page 1\na\nPage 1\nb\n", "page 1"])
 CASES.value("resolve_anchor", "page-hint-ambiguous-is-not-retried-as-a-section", args=[FRONT, "Page 1\na\nPage 1\nb\n# Page 1\nc\n", "page 1"])
 CASES.value("resolve_anchor", "page-hint-padded", args=[FRONT, BODY, "  page 1  "])
@@ -775,3 +773,10 @@ for vector_id in (
     "section_anchor:blank-heading-and-no-real-one-gives-the-blank-section",
 ):
     CASES.retire(vector_id, BLANK)
+RETURNS = "withdrawn: a carriage return in front of a line feed belongs to the end of the line now"
+for vector_id in ("normalize_quote_text:break-crlf", "normalize_quote_text:break-crlf-dehyphenated",
+                  "normalize_quote_text:break-cr-before-lf-dehyphenated", "quote_match:miss-hyphen-break-with-crlf",
+                  "page_anchor:not-a-marker-crlf-terminated", "page_anchor:crlf-body-has-no-markers"):
+    CASES.retire(vector_id, RETURNS)
+for vector_id in ("page_anchor:not-a-marker-heading", "resolve_anchor:page-hint-not-found-is-not-retried-as-a-section"):
+    CASES.retire(vector_id, "withdrawn: a heading that is nothing but the name of a page marks it where no line does")

@@ -9,6 +9,8 @@ resolution that loads a view before it asks for the verdict.
 from __future__ import annotations
 
 import itertools
+import json
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 import pytest
@@ -125,6 +127,26 @@ def test_equality_is_the_core_function(tree):
     assert stem.expected_matches("exten-\nded", "exten-ded") and not stem.expected_matches("exten-\nded", "extended")
     assert stem.expected_matches(True, "TRUE") and not stem.expected_matches(True, 1)
     assert stem.expected_matches(23.99, "23.990") and not stem.expected_matches(23.99, "23.99 EUR")
+
+
+@each_tree
+def test_a_decimal_is_a_number_like_any_other(tree):
+    core = fresh(tree, "_core_structured")
+    document = json.loads('{"price": 23.990, "big": 1E+2, "list": [0.1]}', parse_float=Decimal)
+    for pointer, expected, matches in (
+        ("price", "23.99", True), ("price", 23.99, True), ("price", Decimal("23.9900"), True), ("price", "24", False), ("price", "23.99 EUR", False), ("price", True, False),
+        ("big", "100", True), ("big", 100, True), ("list/0", "0.1", True), ("list/0", 0.1, True), ("list", "0.1", False),
+    ):  # fmt: skip
+        verdict = core.verify_anchor(document, pointer, expected)
+        assert (verdict["result"] == core.RESULT_VERIFIED) is matches, (pointer, expected)
+    for value in (23.99, "23.99", 5, None, True):
+        assert core.expected_matches(value, Decimal("23.99")) is (value in (23.99, "23.99")), value
+    for text in ("NaN", "sNaN", "Infinity"):
+        assert not core.expected_matches(Decimal(text), text) and not core.expected_matches(Decimal(text), Decimal(text))
+    with localcontext() as context:
+        context.capitals = 0
+        assert core.canonical_scalar(Decimal("1E+2")) == "1E+2"
+    assert core.is_scalar(Decimal(1)) and not core.is_scalar([Decimal(1)])
 
 
 @each_tree

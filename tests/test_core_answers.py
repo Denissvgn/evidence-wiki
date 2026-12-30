@@ -761,6 +761,37 @@ def test_a_result_of_another_kind_is_a_doubt_even_where_the_fact_has_the_number(
     assert codes(check("The rate rose by 3.4 percentage points [1].", known, [given])) == ["number_from_calculation"]
 
 
+def test_a_result_with_the_other_sign_or_without_the_scale_of_a_table_is_a_doubt():
+    given = ["Output was 120 in 2024 and 90 in 2025.", {"north_musd": "4.91", "south_musd": "2.31"}]
+
+    def said(text, result, expression, **inputs):
+        return codes(check(text, given, [calculation(result, expression, **inputs)]))
+
+    assert said("Output fell by 25% [1].", "25%", "(new - old) / old * 100", new=(1, "90"), old=(1, "120")) == ["number_unclear"]
+    assert said("Output fell by 25% [1].", "25%", "(old - new) / old * 100", new=(1, "90"), old=(1, "120")) == ["number_from_calculation"]
+    assert said("Together they had $7.2 million [2].", "$7.2 million", "a + b", a=(2, "4.91"), b=(2, "2.31")) == ["number_unclear"]
+    assert said("Together they had $7.3 million [2].", "$7.3 million", "a + b", a=(2, "4.91"), b=(2, "2.31"))[0] == "calculation_wrong"
+    # A fact that the sentence cites has the number, but the calculation from another one speaks against it.
+    given = [{"users": "3 million"}, {"arm a": "1", "arm b": "2"}, "Sales rose by 25% to 3.04 million.", "Sales were 100 in 2019, then 75."]
+    assert said("There are 3 million users [1].", "3 million", "a + b", a=(2, "1"), b=(2, "2")) == ["number_unclear"]
+    assert said("There are 3 million of them [3].", "3 million", "a + b", a=(2, "1"), b=(2, "2")) == ["number_unclear"]
+    for result in ("25%", "-25%"):
+        assert said("Sales rose by 25% [3].", result, "(new - old) / old * 100", new=(4, "75"), old=(4, "100")) == ["number_unclear"]
+    assert said("Sales rose by 25% [3].", "25%", "(old - new) / old * 100", new=(4, "75"), old=(4, "100")) == []
+    given = ["Arm A: 100. Arm B: 75.", "In all 75 of them, and 100 before."]
+    right, turned = calculation("25", "a - b", a=(1, "100"), b=(1, "75")), calculation("25", "a - b", a=(2, "75"), b=(2, "100"))
+    for calculations in ([right, turned], [turned, right]):
+        for cited in ("[1]", "[1, 2]"):
+            assert codes(check(f"It changed by 25 {cited}.", given, calculations)) == ["calculation_wrong", "number_from_calculation"], cited
+    # Inputs without their signs are a doubt only where the sentence cites them.
+    given, sum_of_losses = ["It fell by 3.", {"a": "-1", "b": "-2"}], calculation("3", "a + b", a=(2, "1"), b=(2, "2"))
+    assert codes(check("It fell by 3 [1].", given, [sum_of_losses])) == []
+    assert codes(check("It fell by 3 [1, 2].", given, [sum_of_losses])) == ["number_unclear"]
+    given = ["Output was 120 in 2024 and 90 in 2025.", {"north_musd": "4.91", "south_musd": "2.31"}]
+    # What may follow from a fact that the sentence does not cite is no result of it.
+    assert said("Output fell by 25% [2].", "25%", "(new - old) / old * 100", new=(1, "90"), old=(1, "120")) == ["number_not_found"]
+
+
 def test_what_fits_only_by_an_open_reading_of_a_fact_is_unclear():
     given = calculation("2750", "a + b", a=(1, "1.250"), b=(2, "1.500"))
     arms = ["Arm A got 1.250 mg.", "Arm B got 1.500 mg."]

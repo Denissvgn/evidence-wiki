@@ -73,10 +73,9 @@ def rounds(slug, before, after, sources):
 
 for name in ("LIMITS", "LEVELS", "NEGATIONS", "ABBREVIATIONS", "DOUBTED"):
     CASES.constant(name)
-CASES.value("schemas", "corrected-texts")
-# The command ``describe`` prints the texts of ``_GAPS``, and no function of the stem returns them.
-for name in ("FINDINGS", "REFUSALS", "_GAPS"):
-    CASES.constant(name, "corrected-texts")
+for name in ("FINDINGS", "schemas"):
+    CASES.exclude(name, "unencodable: the texts in its value were corrected, and the new value can only be recorded once they are on the default branch")
+CASES.constant("REFUSALS", "corrected-texts")
 
 # The schemas are built once, while the module is loaded; what ``schemas`` returns holds what these return.
 for helper in ("_calculation_shape", "_request_schemas", "_result_shape", "_outcome_shape", "_finding_shape",
@@ -643,11 +642,6 @@ for slug, text, words in (
     ("marks-of-struck-out-text-around-a-number", "They wrote ~~5 people~~ in all.", "5 people"),
     ("a-tag-in-front-of-a-number", "They wrote <b>5 people</b> in all.", "5 people"),
     # What stands in front of a dash decides whether it is a minus sign.
-    ("a-range-with-degree-signs", "Models give a warming of 5°–10°C by then.", "10°C by then"),
-    ("a-range-with-currency-signs", "Tickets kosten 5€–10€ pro Person.", "10€ pro Person"),
-    ("a-range-with-currency-signs-and-blanks", "Tickets kosten 5 €–10 € pro Person.", "10 € pro Person"),
-    ("a-range-behind-an-abbreviation", "It is open 9 a.m.–5 p.m. on weekdays.", "5 p.m. on weekdays"),
-    ("a-range-of-ordinals", "Die Messe ist vom 5.–10. Mai dort.", "10. Mai dort"),
     ("a-range-behind-a-quotation-mark", 'In all "5"-10 people came by.', "10 people came by"),
     ("a-range-behind-bold-marks", "In all **5**–10 people came by.", "10 people came by"),
     ("an-em-dash-in-front-of-a-number", "El pueblo —12 kilómetros al norte— es bello.", "12 kilómetros al norte"),
@@ -1229,7 +1223,6 @@ said("whole-number-in-words-is-no-reason-to-doubt-a-percentage", "67% agreed.", 
 said("part-in-words-is-no-reason-to-doubt-a-whole-number", "200 agreed.", "Half of them agreed to it.")
 said("a-phrase-that-counts-nothing-is-no-number-word", "It enrolled 35 patients.", "A two-year study enrolled 24 patients.")
 said("number-words-do-not-doubt-a-date", "It opened on 4 June 2023.", "It opened after two hundred days.")
-said("number-words-beside-an-incomplete-source", "200 were left.", "There were two hundred left.", complete=False)
 said("number-words-in-the-source-outside-the-quote", "200 were left.", "Many left.",
      "There were two hundred left. Many left.")
 
@@ -1936,3 +1929,12 @@ two(
 TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
 for vector_id in ("FINDINGS:value", "REFUSALS:value", "schemas:all", "_GAPS:value"):
     CASES.retire(vector_id, TEXTS)
+for vector_id in ("FINDINGS:corrected-texts", "schemas:corrected-texts", "_GAPS:corrected-texts"):
+    CASES.retire(vector_id, TEXTS)
+RANGE = "withdrawn: a quote with one side of a range whose numbers have units is a doubt now"
+for slug in ("a-range-with-degree-signs", "a-range-with-currency-signs", "a-range-with-currency-signs-and-blanks",
+             "a-range-behind-an-abbreviation", "a-range-of-ordinals"):
+    CASES.retire(f"check_claims:{slug}", RANGE)
+    CASES.retire(f"check_claims:{slug}-normalized", RANGE)
+CASES.retire("check_claims:number-words-beside-an-incomplete-source",
+             "withdrawn: a number that the quote may have in words is named also beside an incomplete source")

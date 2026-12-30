@@ -39,6 +39,7 @@ _LONGEST_SHOWN = 128
 _REMEMBERED = 4096
 # A passage gives up so many characters at each of its ends at most, so that it does not end inside a word or number.
 _MOST_TRIMMED = 128
+# One blank or line end at an end of a part of a text, if there is one.
 # Signs that choose between pictures of one character and are no part of a word that is looked for.
 _VARIATIONS = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
@@ -276,6 +277,7 @@ class _Places:
 
     def __init__(self, text: str, matches: Iterable[tuple[int, int, int]]) -> None:
         self.text = text
+        self.written = _core_claims._Text(text)
         self.starts: list[int] = []
         self.lengths: list[int] = []
         self.words: list[int] = []
@@ -349,7 +351,7 @@ def _cuts(text: str, start: int, end: int) -> bool:
     """Whether the check of quotes would say that a part of a text, without a blank at its ends, cuts something.
 
     A part that starts with the "million" of "5 million" or the 億 of 300億 leaves out its number, which no quote is told.
-    One blank at most stands between the parts of a number.
+    One blank at most stands between the parts of a number, so a line of the text has to end with a line feed alone.
     """
     before = start - 1 if start and text[start - 1].isspace() else start
     start += start < end and text[start].isspace()
@@ -362,37 +364,83 @@ def _cuts(text: str, start: int, end: int) -> bool:
     return _core_claims._cut(text, start, end) is not None or _core_claims._may_cut_number(text, start, end)
 
 
+def _first_whole(text: str, near: range, far: range, cuts: Callable[[int], bool], blank: int) -> int | None:
+    """The first place where nothing is cut, of those ``near`` an end of a passage and then of those farther out.
+
+    Of both, one at a blank comes first, which stands ``blank`` characters from it. The one farther out comes before all
+    without a blank where the end is inside a run, for it is the other end of that run.
+    """
+    near_blanks, far_blanks = (
+        [place for place in places if text[place + blank : place + blank + 1].isspace()] for places in (near, far)
+    )
+    inside = bool(near) and _is_inside(text, near[0])
+    ways = (near_blanks, far_blanks, near, far) if inside else (near_blanks, near, far_blanks, far)
+    return next((place for places in ways for place in places if not cuts(place)), None)
+
+
 def _whole_words(places: _Places, start: int, low: int, high: int, width: int) -> tuple[int, int]:
     """The window that starts at a place of a stretch, without parts of words and numbers at its ends.
 
-    An end that lies inside a run without blanks, or cuts a number such as "1 200" or "5 million", moves inwards to the
-    next blank where nothing is cut, else to the next place of that kind, but over no match. Where there is none, as with
-    the "million" of "$3.75 million" as the match, it moves outwards, as far as the width allows, or leaves out the number
-    whole. It stays where nothing of this is near.
+    An end that lies inside a run without blanks, or cuts a number such as "1 200" or "5 million", moves inwards over no
+    match to the next blank where nothing is cut, else outwards, as far as the width allows, else to a place between two
+    signs. Where only a part of what a match belongs to would fit, as of "COVID-19" for the word COVID, the window starts
+    later or, if that does not make enough room, leaves this match to another passage, unless it is the only one. An end
+    stays where it is if nothing of this is near, as inside a longer run.
     """
-    text, end = places.text, min(high, start + width)
-    first, last = places.inside(start, end)
-    if first == last:
-        return start, end
-    opens, closes = places.starts[first], places.starts[last - 1] + places.lengths[last - 1]
+    text, raw, place_in_raw = places.text, places.written.raw, places.written.place
+    matches = range(*places.inside(start, min(high, start + width)))
+    if not matches:
+        return start, min(high, start + width)
 
-    def moved(place: int, inwards: range, outwards: range, part: Callable[[int], tuple[int, int]], blank: int) -> int:
-        whole = [other for other in inwards if not _cuts(text, *part(other))]
-        at_blank = (other for other in whole if text[other + blank : other + blank + 1].isspace())
-        outside = (other for other in outwards if not _cuts(text, *part(other)))
-        without = (other for other in inwards if _core_claims._cut(text, *part(other)) is None)
-        return next(at_blank, whole[0] if whole else next(outside, next(without, place)))
+    def cut_before(place: int) -> bool:
+        return _cuts(raw, place_in_raw(place), len(raw))
 
-    if _is_inside(text, start) or _cuts(text, start, len(text)):
+    def cut_behind(place: int) -> bool:
+        return _cuts(raw, 0, place_in_raw(place))
+
+    def ends(matches: range) -> tuple[int, int | None, int]:
+        """Where the matches start and end, and where the window starts for them, if it can start with nothing cut."""
+        opens, closes = places.starts[matches[0]], places.starts[matches[-1]] + places.lengths[matches[-1]]
+        if not (_is_inside(text, start) or cut_before(start)):
+            return opens, start, closes
         inwards = range(start, min(opens, start + _MOST_TRIMMED) + 1)
         outwards = range(start - 1, max(low, start - _MOST_TRIMMED, closes - width) - 1, -1)
-        start = moved(start, inwards, outwards, lambda place: (place, len(text)), -1)
-        end = min(end, start + width)
-    if _is_inside(text, end) or _cuts(text, 0, end):
+        return opens, _first_whole(text, inwards, outwards, cut_before, -1), closes
+
+    def closing(begin: int, closes: int) -> int | None:
+        """Where a window ends with nothing cut, if it can."""
+        end = min(high, start + width, begin + width)
+        if not (_is_inside(text, end) or cut_behind(end)):
+            return end
         inwards = range(end, max(closes, end - _MOST_TRIMMED) - 1, -1)
-        outwards = range(end + 1, min(high, start + width, end + _MOST_TRIMMED) + 1)
-        end = moved(end, inwards, outwards, lambda place: (0, place), 0)
-    return start, end
+        outwards = range(end + 1, min(high, begin + width, end + _MOST_TRIMMED) + 1)
+        return _first_whole(text, inwards, outwards, cut_behind, 0)
+
+    left = matches
+    while left:
+        opens, begin, closes = ends(left)
+        if begin is None:
+            if opens - start > _MOST_TRIMMED:
+                break
+            left = left[1:]
+            continue
+        end = closing(begin, closes)
+        if end is not None:
+            return begin, end
+        end = min(high, start + width, begin + width)
+        if end - closes > _MOST_TRIMMED:
+            break
+        later = _first_whole(text, range(end + 1, min(high, closes + _MOST_TRIMMED) + 1), range(0), cut_behind, 0)
+        if later is not None:
+            begin = _first_whole(text, range(max(begin, later - width), opens + 1), range(0), cut_before, -1)
+            if begin is not None:
+                return begin, later
+        left = left[:-1]
+    # With all matches: each end where nothing is cut, or else where it is.
+    _opens, begin, closes = ends(matches)
+    begin = start if begin is None else begin
+    end = closing(begin, closes)
+    return begin, min(high, start + width, begin + width) if end is None else end
 
 
 def _picked(found: list[_Places], weights: dict[int, int], width: int, count: int) -> list[tuple[int, int, int]]:
@@ -513,8 +561,8 @@ def find_passages(request: Any) -> dict[str, Any]:
 
     ``request`` and the result are JSON values with the shapes ``schemas()["find_passages"]`` gives. Texts of at most
     ``width`` times ``count`` characters together come back whole. Else up to ``count`` passages of up to ``width``
-    characters are picked, the best first: each an exact slice of its text that cuts no word, with its place, its line and
-    the words of the question that stand whole in it. A word of the question that fewer parts of the texts hold counts more. Where
+    characters are picked, the best first: each an exact slice of its text, cut between words where that is possible, with its
+    place, its line and the words of the question that stand whole in it. A word of the question that fewer parts of the texts hold counts more. Where
     none of the words stands in any text, the first 128 of 3 or more characters are looked for inside their words.
     A request of the wrong form or over a limit is refused; no request raises.
     """
@@ -545,7 +593,6 @@ def find_passages(request: Any) -> dict[str, Any]:
         weights = _weights(held, sum(len(text) // _PART + 1 for text in texts))
         picked = _picked(found, weights, width, count)
     words = list(wanted)
-    lines = [_core_claims._Text(text) for text in texts]
     passages = []
     for index, start, end in picked:
         part = texts[index][start:end]
@@ -554,7 +601,10 @@ def find_passages(request: Any) -> dict[str, Any]:
         matched = [] if by_parts else sorted(set(found[index].words[first:last]))
         passages.append(
             {
-                **lines[index].position(index, start, end),
+                "text_index": index,
+                "start": start,
+                "end": end,
+                "line": found[index].written.line(found[index].written.place(start)),
                 "text": part,
                 "sha256": _core_requests.text_sha256(part),
                 "matched_words": [words[number] for number in matched],
