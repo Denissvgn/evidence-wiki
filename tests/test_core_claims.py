@@ -1081,6 +1081,291 @@ def test_what_is_not_read_is_a_doubt_and_no_mistake(text, quoted, expected):
     assert one(quoted, text, quoted) == expected
 
 
+@pytest.mark.parametrize(
+    ("quoted", "code", "right", "wrong"),
+    [
+        ("The whole thing took a day in the end.", "may_be_a_word", ["It took 24 hours.", "It took 1,440 minutes."], ["It took 36 hours.", "It took 24 weeks."]),
+        ("The whole thing took two weeks in the end.", "may_be_a_word", ["It took 14 days.", "It took 336 hours."], ["It took 21 days.", "It took 14 months."]),
+        ("The whole thing took a fortnight in the end.", "may_be_a_word", ["It took 14 days."], ["It took 15 days."]),
+        ("The whole thing took half an hour in the end.", "may_be_a_word", ["It took 30 minutes.", "It took 1,800 seconds."], ["It took 45 minutes."]),
+        ("The whole thing took an hour and a half in the end.", "may_be_a_word", ["It took 90 minutes.", "It took 1.5 hours."], ["It took 80 minutes."]),
+        ("The whole thing took a quarter of an hour in the end.", "may_be_a_word", ["It took 15 minutes."], ["It took 25 minutes."]),
+        ("The whole thing took thirty-six hours in the end.", "may_be_a_word", ["It took 1.5 days."], ["It took 2.5 days."]),
+        ("The whole thing took two decades in the end.", "may_be_a_word", ["It took 20 years.", "It took 240 months."], ["It took 25 years."]),
+        ("The whole thing took a year and a half in the end.", "may_be_a_word", ["It took 18 months."], ["It took 15 months."]),
+        ("They met daily in the hall.", "may_be_a_word", ["They met every 24 hours."], ["They met every 48 hours."]),
+        ("It was a week-long test of it.", "may_be_a_word", ["It was a 168-hour test."], ["It was a 48-hour test."]),
+        ("It is half a kilometre away from the river.", "may_be_a_word", ["It is 500 m away."], ["It is 250 m away."]),
+        ("It weighs a tonne in the end.", "may_be_a_word", ["It weighs 1,000 kg."], ["It weighs 1,500 kg."]),
+        ("Das Ganze dauerte am Ende anderthalb Stunden.", "may_be_a_word", ["Es dauerte 90 Minuten."], ["Es dauerte 75 Minuten."]),
+        ("Das Ganze dauerte am Ende eine Dreiviertelstunde.", "may_be_a_word", ["Es dauerte 45 Minuten."], ["Es dauerte 35 Minuten."]),
+        ("Es war eine zweijährige Studie an Kindern.", "may_be_a_word", ["Die Studie dauerte 24 Monate."], ["Die Studie dauerte 18 Monate."]),
+        ("Le tout a duré deux heures et demie au total.", "may_be_a_word", ["Cela a duré 150 minutes."], ["Cela a duré 130 minutes."]),
+        ("Le tout a duré un quart d'heure au total.", 'may_be_a_word', ['Cela a duré 15 minutes.'], ['Cela a duré 25 minutes.']),
+        ("Todo aquello duró hora y media al final.", "may_be_a_word", ["Duró 90 minutos."], ["Duró 100 minutos."]),
+        ("Todo aquello duró once días al final.", "may_be_a_word", ["Duró 264 horas."], ["Duró 284 horas."]),
+        ("Всё это заняло полтора года в итоге.", "may_be_a_word", ["Это заняло 18 месяцев."], ["Это заняло 15 месяцев."]),
+        ("Всё это заняло сутки в итоге.", "may_be_a_word", ["Это заняло 24 часа."], ["Это заняло 34 часа."]),
+        ("Это был трёхдневный семинар для врачей.", "may_be_a_word", ["Семинар шёл 72 часа."], ["Семинар шёл 82 часа."]),
+        ("整个过程总共花了一个半小时。", "may_be_a_word", ["花了90分钟。"], ["花了80分钟。"]),
+        ("全部で二年半かかったということです。", "may_be_a_word", ["30か月かかった。"], ["40か月かかった。"]),
+        ("One in four people left the town.", "may_be_a_word", ["25% of them left.", "The share was 0.25."], ["35% of them left.", "The share was 0.35."]),
+        ("Three out of five patients relapsed.", "may_be_a_word", ["60% relapsed."], ["65% relapsed."]),
+        ("Nine out of 10 adults agree with it.", "may_be_a_word", ["90% agree."], ["95% agree."]),
+        ("The risk is one in a thousand each year.", "may_be_a_word", ["The risk is 0.1%."], ["The risk is 1.5%."]),
+        ("Every third patient relapsed within a year.", "may_be_a_word", ["33% relapsed."], ["43% relapsed."]),
+        ("Jeder vierte Mensch raucht in dieser Region.", "may_be_a_word", ["25 % rauchen."], ["35 % rauchen."]),
+        ("Un adulte sur quatre fume dans cette région.", "may_be_a_word", ["25 % fument."], ["35 % fument."]),
+        ("Uno de cada cuatro adultos fuma en esta región.", "may_be_a_word", ["El 25 % fuma."], ["El 35 % fuma."]),
+        ("Каждый четвёртый взрослый курит в этом регионе.", "may_be_a_word", ["Курят 25 %."], ["Курят 35 %."]),
+        ("この地域では成人の四人に一人が喫煙している。", "may_be_a_word", ["25%が喫煙する。"], ["35%が喫煙する。"]),
+        ("该地区每四个成年人中就有一人吸烟。", "may_be_a_word", ["25%的人吸烟。"], ["35%的人吸烟。"]),
+        ("It is the thirteenth largest city of the country.", "may_be_a_word", ["It is the 13th largest city."], ["It is the 14th largest city."]),
+        ("Das zwanzigste Treffen fand im Herbst statt.", "may_be_a_word", ["Es war das 20. Treffen."], []),
+        ('Le vingt-deuxième anniversaire a été fêté.', 'may_be_a_word', ["C'était le 22e anniversaire."], []),
+        ("The meeting is on the fifth of May there.", "may_be_a_word", ["The meeting is on 5 May."], ["The meeting is on 15 May."]),
+        ("La reunión es el cinco de mayo allí.", "may_be_a_word", ["La reunión es el 5 de mayo."], ["La reunión es el 15 de mayo."]),
+        ("It closed on Christmas Eve for good.", "may_be_a_word", ["It closed on 24 December."], ["It closed on 26 December."]),
+        ("It is 10 inches long in all.", "unclear", ["It is 25.4 cm long.", "It is 25 cm long."], ["It is 35 cm long."]),
+        ("It is 30 miles away from here.", "unclear", ["It is 48 km away.", "It is 50 km away."], ["It is 60 km away."]),
+        ("It is 3 feet high in all of it.", "unclear", ["It is 90 cm high.", "It is 0.91 m high."], ["It is 120 cm high."]),
+        ("It weighs 1,450 pounds in all of it.", "unclear", ["It weighs 658 kg."], ["It weighs 958 kg.", "It weighs 490,000 grams."]),
+        ("It covers 1,000 acres in all of it.", "unclear", ["It covers 405 hectares."], ["It covers 505 hectares."]),
+        ("It drove at 62 mph on the road.", "unclear", ["It drove at 100 km/h."], ["It drove at 130 km/h.", "It drove at 1,000 km/h."]),
+        ("It was 98.6 °F in the room.", "unclear", ["It was 37 °C."], ["It was 47 °C."]),
+        ("It was 5 °F in the room there.", "unclear", ["It was -15 °C."], ["It was 15 °C."]),
+        ("It rose by 2.7 °F within a century.", "unclear", ["It rose by 1.5 °C."], ["It rose by 2.5 °C."]),
+        ("They use 1 kWh of it in all.", "unclear", ["They use 3.6 MJ."], ["They use 4.6 MJ."]),
+        ("It runs for 3 months in all of it.", "unclear", ["It runs for 90 days.", "It runs for 13 weeks."], ["It runs for 80 days."]),
+        ("It runs for 365 days in all of it.", "unclear", ["It runs for 52 weeks.", "It runs for 12 months."], ["It runs for 62 weeks.", "It runs for 14 months."]),
+        ("He is 6 ft 2 in tall by now.", "unclear", ["He is 1.88 m tall.", "He is 188 cm tall."], ["He is 1.68 m tall."]),
+        ('He is 6\'2" tall by now.', 'unclear', ['He is 1.88 m tall.'], ['He is 1.68 m tall.']),
+        ("The baby weighed 7 lb 4 oz at birth.", "unclear", ["It weighed 3.3 kg."], ["It weighed 4.3 kg."]),
+        ("It took 2 years and 6 months in all.", "unclear", ["It took 30 months.", "It took 2.5 years."], ["It took 26 months.", "It took 3.5 years."]),
+        ("Elle mesure 1 m 85 depuis des années.", "unclear", ["Elle mesure 1,85 m."], ["Elle mesure 1,65 m."]),
+        ("The rate is 2.5% in all of them.", "unclear", ["The rate is 25 per 1,000."], ["The rate is 35 per 1,000."]),
+        ("The rate is 5% in all of them.", "unclear", ["It hits 1 in 20 people."], ["It hits 1 in 30 people."]),
+        ("It costs $0.99 in all shops.", "unclear", ["It costs 99 cents."], ["It costs 89 cents."]),
+        ("It costs 99 cents in all shops.", "unclear", ["It costs $0.99."], ["It costs $0.89."]),
+        ("25% of patients relapsed within a year.", "looks_computed", ["75% did not relapse."], ["65% did not relapse."]),
+        ("They found 40 in May, 50 in June and 60 in July.", "looks_computed", ["In all they found 150."], ["In all they found 160."]),
+        ("There were twelve men and nine women in it.", "looks_computed", ["There were 21 people."], ["There were 31 people."]),
+        ("It was built in 1876 by hand.", "rounded", ["It is a 19th-century house.", "It was built in the 19th century.", "Es stammt aus dem 19. Jahrhundert.", "Il date du 19e siècle.", "Он построен в 19 веке.", "それは19世紀のものだ。"], ["It was built in the 18th century.", "It has 19 rooms.", "It was built in the 1700s."]),
+        ("It was built in 1996 by hand.", "rounded", ["It was built in the 1990s.", "Es stammt aus den 1990er Jahren.", "Il date des années 1990.", "Он построен в 1990-х годах.", "1990年代のものだ。"], ["It was built in the 1980s.", "It was built in the 2000s."]),
+    ],
+)  # fmt: skip
+def test_a_number_that_the_quote_gives_in_another_way_is_no_mistake(quoted, code, right, wrong):
+    for text in right:
+        found = one(quoted, text, quoted)
+        assert found[-1] == f"number_{code}", text
+        assert set(found) <= {f"number_{code}", "number_may_be_a_word"}, text
+    for text in wrong:
+        assert "number_not_found" in one(quoted, text, quoted), text
+
+
+@pytest.mark.parametrize(
+    ("quoted", "right", "wrong"),
+    [
+        ("Revenue ($m): 412.3 in 2024.", ["It earned $412,300,000.", "It earned $412 million."], ["It earned $512,300,000.", "It earned $512 million."]),
+        ("Revenue in millions of dollars: 412.3 in 2024 and 398.1 in 2023.", ["It earned $412,300,000.", "It earned $398 million."], ["It earned $388 million.", "It earned $422,300,000."]),
+        ("| Revenue ($M) | 2024 |\n| | 914.37 |", ["It earned $914,400,000.", "It earned $914 million."], ["It earned $924,400,000."]),
+        ("Members (thousands): 5 in 2024.", ["It has 5,000 members."], ["It has 6,000 members."]),
+        ("Umsatz in Mio. €: 412,3 im Jahr 2024.", ["Es waren 412.300.000 Euro.", "Es waren 412,3 Mio. Euro."], ["Es waren 422.300.000 Euro."]),
+        ("Es waren 4.912 T€ im Jahr.", ["Es waren 4,9 Mio. Euro.", "Es waren 4.912.000 Euro."], ["Es waren 5,9 Mio. Euro.", "Es waren 4.812.000 Euro."]),
+        ("Es waren TEUR 850 im Jahr.", ["Es waren 850.000 Euro."], ["Es waren 950.000 Euro."]),
+        ("Der Umsatz lag bei 35.430,6 TEUR im Jahr.", ["Es waren 35.430.600 Euro.", "Es waren 35,4 Mio. Euro."], ["Es waren 36.430.600 Euro."]),
+        ("Der Umsatz lag bei 7.784,157 Mio. Euro im Jahr.", ["Es waren 7.784.157 TEUR.", "Es waren T€ 7.784.157."], ["Es waren 7.884.157 TEUR."]),
+        ("Der Umsatz lag bei 940,277 Mio. Euro im Jahr.", ["Es waren 940,3 Mio. Euro.", "It was 940.3 million euros."], ["Es waren 950,3 Mio. Euro."]),
+        ("It sold 12,345 of them in all.", [], ["It sold 13 of them.", "It sold 12.4 million of them."]),
+        ("There were 412.3 tonnes and 98 people.", [], ["It earned $412,300,000."]),
+    ],
+)  # fmt: skip
+def test_a_number_in_the_scale_of_its_table_is_no_mistake(quoted, right, wrong):
+    for text in right:
+        assert one(quoted, text, quoted) == ["number_unclear"], text
+    for text in wrong:
+        assert one(quoted, text, quoted) == ["number_not_found"], text
+
+
+def test_a_whole_source_gives_its_numbers_in_the_scale_that_it_names():
+    table = "Revenue ($m)\n2024 | 412.3 | 398.1\n2023 | 1,234 | 87"
+    for text, sources, expected in (
+        ("It earned $412 million.", table, "number_unclear"), ("It earned $412,300,000.", table, "number_unclear"), ("It earned $422 million.", table, "number_not_found"),
+        # Without a scale that is named there, a long text would have a number for almost anything.
+        ("It earned $412 million.", table.replace("($m)", ""), "number_not_found"), ("It is 25.4 cm long.", "It is 10 inches long.", "number_unclear"),
+        # It has a year of almost every century, too.
+        ("It dates from the 19th century.", "It was built in 1876.", "number_unclear"), ("It dates from the 18th century.", "It was built in 1876.", "number_not_found"),
+    ):  # fmt: skip
+        given = request("check_numbers", [source("s", sources)], statements=[{"id": "a", "text": text, "source_ids": ["s"]}])
+        found = answer("check_numbers", given)["statements"][0]["findings"]
+        assert [finding["code"] for finding in found] == [expected], text
+
+
+def test_all_numbers_of_several_quotes_can_add_up():
+    parts = ["In May 41 of them came.", "In June 50 of them came.", "In July 2024 60 of them came."]
+    quotes = [quote("s", part) for part in parts]
+    for text, expected in (("In all 151 came.", ["number_looks_computed"]), ("In all 161 came.", ["number_not_found"])):
+        checked = check([source("s", " ".join(parts))], claim(text, *quotes))[0]
+        assert codes(checked) == expected, text
+
+
+@pytest.mark.parametrize(
+    ("quoted", "right", "wrong"),
+    [
+        ("The driver had a blood alcohol level of 1.2 per mille.", ["It was 0.12%."], ["It was 1.4%."]),
+        ("Rendez-vous à deux heures et demie de l'après-midi.", ["Rendez-vous à 14 h 30."], []),
+        ("All of the water samples held microplastics.", ["They were in 100% of the samples."], ["They were in 90% of the samples."]),
+        ("None of the water samples held microplastics.", ["They were in 0% of the samples."], []),
+        ("今年以来，约三成的订单来自海外。", ["海外订单约占30%。"], ["海外订单约占40%。"]),
+        ("会员购票可享受七折优惠。", ["会员买票能便宜30%。"], ["会员买票能便宜40%。"]),
+        ("The desk is staffed round the clock.", ["It is open 24 hours a day."], ["It is open 34 hours a day."]),
+        ("Das Zentrum stammt aus den frühen Achtzigerjahren.", ["Gebaut wurde es Anfang der 1980er-Jahre."], ["Gebaut wurde es Anfang der 1970er-Jahre."]),
+        ("The galaxy contains an estimated 3 × 10^11 stars.", ["It has 300 billion stars."], ["It has 30 billion stars."]),
+        ("It has some 25,000 copies per millilitre.", ["It has 2.5 × 10^4 copies."], ["It has 2.5 × 10^5 copies."]),
+        ("The relative risk of stroke was 0.80 in the treatment group.", ["The risk was 20% lower."], ["The risk was 30% lower."]),
+        ("The index stood at 112 at the end of it.", ["It was up by 12%."], ["It was up by 22%."]),
+        ("Une quinzaine de maisons ont été endommagées.", ["Environ 15 maisons sont abîmées."], ["Environ 25 maisons sont abîmées."]),
+        ("Два десятка спасателей искали туристов.", ["Их искали 20 спасателей."], ["Их искали 30 спасателей."]),
+        ("The novelist is a sprightly octogenarian by now.", ["She is in her 80s."], ["She is in her 70s."]),
+        ("この監督は来月、還暦を迎えるという。", ["監督は来月60歳になる。"], ["監督は来月70歳になる。"]),
+        ("The town will mark its bicentenary in June.", ["It is the town's 200th anniversary."], ["It is the town's 300th anniversary."]),
+        ("They celebrated their golden wedding anniversary.", ["They have been married for 50 years."], ["They have been married for 60 years."]),
+        ("They won the downhill by three hundredths of a second.", ["The margin was 0.03 seconds."], ["The margin was 0.3 seconds."]),
+        ("Rund eine Viertelmillion Besucher kam zum Fest.", ["Es kamen 250.000 Besucher."], []),
+        ("The print run was one and a quarter million copies.", ["It was 1.25 million copies."], []),
+        ("The scheme has given houses to 3.5 lakh families.", ["It gave houses to 350,000 families."], ["It gave houses to 3,500,000 families."]),
+        ("The lighthouse lies at 48°30′ north of it.", ["The latitude is 48.5° N."], ["The latitude is 48.3° N."]),
+        ("この制度は令和3年4月に始まったという。", ["It was launched in April 2021."], ["It was launched in April 2020."]),
+        ("大桥于二〇〇八年五月正式通车了。", ["大桥在2008年5月通车。"], ["大桥在2009年5月通车。"]),
+        ("Super Bowl XXXIV was decided on the final play.", ["Super Bowl 34 was close."], ["Super Bowl 36 was close."]),
+        ("They won in two hours, nineteen minutes and forty-eight seconds.", ["Their time was 2:19:48."], ["Their time was 2:29:48."]),
+        ("Los termómetros marcaron ocho grados bajo cero.", ["Se registraron −8 °C."], []),
+        ("空港から市内まではバスで1時間半かかる。", ["所要時間は90分だ。"], ["所要時間は80分だ。"]),
+        ("他在这所学校任教了半个世纪之久。", ["他教了50年书。"], ["他教了60年书。"]),
+        ("The rise was 2.7 °F over the last century.", ["It warmed by 1.5 °C."], ["It warmed by 2.5 °C."]),
+        ("The highest temperature of the year was 35 °C.", ["It was 95 °F."], ["It was 63 °F."]),
+        ("Consumer prices were unchanged from the month before.", ["The change was 0.0%."], ["The change was 0.4%."]),
+    ],
+)  # fmt: skip
+def test_what_writers_say_for_a_number_is_no_mistake(quoted, right, wrong):
+    for text in right:
+        found = one(quoted, text, quoted)
+        assert set(found) <= {"number_unclear", "number_may_be_a_word", "number_looks_computed", "number_rounded"}, (text, found)
+    for text in wrong:
+        assert "number_not_found" in one(quoted, text, quoted), text
+
+
+@pytest.mark.parametrize(
+    ("quoted", "claims"),
+    [
+        # A part of a century or decade that the claim names has to fit, and an amount is no year.
+        ("The museum was founded in 1887 by the town.", {"It is of the early 19th century.": "not_found", "It is of the late 19th century.": "rounded", "It is of the 19th century.": "rounded", "It is of the first half of the 19th century.": "not_found"}),
+        ("The factory closed in 1999 for good.", {"It closed at the beginning of the 1990s.": "not_found", "It closed in the late 1990s.": "rounded", "Es schloss Anfang der 1990er Jahre.": "not_found", "Она закрылась в конце 1990-х годов.": "rounded"}),
+        ("It lies on a hill 1520 metres high and dates from 1712.", {"It dates from the 16th century.": "not_found", "It dates from the 18th century.": "rounded"}),
+        ("The village has 1850 inhabitants and a church of 1732.", {"The church is of the 19th century.": "unclear"}),
+        ("It was made in 1750 BC by hand.", {"It is of the 18th century.": "unclear", "It is of the 18th century BC.": "rounded", "It is of the 17th century BC.": "not_found"}),
+        ("It was made in 1790 v. Chr. by hand.", {"It is of the early 18th century BC.": "rounded", "It is of the late 18th century BC.": "not_found", "Es ist aus dem 18. Jahrhundert v. Chr.": "rounded"}),
+        # And a year has to be at an end of the part that the quote names.
+        ("It was built in the second half of the 19th century.", {"It was built after 1850.": "unclear", "It was built after 1860.": "not_found"}),
+        ("It was built in the first quarter of the 19th century.", {"It was built before 1825.": "unclear", "It was built before 1850.": "not_found"}),
+        ("Output peaked in the mid-seventies there.", {"Output peaked around 1975.": "unclear", "Output peaked around 1977.": "not_found"}),
+        ("It will melt by the end of the 21st century.", {"It will melt by 2100.": "unclear", "It will melt by 2026.": "not_found", "It will melt by 2050.": "not_found"}),
+        # A tonne has one size, and an English ton another one, too.
+        ("The truck weighs 2 tonnes in all.", {"It weighs 4,400 pounds.": "unclear", "It weighs 4,000 pounds.": "not_found", "It weighs 2,000 kg.": "unclear"}),
+        ("The truck weighs 2 tons in all.", {"It weighs 4,400 pounds.": "unclear", "It weighs 4,000 pounds.": "unclear", "It weighs 2,000 kg.": "unclear", "It weighs 3,000 kg.": "not_found"}),
+        # Words with two meanings.
+        ("The mean pain score of 62 patients was low.", {"20% of them relapsed.": "not_found", "20 of them relapsed.": "not_found"}),
+        ("They got weekly injections, measured hourly.", {"52% of them responded.": "not_found", "24% of them responded.": "not_found"}),
+        ("All patients were followed, and 82% recovered.", {"100% of them recovered.": "not_found"}),
+        ("They were given a dose of 50 mg of it.", {"2% of them had nausea.": "not_found"}),
+        ("The result was significant there (p = 0.04).", {"96% of them improved.": "not_found"}),
+        ("The 95% CI was wide in this study of it.", {"101 patients took part.": "not_found"}),
+        ("Of its rooms 5 are closed at the moment.", {"It covers 500 m².": "not_found"}),
+        ("They take it three times a day with water.", {"It rose by 200%.": "not_found"}),
+        # An amount for another time, and what a factor makes of a number.
+        ("The factory produces 1.2 million cars a year.", {"It makes 100,000 cars a month.": "unclear", "It makes 200,000 cars a month.": "not_found", "It makes 100,000 cars a week.": "not_found"}),
+        ("The annual rent is $12,000 for the shop.", {"The rent is $1,000 a month.": "unclear", "The rent is $1,100 a month.": "not_found", "The rent is $1,000.": "not_found"}),
+        ("Es sind 2.000 Stück im Monat gebaut worden.", {"Jährlich sind es 24.000 Stück.": "unclear", "Jährlich sind es 26.000 Stück.": "not_found"}),
+        ("每年生产1200万辆汽车。", {"每月生产100万辆。": "unclear", "每月生产200万辆。": "not_found"}),
+        ("It has 96 musicians, twice as many as before.", {"It had 48 musicians before.": "looks_computed", "It had 32 musicians before.": "not_found"}),
+        ("Sales tripled from $10 million last year.", {"Sales reached $30 million.": "looks_computed", "Sales reached $20 million.": "not_found"}),
+        ("Der Umsatz hat sich auf 40 Mio. Euro verdoppelt.", {"Zuvor waren es 20 Mio. Euro.": "looks_computed", "Zuvor waren es 30 Mio. Euro.": "not_found"}),
+        ("Staff was halved from 120 last year.", {"Staff fell to 60.": "looks_computed", "Staff fell to 50.": "not_found"}),
+        # A part of a total, both readings of a number, and two dimensions with one unit.
+        ("Half of the 600 patients were women.", {"300 of them were women.": "looks_computed", "280 of them were women.": "not_found"}),
+        ("60% of the 300 patients were women.", {"180 of them were women.": "looks_computed", "160 of them were women.": "not_found"}),
+        ("Zwei Drittel der 1.200 Gäste kamen.", {"Es kamen 800 Gäste.": "looks_computed", "Es kamen 900 Gäste.": "not_found"}),
+        ("Von 1.200 Befragten stimmten 300 zu.", {"25 % stimmten zu.": "looks_computed", "35 % stimmten zu.": "not_found"}),
+        ("It covers 120 square kilometres and has 60,000 inhabitants.", {"There are 500 of them per km².": "looks_computed", "There are 50 of them per km².": "not_found"}),
+        ("1964年に東京で開かれた大会だ。", {"昭和39年に開かれた。": "unclear", "昭和49年に開かれた。": "not_found"}),
+    ],
+)  # fmt: skip
+def test_what_only_looks_like_the_number_does_not_excuse_it(quoted, claims):
+    for text, expected in claims.items():
+        assert one(quoted, text, quoted) == [f"number_{expected}"], text
+
+
+@pytest.mark.parametrize(
+    ("quoted", "claims"),
+    [
+        # The quote names another part of the century, or has another year, too.
+        ("The abbey was rebuilt in the first half of the nineteenth century.", {"It was rebuilt in the second half of the 19th century.": "unclear", "It was rebuilt in the early 19th century.": None, "It was rebuilt in the 19th century.": None}),
+        ("Goethe wurde 1749 geboren und starb 1832.", {"Er starb im 19. Jahrhundert.": "unclear", "Er starb im 17. Jahrhundert.": "not_found"}),
+        ("The house was built in 1876 and restored in 1890.", {"It was built in the 19th century.": "rounded"}),
+        ("The house was built in the late 19th century.", {"It was built in 1801.": "not_found", "It was built in 1900.": "unclear"}),
+        # Words for a number of another size, and a century that is no sum.
+        ("En 1945 il y avait seize invités à la fête.", {"C'était en 1954.": "not_found", "C'était en 61.": "may_be_a_word"}),
+        ("It has sixteen chapels and was built in 1450 there.", {"It is of the 16th century.": "not_found"}),
+        ("It was built in nineteen fifty-four by hand.", {"It is of the 20th century.": "may_be_a_word", "It is of the 1950s.": "may_be_a_word"}),
+        ("The village had a population of about 1850.", {"It is of the 19th century.": "unclear"}),
+        ("It has 12 chapels and 4 towers and is of 1450.", {"It is of the 16th century.": "not_found", "It has 16 of them.": "looks_computed"}),
+        ("Von den 2.400 Beschäftigten arbeiten 600 in Teilzeit.", {"1.800 arbeiten in Vollzeit.": "looks_computed", "1.700 arbeiten in Vollzeit.": "not_found"}),
+        ("Die Zahl der Einwohner wuchs von 1,2 auf 1,8 Millionen.", {"Sie wuchs um 600.000 Einwohner.": "looks_computed", "Sie wuchs um 500.000 Einwohner.": "not_found"}),
+        ("Revenue rose 20% to $360 million in 2023.", {"It had been $300 million.": "looks_computed", "It had been $288 million.": "not_found", "It grew by $60 million.": "looks_computed", "It grew by $72 million.": "not_found"}),
+        # Numbers with one scale word, and what follows from a part, a change or a length of time.
+        ("Revenue rose from $1.2 to $1.5 billion in 2025.", {"It rose by 25%.": "looks_computed", "It rose by $300 million.": "looks_computed", "It rose by 35%.": "not_found"}),
+        ("Der Umsatz stieg von 1,2 auf 1,5 Millionen Euro.", {"Er stieg um 25 %.": "looks_computed", "Er stieg um 52 %.": "not_found"}),
+        ("Revenue rose 20% to $60 million in all.", {"It was $50 million before.": "looks_computed", "It was $45 million before.": "not_found"}),
+        ("Von den 1.200 Beschäftigten arbeitet ein Viertel in Teilzeit.", {"900 von ihnen arbeiten in Vollzeit.": "looks_computed", "800 von ihnen arbeiten in Vollzeit.": "not_found"}),
+        ("The bridge was completed in 1876 after nine years of work.", {"Work began in 1867.": "looks_computed", "Work began in 1868.": "not_found"}),
+        ("The contract is valid for two years from 1 March 2021.", {"It expires on 1 March 2023.": "unclear", "It expires on 1 March 2024.": "not_found"}),
+        ("参加者600人のうち3分の2が女性だった。", {"400人が女性だった。": "looks_computed", "350人が女性だった。": "not_found"}),
+        ("公司营业收入3.5亿元，同比增长两成。", {"同比增长20%。": "may_be_a_word", "同比增长30%。": "not_found"}),
+        ("A pint of beer costs £4.80, up a fifth in two years.", {"It costs 20% more.": "may_be_a_word", "It costs 25% more.": "not_found"}),
+    ],
+)  # fmt: skip
+def test_what_a_quote_says_beside_the_number_counts(quoted, claims):
+    for text, expected in claims.items():
+        assert one(quoted, text, quoted) == ([] if expected is None else [f"number_{expected}"]), text
+
+
+def test_another_quote_with_another_year_leaves_a_doubt():
+    def of(*quotes):
+        given = claim("It was built in the 19th century.", *(quote("s", quoted) for quoted in quotes))
+        return codes(check([source("s", " ".join(quotes))], given)[0])
+
+    assert of("The church was restored in 1876.", "It is a fine church in the town.") == ["number_rounded"]
+    assert of("The church was restored in 1876.", "The church was built in 1750.") == ["number_unclear"]
+    assert of("The church was restored in 1876.", "The roof was mended in 1881.") == ["number_rounded"]
+
+
+def test_a_year_at_the_turn_of_two_centuries():
+    quoted = "The house was built in 1899 for the mayor."
+    assert one(quoted, "It is of the turn of the 19th and 20th centuries.", quoted) == ["number_rounded"] * 2
+    assert one(quoted, "It is of the turn of the 18th and 19th centuries.", quoted) == ["number_not_found"] * 2
+
+
+def test_a_word_for_a_number_may_go_over_a_line():
+    for gap in ("\n", "\u00a0", "\t", "\r\n", " \n"):
+        quoted = f"The trial lasted twenty{gap}four hours in all."
+        assert one(quoted, "The trial lasted 24 hours.", quoted) == ["number_may_be_a_word"], repr(gap)
+
+
+def test_a_small_negative_number_needs_its_word_in_the_quote():
+    assert one("It fell to eight degrees below zero there.", "It was -8 °C.", "It fell to eight degrees below zero there.") == ["number_may_be_a_word"]
+    assert one("There were 300 and 400 of them in all.", "It was -3 °C.", "There were 300 and 400 of them in all.") == ["number_not_found"]
+
+
 def test_the_mark_of_a_footnote_cuts_nothing():
     for text, quoted, expected in (
         ("We saw this in the US¹ and more.", "We saw this in the US", []), ("We found that it fell in May² and more.", "We found that it fell in May", []),

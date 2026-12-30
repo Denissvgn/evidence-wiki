@@ -242,7 +242,6 @@ read("lone-surrogate-beside-a-number", "\ud800 5 \udc00")
 
 # Full-width digits and signs.
 read("full-width-integer-and-percent", "共１２％と３４人")
-read("full-width-sign-point-comma", "＋０．６２℃ －１．５ ９，３８５地点 １，２３４．５")
 read("full-width-comma-between-two-numbers", "１０，２０ and 3，5 and 共5，另300人")
 read("full-width-comma-before-four-digits", "１，２３４５")
 read("full-width-point-at-the-end-of-a-number", "第１．次")
@@ -2356,3 +2355,6 @@ for name in ("_scales_named", "_has_alone"):
     CASES.unreached(f"def {name}(", "unreachable: no public name of the stem asks for it, only the checks on calculations with a table do")
 CASES.unreached("key=lambda way: (-len(way), way)",
                 "unreachable: sorts the month names while the module is loaded, and no call sorts them again")
+
+# ----------------------------------------------------------------------------- ledger
+CASES.retire("read_numbers:full-width-sign-point-comma", "withdrawn: the sign for degrees Celsius is read as a unit now")

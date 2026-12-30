@@ -1373,9 +1373,9 @@ def test_a_day_behind_a_month_may_be_a_count():
 
 
 def test_german_words_for_large_numbers_are_seen():
-    for text in ("zweihundert Personen", "dreitausend", "dreiundzwanzig", "fünfzehn", "hunderttausend", "neunzehnhundert", "deux cents", "двести"):
+    for text in ("zweihundert Personen", "dreitausend", "dreiundzwanzig", "fünfzehn", "hunderttausend", "neunzehnhundert", "deux cents", "двести", "两百人", "两千五百人", "一千两百人", "兩千人"):
         assert N.has_number_words(text), text
-    for text in ("ein Jahrhundert", "die Zwanziger", "zwei Personen", "acht geben"):
+    for text in ("ein Jahrhundert", "die Zwanziger", "zwei Personen", "acht geben", "两个人", "两月"):
         assert not N.has_number_words(text), text
 
 
@@ -1472,6 +1472,140 @@ def test_an_index_finds_other_notations_like_comparing_does():
     assert seen == {"same", "rounded", "unclear", None}
 
 
+def test_words_for_a_place_are_read_in_five_languages():
+    words = N._ordinal_words()
+    for value, written in (
+        (1, "first erste ersten premier première primero primera primer первый первая первого"), (2, "second zweite deuxième seconde segundo второй второе"), (3, "third dritten troisième tercer tercera третий третья третьего"),
+        (5, "fifth fünften cinquième quinto пятый пятого"), (7, "seventh siebte septième séptimo седьмой"), (11, "eleventh elfte onzième undécimo decimoprimero одиннадцатый"), (13, "thirteenth dreizehnte treizième decimotercer тринадцатая"),
+        (19, "nineteenth neunzehnten dix-neuvième decimonoveno девятнадцатого"), (20, "twentieth zwanzigste vingtième vigésimo двадцатый"), (21, "twenty-first einundzwanzigsten vingt-et-unième"), (22, "twenty-second zweiundzwanzigste vingt-deuxième"),
+        (30, "thirtieth dreißigste dreissigsten trentième trigésimo тридцатого"), (48, "forty-eighth achtundvierzigste quarante-huitième"), (50, "fiftieth fünfzigste cinquantième пятидесятый"), (99, "ninety-ninth neunundneunzigste"), (100, "hundredth hundertste centième сотый"),
+    ):  # fmt: skip
+        for word in written.split():
+            for form in (word, word.capitalize(), word.upper() if "ß" not in word else word):
+                found = words.fullmatch(form)
+                assert found is not None and found.lastgroup == f"n{value}", form
+    for phrase, value in (("twenty first", 21), ("vingt et unième", 21), ("двадцать первого", 21), ("vigésimo primero", 21), ("девяносто девятый", 99)):
+        assert words.fullmatch(phrase).lastgroup == f"n{value}", phrase
+    for word in ("acht", "neun", "пяти", "last", "zehn", "ninety", "onze", "firstly", "minutes"):
+        assert words.fullmatch(word) is None, word
+    assert sorted(N._ordinals()) == list(range(1, 101))
+
+
+def test_a_number_of_a_century_is_read_with_roman_and_other_signs():
+    roman = "I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI XVII XVIII XIX XX XXI XXII XXIX XXX".split()
+    assert [N._roman(written) for written in roman] == [*range(1, 23), 29, 30]
+    assert N._roman("ХIХ") == 19  # with the Russian letter
+    assert {N._roman(written) for written in ("IIX", "VX", "IIII", "IXI", "VV", "XIIX", "IVI")} == {0}
+    ones = "一二三四五六七八九"
+    for value in range(1, 100):
+        ten, one = divmod(value, 10)
+        written = ("" if not ten else "十" if ten == 1 else ones[ten - 1] + "十") + (ones[one - 1] if one else "")
+        assert N._in_signs(written) == value, written
+    assert N._in_signs("一二") == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("the 18th and 19th centuries", {(1700, 1800), (1800, 1900)}), ("a late 19th-century house", {(1800, 1900)}), ("im 18. und 19. Jahrhundert", {(1700, 1800), (1800, 1900)}), ("Ende des 19. Jh. gebaut", {(1800, 1900)}),
+        ("aux XVIIIe et XIXe siècles", {(1700, 1800), (1800, 1900)}), ("au 19e siècle", {(1800, 1900)}), ("en los siglos XVIII y XIX", {(1700, 1800), (1800, 1900)}), ("en el siglo diecinueve", {(1800, 1900)}), ("s. XIX", {(1800, 1900)}),
+        ("в XVIII–XIX веках", {(1700, 1800), (1800, 1900)}), ("в 19 веке", {(1800, 1900)}), ("в 19-м веке", {(1800, 1900)}), ("19世紀", {(1800, 1900)}), ("二十一世纪", {(2000, 2100)}), ("the nineteenth century", {(1800, 1900)}),
+        ("the eighteenth and nineteenth centuries", {(1700, 1800), (1800, 1900)}), ("au dix-neuvième siècle", {(1800, 1900)}), ("im neunzehnten Jahrhundert", {(1800, 1900)}), ("двадцатого века", {(1900, 2000)}), ("the 1st century", {(0, 100)}),
+        ("the '80s", {(80, 89)}), ("the 1800s", {(1800, 1899)}), ("the 1990s", {(1990, 1999)}), ("the nineties", {(90, 99)}), ("in den neunziger Jahren", {(90, 99)}), ("in den 90er Jahren", {(90, 99)}),
+        ("les années 90", {(90, 99)}), ("les années soixante-dix", {(70, 79)}), ("les années soixante", {(60, 69)}), ("los años noventa", {(90, 99)}), ("в 90-х годах", {(90, 99)}), ("90年代", {(90, 99)}), ("九十年代", {(90, 99)}),
+        ("on 3 May 1876", {(1876, 1876)}), ("12,345 of 3.1876 and 18760", set()), ("in the 22nd century", set()), ("over nine centuries", set()), ("IIX века", set()), ("19 people a century later", set()),
+    ],
+)  # fmt: skip
+def test_the_years_centuries_and_decades_of_a_text(text, expected):
+    assert {period.years for period in N._periods_in(text)} == expected
+    for period in N._periods_in(text):
+        assert text[period.start : period.end].strip() == text[period.start : period.end] != ""
+
+
+def test_how_a_century_or_decade_relates_to_years():
+    for wanted, seen, expected in (
+        ((1800, 1900), (1876, 1876), "rounded"), ((1800, 1900), (1890, 1899), "rounded"), ((1800, 1900), (1900, 1900), "unclear"), ((1800, 1900), (1800, 1800), "unclear"), ((1800, 1900), (1901, 1901), None), ((1800, 1900), (1800, 1899), "unclear"),
+        ((1800, 1900), (1800, 1900), "same"), ((1800, 1900), (1700, 1800), None), ((1800, 1900), (90, 99), "unclear"), ((1800, 1899), (1876, 1876), "unclear"), ((1800, 1899), (1804, 1804), "rounded"), ((1800, 1899), (1800, 1900), "unclear"),
+        ((1990, 1999), (1996, 1996), "rounded"), ((1990, 1999), (1990, 1990), "rounded"), ((1990, 1999), (1989, 1989), None), ((1990, 1999), (1900, 2000), None), ((1990, 1999), (90, 99), "unclear"), ((1990, 1999), (80, 89), None),
+        ((90, 99), (1996, 1996), "unclear"), ((90, 99), (1986, 1986), None), ((90, 99), (1999, 1999), "unclear"), ((90, 99), (1990, 1999), "unclear"), ((90, 99), (90, 99), "same"), ((90, 99), (1900, 2000), None),
+    ):  # fmt: skip
+        assert N._compare_years(wanted, N._Period(0, 4, seen)) == expected, (wanted, seen)
+    # Of a year that may count something, no more is certain.
+    assert N._compare_years((1800, 1900), N._Period(0, 4, (1876, 1876), certain=False)) == "unclear"
+    for part, year, expected in (
+        ((0, 35), 1815, "rounded"), ((0, 35), 1840, "unclear"), ((0, 35), 1887, None), ((65, 100), 1887, "rounded"), ((65, 100), 1850, "unclear"), ((65, 100), 1812, None), ((30, 70), 1850, "rounded"), ((30, 70), 1899, None),
+        ((0, 50), 1849, "rounded"), ((0, 50), 1851, None), ((50, 100), 1851, "rounded"), ((50, 100), 1849, None), ((-10, 10), 1799, "rounded"), ((-10, 10), 1855, None), ((0, 100), 1855, "rounded"),
+    ):  # fmt: skip
+        assert N._compare_years((1800, 1900), N._Period(0, 4, (year, year)), part) == expected, (part, year)
+    # The years before Christ count backwards.
+    for part, year, expected in (((0, 35), 1790, "rounded"), ((0, 35), 1710, None), ((65, 100), 1710, "rounded"), ((65, 100), 1790, None), (None, 1750, "rounded")):
+        assert N._compare_years((1700, 1800), N._Period(0, 4, (year, year), early=True), part) == expected, (part, year)
+    for part, year, expected in (((0, 35), 1991, "rounded"), ((0, 35), 1999, None), ((65, 100), 1998, "rounded"), ((65, 100), 1991, None), ((30, 70), 1995, "rounded")):
+        assert N._compare_years((1990, 1999), N._Period(0, 4, (year, year)), part) == expected, (part, year)
+        assert N._compare_years((90, 99), N._Period(0, 4, (year, year)), part) == (expected and "unclear"), (part, year)
+
+
+def test_which_part_of_a_century_or_decade_is_named():
+    for text, digits, expected in (
+        ("in the early 19th century", "19", (0, 35)), ("at the beginning of the 19th century", "19", (0, 35)), ("in the first half of the 19th century", "19", (0, 50)), ("in the second half of the 1990s", "1990", (50, 100)), ("in the mid-1990s", "1990", (30, 70)), ("in the late 1990s", "1990", (65, 100)),
+        ("Anfang des 19. Jahrhunderts", "19", (0, 35)), ("in der zweiten Hälfte des 19. Jahrhunderts", "19", (50, 100)), ("Ende der 1990er Jahre", "1990", (65, 100)), ("im späten 19. Jahrhundert", "19", (65, 100)), ("Mitte der 1990er", "1990", (30, 70)), ("au début du 19e siècle", "19", (0, 35)),
+        ("à la fin des années 90", "90", (65, 100)), ("dans la première moitié du 19e siècle", "19", (0, 50)), ("a finales del siglo 19", "19", (65, 100)), ("a mediados de los años 90", "90", (30, 70)), ("в начале 19 века", "19", (0, 35)), ("во второй половине 19 века", "19", (50, 100)), ("в конце 1990-х годов", "1990", (65, 100)),
+        ("in the first quarter of the 19th century", "19", (0, 25)), ("im dritten Viertel des 19. Jahrhunderts", "19", (50, 75)), ("dans le dernier tiers du 19e siècle", "19", (66, 100)), ("в последней четверти 19 века", "19", (75, 100)), ("in the closing years of the 19th century", "19", (65, 100)),
+        ("19世紀初頭", "19", (0, 35)), ("19世紀の後半", "19", (50, 100)), ("19世纪末", "19", (65, 100)), ("1990年代半ば", "1990", (30, 70)), ("at the turn of the 20th century", "20", (-10, 10)), ("at the turn of the 19th and 20th centuries", "19", (90, 110)), ("at the turn of the 19th and 20th centuries", "20", (-10, 9)),
+        ("um die Wende vom 19. zum 20. Jahrhundert", "19", (90, 110)), ("um die Wende vom 19. zum 20. Jahrhundert", "20", (-10, 9)), ("на рубеже 19 и 20 веков", "19", (90, 110)), ("на рубеже 19–20 веков", "20", (-10, 9)), ("the turn of the 19th century and 20 others", "19", (-10, 10)), ("in the 19th century", "19", None), ("In the end, 19th-century houses fell", "19", None),
+        ("a late meal, 1990s style", "1990", None),
+    ):  # fmt: skip
+        start = text.index(digits)
+        assert N._part_named(text, start, start + len(digits)) == expected, text
+
+
+def test_what_looks_like_a_year_can_be_an_amount():
+    for text, expected in (
+        ("in 1876", [(True, False)]), ("built in 1876 by hand", [(True, False)]), ("1876, in May", [(False, False)]), ("(1876)", [(False, False)]), ("dates from 1712.", [(True, False)]), ("built: 1876", [(True, False)]), ("starb 1832.", [(True, False)]), ("im Mai 1876", [(True, False)]), ("in May 1876", [(True, False)]), ("from 1876 to 1881.", [(False, False), (False, False)]), ("1876–1881", [(False, False), (False, False)]),
+        ("a population of about 1850.", [(False, False)]), ("rose by 1850.", [(False, False)]), ("fell from 1890 to 1850.", [(False, False), (False, False)]), ("between 1810 and 1850.", [(False, False), (False, False)]), ("Call 030-1850.", [(False, False)]), ("stieg um 1850.", [(False, False)]), ("about 450.", []), ("Around 450 were killed.", []),
+        ("Of 1850 who voted", [(False, False)]), ("He sold 1850 there", [(False, False)]), ("Es kamen 1850 die nicht zahlten", [(False, False)]), ("in 985 by", [(True, False)]), ("in 985 cases", []), ("985 people", []), ("in '78 there", [(True, False)]), ("一七五〇年に", [(True, False)]), ("в 1876 г. и", [(True, False)]), ("в 1876 году", [(True, False)]), ("1876年", [(True, False)]), ("wurde 1893 gebaut", [(True, False)]), ("built in 1876 there", [(True, False)]), ("seit 1876 die Stadt", [(True, False)]), ("1876 die Stadt", [(False, False)]), ("en 1876 la ville", [(True, False)]),
+        ("has 1850 inhabitants", [(False, False)]), ("In 1876 Bell came", [(False, False)]), ("1520 metres high", []), ("1520 m high", []), ("$1850 a year", []), ("1850 € im Monat", []), ("in 1750 BC", [(True, True)]), ("1750 v. Chr.", [(True, True)]), ("en 1750 av. J.-C.", [(True, True)]),
+        ("в 1750 году до н. э.", [(True, True)]), ("紀元前1750年", [(True, True)]), ("公元前1750年", [(True, True)]), ("in 1750. BC is far", [(True, False)]),
+        ("in 1750 or 1740 BC", [(True, True), (True, True)]), ("1750–1700 v. Chr.", [(True, True), (True, True)]), ("in 1994 the BC Lions won", [(True, False)]), ("in 1994 in Vancouver, BC", [(True, False)]),
+        ("im 18. Jahrhundert v. Chr.", [(True, True)]), ("in the 18th century BC", [(True, True)]), ("au XVIIIe siècle av. J.-C.", [(True, True)]), ("el siglo XVIII a. C.", [(True, True)]), ("в XVIII веке до н. э.", [(True, True)]), ("the 1750s BC", [(True, True)]),
+    ):  # fmt: skip
+        assert [(period.certain, period.early) for period in N._periods_in(text)] == expected, text
+
+
+def test_a_year_at_the_turn_of_a_named_part_of_a_decade_or_century():
+    for text, claim, expected in (
+        ("in the mid-seventies", "1975", "unclear"), ("in the mid-1970s", "1975", "unclear"), ("Mitte der 1970er Jahre", "1975", "unclear"), ("au milieu des années 70", "1975", "unclear"), ("a mediados de los años 70", "1975", "unclear"), ("в середине 1970-х годов", "1975", "unclear"), ("1970年代半ば", "1975", "unclear"),
+        ("in the seventies", "1975", None), ("in the 1970s", "1975", None), ("in the mid-1970s", "1973", None), ("in the mid-1970s", "1985", None), ("in the 1970s", "1979", "unclear"),
+        ("in the second half of the 18th century", "1750", "unclear"), ("in the second half of the eighteenth century", "1750", "unclear"), ("in the 18th century", "1750", None), ("в первой половине XIX века", "1850", "unclear"), ("en el siglo XVI", "1501", "unclear"), ("en el siglo XVI", "1600", "unclear"), ("en el siglo XVI", "1550", None),
+        ("around the turn of the twentieth century", "1900", "unclear"), ("in the 18th century", "1850", None), ("in '86", "1986", "unclear"), ("in '86", "1987", None), ("'86'", "1986", None),
+    ):  # fmt: skip
+        found = N.NumberIndex(text).relation(one(claim))
+        assert (found and found[0]) == expected, (text, claim)
+
+
+def test_one_amount_in_two_systems_of_units():
+    for claim, evidence, relation in (
+        ("25.4 cm", "10 inches", "unclear"), ("10 inches", "25.4 cm", "unclear"), ("26.4 cm", "10 inches", None), ("8 km", "5 miles", "unclear"), ("50 km", "30 miles", "unclear"), ("51 km", "30 miles", None), ("90 cm", "3 ft", "unclear"), ("2.3 kg", "5 lbs", "unclear"), ("76 kg", "12 stone", "unclear"),
+        ("405 ha", "1,000 acres", "unclear"), ("93 m²", "1,000 square feet", "unclear"), ("100 km/h", "62 mph", "unclear"), ("28 m/s", "100 km/h", "unclear"), ("3.8 litres", "1 gallon", "unclear"), ("110 kW", "150 PS", "unclear"), ("3.6 MJ", "1 kWh", "unclear"), ("2.1 bar", "30 psi", "unclear"), ("500 kcal", "2,092 kJ", "unclear"),
+        ("37 °C", "98.6 °F", "unclear"), ("98.6 degrees Fahrenheit", "37 degrees Celsius", "unclear"), ("-15 °C", "5 °F", "unclear"), ("15 °C", "5 °F", None), ("-40 °C", "-40 °F", "same"), ("63 °F", "35 °C", None), ("38 °C", "98.6 °F", None), ("1.5 kg", "3 Pfund", "unclear"), ("1.36 kg", "3 Pfund", "unclear"), ("1.36 kg", "3 pounds", "unclear"), ("1.5 kg", "3 pounds", None),
+        ("7.2 tonnes", "72 quintaux", "unclear"), ("120 000 litres", "1 200 hectolitres", "unclear"), ("100 ha", "1500亩", "unclear"), ("3,800 litres", "1,000 US gallons", "unclear"),
+        ("90 days", "3 months", "unclear"), ("12 months", "365 days", "unclear"), ("26 weeks", "6 months", "unclear"), ("70 days", "3 months", None), ("20 years", "2 decades", "unclear"), ("490,000 grams", "1.450 Pfund", None), ("1,800 mph", "360 m/s", None),
+    ):  # fmt: skip
+        index = N.NumberIndex(f"it was {evidence} there")
+        found, wanted = index.relation(one(claim)), one(claim)
+        assert (found and found[0]) == relation == N.compare_numbers(wanted, one(evidence)), (claim, evidence)
+
+
+def test_every_unit_is_known_by_its_own_names():
+    for kind, size, _, names in N._UNIT_TABLE:
+        for name in ("km/h", "miles per hour", "square feet", "nautical miles", "degrees Celsius", "° F", "Stundenkilometer", "mètres carrés", "квадратных метров"):
+            if re.fullmatch(names, name) is not None:
+                assert one(f"5 {name}").unit == (kind, Decimal(size)), name
+    assert [one(f"5 {name}").unit for name in ("mètres carrés", "mètres cubes", "metres per second", "л.с.", "miles per hour", "miles")] == [
+        ("area", Decimal(1)), ("volume", Decimal(1000)), ("speed", Decimal(3600)), ("power", Decimal("735.49875")), ("speed", Decimal("1609.344")), ("length", Decimal("1609.344")),
+    ]  # fmt: skip
+
+
 def test_the_word_lists_are_single_words_a_reader_can_find():
     for word in N.SCALE_WORDS:
         assert one(f"2 {word} x").value == 2 * 10 ** N.SCALE_WORDS[word]
@@ -1501,6 +1635,7 @@ def test_two_digits_behind_a_year_are_a_year():
     for year, text, expected in ((2021, "in 2020/21", True), (2000, "1999/00", True), (2021, "２０２０/２１", True), (2024, "２０２０－２４", True), (2021, "2020/210", False), (2021, "2021/21", False), (1921, "2020/21", False), (21, "2020/21", False), (2022, "2020/21", False)):
         assert N.not_read(text).has_year(one(str(year))) is expected, (year, text)
     assert N.not_read("2019/20 and 二〇二一年").years == {(2019, 2020), (None, 2021)}
+    assert N.not_read("一七五〇年").has_year(one("1750")) and not N.not_read("一七五〇年").has_year(one("1760"))
     assert N.not_read("二〇二〇年").has_year(one("2020")) and not N.not_read("2020/21").has_year(one("2,021"))
     for text, years in (("2019-2020", (2019, 2020)), ("2019 2020", None), ("1-2020", None), ("2019-2,020", None)):
         assert N.two_years(N.read_numbers(text)[-1], text) == years, text
@@ -1559,3 +1694,96 @@ def test_times_are_worked_out_only_for_a_number_that_can_be_one(monkeypatch):
     assert not unread.has_times_apart(one("14%"), "14%") and not unread.has_times_apart(one("14"), "14 people")
     assert not worked_out and N.times_apart([]) == []
     assert unread.has_times_apart(N.read_numbers("14 hours")[0], "14 hours") and len(worked_out) == 1
+
+
+def test_the_size_of_each_unit():
+    """Each size is written here once more, from tables of units, so that a wrong one in the module is seen."""
+    metric = {  # kind: the size of its first unit, and how many of that each other one has
+        "speed": {"km/h": 1, "m/s": "3.6", "mph": "1.609344", "kn": "1.852"},
+        "volume": {"l": 1, "ml": "0.001", "cl": "0.01", "dl": "0.1", "hl": 100, "m³": 1000, "barrels": "158.987294928", "gallons": "3.785411784"},
+        "area": {"m²": 1, "сотки": 100, "ha": 10_000, "km²": 1_000_000, "sq ft": "0.09290304", "acres": "4046.8564224", "square miles": "2589988.110336", "坪": "3.305785123966942148760330579"},
+        "length": {"m": 1, "nm": "1e-9", "µm": "1e-6", "mm": "0.001", "cm": "0.01", "km": 1000, "inches": "0.0254", "feet": "0.3048", "fathoms": "1.8288", "yards": "0.9144", "versts": None, "вёрст": "1066.8", "nautical miles": 1852, "miles": "1609.344"},
+        "mass": {"g": 1, "mg": "0.001", "µg": "1e-6", "kg": 1000, "斤": 500, "Pfund": 500, "Zentner": 50_000, "Doppelzentner": 100_000, "пудов": "16380.4964", "t": 1_000_000, "tonnes": 1_000_000, "tons": "907184.74", "ounces": "28.349523125", "pounds": "453.59237", "stone": "6350.29318"},
+        "time": {"s": 1, "ms": "0.001", "min": 60, "h": 3600, "days": 86_400, "weeks": 604_800},
+        "months": {"months": 1, "years": 12, "decades": 120, "centuries": 1200, "millennia": 12_000},
+        "power": {"kW": 1000, "MW": 1_000_000, "horsepower": "745.69987", "PS": "735.49875"},
+        "energy": {"kWh": 1000, "MWh": 1_000_000, "kJ": "0.2777777777777777777777777778", "MJ": "277.7777777777777777777777778", "kcal": "1.162222222222222222222222222"},
+        "pressure": {"kPa": 1000, "hPa": 100, "mbar": 100, "bar": 100_000, "psi": "6894.757", "mmHg": "133.322"},
+    }
+    for kind, units in metric.items():
+        for unit, size in units.items():
+            number = N.read_numbers(f"It has 7 {unit} in all.")[0]
+            if size is None:
+                assert number.unit is None, unit
+            else:
+                first = Decimal(1000) if kind == "speed" else Decimal(1)
+                assert number.unit == (kind, Decimal(size) * first), unit
+    assert N._OTHER_SIZE == {("mass", Decimal(500)): ("mass", Decimal("453.59237")), ("mass", Decimal("907184.74")): ("mass", Decimal(1_000_000)), ("volume", Decimal("3.785411784")): ("volume", Decimal("4.54609"))}
+
+
+def test_a_unit_behind_the_last_of_some_dimensions_is_that_of_all():
+    inches = ("length", Decimal("0.0254"))
+    for text, units in (("24 by 36 inches", [inches] * 2), ("24 by 36 by 48 inches", [inches] * 3), ("24 × 36 × 48 inches", [inches] * 3), ("24x36 inches", None), ("24 and by 36 inches", [None, inches]), ("24 by 36", [None, None])):
+        found = [number.unit for number in N.read_numbers(text)]
+        assert units is None or found == units, text
+
+
+def test_whether_words_can_be_a_number_of_a_size():
+    def may(text, written):
+        return N._may_say(N.not_read(text), one(written))
+
+    for text, right, wrong in (
+        ("sixteen guests", (), ("1954", "45", "245")), ("forty-five guests", ("45", "95"), ("1945", "245", "45000")), ("two hundred guests", ("200", "240"), ("45", "1945", "20000")), ("two hundred and forty-five", ("245", "45"), ("1945",)),
+        ("two thousand guests", ("2000", "2,450", "45,000", "250"), ("45",)), ("fifteen hundred guests", ("1500", "150"), ("45",)), ("half a million", ("500,000", "2,000,000"), ("1954", "45", "245", "12,000")),
+        ("nineteen fifty-four", ("1954", "1950"), ("245",)), ("nineteen fifty", ("1950",), ("50", "1,950")), ("twenty twenty", ("2020",), ("202",)), ("nineteen oh five", ("1905",), ("190",)), ("seventeen seventy-six", ("1776",), ("176",)), ("fourteen ninety-two", ("1492",), ("492",)), ("ten sixty-six", ("1066",), ("106",)), ("zweitausendfünfhundert", ("2.500", "2,500"), ("45",)), ("tres mil doscientas", ("3.200",), ("45",)), ("eine Viertelmillion", ("250.000", "250,000"), ("1954", "45")),
+        ("seize invités", ("16", "61"), ("1954", "160")), ("mille neuf cent cinquante", ("1950", "50"), ()), ("dix-neuf cent cinquante", ("1950", "950"), ()), ("neunzehnhundertfünfzig", ("1950", "950", "50"), ("45.000.000",)), ("zweitausend", ("2000", "2.000"), ("45",)),
+        ("mil novecientos cincuenta", ("1950", "50"), ()), ("тысяча девятьсот пятьдесят", ("1950", "50"), ()), ("四十五人", ("45",), ("245", "1945")), ("二百四十五人", ("245", "45"), ("1945",)), ("一万人", ("10,000", "1000"), ("45",)),
+    ):  # fmt: skip
+        for written in right:
+            assert may(text, written), (text, written)
+        for written in wrong:
+            assert not may(text, written), (text, written)
+    assert may("thirty-six hundred", "3,600") and may("twenty-five hundred", "2.5 thousand") and not may("thirty-six of them", "3,600")
+    for claim, text, expected in (
+        ("the 20th century", "in nineteen fifty-four", True), ("the 1950s", "in nineteen fifty-four", True), ("the 18th century", "siebzehnhundertfünfzig gebaut", True), ("the 18th century", "en mil setecientos cincuenta", True), ("the 18th century", "mille sept cent cinquante", True), ("the 18th century", "в тысяча семьсот пятидесятом", True), ("the 16th century", "sixteen chapels", False), ("the 16th century", "two hundred people", False),
+    ):  # fmt: skip
+        assert N._may_say(N.not_read(text), N._with_years(N.read_numbers(claim)[0], claim)) is expected, (claim, text)
+    # A part in words can be any percentage or number with decimals, as before.
+    assert may("a third of them", "33%") and may("a third of them", "45%") and not may("three of them", "33%")
+
+
+def test_the_part_of_a_century_that_a_text_names_has_to_fit():
+    late, early, first_half, second_half = "the late 19th century", "the early 19th century", "the first half of the 19th century", "the second half of the nineteenth century"
+    for claim, evidence, expected in (
+        (late, early, ["unclear"]), (late, late, ["same"]), (late, "the 19th century", ["same"]), (late, second_half, ["same"]), (early, second_half, ["unclear"]), (first_half, second_half, ["unclear"]), ("the 19th century", second_half, ["same"]),
+        (late, "from the early 19th century to the late 19th century", ["same"]), (late, "the early 19th century, and rebuilt in 1885.", ["rounded"]), ("the middle of the 19th century", second_half, ["same"]), ("the late 1980s", "the early 1980s", ["unclear"]), ("the late 1980s", "the late eighties", ["unclear"]),
+        ("the late 5th century BC", "the early fifth century BC", ["unclear"]), ("the late 5th century BC", "the late fifth century BC", ["same"]),
+        # Another year, decade or century in the evidence leaves a doubt.
+        ("the 19th century", "in 1876.", ["rounded"]), ("the 19th century", "in 1876 and in 1881.", ["rounded"]), ("the 19th century", "in 1876 and in 1750.", ["unclear"]), ("the 19th century", "in 1876, of the 18th century", ["unclear"]), ("the 1950s", "in 1957, in the 20th century", ["rounded"]),
+        ("the 19th century", "in 985 and in 1876.", ["unclear"]), ("the 19th century", "一七五〇年, in 1876.", ["unclear"]), ("the 1980s", "in the seventies and in 1985.", ["unclear"]), ("the 1980s", "in the 70s and in 1985.", ["unclear"]), ("the 1980s", "in '78 and in 1985.", ["unclear"]), ("the 1980s", "in '84 and in 1985.", ["rounded"]), ("the 1970s", "in '78 and in 1985.", ["unclear"]),
+        ("the 18th century", "in 1750 BC.", ["unclear"]), ("the 5th century", "in 476.", ["rounded"]), ("the 19th century", "in 1876 with 985 people.", ["rounded"]), ("the turn of the 19th century", "in 1899.", ["unclear"]), ("the turn of the 19th century", "in 1801.", ["rounded"]), ("the turn of the 19th century", "in 1850.", []),
+        ("the early 19th century", "founded in the early and rebuilt in the late 19th century", ["same"]), ("the 1950s", "in 1957, in the early 20th century", ["unclear"]), ("the late 19th century", "in 1885 and in 1820.", ["unclear"]), ("the 19th century", "in 1876 and in 1750 BC.", ["unclear"]), ("the 19th century", "nineteen rooms", []),
+    ):  # fmt: skip
+        number = next(one for one in N.read_numbers(claim) if one.kind == "number")
+        found = N.NumberIndex(evidence).relation(N._with_years(number, claim))
+        assert ([] if found is None else [found[0]]) == expected, (claim, evidence)
+
+
+def test_which_years_end_a_century_a_decade_or_a_part_of_one():
+    for text, right, wrong in (
+        ("the 19th century", (1800, 1801, 1900), (1802, 1850, 1899)), ("the 1970s", (1970, 1971, 1979, 1980), (1972, 1975, 1978, 1981)), ("the turn of the XIX and XX centuries", (1900,), (1800,)), ("the late 19th century", (1900,), (1800, 1801, 1875)), ("the early 19th century", (1800, 1801), (1900, 1825)), ("the mid-seventies", (1975,), (1970, 1974, 1976, 1979)),
+        ("the first half of the 19th century", (1800, 1801, 1850, 1851), (1900, 1825)), ("the second half of the 19th century", (1850, 1851, 1900), (1800, 1801, 1875)), ("the last quarter of the 19th century", (1875, 1876, 1900), (1800, 1850)), ("the middle third of the 19th century", (1833, 1834, 1867), (1820, 1800, 1900)),
+        ("the end of the 21st century", (2100,), (2000, 2050)), ("the turn of the 20th century", (1900, 1901, 2000), (1950,)), ("the turn of the 19th and 20th centuries", (1900,), (1800, 1850, 2000)), ("the late 1980s", (1989, 1990), (1980, 1981, 1985)), ("the early 1980s", (1980, 1981), (1989, 1990)),
+    ):  # fmt: skip
+        index = N.NumberIndex(text)
+        for year in right:
+            assert index._at_a_turn(one(str(year))) is not None, (text, year)
+        for year in wrong:
+            assert index._at_a_turn(one(str(year))) is None, (text, year)
+
+
+def test_how_far_from_a_named_part_a_year_is_a_doubt():
+    # A third of a century or decade around it, and nothing around a half, a quarter or a third.
+    for years, part, near, far in (((1800, 1900), (0, 35), 1851, 1853), ((1800, 1900), (65, 100), 1849, 1847), ((1990, 1999), (0, 35), 1995, 1996), ((1800, 1900), (0, 50), 1850, 1851), ((1800, 1900), (33, 67), 1833, 1832), ((1800, 1900), (75, 100), 1875, 1874)):
+        assert N._compare_years(years, N._Period(0, 4, (near, near)), part) is not None, (years, part, near)
+        assert N._compare_years(years, N._Period(0, 4, (far, far)), part) is None, (years, part, far)

@@ -75,9 +75,7 @@ for name in ("LIMITS", "LEVELS", "NEGATIONS", "ABBREVIATIONS", "DOUBTED"):
     CASES.constant(name)
 CASES.value("schemas", "texts-with-ranges-of-units")
 CASES.constant("REFUSALS", "corrected-texts")
-# The command ``describe`` prints the texts of ``_GAPS``, and no function of the stem returns them.
-for name in ("FINDINGS", "_GAPS"):
-    CASES.constant(name, "texts-with-ranges-of-units")
+CASES.exclude("FINDINGS", "unencodable: the texts in its value were corrected, and the new value can only be recorded once they are on the default branch")
 
 # The schemas are built once, while the module is loaded; what ``schemas`` returns holds what these return.
 for helper in ("_calculation_shape", "_request_schemas", "_result_shape", "_outcome_shape", "_finding_shape",
@@ -1762,7 +1760,6 @@ for slug, claimed, words, first, second in (
     ("a-wrong-sum-of-full-numbers", "$4.6 billion", "North: $1,200,000. South: $3,400,000.", "1,200,000", "3,400,000"),
     ("a-wrong-sum-of-full-numbers-with-apostrophes", "CHF 4.6 billion", "Nord: CHF 1'200'000. Süd: CHF 3'400'000.", "1'200'000", "3'400'000"),
     ("a-wrong-sum-of-numbers-that-count-something", "7.2 million", "It sold 4.91 tonnes and 2.31 tonnes.", "4.91", "2.31"),
-    ("a-wrong-sum-beside-an-amount-in-words", "$4.6 billion", "It lost a thousand dollars. North: 1,200,000. South: 3,400,000.", "1,200,000", "3,400,000"),
 ):
     summed_up(slug, f"It was {claimed} in all.", calculation(claimed, "a + b", a=first, b=second), text=words)
 summed_up("a-ratio-that-has-no-scale", "Growth was 25 million.", calculation("25 million", "(b - a) / a * 100", a="100", b="125"),
@@ -2059,3 +2056,7 @@ for slug in ("a-range-with-degree-signs", "a-range-with-currency-signs", "a-rang
     CASES.retire(f"check_claims:{slug}-normalized", RANGE)
 CASES.retire("check_claims:number-words-beside-an-incomplete-source",
              "withdrawn: a number that the quote may have in words is named also beside an incomplete source")
+for vector_id in ("FINDINGS:texts-with-ranges-of-units", "_GAPS:texts-with-ranges-of-units"):
+    CASES.retire(vector_id, TEXTS)
+CASES.retire("check_claims:a-wrong-sum-beside-an-amount-in-words",
+             "withdrawn: a word for a number excuses only numbers of its size now, and a thousand is no 4.6 billion")

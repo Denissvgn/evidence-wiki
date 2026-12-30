@@ -61,6 +61,7 @@ BEFORE_AMOUNT = (
 PERCENT_WORDS = (
     "percent", "pct", "per cent", "процент", "процента", "процентов", "prozent", "pour cent", "pourcent", "por ciento",
 )  # fmt: skip
+_PER_MILLE_WORDS = ("per mille", "per mill", "per mil", "promille", "pour mille", "por mil", "промилле")
 POINT_WORDS = (
     "percentage point", "percentage points", "pp", "prozentpunkt", "prozentpunkte", "prozentpunkten",
     "point de pourcentage", "points de pourcentage", "punto porcentual", "puntos porcentuales",
@@ -158,7 +159,7 @@ _BEHIND_LETTERS = (
     rf"|(?:{'|'.join(f'(?<={_WORD_START}{prefix}[-‐‑][0-9])' for prefix in _YEAR_PREFIXES)})"
     r"(?:(?<=1)(?=[89]\d\d(?!\d|[.,]\d))|(?<=2)(?=0\d\d(?!\d|[.,]\d)))"
 )
-_UNIT = _any_of(map(re.escape, [*PERCENT_WORDS, *POINT_WORDS, *BASIS_POINTS, *SCALE_WORDS]))
+_UNIT = _any_of(map(re.escape, [*PERCENT_WORDS, *_PER_MILLE_WORDS, *POINT_WORDS, *BASIS_POINTS, *SCALE_WORDS]))
 OPEN_SCALE = (
     rf"(?:(?i:{_any_of(scale for scale in OPEN_SCALES if scale.isascii())})\b"
     rf"|{_any_of(scale for scale in OPEN_SCALES if not scale.isascii())})"
@@ -203,7 +204,7 @@ _GERMAN_DAY = (
 _A_GERMAN_DAY = re.compile(_GERMAN_DAY)
 _MARKER = re.compile(
     rf"(?m)^[ \t]*(?:#{{1,6}}[ \t]+)?(?!{_GERMAN_DAY})(?:\d{{1,3}}(?:\.\d{{1,3}})*[.)](?=[ \t])"
-    r"|(?<=#[ \t])\d{1,3}(?:\.\d{1,3})*(?=[ \t]))"
+    r"|(?<=#[ \t])\d{1,3}(?:\.\d{1,3})*(?=[ \t]))|\b24/7\b(?!/)"  # "24/7" says "always"
 )
 # The fields of a row such as "INV,5,120.5,USD" or "[5,120]"; the digits alone would read as 5,120.
 _FIELD = re.compile(r",\S")
@@ -300,42 +301,51 @@ _WORDS_TO_TWELVE = re.compile(
     rf"\b(?:{'|'.join(_WORDS_BY_NUMBER.values())})\b|(?<![{_CJK_NUMERALS}])[二两兩三四五六七八九十]十?[一二]?(?=[人件つ名个個年月日倍回次歳岁台本匹枚社国])",
     re.IGNORECASE,
 )
-_TENS_OF_OTHERS = (
-    r"zwanzig(?!er)|drei(?:ß|ss)ig(?!er)|(?:vier|fünf|sech|sieb|acht|neun)zig(?!er)|(?:drei|vier|fünf|sech|sieb|acht|neun)zehn"
-    r"|\b(?:treize|quatorze|quinze|vingts?|trente|quarante|cinquante|soixante|(?:sept|huit|non)ante)\b"
-    r"|\b(?:trece|catorce|quince|dieci\w+|veint\w+|treinta|(?:cuar|cincu|ses|set|och|nov)enta|cien)\b"
-    r"|(?<!один)(?<!две)надцат[ьи]|\b(?:двадцат[ьи]|тридцат[ьи]|сорока?|девяност[оа]|ст[оа])\b|\b(?:пят|шест|сем|восем|восьм)[ьи]десяти?\b"
+# Those that can be a part of a longer word, and those that stand alone.
+_TENS_INSIDE = (
+    r"zwanzig(?!er)|drei(?:ß|ss)ig(?!er)|(?:vier|fünf|sech|sieb|acht|neun)zig(?!er)|(?:drei|vier|fünf|sech|sieb|acht|neun)zehn|надцат[ьи](?<!одиннадцат[ьи])(?<!двенадцат[ьи])"
 )
-# These three are for a text in small letters, which takes half the time that ignoring the case of its letters does.
+_TENS_ALONE = (
+    r"seize\b(?!\s(?:the|an?|on|upon|it|them|this|any|all|control|power|assets|property|their|his|her)\b)|dix-(?:sept|huit|neuf)\b"
+    r"|(?:treize|quatorze|quinze|vingts?|trente|quarante|cinquante|soixante|(?:sept|huit|non)ante)\b"
+    r"|(?:trece|catorce|quince|dieci\w+|veint\w+|treinta|(?:cuar|cincu|ses|set|och|nov)enta|cien)\b"
+    r"|(?:двадцати|тридцати|сорока|(?:пят|шест|сем|восьм)идесяти|девяноста|ста)(?=лет|дневн|час|минут|метров|процент|тысяч|миллион)"
+    r"|(?:двадцат[ьи]|тридцат[ьи]|сорока?|девяност[оа]|ст[оа])\b|(?:пят|шест|сем|восем|восьм)[ьи]десяти?\b"
+)
+# These three are for a text in small letters, which takes half the time that ignoring the case of its letters does, and what
+# starts a word stands behind one \b for the same reason.
 _WHOLE_IN_WORDS = re.compile(
-    rf"\b(?:{_any_of(_TENS)}){_APART}(?:{_any_of(_UNITS)})\b|\b(?:{_NUMBER_WORD}|several){_APART}{_LARGE}\b"
-    rf"|\b{_LARGE}{_APART}(?:and{_APART})?{_NUMBER_WORD}\b|\b(?:an?|half(?:{_APART}an?)?){_APART}{_LARGE}\b"
-    rf"|\b(?:{_SMALL_WORDS}|eine[mnrs])\s+(?:{_SCALE_WORD}|mil)\b|{_TENS_OF_OTHERS}|(?<!jahr)(?<!\d\s)(?:hundert|tausend)|\b(?:dutzend|douzaines?|docenas?|дюжин)"
-    r"|\b(?:deux|trois|quatre|cinq|sept|huit|neuf)\s+cents?\b|(?<!\d[\s-])(?<!\bpour\s)(?<!\bper[\s-])(?<!\b(?:one|red)\s)(?<!\ba\s)(?<!\b(?:each|last)\s)(?<!\bevery\s)\bcent\b"
-    r"|(?<!\d\s)(?<!\bpour\s)(?<!\bper\s)\bmille\b|\b(?:quinient[oa]s|\w{2,6}cient[oa]s)\b|(?<!\bpor\s)\bciento\b"
-    r"|(?<!\bpor\s)(?<!\d\s)\bmil\s(?=\w{3,}s\b)|\d\smil\s\d"
-    r"|\b(?:двести|двухсот|двумстам|триста|тр[её]хсот|четыреста|четыр[её]хсот|(?:пят|шест|сем|восем|восьм|девят)[ьи]сот)|(?<!\d\s)\bтысяч(?!елет)"
+    rf"\b(?:(?:{_any_of(_TENS)}){_APART}(?:{_any_of(_UNITS)})\b|(?:{_NUMBER_WORD}|several){_APART}{_LARGE}\b"
+    rf"|{_NUMBER_WORD}{_APART}and{_APART}(?:a|one|three){_APART}(?:half|quarters?){_APART}{_LARGE}\b"
+    r"|(?:medi[oa]|cuarto\sde)\s(?:millón|millar)|(?:demi-|quart\sde\s)(?:million|milliard)|(?:пол|четверть\s)(?:миллиона|миллиарда|тысячи)\b"
+    rf"|{_LARGE}{_APART}(?:and{_APART})?{_NUMBER_WORD}\b|(?:an?|half(?:{_APART}an?)?){_APART}{_LARGE}\b"
+    rf"|(?:{_SMALL_WORDS}|eine[mnrs])\s+(?:{_SCALE_WORD}|mil)\b|{_TENS_ALONE}|dutzend|douzaines?|docenas?|дюжин"
+    r"|(?:deux|trois|quatre|cinq|sept|huit|neuf)\s+cents?\b"
+    r"|cent\b(?<!\d[\s-]cent)(?<!\bpour\scent)(?<!\bper[\s-]cent)(?<!\b(?:one|red)\scent)(?<!\ba\scent)(?<!\b(?:each|last)\scent)(?<!\bevery\scent)"
+    r"|mille\b(?<!\d\smille)(?<!\bpour\smille)(?<!\bper\smille)|quinient[oa]s\b|\w{2,6}cient[oa]s\b|ciento\b(?<!\bpor\sciento)"
+    r"|mil\s(?<!\bpor\smil\s)(?<!\d\smil\s)(?=\w{3,}s\b)|двести|двухсот|двумстам|триста|тр[её]хсот|четыреста|четыр[её]хсот|(?:пят|шест|сем|восем|восьм|девят)[ьи]сот|тысяч(?!елет)(?<!\d\sтысяч))"
+    rf"|{_TENS_INSIDE}|(?:viertel|halbe[nr]?|dreiviertel)\s?(?:million|milliarde)|hundert(?<!jahrhundert)(?<!\d\shundert)|tausend(?<!jahrtausend)(?<!\d\stausend)|\d\smil\s\d"
     r"|(?<![\d月〇零一二三四五六七八九十百千])(?![一二][〇零一二三四五六七八九]{3}年)"
-    r"(?:[一二三四五六七八九十百千][〇零一二三四五六七八九十百千]+(?![月〇零一二三四五六七八九十百千])|[一二两兩三四五六七八九十百千][万萬亿億])",
+    r"(?:[一二三四五六七八九十百千][〇零一二两兩三四五六七八九十百千]+(?![月〇零一二两兩三四五六七八九十百千])|[两兩][百千]|[一二两兩三四五六七八九十百千][万萬亿億])",
 )
 # The same for percentages and decimals. Left out are "the first half of 2023", "a third trial", "double-blind", "twice
 # daily", "Halbjahr", "cuarto trimestre", "上半年" and the like.
 _NAMED_PARTS = "third|quarter|fourth|fifth|sixth|eighth|tenth"
 _NO_PERIOD = r"(?!\s(?:of\s)?(?:growth|the\s(?:year|month|century)|[12]\d{3}))"
 _PART_IN_WORDS = re.compile(
-    rf"(?:\b{_NUMBER_WORD}|\b(?:{_SMALL_WORDS})|{_TENS_OF_OTHERS})[\s-]{{1,3}}(?:{_any_of(PERCENT_WORDS)})\b"
-    rf"|(?<!\bfirst\s)(?<!\bsecond\s)(?<!\blatter\s)(?<!\blast\s)\bhalf\s(?:of|the|all|an?|its|their)\b{_NO_PERIOD}"
-    r"|\b(?:about|around|nearly|almost|roughly|over|than|under|in|by|one|and\sa)[\s-]half\b(?!-)|\bhalve[sd]\b"
-    rf"|\bone[\s-](?:{_NAMED_PARTS})\b|\b(?:two|three|four|five|seven|nine)[\s-](?:{_NAMED_PARTS})s\b"
-    rf"|\ba\s(?:{_NAMED_PARTS})\b(?=\s(?:of|the|to|or|and|were|was|are|is|had|have|has|said|say|did|do|more|less|fewer|higher|lower)\b|\s?[.,;:)]|$){_NO_PERIOD}"
-    r"|\btwice\s(?:as|the|its|their|that)\b|\b(?:doubl|tripl)(?:ed|ing)\b|\bdouble\s(?:the|that|its|their)\b"
-    r"|(?<!\bersten\s)(?<!\bzweiten\s)hälfte|einhalb|\bhalb(?:e[rsnm]?|iert\w*)?\b(?!\sjahr)|\bdrittel|\b(?:drei)?viertel\b|(?:fünf|sechs|sieb|acht|neun|zehn|hunders|tausends)tel\b"
-    r"|(?<=[^\W\d_])prozentig|\bdoppelt|verdoppel|dreifach"
-    r"|(?<!\bpremière\s)(?<!\bseconde\s)(?<!\bdeuxième\s)\bmoitié|\bet\sdemie?\b|\b(?:un|deux)\stiers\b|\b(?:un|trois)\squarts?\b|\bun\s(?:cinqu|six|hui?t|dix|cent|mill)ième\b|\b(?:doubl|tripl)é"
-    r"|(?<!\bprimera\s)(?<!\bsegunda\s)\bmitad\b(?!\sdel?\s(?:año|[12]\d{3}))|\by\smedi[oa]\b|\btercios?\b|\btres\scuart[oa]s\b|\b(?:tercera|cuarta|quinta|sexta|octava|décima|centésima)\sparte\b"
-    r"|\bduplic|\btriplic"
-    r"|(?<!\bперв\w\w\s)(?<!\bвтор\w\w\s)\b(?:половин|четверт[ьи]\b)|\bтрет[ьи]\b|\bвдвое|\bвтрое|\bудво|\bполтор"
-    r"|半分|半数|一半|[过過]半|分[之の][一二三四五六七八九十]|[二三四五六七八九十]分之",
+    rf"\b(?:(?:{_NUMBER_WORD}|{_SMALL_WORDS}|{_TENS_ALONE})[\s-]{{1,3}}(?:{_any_of(PERCENT_WORDS)})\b"
+    rf"|half\s(?<!\bfirst\shalf\s)(?<!\bsecond\shalf\s)(?<!\blatter\shalf\s)(?<!\blast\shalf\s)(?:of|the|all|an?|its|their)\b{_NO_PERIOD}"
+    r"|(?:about|around|nearly|almost|roughly|over|than|under|in|by|one|and\sa)[\s-]half\b(?!-)|halve[sd]\b"
+    rf"|one[\s-](?:{_NAMED_PARTS})\b|(?:two|three|four|five|seven|nine)[\s-](?:{_NAMED_PARTS})s\b"
+    rf"|an?\s(?:{_NAMED_PARTS})\b(?=\s(?:of|the|to|or|and|were|was|are|is|had|have|has|said|say|did|do|more|less|fewer|higher|lower)\b|\s?[.,;:)]|$){_NO_PERIOD}"
+    r"|twice\s(?:as|the|its|their|that)\b|(?:doubl|tripl)(?:ed|ing)\b|double\s(?:the|that|its|their)\b"
+    r"|halb(?:e[rsnm]?|iert\w*)?\b(?!\sjahr)|drittel|(?:drei)?viertel\b|doppelt"
+    r"|moitié(?<!\bpremière\smoitié)(?<!\bseconde\smoitié)(?<!\bdeuxième\smoitié)|et\sdemie?\b|(?:un|deux)\stiers\b|(?:un|trois)\squarts?\b|un\s(?:cinqu|six|hui?t|dix|cent|mill)ième\b|(?:doubl|tripl)é"
+    r"|mitad\b(?<!\bprimera\smitad)(?<!\bsegunda\smitad)(?!\sdel?\s(?:año|[12]\d{3}))|y\smedi[oa]\b|tercios?\b|tres\scuart[oa]s\b|(?:tercera|cuarta|quinta|sexta|octava|décima|centésima)\sparte\b"
+    r"|duplic|triplic|(?:половин(?<!\bперв\w\w\sполовин)(?<!\bвтор\w\w\sполовин)|четверт[ьи]\b(?<!\bперв\w\w\sчетверт\w)(?<!\bвтор\w\w\sчетверт\w))|трет[ьи]\b|вдвое|втрое|удво|полтор)"
+    rf"|(?:{_TENS_INSIDE})[\s-]{{1,3}}(?:{_any_of(PERCENT_WORDS)})\b"
+    r"|hälfte(?<!\bersten\shälfte)(?<!\bzweiten\shälfte)|einhalb|(?:fünf|sechs|sieb|acht|neun|zehn|hunders|tausends)tel\b|prozentig(?<=[^\W\d_]prozentig)|verdoppel|dreifach"
+    r"|翻了?(?:一番|倍)|翻番|倍増|一倍|[减減]半|半減|半分|半数|一半|[过過]半|分[之の][一二三四五六七八九十]|[二三四五六七八九十]分之",
 )
 # Amounts in a text in small letters that are no one number: "thousands", "tens of", "threefold", "Hunderte". The Spanish
 # "miles" is the English one without "de" behind it.
@@ -351,17 +361,15 @@ _AMOUNTS_IN_WORDS = re.compile(
 # And for times: "noon", "half past eight", "acht Uhr", "las ocho y media".
 _TIME_IN_WORDS = re.compile(
     rf"\b(?:noon|midday|midnight|half\spast|quarter\s(?:past|to)|at\s{_NUMBER_WORD}\b"
-    rf"|{_NUMBER_WORD}\s(?:o['’]clock\b|[ap]\.?\s?m\b|in\sthe\s|at\snight))"
-    rf"|\b(?:{_SMALL_WORDS}|{_TENS_OF_OTHERS})\s"
-    r"(?:uhr|heures?|час(?:а|ов)?|утра|вечера|ночи|дня|horas?|de\sla\s(?:tarde|mañana|noche|madrugada))\b"
-    r"|\bhalb\s(?:eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b"
-    r"|\bviertel\s(?:vor|nach)\b|mitternacht|\bmittags?\b"
-    r"|\bmidi\b|\bminuit\b|\bet\s(?:demie|quart)\b|\bmedianoche|\bmedio\s?d[ií]a|\by\s(?:media|cuarto)\b"
-    rf"|\blas?\s(?:{_SMALL_WORDS})\b"
-    rf"|\b(?:um|gegen|ab)\s(?:{_SMALL_WORDS})\b"
-    rf"|\b(?:from|until|till|by|before|after|around|about)\s{_NUMBER_WORD}\b(?!\s\w+s\b)"
-    rf"|\b[вк]\s(?:{_SMALL_WORDS}|восьми|семи|шести|пяти|девяти|десяти)\b(?!\sраз)"
-    r"|\bполдень|\bполудн|\bполноч|正午|零時|零点|[一二三四五六七八九十][時时点點]",
+    rf"|{_NUMBER_WORD}\s(?:o['’]clock\b|[ap]\.?\s?m\b|in\sthe\s|at\snight)"
+    rf"|(?:{_SMALL_WORDS}|{_TENS_ALONE}|{_TENS_INSIDE})\s(?:uhr|heures?|час(?:а|ов)?|утра|вечера|ночи|дня|horas?|de\sla\s(?:tarde|mañana|noche|madrugada))\b"
+    r"|halb\s(?:eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)\b|viertel\s(?:vor|nach)\b|mittags?\b"
+    r"|midi\b|minuit\b|et\s(?:demie|quart)\b|medianoche|medio\s?d[ií]a|y\s(?:media|cuarto)\b"
+    rf"|las?\s(?:{_SMALL_WORDS})\b|(?:um|gegen|ab)\s(?:{_SMALL_WORDS})\b"
+    rf"|(?:from|until|till|by|before|after|around|about)\s{_NUMBER_WORD}\b(?!\s\w+s\b)"
+    rf"|[вк]\s(?:{_SMALL_WORDS}|восьми|семи|шести|пяти|девяти|десяти)\b(?!\sраз)"
+    r"|(?:в\sполовине|половина|без\s(?:четверти|пяти|десяти|двадцати))\s\w+|полдень|полудн|полноч)"
+    r"|mitternacht|正午|零時|零点|[一二三四五六七八九十][時时点點]",
 )
 
 
@@ -425,13 +433,59 @@ class NotRead:
         return count.value in self._small_words if count.value <= 12 else self.has_words_for(count)
 
     def has_year(self, number: Number) -> bool:
-        return _is_year(number.text) and any(number.value == year for _, year in self.years)
+        return _A_YEAR.fullmatch(number.text) is not None and any(number.value == year for _, year in self.years)
 
     def has_words_for(self, number: Number) -> bool:
         """Whether some of the words could stand for a number."""
         if number.kind in ("date", "time"):
             return number.kind == "time" and self.time
         return self.whole if number.kind == "number" and number.value == number.value.to_integral_value() else self.part
+
+
+# What a number in words needs, by its size, in a text in small letters.
+_SAYS_TENS = re.compile(rf"{_any_of(_TENS)}|\b(?:{_TENS_ALONE})|{_TENS_INSIDE}|dozen|dutzend|douzaine|docena|дюжин|\bscore\b|десят|十")
+_SAYS_HUNDREDS = re.compile(
+    r"hundred|hundert|\bcents?\b|\bcien(?:to)?\b|cient[oa]s|quinient|\bст[оа]\b|двести|двухсот|двумстам|триста|четыреста|сот|dozen|dutzend|douzaine|docena|дюжин|百"
+)
+_SAYS_THOUSANDS = re.compile(r"thousand|tausend|\bmille\b|\bmil\b|millier|millar|тысяч|[千万萬]")
+_SAYS_FIFTEEN_HUNDRED = re.compile(
+    r"(?:\bten|eleven|twelve|teen|ty(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?|zehn|\belf|zwölf|onze|douze|treize|quatorze|quinze|seize|dix-sept|dix-huit|dix-neuf|vingt)[\s-]?(?:hundred|hundert|cents?\b)"
+)
+_SAYS_MILLIONS = re.compile(r"mill?i(?:on|ard)|billion|trillion|mill[oó]n|миллион|миллиард|триллион|[万萬亿億兆]")
+# "Nineteen fifty-four", "twenty twenty" and "nineteen oh five".
+_SAYS_A_YEAR = re.compile(
+    r"\b(?:ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty)[\s-]{1,2}"
+    r"(?:hundred|oh|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty)\b"
+)
+
+
+def _may_say(said: NotRead, number: Number) -> bool:
+    """Whether some of the words of a text could stand for a number of this size: "sixteen guests" do not for 1954. For a
+    century or decade they have to be able to stand for a year in it: "nineteen fifty-four" for the 1950s."""
+    if number.kind != "number":
+        return said.has_words_for(number)
+    small = said.text.lower()
+    if isinstance(number, _NumberOfYears):
+        return any(way.search(small) is not None for way in (_SAYS_A_YEAR, _SAYS_THOUSANDS, _SAYS_FIFTEEN_HUNDRED))
+    if _A_YEAR.fullmatch(number.text) and _SAYS_A_YEAR.search(small) is not None:
+        return True
+    readings = [value.copy_abs() for value in (number.value, *(number.swapped or ())[:1])]  # "250.000" can be 250,000
+    if said.whole and any(value > 12 and value == value.to_integral_value() and _says_one_of_size(small, value) for value in readings):
+        return True
+    return said.part and number.value != number.value.to_integral_value()
+
+
+def _says_one_of_size(small: str, value: Decimal) -> bool:
+    if value < 100:
+        return _SAYS_TENS.search(small) is not None
+    ways = (
+        (_SAYS_HUNDREDS, _SAYS_THOUSANDS) if value < 1000
+        else (_SAYS_THOUSANDS, _SAYS_FIFTEEN_HUNDRED) if value < 10_000
+        else (_SAYS_THOUSANDS,) if value < 100_000
+        else (_SAYS_THOUSANDS, _SAYS_MILLIONS) if value < 1_000_000  # also "half a million"
+        else (_SAYS_MILLIONS,)
+    )  # fmt: skip
+    return any(way.search(small) is not None for way in ways)
 
 
 def not_read(text: str) -> NotRead:
@@ -550,6 +604,7 @@ _CLOCK = re.compile(
     re.IGNORECASE,
 )
 # What stands between two numbers that share the word behind the second one: "8 bis 18 Uhr", "90–120 minutes".
+_BY = r"(?:\s?[×xX]\s?|\s(?:by|mal|sur|par|por|на)\s)"  # "24 by 36 inches"
 _RANGE = r"(?:\s?[-–—~～〜至到]\s?|から|\s(?:to|and|or|until|till|bis|und|oder|à|et|ou|al?|y|o|до|и|или)\s(?:las?\s)?)"
 # Words for the half of the day behind a time, and in front of one in Chinese and Japanese.
 _PERIODS = {
@@ -636,8 +691,35 @@ _GERMAN_BEHIND = re.compile(r"\s(?:[A-ZÄÖÜ]\w|\d)")
 _SIGN_BEFORE = re.compile(rf"(?<![\w)\]{PERCENT_SIGNS}‰])[{_SIGNS}]\Z")
 
 # Units by what they measure, each with its size, its signs and its names in the languages above, Chinese and Japanese.
-# A unit of data also has the size that counts by 1024.
+# A unit of data also has the size that counts by 1024. Of two names that start alike the longer one comes first.
 _UNIT_TABLE = (
+    ("speed", "1000", "km/h kph км/ч 公里/小时",
+     r"kilomet(?:er|re)s? (?:per|an) hour|kilometern? pro stunde|stundenkilometern?|kilomètres? (?:par |à l['’])heure|kilómetros? por hora"
+     r"|километр\w{0,3} в час"),
+    ("speed", "3600", "m/s м/с 米/秒",
+     r"met(?:er|re)s? per second|metern? pro sekunde|mètres? par seconde|metros? por segundo|метр\w{0,3} в секунду"),
+    ("speed", "1609.344", "mph", r"miles? (?:per|an) hour|meilen pro stunde|miles? par heure|millas? por hora|мил\w{1,2} в час"),
+    ("speed", "1852", "kn", r"knots?|knoten|nœuds?|nudos?|узл\w{1,3}"),
+    ("volume", "0.001", "ml mL мл 毫升 ミリリットル", r"millilit(?:er|re)s?|millilitern?|mililitros?|миллилитр\w{0,3}"),
+    ("volume", "0.01", "cl", "centilit(?:er|re)s?"),
+    ("volume", "1", "l L л 升 リットル", r"lit(?:er|re)s?|litern|litros?|литр\w{0,3}"),
+    ("volume", "1000", "m³ m3 м³ м3 立方米",
+     r"cubic met(?:er|re)s?|kubikmetern?|mètres? cubes?|metros? cúbicos?|кубическ\w{2,3} метр\w{0,3}"),
+    ("volume", "0.1", "dl dL дл", r"decilit(?:er|re)s?|dezilitern?|décilitres?|decilitros?|децилитр\w{0,3}"),
+    ("volume", "100", "hl hL гл", r"hectolit(?:er|re)s?|hektolitern?|hectolitros?|гектолитр\w{0,3}"),
+    ("volume", "158.987294928", "bbl 桶 バレル", r"barrels?|barils?|barriles?|баррел\w{1,3}"),
+    ("volume", "3.785411784", "gal ガロン 加仑", r"gallons?|gallonen|galon(?:es)?|галлон\w{0,3}"),
+    ("area", "1", "m² m2 qm м² м2 平方米 平方メートル",
+     r"square met(?:er|re)s?|quadratmetern?|mètres? carrés?|metros? cuadrados?|квадратн\w{2,3} метр\w{0,3}|кв\.? м"),
+    ("area", "100", "", r"сот(?:ок|ки|ка|ках)"),
+    ("area", "666.6666666666666666666666667", "亩 畝", ""),
+    ("area", "3.305785123966942148760330579", "坪", ""),
+    ("area", "10000", "ha га 公顷 ヘクタール", r"hectares?|hektar|hectáreas?|гектар\w{0,3}"),
+    ("area", "1000000", "km² km2 км² км2 平方公里 平方キロメートル",
+     r"square kilomet(?:er|re)s?|quadratkilometern?|kilomètres? carrés?|kilómetros? cuadrados?|квадратн\w{2,3} километр\w{0,3}|кв\.? км"),
+    ("area", "0.09290304", "ft² ft2 sqft 平方英尺", r"square f(?:oo|ee)t|sq\.? ?ft|quadratfuß|pieds? carrés?|pies? cuadrados?|квадратн\w{2,3} фут\w{0,3}"),
+    ("area", "4046.8564224", "エーカー 英亩", r"acres?|акр\w{0,3}"),
+    ("area", "2589988.110336", "mi² mi2 平方英里", r"square miles?|sq\.? ?mi|quadratmeilen?|milles? carrés?|millas? cuadradas?|квадратн\w{2,3} мил\w{1,3}"),
     ("length", "1e-9", "nm нм", "nanomet(?:er|re)s?"),
     ("length", "1e-6", "µm μm мкм", "micromet(?:er|re)s?|mikrometern?"),
     ("length", "0.001", "mm мм 毫米 ミリメートル",
@@ -647,28 +729,38 @@ _UNIT_TABLE = (
     ("length", "1", "m м 米 メートル", r"met(?:er|re)s?|metern|mètres?|metros?|метр\w{0,3}"),
     ("length", "1000", "km Km км 公里 千米 キロメートル",
      r"kilomet(?:er|re)s?|kilometern|kilomètres?|kilómetros?|километр\w{0,3}"),
+    ("length", "0.0254", "インチ 英寸", r"inch(?:es)?|zoll|pouces?|pulgadas?|дюйм\w{0,3}"),
+    ("length", "0.3048", "ft フィート 英尺", r"f(?:oo|ee)t|fuß|pieds?|pies?|фут\w{0,3}"),
+    ("length", "1.8288", "", r"fathoms?"),
+    ("length", "1066.8", "", r"верст(?:а|ы|у)?|вёрст(?:ы|ам|ах)?"),
+    ("length", "0.9144", "yd yds ヤード", r"yards?|yardas?|ярд\w{0,3}"),
+    ("length", "1852", "海里", r"nautical miles?|seemeilen?|milles? (?:marin|nautique)s?|millas? náuticas?|морск\w{2,3} мил\w{1,3}"),
+    ("length", "1609.344", "mi マイル 英里", r"miles?|meilen?|millas?|мил(?:я|и|ь|ю|ям|ями|ях|ей|е)"),
     ("mass", "1e-6", "µg μg mcg мкг 微克", r"micrograms?|mikrogramm|microgrammes?|microgramos?|микрограмм\w{0,3}"),
     ("mass", "0.001", "mg мг 毫克 ミリグラム", r"milligrams?|milligramm|milligrammes?|miligramos?|миллиграмм\w{0,3}"),
     ("mass", "1", "g г 克 グラム", r"grams?|gramm|grammes?|gramos?|грамм\w{0,3}"),
     ("mass", "1000", "kg Kg кг 公斤 千克 キログラム", r"kilograms?|kilos?|kilogramm|kilogrammes?|kilogramos?|килограмм\w{0,3}"),
-    ("mass", "1000000", "t т 吨 噸 トン", r"tons?|tonnes?|tonnen?|toneladas?|тонн\w{0,3}"),
-    ("volume", "0.001", "ml mL мл 毫升 ミリリットル", r"millilit(?:er|re)s?|millilitern?|mililitros?|миллилитр\w{0,3}"),
-    ("volume", "0.01", "cl", "centilit(?:er|re)s?"),
-    ("volume", "1", "l L л 升 リットル", r"lit(?:er|re)s?|litern|litros?|литр\w{0,3}"),
-    ("volume", "1000", "m³ m3 м³ м3 立方米", r"cubic met(?:er|re)s?|kubikmetern?|mètres? cubes?|metros? cúbicos?"),
-    ("area", "1", "m² m2 qm м² м2 平方米 平方メートル",
-     r"square met(?:er|re)s?|quadratmetern?|mètres? carrés?|metros? cuadrados?"),
-    ("area", "10000", "ha га 公顷 ヘクタール", r"hectares?|hektar|hectáreas?|гектар\w{0,3}"),
-    ("area", "1000000", "km² km2 км² км2 平方公里 平方キロメートル",
-     r"square kilomet(?:er|re)s?|quadratkilometern?|kilomètres? carrés?|kilómetros? cuadrados?"),
+    ("mass", "500", "斤", r"pfund|livres?"),
+    ("mass", "50000", "", r"zentnern?"),
+    ("mass", "100000", "ц 公担", r"quintaux|quintal(?:es)?|doppelzentnern?|центнер\w{0,3}"),
+    ("mass", "16380.4964", "", r"пуд\w{0,3}"),
+    ("mass", "1000000", "t т 吨 噸 トン", r"tonnes?|tonnen?|toneladas?|тонн\w{0,3}"),
+    ("mass", "907184.74", "", "tons?"),
+    ("mass", "28.349523125", "oz オンス 盎司", r"ounces?|unzen?|onces?|onzas?|унци\w{1,2}"),
+    ("mass", "453.59237", "lb lbs ポンド 磅", r"pounds?|libras?|фунт\w{0,3}"),
+    ("mass", "6350.29318", "", "stone"),
     ("time", "0.001", "ms мс 毫秒 ミリ秒", r"milliseconds?|millisekunden?|millisecondes?|milisegundos?|миллисекунд\w{0,3}"),
     ("time", "1", "s sec secs с сек 秒 秒間", r"seconds?|sekunden?|secondes?|segundos?|секунд\w{0,3}"),
-    ("time", "60", "min mins mn мин 分 分钟 分鐘 分間", r"minutes?|minuten?|minutos?|минут\w{0,3}"),
-    ("time", "3600", "h hr hrs Std ч 小时 小時 時間", r"hours?|stunden?|heures?|horas?|час(?:а|ов|ам|ами|ах|у)?"),
-    ("time", "86400", "天 日間", r"days?|tage?n?|jours?|días?|день|дня|дней|дням|днями|сут\w{2,3}"),
-    ("time", "604800", "周 週間", r"weeks?|wochen?|semaines?|semanas?|недел\w{1,3}"),
-    ("months", "1", "个月 個月 か月 ヶ月 カ月", r"months?|monate?n?|mois|mes(?:es)?|месяц\w{0,3}"),
-    ("months", "12", "年間 yr yrs", r"years?|jahre?n?|ans|années?|años?|год\w{0,2}|лет"),
+    ("time", "60", "min mins mn мин 分 分钟 分鐘 分間", r"minutes?|minuten?|minütig\w{0,2}|minutos?|минут\w{0,3}"),
+    ("time", "3600", "h hr hrs Std ч 小时 小時 時間",
+     r"hours?|stunden?|stündig\w{0,2}|heures?|horas?|час(?:а|ов|ам|ами|ах|у)?|часов\w{2,3}"),
+    ("time", "86400", "天 日間", r"days?|tage?n?|tägig\w{0,2}|jours?|journées?|días?|день|дня|дней|дням|днями|дневн\w{2,3}|сут\w{2,3}"),
+    ("time", "604800", "周 週間", r"weeks?|wochen?|wöchig\w{0,2}|semaines?|semanas?|недел\w{1,3}|недельн\w{2,3}"),
+    ("months", "1", "个月 個月 か月 ヶ月 カ月", r"months?|monate?n?|monatig\w{0,2}|mois|mes(?:es)?|месяц\w{0,3}|месячн\w{2,3}"),
+    ("months", "12", "年間 yr yrs", r"years?|jahre?n?|jährig\w{0,2}|ans|années?|años?|год\w{0,2}|лет|летн\w{2,3}"),
+    ("months", "120", "", r"decades?|jahrzehnte?n?|décennies?|décadas?|десятилети\w{1,2}"),
+    ("months", "1200", "", r"centur(?:y|ies)|jahrhunderte?n?|siècles?|siglos?|столети\w{1,2}|век(?:ов|а|ами|ах)?"),
+    ("months", "12000", "", r"millenni(?:um|a|ums)|jahrtausende?n?|millénaires?|milenios?|тысячелети\w{1,2}"),
     ("data", "1000", "kB KB КБ", "kilobytes?"),
     ("data", "1e6", "MB МБ", "megabytes?"),
     ("data", "1e9", "GB ГБ", "gigabytes?"),
@@ -678,13 +770,40 @@ _UNIT_TABLE = (
     ("power", "1e6", "MW МВт", "megawatts?"),
     ("power", "1e9", "GW ГВт", "gigawatts?"),
     ("power", "1e12", "TW ТВт", "terawatts?"),
-    ("energy", "1000", "kWh", "kilowatt[ -]?(?:hours?|stunden?)"),
+    ("power", "745.69987", "hp bhp", "horsepower"),
+    ("power", "735.49875", "PS л.с 马力 馬力", r"pferdestärken?|лошадин\w{2,3} сил\w{0,2}|л\. с\."),
+    ("energy", "1000", "kWh кВт·ч", "kilowatt[ -]?(?:hours?|stunden?)"),
     ("energy", "1e6", "MWh", "megawatt[ -]?(?:hours?|stunden?)"),
     ("energy", "1e9", "GWh", "gigawatt[ -]?(?:hours?|stunden?)"),
     ("energy", "1e12", "TWh", "terawatt[ -]?(?:hours?|stunden?)"),
+    ("energy", "0.2777777777777777777777777778", "kJ кДж", r"kilojoules?|килоджоул\w{1,3}"),
+    ("energy", "277.7777777777777777777777778", "MJ МДж", r"megajoules?|мегаджоул\w{1,3}"),
+    ("energy", "1.162222222222222222222222222", "kcal ккал", r"kilocalories?|kilokalorien?|calories?|kalorien?|calorías?|(?:кило)?калори\w{1,2}"),
+    ("pressure", "1000", "kPa кПа", "kilopascals?"),
+    ("pressure", "100", "hPa mbar гПа", "hectopascals?|millibars?"),
+    ("pressure", "100000", "bar бар", "bars?"),
+    ("pressure", "6894.757", "psi", "pounds per square inch"),
+    ("pressure", "133.322", "mmHg", "millimet(?:er|re)s of mercury"),
     ("frequency", "1000", "kHz кГц", "kilohertz"),
     ("frequency", "1e6", "MHz МГц", "megahertz"),
     ("frequency", "1e9", "GHz ГГц", "gigahertz"),
+    ("celsius", "1", "°C ℃", r"° C|degrees? (?:[cC]elsius|centigrade)|(?:grad|degrés?|grados?) [cC]elsius|градус\w{0,3} (?:по )?[цЦ]ельси\w"),
+    ("fahrenheit", "1", "°F ℉", r"° F|(?:degrees?|grad|degrés?|grados?) [fF]ahrenheit|градус\w{0,3} (?:по )?[фФ]аренгейт\w"),
+)  # fmt: skip
+# Units that have two sizes: a kilobyte, a "Pfund", which can also be the English pound, the American ton and the British gallon.
+_OTHER_SIZE = {
+    ("mass", Decimal(500)): ("mass", Decimal("453.59237")), ("mass", Decimal("907184.74")): ("mass", Decimal(1_000_000)),
+    ("volume", Decimal("3.785411784")): ("volume", Decimal("4.54609")),
+}  # fmt: skip
+# Units of the other system: an amount given in both is mostly rounded, as "3 feet (90 cm)" is.
+_IMPERIAL = frozenset(
+    (kind, Decimal(size)) for kind, size in (
+        ("speed", "1609.344"), ("speed", "1852"), ("volume", "3.785411784"), ("volume", "158.987294928"), ("area", "666.6666666666666666666666667"),
+        ("area", "3.305785123966942148760330579"), ("mass", "16380.4964"), ("length", "1.8288"), ("length", "1066.8"), ("area", "0.09290304"), ("area", "4046.8564224"),
+        ("area", "2589988.110336"), ("length", "0.0254"), ("length", "0.3048"), ("length", "0.9144"), ("length", "1852"),
+        ("length", "1609.344"), ("mass", "28.349523125"), ("mass", "453.59237"), ("mass", "6350.29318"), ("power", "745.69987"), ("power", "735.49875"),
+        ("energy", "1.162222222222222222222222222"), ("pressure", "6894.757"),
+    )
 )  # fmt: skip
 
 
@@ -698,9 +817,9 @@ _KINDS_BY_SIGN = {sign.casefold(): row[0] for sign, row in _UNITS_BY_SIGN.items(
 _SPACELESS_SIGNS = [sign for sign in _UNITS_BY_SIGN if re.match(f"[{SPACELESS}]", sign)]
 # A unit behind a number, or behind the second one of a range: "90–120 minutes".
 _MEASURE = re.compile(
-    rf"(?:(?<=[^\W\d_])\.)?(?:{_RANGE}\d[\d.,]*)?[\s-]?"
-    rf"((?:{_any_of(sign for sign in _UNITS_BY_SIGN if sign not in _SPACELESS_SIGNS)}"
-    rf"|{'|'.join(_with_capitals(row[3]) for row in _UNIT_TABLE)}){_ENDS}(?!\s?[·⋅*^])|{_any_of(_SPACELESS_SIGNS)})"
+    rf"(?:(?<=[^\W\d_])\.)?(?:{_RANGE}\d[\d.,]*|(?:{_BY}\d[\d.,]*){{1,2}})?[\s-]?(?:(?:US|U\.S\.|imperial|metric|short|long)\s)?"
+    rf"((?:{_any_of(re.escape(sign) for sign in _UNITS_BY_SIGN if sign not in _SPACELESS_SIGNS)}"
+    rf"|{'|'.join(_with_capitals(row[3]) for row in _UNIT_TABLE if row[3])}){_ENDS}(?!\s?[·⋅*^])|{_any_of(_SPACELESS_SIGNS)})"
 )
 _CURRENCY_WORDS = "euros?|dollars?|francs?|franken|pesos?|pounds?|yen|rub\\w+|руб\\w*"
 # Letters that are a scale behind an amount of money: "$4.9m", "EUR 1.2bn", "45 M€". With a blank and "per" or a power behind
@@ -724,8 +843,8 @@ _HOURS_TO_HOURS = re.compile(rf"(?:\s?(?:{_HOURS}|{_MINUTES}))?{_RANGE}")
 _NO_TIME = (
     rf"\s?(?:[{PERCENT_SIGNS}‰{CURRENCIES}元円]"
     rf"|(?:(?i:{_UNIT}|{_CURRENCY_WORDS}|points?|punkte?n?|puntos?|пункт\w*)|{CURRENCY_CODES}"
-    rf"|{_any_of(sign for sign in _UNITS_BY_SIGN if sign not in ('с', *_UNITS_BY_SIGN['h'][2].split(), *_SPACELESS_SIGNS))}"
-    rf"|{'|'.join(_with_capitals(row[3]) for row in _UNIT_TABLE if row[1] != '3600')})(?!\w))"
+    rf"|{_any_of(re.escape(sign) for sign in _UNITS_BY_SIGN if sign not in ('с', *_UNITS_BY_SIGN['h'][2].split(), *_SPACELESS_SIGNS))}"
+    rf"|{'|'.join(_with_capitals(row[3]) for row in _UNIT_TABLE if row[1] != '3600' and row[3])})(?!\w))"
 )
 _DIGITS_OF_A_TIME = re.compile(
     rf"{_START}(?<![{CURRENCIES}]\d)(?<![{CURRENCIES}]\s\d)(?<!(?:{CURRENCY_CODES})\s\d)"
@@ -735,7 +854,7 @@ _DIGITS_OF_A_TIME = re.compile(
     rf"|\d?(?:\sam\b|{_A_PERIOD})|(?:(?<=[Aa]t\s\d)|(?<=[Uu]m\s\d)|(?<=las\s\d))\d?(?!\w|[.,:]\d|{_NO_TIME}))"
 )
 # Units whose sign can also be a scale, as in "6.87 m".
-_LETTERS_OF_UNITS = {("length", Decimal(1)): "m", ("mass", Decimal(1_000_000)): "t"}
+_LETTERS_OF_UNITS = {("length", Decimal(1)): "m", ("speed", Decimal(3600)): "m", ("mass", Decimal(1_000_000)): "t"}
 # The sizes of the units for each kind of measure.
 _SIZES: dict[str, list[Decimal]] = {}
 for _kind, _size, _, _ in _UNIT_TABLE:
@@ -756,8 +875,11 @@ _PART_OF_COMPOSED = re.compile(r"([\d,]+)(\D*)")
 # A date with two digits for a year from this one on is mostly of the century before.
 _LATE_YEAR = 2030
 # "the mid-90s", "die 90er", "les années 90", and "the 1990s".
-_TENS = re.compile(r"[2-9]0")
-_DECADE = re.compile(r"\b(19|20|)(\d0)(?:(?=(?:s|er)\b)|(?<=\bannées\s\d\d)\b|(?<=\baños\s\d\d)\b)")
+_DECADE_ALONE = re.compile(r"[2-9]0")
+_DECADE = re.compile(
+    r"(?<![\d.,])\b(19|20|)(\d0)(?:(?=(?:s|er|ern|[-‐‑](?:е|х|ые|ых))\b|年代)|(?<=\bannées\s\d\d)\b|(?<=\baños\s\d\d)\b"
+    r"|(?<=\bannées\s\d\d\d\d)\b|(?<=\baños\s\d\d\d\d)\b)"
+)
 # "25/12/26", "25-12-26" and "3.5.98", which are not read as dates.
 _SHORT_DATE = re.compile(r"(?<![\w./-])(\d{1,2})([/.-])(\d{1,2})\2(\d\d)(?![\w/-]|\.\d)")
 _MONTH_NUMBERS = {name.rstrip(".").lower(): number for number, names in enumerate(MONTHS, 1) for name in names}
@@ -786,7 +908,18 @@ _COUNTED = re.compile(
 )
 _YEAR_AFTER = re.compile(r"(?:,\s{0,2}|\s{1,2}|\sdel?\s)([12]\d{3})(?!\d)")
 _YEAR_BEFORE = re.compile(r"(?<![\d.,])([12１２]\d{3})[-–—/－]\Z")
-_WORD_BEHIND = re.compile(r"[ \t\u00a0\u202f\u2009-]{0,3}([^\W\d_])")
+_WORD_BEHIND = re.compile(r"[ \t\u00a0\u202f\u2009-]{0,3}([^\W\d_]+)")
+# Words behind a number that do not say what it counts: "412.3 in 2024", "4.91 im Jahr 2023", "412.3 against 398.1".
+_COUNTS_NOTHING = frozenset(
+    "in for from as at by on against compared versus vs up down over during since until before after while but was were is are"
+    " had has this last next the a an year total respectively"
+    " im für von bei gegenüber auf nach vor seit während war waren ist sind lag lagen wurde wurden statt"
+    " en au aux pour par sur dans contre depuis avant après pendant est était sont étaient soit cette"
+    " para por al frente desde durante antes después fue fueron es son este esta el la"
+    " в за на по от с со против после перед был было были это году".split()
+)
+# In a text that names its scale these do so neither: "4.91 and 2.31", "von 4,91 bis 5,02".
+_JOINS_NUMBERS = frozenset("and or to und oder bis zu et ou à y o a и или до".split())
 _CJK_YEAR = re.compile(r"(?<![〇零一二三四五六七八九])([一二][〇零一二三四五六七八九]{3})年")
 _CJK_DIGITS = str.maketrans("〇零一二三四五六七八九", "00123456789")
 _TWO_YEARS = re.compile(r"(?<![\d.,])([12１２]\d{3})[-–—/－](\d\d)(?![-–/.－]?\d)")  # "2010-11-05" is a day
@@ -817,6 +950,407 @@ _BESIDE = 8
 _YEAR_FIRST = re.compile(r"(?<![\w.])([12]\d{3})\.\s?(\d{1,2})\.\s?(\d{1,2})(?!\d|\.\d)")
 # A day and, shortly after it, a year: a date whose month is written in a language not listed.
 _DAY_AND_YEAR = re.compile(r"(?<!\d)(\d{1,2})(?!\d)[^\d\n]{1,24}(\d{4})(?!\d)")
+
+
+# Words that put something in its place, as in "the nineteenth century" and "der zwanzigste Mai", for each language: those
+# of the first nineteen, those of the tens, what stands in front of a smaller one there, as "twenty" does in "twenty-first",
+# with "_" for a blank, and how they end.
+_ORDINALS_OF_A_LANGUAGE = (
+    (
+        "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth"
+        " sixteenth seventeenth eighteenth nineteenth",
+        "twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth",
+        "twenty[_-] thirty[_-] forty[_-] fifty[_-] sixty[_-] seventy[_-] eighty[_-] ninety[_-]",
+        "",
+    ),
+    (
+        "erst zweit dritt viert fünft sechst siebt acht neunt zehnt elft zwölft dreizehnt vierzehnt fünfzehnt sechzehnt"
+        " siebzehnt achtzehnt neunzehnt",
+        "zwanzigst drei(?:ß|ss)igst vierzigst fünfzigst sechzigst siebzigst achtzigst neunzigst",
+        "",
+        "e[nrsm]?",
+    ),
+    (
+        "premi(?:er|ère) (?:deuxièm|second)e troisième quatrième cinquième sixième septième huitième neuvième dixième onzième"
+        " douzième treizième quatorzième quinzième seizième dix-septième dix-huitième dix-neuvième",
+        "vingtième trentième quarantième cinquantième soixantième",
+        "vingt[_-](?:et[_-])? trente[_-](?:et[_-])? quarante[_-](?:et[_-])? cinquante[_-](?:et[_-])? soixante[_-](?:et[_-])?",
+        "",
+    ),
+    (
+        "primer[oa]? segund[oa] tercer[oa]? cuart[oa] quint[oa] sext[oa] s[ée]ptim[oa] octav[oa] noven[oa] décim[oa]"
+        " (?:undécim|decimoprimer)[oa] (?:duodécim|decimosegund)[oa] decimotercer[oa]? decimocuart[oa] decimoquint[oa]"
+        " decimosext[oa] decimos[ée]ptim[oa] decimoctav[oa] decimonoven[oa]",
+        "vigésim[oa] trigésim[oa] cuadragésim[oa] quincuagésim[oa] sexagésim[oa]",
+        "vigésim[oa]_ trigésim[oa]_",
+        "",
+    ),
+    (
+        "перв втор трет четв[её]рт пят шест седьм восьм девят десят одиннадцат двенадцат тринадцат четырнадцат пятнадцат"
+        " шестнадцат семнадцат восемнадцат девятнадцат",
+        "двадцат тридцат сороков пятидесят шестидесят семидесят восьмидесят девяност",
+        "двадцать_ тридцать_ сорок_ пятьдесят_ шестьдесят_ семьдесят_ восемьдесят_ девяносто_",
+        "(?:[ыио]й|[ая]я|[ое]е|ые|ь[яеию]|ь?[ео]го|ь?[ео]му|ь?им|[ыо]м|ь?ем|ую|ых|ь?их)",
+    ),
+)
+_GERMAN_UNITS = "einund zweiund dreiund vierund fünfund sechsund siebenund achtund neunund".split()
+
+
+def _ordinals() -> dict[int, str]:
+    """The pattern of the words for each place from 1 to 100."""
+    found: dict[int, list[str]] = {}
+    for ones, tens, fronts, ending in _ORDINALS_OF_A_LANGUAGE:
+        units, in_front = ones.split(), [front.replace("_", " ") for front in fronts.split()]
+        for value, word in enumerate(units, 1):
+            found.setdefault(value, []).append(word + ending)
+        for ten, word in enumerate(tens.split(), 2):
+            found.setdefault(ten * 10, []).append(word + ending)
+            for value, unit in enumerate(units[:9], 1):
+                if ten - 2 < len(in_front):
+                    unit = "unième" if unit.startswith("premi") else unit
+                    found.setdefault(ten * 10 + value, []).append(in_front[ten - 2] + unit + ending)
+                elif not fronts:
+                    found.setdefault(ten * 10 + value, []).append(_GERMAN_UNITS[value - 1] + word + ending)
+    found[100] = ["hundredth", "hundertste[nrsm]?", "centième", "centésim[oa]", "сот(?:ый|ая|ое|ого|ой|ую)"]
+    return {value: "|".join(words) for value, words in found.items()}
+
+
+@functools.cache
+def _ordinal_words(*, small: bool = False) -> re.Pattern[str]:
+    """A word that puts something in its place, in a group with the number of that. For a text in ``small`` letters it is
+    faster."""
+    ways = sorted(_ordinals().items(), reverse=True)
+    words = "|".join(f"(?P<n{value}>{words})" for value, words in ways)
+    return re.compile(rf"(?<!\w)(?:{words})(?!\w)", 0 if small else re.IGNORECASE)
+
+
+# Centuries and decades. "The 1800s" are mostly a century, and with two digits a decade can be of any one.
+_CENTURY = r"(?:centur(?:y|ies)\b|Jahrhundert|Jhd?t?s?\b|siècles?\b|век(?:а|е|у|ом|ов|ах|и)?\b|столети|вв?\.)"
+_A_CENTURY = re.compile(rf"{_CENTURY}|\bsiglos?\s")
+_AND_CENTURY = r"-?(?:(?:\s(?:and|or|to|until|und|oder|bis|zum|et|ou|au|и|или|до)\s(?:(?:the|du|le|zum)\s)?|\s?[-–/]\s?|,\s)(?:(?:early|mid|late)[\s-])?"
+_PLACE = r"(?:st|nd|rd|th|\.|er|e|è|ème|ᵉ|-?(?:й|го|м|х|е|ый|ого|ом))"
+_ROMAN = "[IVXХ]{1,6}"  # the last one is the Russian letter
+_NUMBER_OF_CENTURY = re.compile(
+    rf"(?<![\d.,])(?P<digits>\d{{1,2}})(?=(?:{_PLACE}?{_AND_CENTURY}\d{{1,2}}){{0,3}})?{_PLACE}?-?[\s-]{_CENTURY}|\s?(?:[-–~〜～至到]\s?\d{{1,2}}\s?)?世[紀纪])"
+    rf"|\b(?P<roman>{_ROMAN})(?=(?:{_PLACE}?{_AND_CENTURY}{_ROMAN}){{0,3}})?{_PLACE}?-?[\s-]{_CENTURY})"
+    rf"|\b[Ss](?:iglos?|\.)\s(?P<siglo>\d{{1,2}}\b|{_ROMAN}\b)(?:\s?(?:y|al?|[-–])\s?(?P<other_siglo>\d{{1,2}}\b|{_ROMAN}\b))?"
+    r"|(?<![〇零一二三四五六七八九十])(?P<signs>[一二三四五六七八九十]{1,3})(?=世[紀纪])"
+)
+_DECADE_NAMED = re.compile(
+    r"(?<![\d.,])(?P<digits>(?:1\d|20)?\d0)(?=['’]?s\b|er(?:n|[\s-]Jahre\w?)?\b|[-‐‑](?:е|х|ые|ых)\b|年代)"
+    r"|\b(?:années|años)\s['’]?(?P<behind>(?:1\d|20)?\d0)\b"
+)
+_TENS_OF_DECADES = (
+    "twenties|zwanziger|(?:années|ann\\.) vingt|años veinte|двадцатые|двадцатых|二十年代",
+    "thirties|drei(?:ß|ss)iger|années trente|años treinta|тридцатые|тридцатых|三十年代",
+    "forties|vierziger|années quarante|años cuarenta|сороковые|сороковых|四十年代",
+    "fifties|fünfziger|années cinquante|años cincuenta|пятидесятые|пятидесятых|五十年代",
+    "sixties|sechziger|années soixante|años sesenta|шестидесятые|шестидесятых|六十年代",
+    "seventies|siebziger|années soixante-dix|años setenta|семидесятые|семидесятых|七十年代",
+    "eighties|achtziger|années quatre-vingts?|años ochenta|восьмидесятые|восьмидесятых|八十年代",
+    "nineties|neunziger|années quatre-vingt-dix|años noventa|девяностые|девяностых|九十年代",
+)
+_DECADE_IN_WORDS = re.compile(
+    "|".join(rf"(?<![^\W{SPACELESS}])(?P<n{ten}0>{words})(?:n|jahre\w?)?(?![^\W{SPACELESS}]|-dix\b)" for ten, words in enumerate(_TENS_OF_DECADES, 2)),
+    re.IGNORECASE,
+)
+_A_YEAR = re.compile(r"(?<![\d.,])(?:1\d|20)\d\d(?!\d|[.,]\d|(?:s|er)\b)")
+_EARLIER_YEAR = re.compile(r"(?<![\d.,])[1-9]\d\d(?!\d|[.,]\d|\w)")
+_SHORT_YEAR = re.compile(r"(?<!\w)['’](\d\d)(?!\w|['’])")  # "in '86"
+_ROMAN_SIGNS = {"I": 1, "V": 5, "X": 10, "Х": 10, "L": 50, "C": 100}
+_SIGNS_OF_ONES = "一二三四五六七八九"
+
+
+def _roman(written: str) -> int:
+    """The number up to 399 that is written with I, V, X, L and C, or 0 where they make none, as IIX does."""
+    values = [_ROMAN_SIGNS[sign] for sign in written]
+    value = sum(-one if one < other else one for one, other in zip(values, [*values[1:], 0], strict=True))
+    ones = ("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX")
+    tens = [sign.translate({ord("I"): "X", ord("V"): "L", ord("X"): "C"}) for sign in ones]
+    if not 0 < value < 400:
+        return 0
+    return value if "C" * (value // 100) + tens[value // 10 % 10] + ones[value % 10] == written.replace("Х", "X") else 0
+
+
+def _in_signs(written: str) -> int:
+    """The number up to 99 that 十九 or 二十一 is."""
+    tens, ten, ones = written.rpartition("十")
+    values = [_SIGNS_OF_ONES.find(part) + 1 for part in (tens, ones)]
+    if not ten:
+        return values[1] if len(ones) == 1 else 0
+    return (values[0] if tens else 1) * 10 + (values[1] if ones else 0)
+
+
+# The first and the last year of a century or decade, below 100 for a decade without its century.
+_Years = tuple[int, int]
+
+
+def _century(number: int) -> _Years | None:
+    """1900 can be of the 19th century and of the 20th."""
+    return (number * 100 - 100, number * 100) if 1 <= number <= 21 else None
+
+
+def _decade(digits: str) -> _Years:
+    first = int(digits)
+    return first, first + (99 if len(digits) == 4 and digits[2:] == "00" else 9)
+
+
+def _periods_named(text: str) -> Iterator[tuple[int, int, _Years]]:
+    """The centuries and decades that a text names with digits, each with the place of these."""
+    for match in _NUMBER_OF_CENTURY.finditer(text):
+        for group in ("digits", "siglo", "other_siglo"):
+            if match[group] is not None and match[group].isdecimal() and (years := _century(int(match[group]))) is not None:
+                yield *match.span(group), years
+    for match in _DECADE_NAMED.finditer(text):
+        group = "digits" if match["digits"] is not None else "behind"
+        yield *match.span(group), _decade(_in_ascii(match[group]))
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class _Period:
+    """A year, decade or century of a text with its place. A year is not ``certain`` if the word behind it may say what the number
+    counts, as in "1850 inhabitants", and one of the time before Christ is ``early``."""
+
+    start: int
+    end: int
+    years: _Years
+    certain: bool = True
+    early: bool = False
+
+
+# Words that make a number a year: "1876 году", "1876 г.".
+_IS_A_YEAR = re.compile(r"\s?(?:年|г(?:г|од\w{0,2})?\b)")
+# Behind a year, but not behind an amount, stand also these: "built in 1876 there", "1876 die Stadt".
+_BEHIND_A_YEAR = _COUNTS_NOTHING | _JOINS_NUMBERS | frozenset(
+    "there here then when where again also only already still through under near with within without because although however so not no"
+    " he she it they we who which whose his her its their"
+    " mit dort hier dann als wo auch nur wieder schon noch nicht kein keine er sie es wir die der das dem den des ein eine einen sein seine ihr ihre"
+    " avec là ici alors quand où il elle ils elles nous on qui que le les un une des du de son sa ses leur"
+    " con allí aquí entonces cuando donde los las un una unos se su sus no que quien del de"
+    " там здесь тогда когда где также только снова уже ещё он она оно они не его её их который которая".split()
+)
+# In front of a year, but not in front of an amount: "since 1876", "founded 1876". Left out are "about", "from", "by" and the
+# like, which stand before both, and a bracket.
+_A_YEAR_FOLLOWS = re.compile(
+    r"\b(?:in|since|until|till|during|years?|early|late|mid|spring|summer|autumn|winter|built|founded|born|died|established|opened|erected|completed|dat(?:es|ing|ed)\sfrom|dates\sback\sto"
+    r"|anno|jahr(?:e|en)?|seit|frühjahr|frühling|sommer|herbst|ende|anfang|mitte|wurden?|waren?|ist|sind|starb(?:en)?|geboren|gestorben|gegründet|erbaut|gebaut|errichtet|eröffnet"
+    r"|en|depuis|dès|année|an|printemps|été|automne|hiver|fondée?|construite?|née?|morte?|date\sde|año|primavera|verano|otoño|invierno|nacid[oa]|fundad[oa]|construid[oa]"
+    r"|в|во|году|года|начале|конце|весной|летом|осенью|зимой):?\s\Z",
+    re.IGNORECASE,
+)
+_VERB_FOLLOWS = re.compile(r"\b(?:wurden?|waren?|ist|sind)\s\Z")  # "wurde 1893 gebaut"
+# What stands between a year or century and the words for the time before Christ: "the 5th century BC", "490 oder 480 v. Chr.".
+_ENDING = r"(?:th|st|nd|rd|er|e|ème|s)?\b"
+_TO_BEFORE_CHRIST = (
+    rf"(?:\.?\s?(?:[-–—/]|(?:\d{{1,4}}|[ivx]{{1,5}}){_ENDING}|(?:and|or|to|und|oder|bis|et|ou|y|o|a|и|или|по|century|centuries|jahrhunderts?|jahren?|jh|siècles?"
+    r"|siglos?|век\w{0,3}|вв?|год\w{0,2}|гг?)\b))"
+)
+_BEFORE_CHRIST = re.compile(
+    rf"{_ENDING}(?:{_TO_BEFORE_CHRIST}{{1,5}}\.?)?\s?(?:\bbce?\b|\bb\.\s?c\.|\bv\.\s?(?:chr\b|u\.\s?z)|\bvor\schristus|\bav(?:ant|\.)\s?j(?:ésus|\.)?[\s-]{{0,2}}c"
+    r"|\ba\.\s?(?:de\s)?c\.|\bantes\sde\scristo|\bдо\s(?:н\.\s?э|нашей\sэры))",
+    re.IGNORECASE,
+)
+_BEFORE_CHRIST_IN_SIGNS = re.compile(r"(?:紀元前|公元前|前)\s?\Z")
+
+
+def _is_early(text: str, start: int, end: int) -> bool:
+    """Whether a year or century is one before Christ."""
+    return _BEFORE_CHRIST.match(text, end) is not None or _BEFORE_CHRIST_IN_SIGNS.search(text, max(0, start - 4), start) is not None
+
+
+def _year_at(match: re.Match[str]) -> _Period | None:
+    """The year that three or four digits are, or nothing if they are an amount: "1520 metres", "$1850". With three digits it
+    needs a word for a time in front."""
+    text, start, end = match.string, match.start(), match.end()
+    early = _is_early(text, start, end)
+    certain = early or _IS_A_YEAR.match(text, end) is not None
+    if not certain:
+        if _MEASURE.match(text, end) or _CURRENCY_BEHIND.match(text, end) or _AFTER_CURRENCY.search(text, max(0, start - 5), start):
+            return None
+        behind = _WORD_BEHIND.match(text, end)
+        certain = _names_a_time(text, start) and (behind is None or behind[1].casefold() in _BEHIND_A_YEAR)
+        certain = certain or (behind is not None and behind[1].islower() and _VERB_FOLLOWS.search(text, max(0, start - 8), start) is not None)
+    return _Period(start, end, (int(match.group()),) * 2, certain, early) if certain or end - start == 4 else None
+
+
+def _names_a_time(text: str, end: int) -> bool:
+    """Whether what stands in front of a number makes it a year: "since", "founded in", "May"."""
+    if _A_YEAR_FOLLOWS.search(text, max(0, end - 24), end) is not None:
+        return True
+    return any(month.end() >= end - 2 for month in _MONTH_NAME.finditer(text, max(0, end - 14), end))
+
+
+def _periods_in(text: str) -> list[_Period]:
+    """The years, decades and centuries of a text, also those with Roman numerals and in words, in the order of their places."""
+    found = [year for form in (_A_YEAR, _EARLIER_YEAR) for match in form.finditer(text) if (year := _year_at(match)) is not None]
+    found += [_Period(*match.span(), (int(match[1]),) * 2) for match in _SHORT_YEAR.finditer(text)]
+    found += [_Period(*match.span(1), (int(match[1].translate(_CJK_DIGITS)),) * 2) for match in _CJK_YEAR.finditer(text)]
+    found += [_Period(start, end, years) for start, end, years in _periods_named(text)]
+    for match in _NUMBER_OF_CENTURY.finditer(text):
+        for group in ("roman", "siglo", "other_siglo"):
+            if match[group] and not match[group].isdecimal() and (years := _century(_roman(match[group]))) is not None:
+                found.append(_Period(*match.span(group), years))
+        if match["signs"] and (years := _century(_in_signs(match["signs"]))) is not None:
+            found.append(_Period(*match.span("signs"), years))
+    for match in _DECADE_IN_WORDS.finditer(text):
+        found.append(_Period(*match.span(), _decade(match.lastgroup[1:])))
+    if _A_CENTURY.search(text) is not None:
+        for match in _centuries_in_words().finditer(text):
+            words = [(word.start(), word.end(), int(word.lastgroup[1:])) for word in _ordinal_words().finditer(match.group())]
+            if match["siglo"] and match["siglo"].casefold() in _SIGLOS:
+                words = [(match.start("siglo") - match.start(), len(match.group()), _SIGLOS.index(match["siglo"].casefold()) + 4)]
+            for start, end, number in words:
+                if (years := _century(number)) is not None:
+                    found.append(_Period(match.start() + start, match.start() + end, years))
+    return sorted(replace(period, early=_is_early(text, period.start, period.end)) if period.years[1] > period.years[0] else period for period in found)
+
+
+# Spanish counts its centuries with the words for numbers from the fourth one on.
+_SIGLOS = (
+    "cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte"
+    " veintiuno"
+).split()
+
+
+@functools.cache
+def _centuries_in_words() -> re.Pattern[str]:
+    word = "|".join(words for value, words in sorted(_ordinals().items(), reverse=True) if value <= 21)
+    return re.compile(
+        rf"(?<!\w)(?:{word})(?:-?\s(?:and|or|to|und|oder|bis|et|ou|и|или)\s(?:(?:the|du|le|zum)\s)?(?:(?:early|mid|late)[\s-])?(?:{word}))?[\s-]{_CENTURY}"
+        r"|\bsiglos?\s(?P<siglo>\w+)",
+        re.IGNORECASE,
+    )
+
+
+@functools.lru_cache(maxsize=16)
+def _years_named(text: str) -> dict[int, tuple[_Years, tuple[int, int] | None, bool]]:
+    """The centuries and decades that a text names with digits, by their places, each with the part of it that is named."""
+    plain = _plain(text)
+    return {
+        start: (years, _part_named(plain, start, end), _is_early(plain, start, end)) for start, end, years in _periods_named(plain)
+    }
+
+
+def _with_unit_of_years(number: Number, text: str) -> Number:
+    """A number of ``text`` with years as its unit, if it is a length of time such as "50年" and no year."""
+    if number.unit is None and number.kind == "number" and number.value < 1000 and text[number.end : number.end + 1] == "年":
+        return number if text[number.end + 1 : number.end + 2] in ("代", "级", "級") else replace(number, unit=("months", Decimal(12)))
+    return number
+
+
+def _with_years(number: Number, text: str) -> Number:
+    """A number of ``text`` with the years that it names, if it is the number of a century or decade."""
+    named = _years_named(text).get(number.start) if number.kind == "number" else None
+    if named is None:
+        return number
+    years, part, early = named
+    return _NumberOfYears(
+        number.text, number.start, number.end, number.kind, number.value, number.others, number.places, number.firm, number.mark,
+        unit=number.unit if number.unit is not None and number.unit[0] == "time" else None, times=number.times, seconds=number.seconds, decimal=number.decimal, years=years, part=part, early=early,
+    )  # fmt: skip
+
+
+_TURN = (-10, 10)
+# Which part of a decade or century a word in front of it names, from where to where in hundredths of it: "early 19th century",
+# "Ende der 1990er Jahre", and in Chinese and Japanese behind it. The first ones have an exact end.
+_PARTS_OF_A_PERIOD = (
+    ((0, 50), r"first\shalf|erste\w?\shälfte|première\smoitié|primera\smitad|перв\w+\sполовин\w+", "前半|上半"),
+    ((50, 100), r"(?:second|latter)\shalf|zweite\w?\shälfte|(?:seconde|deuxième)\smoitié|segunda\smitad|втор\w+\sполовин\w+", "後半|后半|下半"),
+    ((0, 25), r"first\squarter|erste\w?\sviertel|premier\squart|primer\scuarto|перв\w+\sчетверт\w+", ""),
+    ((25, 50), r"second\squarter|zweite\w?\sviertel|deuxième\squart|segundo\scuarto|втор\w+\sчетверт\w+", ""),
+    ((50, 75), r"third\squarter|dritte\w?\sviertel|troisième\squart|tercer\scuarto|трет\w+\sчетверт\w+", ""),
+    ((75, 100), r"(?:last|final|fourth)\squarter|(?:letzte|vierte)\w?\sviertel|(?:dernier|quatrième)\squart|último\scuarto|последн\w+\sчетверт\w+", ""),
+    ((0, 34), r"first\sthird|erste\w?\sdrittel|premier\stiers|primer\stercio|перв\w+\sтрет\w+", ""),
+    ((33, 67), r"(?:second|middle)\sthird|(?:zweite|mittlere)\w?\sdrittel|deuxième\stiers|segundo\stercio|втор\w+\sтрет\w+", ""),
+    ((66, 100), r"(?:last|final)\sthird|letzte\w?\sdrittel|dernier\stiers|último\stercio|последн\w+\sтрет\w+", ""),
+    ((0, 35), r"first\s(?:decades?|years)|early|beginnings?|start|opening|dawn|anfang|beginn|früh\w*|début|principios|comienzos|inicios|начал\w*|ранн\w*", "初頭|初期|初め|初|前期"),
+    ((30, 70), r"mid|middle|mitte|milieu|mediados|середин\w*", "中頃|中期|半ば|中葉|中叶"),
+    ((65, 100), r"(?:last|final)\s(?:decades?|years)|late|later|end|close|closing|ende|ausgang|spät\w*|fin|finales|fines|кон(?:ец|ц\w*)|поздн\w*", "末|後期|后期"),
+    (_TURN, r"turn|wende|tournant|рубеж\w*", ""),
+)  # fmt: skip
+_EXACT_PARTS = frozenset(part for part, *_ in _PARTS_OF_A_PERIOD[:9])
+_TO_A_PERIOD = r"[\s-]{1,2}(?:(?:of|the|der|des|den|dem|du|de|la|le|les|los|las|del|el|siglo|années|años|years|decades?|century|jahre|jahrzehnte|décennies|décadas?|годы|десятилетия)\s){0,4}['’]?\Z"
+_PART_IN_FRONT = re.compile(
+    rf"\b(?:{'|'.join(f'(?P<p{place}>{words})' for place, (_, words, _) in enumerate(_PARTS_OF_A_PERIOD))}){_TO_A_PERIOD}", re.IGNORECASE
+)
+_PART_BEHIND_SIGNS = re.compile(
+    rf"(?:年代|世[紀纪])の?(?:{'|'.join(f'(?P<p{place}>{signs})' for place, (_, _, signs) in enumerate(_PARTS_OF_A_PERIOD) if signs)})"
+)
+
+
+# The end of the first and the start of the second one: "the turn of the 19th and 20th centuries".
+_TURN_OF_TWO = re.compile(
+    r"\b(?:turn|wende|tournant|рубеж\w*)\s(?:(?:of|the|vom|des|der|du)\s){0,2}(?P<one>\d{1,2}|[IVXХ]{1,6})(?:st|nd|rd|th|\.|er|e|-?(?:го|й))?"
+    r"\s?(?:and|to|und|zum|et|и|[-–/])\s?(?:(?:the|zum|du|des)\s)?(?P<other>\d{1,2}(?!\d)|[IVXХ]{1,6})",
+    re.IGNORECASE,
+)
+
+
+def _part_named(text: str, start: int, end: int) -> tuple[int, int] | None:
+    """Which part of the decade or century at a place a text names, in hundredths of it."""
+    two = _TURN_OF_TWO.search(text, max(0, start - 48), end + 32)
+    if two is not None and start in (two.start("one"), two.start("other")):
+        return (90, 110) if start == two.start("one") else (-10, 9)
+    found = _PART_IN_FRONT.search(text, max(0, start - 48), start) or _PART_BEHIND_SIGNS.match(text, end)
+    return None if found is None else _PARTS_OF_A_PERIOD[int(found.lastgroup[1:])][0]
+
+
+def _have_common(one: tuple[int, int], other: tuple[int, int]) -> bool:
+    return one[0] < other[1] and other[0] < one[1]
+
+
+def _names_part_before(text: str, start: int, part: tuple[int, int]) -> bool:
+    """Whether a text names such a part further in front of a century: "founded in the early and rebuilt in the late 19th"."""
+    front = text[max(0, start - 80) : start]
+    return any(_have_common(other, part) and re.search(rf"\b(?:{words})\b", front, re.IGNORECASE) for other, words, _ in _PARTS_OF_A_PERIOD)
+
+
+def _from_the_start(part: tuple[int, int], period: _Period) -> tuple[int, int]:
+    """A part of a century or decade with the lower years first: those before Christ count backwards."""
+    return (100 - part[1], 100 - part[0]) if period.early else part
+
+
+def _ends_a_part(year: int, period: _Period, part: tuple[int, int] | None) -> bool:
+    """Whether a year is the first or the last one of a decade or century, or of the exact part of it that a text names, or in
+    the middle for "the mid-seventies". 1990 also ends the 1980s."""
+    (first, last), size = period.years, period.years[1] - period.years[0]
+    since = (year - first) % 100 if last < 100 else year - first
+    limits = (0, 1, size, size + (size == 9))
+    if part is None:
+        return since in limits
+    ends = part if part in _EXACT_PARTS else (50,) if part == (30, 70) else ()
+    low, high = _from_the_start(part, period)
+    if since in limits and (part == _TURN or size * low - 100 <= since * 100 <= size * high + 100):
+        return True
+    return any(since in (end, end + 1) for end in ends) if size > 9 else since == 5 and 50 in ends
+
+
+def _compare_years(wanted: _Years, seen: _Period, part: tuple[int, int] | None = None) -> str | None:
+    """How a century or decade of a claim, or a part of it, relates to a year, a decade or a century of its evidence."""
+    (first, last), (start, end) = wanted, seen.years
+    if wanted == seen.years:
+        return SAME
+    size, short = last - first, last < 100 or end < 100  # a decade without its century is one of any
+    if short:
+        first, last, start, end = (year % 100 for year in (first, last, start, end))
+        if size > 9 or not first <= start <= end <= last:
+            return UNCLEAR if size > 9 >= end - start else None
+    if end - start > size + 1:
+        return None
+    # Twice the middle of the evidence, which lies in the period, in the part of it that is named, or close to that.
+    middle, (low, high) = start + end, _from_the_start(part or (0, 100), seen)
+    low, high = first * 2 + size * low // 50, first * 2 + size * high // 50 + (part is not None)
+    if not low <= middle <= high:
+        if part == _TURN and first * 2 + size * 9 // 5 <= middle <= first * 2 + size * 11 // 5:
+            return UNCLEAR  # "the turn of the 19th century" can be the one to the 20th
+        near = 0 if part in _EXACT_PARTS else size // 3
+        return UNCLEAR if part is not None and low - near <= middle <= high + near else None
+    if short or not seen.certain or end - start > 9:
+        return UNCLEAR
+    # 1900 can be of either century, and "the 1800s" for 1876 only if they are no decade.
+    if first % 100 == 0 and ((size == 99 and start > first + 9) or (size > 9 and part is None and start in (first, last))):
+        return UNCLEAR
+    return ROUNDED
 
 
 # An hour, a minute and a second, if one is written.
@@ -858,6 +1392,19 @@ class Number:
     seconds: Decimal | int | None = None
     decimal: str | None = None
     listed: bool | None = False
+
+
+@dataclass(frozen=True, slots=True)
+class _NumberOfYears(Number):
+    """The number of a century or a decade: the 19 of "19th century" and the 1990 of "the 1990s".
+
+    ``years`` are the first and the last one that it names, below 100 for a decade without its century, ``part`` is the part of
+    them in hundredths, as in "the early 19th century", and ``early`` says that they are before Christ.
+    """
+
+    years: _Years = (0, 0)
+    part: tuple[int, int] | None = None
+    early: bool = False
 
 
 # --------------------------------------------------------------------------- reading
@@ -1082,13 +1629,42 @@ _NAMED_SCALE = re.compile(
 )
 
 
+# A text without any of these names no scale, which is seen faster than by looking for one.
+_OF_SCALES = (
+    *("thous", "mill", "bill", "trill", "tausend", "tsd", "mio", "mln", "mrd", "bln", "bn", "mil", "mille", "тыс", "мил", "млн", "млрд", "трил", "трлн"),
+    *(f"{before}000" for before in " ('’" + CURRENCIES), *_LARGE_SIGNS,
+)  # fmt: skip
+
+
 def _scales_named(text: str) -> frozenset[int]:
     """The scales, as powers of ten, that a text names for its numbers without one."""
     found = set()
+    small = text.lower()
+    if not any(part in small for part in _OF_SCALES) and _NEAR_CURRENCY.search(text) is None:
+        return frozenset()
     for match in _NAMED_SCALE.finditer(text):
         name = (match[match.lastgroup or 0]).casefold()
         found.add(3 if match["thousands"] else _SCALES_OF_TABLES.get(name) or OPEN_SCALES.get(name))
     return frozenset(found - {None})
+
+
+# "7.784.157 TEUR" and "T€ 68.982".
+_THOUSANDS_OF_EUROS = r"(?:T\s?€|T\s?EUR|[kK]€|KEUR|TCHF|TUSD)"
+_THOUSANDS_BEHIND, _THOUSANDS_BEFORE, _THOUSANDS_NAMED = (
+    re.compile(rf"\s?{_THOUSANDS_OF_EUROS}(?!\w)"),
+    re.compile(rf"(?<!\w){_THOUSANDS_OF_EUROS}\s?\Z"),
+    re.compile(rf"(?<![^\W\d_]){_THOUSANDS_OF_EUROS}(?!\w)"),
+)
+
+
+def _in_thousands(number: Number, text: str) -> Number | None:
+    """An amount that ``text`` gives in thousands of euros, in full."""
+    if number.kind != "number" or number.bare:
+        return None
+    behind = _THOUSANDS_BEHIND.match(text, number.end)
+    if behind is None and _THOUSANDS_BEFORE.search(text, max(0, number.start - 7), number.start) is None:
+        return None
+    return replace(_times(number, 3), mark="")
 
 
 def _times(number: Number, shift: int) -> Number:
@@ -1270,7 +1846,7 @@ def _unit_behind(match: re.Match[str]) -> tuple[str, Decimal] | None:
 @functools.lru_cache(maxsize=1024)
 def _unit_of(written: str) -> tuple[str, Decimal]:
     row = _UNITS_BY_SIGN.get(written) or next(
-        row for row in _UNIT_TABLE if re.fullmatch(row[3], written, re.IGNORECASE) is not None
+        row for row in _UNIT_TABLE if row[3] and re.fullmatch(row[3], written, re.IGNORECASE) is not None
     )
     return row[0], Decimal(row[1])
 
@@ -1280,10 +1856,10 @@ def _before_unit(kind: str, size: Decimal) -> re.Pattern[str]:
     """The last sign of a number, perhaps with a scale word or the rest of a range behind it, in front of a unit."""
     index = _SIZES[kind].index(size)
     row = [row for row in _UNIT_TABLE if row[0] == kind.removesuffix(" by 1024")][index]
-    unit = rf"(?:{_any_of(row[2].split())}|{_with_capitals(row[3])})"
+    unit = rf"(?:{'|'.join(filter(None, (_any_of(map(re.escape, row[2].split())), _with_capitals(row[3]))))})"
     return re.compile(
         rf"[\d{_FRACTIONS}⁰¹²³⁴⁵⁶⁷⁸⁹](?![\d{_FRACTIONS}⁰¹²³⁴⁵⁶⁷⁸⁹])"
-        rf"(?=[\s-]?{unit}|\s[^\W\d_]{{2,12}}\.?\s{unit}|{_RANGE}\d[\d.,]*[\s-]?{unit})"
+        rf"(?=[\s-]?{unit}|\s[^\W\d_]{{2,12}}\.?\s{unit}|{_RANGE}\d[\d.,]*[\s-]?{unit}|(?:{_BY}\d[\d.,]*){{1,2}}[\s-]?{unit})"
     )
 
 
@@ -1823,13 +2399,13 @@ def _numbers_of(match: re.Match[str], decimal: str | None, row: bool, *, money: 
             mark, others = f"^{power}", [*others, _ARITHMETIC.power(value, power)]
     if unit in POINT_WORDS:
         kind, end = "points", match.end()
-    elif unit in PERCENT_WORDS or unit in (*PERCENT_SIGNS, "‰"):
-        kind, end, shift = "percent", match.end(), shift - (unit == "‰")
+    elif unit in PERCENT_WORDS or unit in (*PERCENT_SIGNS, "‰", *_PER_MILLE_WORDS):
+        kind, end, shift = "percent", match.end(), shift - (unit == "‰" or unit in _PER_MILLE_WORDS)
     elif unit in BASIS_POINTS:
         kind, end, shift, others = "points", match.end(), shift - 2, [*others, value]
     elif money == _THOUSANDS_OF_MONEY:
         mark = THOUSANDS
-        others = [*others, *(value.scaleb(scale, _ARITHMETIC) for scale in (3, OPEN_SCALES[unit]))]
+        others = [*others, *(one.scaleb(scale, _ARITHMETIC) for one in (value, *others) for scale in (3, OPEN_SCALES[unit]))]
     elif unit in SCALE_WORDS or money:
         shift = shift + (OPEN_SCALES[unit] if money else SCALE_WORDS[unit])
         end, bare = match.end(), [*others, value]
@@ -1957,6 +2533,10 @@ def _compare_readings(wanted: Number, seen: Number) -> str | None:
         return UNCLEAR
     if wanted.kind == seen.kind == "number" and wanted.firm and seen.firm and _rounds_by_letter(wanted, seen):
         return UNCLEAR
+    if wanted.kind == seen.kind and wanted.firm and (fraction := _as_fraction(seen)) is not None:
+        # "940.3 million" for "940,277 Mio.", and 1.25 kg for "1,249 kg", but not 1.2 or 12 for "12,345"
+        if (seen.bare or (seen.unit and _has_fraction(wanted))) and any(rounds_to(fraction, short.value, short.places) for short in (wanted, _as_whole(wanted)) if short is not None):
+            return UNCLEAR
     if (unscaled := _unscaled(wanted)) is not None and seen.kind == "number" and seen.firm:
         # "1,3 Millionen" for "zwischen 1,25 und 30 Millionen"
         if seen.text[-1].isdecimal() and not seen.mark and rounds_to(seen.value, unscaled.value, unscaled.places):
@@ -2019,6 +2599,16 @@ def _is_open_point(number: Number) -> bool:
 def _as_whole(number: Number) -> Number | None:
     """A number such as ``1.500`` read as 1500."""
     return replace(number, value=number.swapped[0], places=number.swapped[1]) if _is_open_point(number) else None
+
+
+def _has_fraction(number: Number) -> bool:
+    """Whether a number is written with decimals, also in front of a scale word."""
+    return number.places > 0 or _unscaled(number) is not None
+
+
+def _as_fraction(number: Number) -> Decimal | None:
+    """A number such as ``1,250`` read with a decimal comma, in a text that does not show whether it is 1.25 or 1250."""
+    return number.swapped[0] if number.firm and number.swapped is not None and not _is_open_point(number) else None
 
 
 def _by_open_scale(wanted: Number) -> Number | None:
@@ -2104,36 +2694,92 @@ def _measures(number: Number) -> list[tuple[str, Decimal, Decimal, int | None]]:
     if number.unit is None or number.kind != "number":
         return []
     kind, size = number.unit
-    sizes = (
-        [(kind, size)] if kind != "data" else [(kind, size), ("data by 1024", Decimal(1024 ** (size.adjusted() // 3)))]
-    )
+    sizes = [(kind, size)]
+    if kind == "data":
+        sizes.append(("data by 1024", Decimal(1024 ** (size.adjusted() // 3))))
+    elif number.unit in _OTHER_SIZE:
+        sizes.append(_OTHER_SIZE[number.unit])
     ways = [(number.value, number.places), *([number.swapped] if number.swapped else [])]
-    return [(kind, size, value.copy_abs(), places) for kind, size in sizes for value, places in ways]
+    return [(kind, size, _size_of(value, kind), places) for kind, size in sizes for value, places in ways]
+
+
+def _size_of(value: Decimal, kind: str) -> Decimal:
+    """A number as an amount: without its sign, which only degrees keep."""
+    return value if kind in _DEGREES else value.copy_abs()
 
 
 def _amount(size: Decimal, value: Decimal) -> Decimal:
     return _ARITHMETIC.multiply(value, size or Decimal(1))
 
 
-def _amounts_meant(wanted: Number) -> list[tuple[str, Decimal, Decimal, Decimal]]:
-    """The measures of a number of a claim, each with the smallest and the largest amount that rounds to it."""
-    return [
-        (
-            kind,
-            size,
-            *(_amount(size, end) for end in ((value, value) if places is None else _rounding_range(value, places))),
-        )
-        for kind, size, value, places in _measures(wanted)
-    ]
+# Degrees have a zero of their own, and a month has 28 to 31 days.
+_DEGREES = ("celsius", "fahrenheit")
+_DAYS_OF_A_MONTH, _SECONDS_OF_A_DAY = Decimal("30.4375"), Decimal(86_400)
+
+
+def _in_other_kinds(kind: str, low: Decimal, high: Decimal) -> Iterator[tuple[str, Decimal, Decimal]]:
+    """The kinds of units that measure the same in another way, each with what a range of amounts is there."""
+    do = _ARITHMETIC
+    if kind == "months":
+        first, last = (do.multiply(end, _DAYS_OF_A_MONTH) for end in (low, high))
+        first = do.max(do.subtract(first, 3), do.multiply(first, Decimal("0.9")))
+        last = do.min(do.add(last, Decimal("1.5")), do.multiply(last, Decimal("1.05")))
+        yield "time", do.multiply(first, _SECONDS_OF_A_DAY), do.multiply(last, _SECONDS_OF_A_DAY)
+    elif kind == "time":
+        first, last = (do.divide(end, _SECONDS_OF_A_DAY) for end in (low, high))
+        yield "months", do.divide(do.subtract(first, Decimal("1.5")), _DAYS_OF_A_MONTH), do.divide(do.add(last, 3), _DAYS_OF_A_MONTH)
+    elif kind == "celsius":
+        first, last = (do.multiply(end, Decimal("1.8")) for end in (low, high))
+        yield "fahrenheit", do.add(first, 32), do.add(last, 32)
+    elif kind == "fahrenheit":
+        yield "celsius", *(do.divide(do.subtract(end, 32), Decimal("1.8")) for end in (low, high))
+
+
+def _about(value: Decimal, places: int | None) -> tuple[Decimal, Decimal]:
+    """The smallest and the largest number that a rounded one stands for where units of two systems meet: 50 km are also 30
+    miles, and 90 cm 3 feet. So round a number as 50, 75 and 90 is may be 5 % off."""
+    low, high = (value, value) if places is None else _rounding_range(value, places)
+    whole = 0 if places is None else _written_whole(value, places)
+    if whole < 10 or whole % 5:
+        return low, high
+    do, twenty = _ARITHMETIC, _ARITHMETIC.multiply(value, 20)
+    return do.min(low, do.divide(twenty, 21)), do.max(high, do.divide(twenty, 19))
+
+
+def _ranges_meant(wanted: Number, *, own: bool = False) -> Iterator[tuple[str, Decimal, Decimal, Decimal]]:
+    """Each kind of unit and its size in which a number can be the amount of a claim, with the smallest and the largest one.
+
+    The unit of the claim is one of them only with ``own``.
+    """
+    for kind, size, value, places in _measures(wanted):
+        near, about = ((value, value) if places is None else _rounding_range(value, places)), _about(value, places)
+        for unit in _sizes_of(kind):
+            foreign = ((kind, unit) in _IMPERIAL) != ((kind, size) in _IMPERIAL)
+            if unit != size or own:
+                yield kind, unit, *(_in_unit(unit, _amount(size, end)) for end in (about if foreign else near))
+            if (other := _OTHER_SIZE.get((kind, unit))) is not None:
+                yield kind, unit, *(_in_unit(other[1], _amount(size, end)) for end in about)
+        for other, *ends in _in_other_kinds(kind, *(_amount(size, end) for end in near)):
+            for unit in _sizes_of(other):
+                yield other, unit, *(_in_unit(unit, end) for end in ends)
+
+
+def _sizes_of(kind: str) -> tuple[Decimal, ...]:
+    """The sizes of the units of a kind. Lengths of time such as "1 h 30 min" have one of their own."""
+    return *_SIZES[kind], *([Decimal(0)] if kind == "time" else [])
+
+
+def _in_unit(unit: Decimal, amount: Decimal) -> Decimal:
+    return _ARITHMETIC.divide(amount, unit or Decimal(1))
 
 
 def _may_be_one_amount(wanted: Number, seen: Number) -> bool:
     """Whether two numbers can be one amount in different units, that of the claim perhaps rounded."""
-    theirs = [(kind, size, _amount(size, value)) for kind, size, value, _ in _measures(seen)]
+    theirs = [(kind, size, value) for kind, size, value, _ in _measures(seen)]
     return bool(theirs) and any(
-        kind == other and size != other_size and low <= amount <= high
-        for kind, size, low, high in _amounts_meant(wanted)
-        for other, other_size, amount in theirs
+        (kind, size) == (other, unit) and low <= value <= high
+        for kind, size, low, high in _ranges_meant(wanted)
+        for other, unit, value in theirs
     )
 
 
@@ -2396,6 +3042,7 @@ class NumberIndex:
         self._names: tuple[str, set[str]] | None = None
         self._unnamed: dict[tuple[int, int], re.Match[str]] | None = None
         self._decades: dict[tuple[int, int], tuple[int, int]] | None = None
+        self._periods: list[_Period] | None = None
         self._short_dates: dict[tuple[int, ...], tuple[int, int]] | None = None
         self._perhaps: dict[tuple[int | None, ...], tuple[int, int]] | None = None
         self._in_lengths: set[int] = set()
@@ -2540,13 +3187,17 @@ class NumberIndex:
         ``same`` is closer than ``rounded``, and that than ``unclear``. A number word counts like digits. ``named`` comes
         last: the digits stand in the text only in a name, an address or a marker.
         """
+        years = (wanted.years, wanted.part, wanted.early) if type(wanted) is _NumberOfYears else None
         key = (
             *(wanted.text, wanted.kind, wanted.value, wanted.others, wanted.places, wanted.firm, wanted.mark),
             *(wanted.swapped, wanted.fields, wanted.unit, wanted.times, wanted.seconds, wanted.listed, wanted.decimal),
+            years,
         )
         if key not in self._known:
             found = self._moment(wanted) if wanted.kind in ("date", "time") else self._closest(wanted)
-            if wanted.kind == "number" and (word := self._word(wanted.value)) is not None:
+            if years is not None and (found is None or found[0] != SAME or (wanted.part is not None and self._names_another_part(wanted))):
+                found = self._in_years(wanted)  # 1989 rounds to 1990, but is not in the 1990s
+            if wanted.kind == "number" and years is None and (word := self._word(wanted.value)) is not None:
                 # "2.4 m" and "10²" are not what a word says.
                 relation = UNCLEAR if wanted.mark else word[0]
                 if found is None or (relation == SAME and found[0] != SAME):
@@ -2561,7 +3212,7 @@ class NumberIndex:
                 found = UNCLEAR, place
             if found is None and (place := self._in_short_date(wanted)) is not None:
                 found = UNCLEAR, place
-            if found is None and (place := self._in_decade(wanted)) is not None:
+            if found is None and (place := self._in_decade(wanted) or self._at_a_turn(wanted)) is not None:
                 found = UNCLEAR, place
             if wanted.kind == "number" and found is None and (name := self._name(wanted)) is not None:
                 found = NAMED, name
@@ -2585,7 +3236,7 @@ class NumberIndex:
         elif wanted.kind == "number" and wanted.firm and not wanted.mark and wanted.value in self._moments.by_hour:
             moment = self._moments.by_hour[int(wanted.value)]
             places.append((moment.start, moment.end))
-        for kind, size, low, high in _amounts_meant(wanted):
+        for kind, size, low, high in _ranges_meant(wanted):
             places += self._amounts_between(kind, size, low, high)
         return min(places, default=None)
 
@@ -2607,10 +3258,102 @@ class NumberIndex:
                         self._short_dates.setdefault(part, match.span())
         return self._short_dates.get((year % 100, *sorted(part for part in rest if part is not None)))
 
+    def _named_periods(self) -> list[_Period]:
+        if self._periods is None:
+            self._periods = _periods_in(self.text)
+        return self._periods
+
+    def _part_of(self, period: _Period) -> tuple[int, int] | None:
+        """The part of a decade or century that the text names."""
+        return None if period.years[0] == period.years[1] else _part_named(self.text, period.start, period.end)
+
+    def _has_other_part(self, period: _Period, wanted: tuple[int, int] | None) -> bool:
+        """Whether the text names another part of a decade or century than a claim: "early" for "late"."""
+        part = None if wanted is None else self._part_of(period)
+        return part is not None and not _have_common(part, wanted) and not _names_part_before(self.text, period.start, wanted)
+
+    def _names_another_part(self, wanted: _NumberOfYears) -> bool:
+        """Whether the text names the century or decade of a claim only with other parts than this."""
+        same = [period for period in self._named_periods() if period.years == wanted.years]
+        return bool(same) and all(self._has_other_part(period, wanted.part) for period in same)
+
+    def _is_elsewhere(self, period: _Period, wanted: _Years, part: tuple[int, int] | None, early: bool) -> bool:
+        """Whether a year, decade or century of the text, or the part of it that is named, has no year in common with a wanted
+        one."""
+        if _compare_years(wanted, period, part) is not None:
+            return False
+        (first, last), (start, end) = wanted, period.years
+        if period.early != early or start == end:
+            return True
+        if (named := self._part_of(period)) is not None:
+            low, high = _from_the_start(named, period)
+            start, end = start + (end - start) * low // 100, start + (end - start) * high // 100
+        if last < 100 or end < 100:  # a decade without its century
+            return last - first < 10 > end - start and (end % 100 < first % 100 or start % 100 > last % 100)
+        return end <= first or start >= last  # 1800 is of two centuries
+
+    def _has_years_elsewhere(self, wanted: _NumberOfYears) -> bool:
+        """Whether the text has a year, decade or century that is not in the one of a claim."""
+        return any(self._is_elsewhere(period, wanted.years, wanted.part, wanted.early) for period in self._named_periods())
+
+    def _in_years(self, wanted: _NumberOfYears) -> tuple[str, tuple[int, int]] | None:
+        """The closest relation that a year, decade or century of the text has to one of a claim, and its first place.
+
+        A year in it is no more than a doubt where the text has another year, too: "built in 1750 and restored in 1876".
+        """
+        found: dict[str, tuple[int, int]] = {}
+        for period in self._named_periods():
+            relation = _compare_years(wanted.years, period, wanted.part)
+            if relation is not None:
+                if period.early != wanted.early or (relation == SAME and self._has_other_part(period, wanted.part)):
+                    relation = UNCLEAR
+                found.setdefault(relation, (period.start, period.end))
+        if not found and wanted.years[1] <= 1000:  # "476" for the 5th century, and 24 for "in her 20s"
+            if (place := self._first_year_between(*map(Decimal, wanted.years))) is not None:
+                found[UNCLEAR] = place
+        if SAME not in found and ROUNDED in found and self._has_years_elsewhere(wanted):
+            return UNCLEAR, found[ROUNDED]
+        return next(((relation, found[relation]) for relation in (SAME, ROUNDED, UNCLEAR) if relation in found), None)
+
+    def _at_a_turn(self, wanted: Number) -> tuple[int, int] | None:
+        """The first place of a decade or century of which a year of a claim is the first or the last one, or where the part of it
+        ends that the text names: 1975 for "the mid-seventies", and 1750 for "the second half of the 18th century"."""
+        if len(wanted.text) != 4 or wanted.kind != "number" or not (_A_YEAR.fullmatch(wanted.text) or wanted.text == "2100"):
+            return None
+        if isinstance(wanted, _NumberOfYears):  # "the 1800s" say themselves which years they are
+            return None
+        year = int(wanted.value)
+        for period in self._named_periods():
+            first, last = period.years
+            if first == last or not (first <= year % 100 <= last if last < 100 else first <= year <= last + 1):
+                continue
+            if _ends_a_part(year, period, self._part_of(period)):
+                return period.start, period.end
+        short = (match.span() for match in _SHORT_YEAR.finditer(self.text) if int(match[1]) == year % 100 and year >= 1900)
+        return next(short, None)
+
+    def _first_year_between(self, low: Decimal, high: Decimal) -> tuple[int, int] | None:
+        """The first place of a number between two that can be a year or an age: no word behind it says what else it counts."""
+        if not self._has_between(low, high):
+            return None
+        found = []
+        for group, marks in self._sizes.get("number", {}).items():
+            values, indexes = marks.get("", ([], []))
+            ways = sorted(indexes[bisect.bisect_left(values, low) : bisect.bisect_right(values, high)])
+            found += [{group: index} for index in ways if self._is_alone(index, joined=True) or self._is_age(index)][:1]
+        return self._first(found)
+
+    def _has_unit(self, index: int) -> bool:
+        return _MEASURE.match(self._clean, self._place(index)[1]) is not None
+
+    def _is_age(self, index: int) -> bool:
+        behind = _MEASURE.match(self.text, self._place(index)[1])
+        return behind is not None and _unit_of(behind[1]) == ("months", Decimal(12))
+
     def _in_decade(self, wanted: Number) -> tuple[int, int] | None:
         """The first place of a decade such as "the mid-90s" for 1990, or of "the 1990s" for 90."""
         text = wanted.text.lstrip("'’")
-        if wanted.kind != "number" or not text.endswith("0") or not (_is_year(text) or _TENS.fullmatch(text)):
+        if wanted.kind != "number" or not text.endswith("0") or not (_is_year(text) or _DECADE_ALONE.fullmatch(text)):
             return None
         if self._decades is None:
             self._decades = {}
@@ -2717,23 +3460,17 @@ class NumberIndex:
         self._amounts["time", Decimal(0)] = _in_order(lengths | self._lengths)
         return found
 
-    def _amounts_between(self, kind: str, size: Decimal, low: Decimal, high: Decimal) -> list[tuple[int, int]]:
-        """The first places of the amounts between two in other units than one of some size."""
-        places = []
+    def _amounts_between(self, kind: str, unit: Decimal, low: Decimal, high: Decimal) -> list[tuple[int, int]]:
+        """The first places of the numbers between two that stand in front of one unit."""
         if kind == "time" and self._perhaps is None:
             self._perhaps = self._find_times()
-        for unit in (*_SIZES[kind], *([Decimal(0)] if kind == "time" else [])):
-            if unit == size:
-                continue
-            ends = tuple(_ARITHMETIC.divide(end, unit or Decimal(1)) for end in (low, high))
-            if (kind, unit) not in self._amounts:
-                # The text is gone through for a unit only if it has a number that fits.
-                if not self._has_between(*ends):
-                    continue
-                self._amounts[kind, unit] = self._find_amounts(kind, unit)
-            values, of = self._amounts[kind, unit]
-            places += of[bisect.bisect_left(values, ends[0]) : bisect.bisect_right(values, ends[1])]
-        return places
+        if (kind, unit) not in self._amounts:
+            # The text is gone through for a unit only if it has a number that fits.
+            if not self._has_between(low, high):
+                return []
+            self._amounts[kind, unit] = self._find_amounts(kind, unit)
+        values, places = self._amounts[kind, unit]
+        return places[bisect.bisect_left(values, low) : bisect.bisect_right(values, high)]
 
     def _has_between(self, low: Decimal, high: Decimal) -> bool:
         if self._sizes is None:
@@ -2747,23 +3484,23 @@ class NumberIndex:
         )
 
     def _values_at(self, match: re.Match[str]) -> list[tuple[Decimal, int, int]]:
-        """The values of the number that a match in the text is, without their signs, with its place."""
+        """The values of the number that a match in the text is, with its place."""
         numbers = self._numbers_at(match)
         if len(numbers) != 1:
             return []
         number = numbers[0]
         values = [number.value, *(number.swapped or ())[:1]]
-        return [(value.copy_abs(), number.start, number.end) for value in values]
+        return [(value, number.start, number.end) for value in values]
 
     def _find_amounts(self, kind: str, size: Decimal) -> tuple[list[Decimal], list[tuple[int, int]]]:
-        """The numbers in front of a unit, without their signs, in the order of their size, with their first places."""
+        """The amounts in front of a unit in the order of their size, with their first places."""
         found: dict[Decimal, tuple[int, int]] = {}
         measure = kind.removesuffix(" by 1024")
         base = _SIZES[measure][_SIZES[kind].index(size)]
         for number in self._composed.values():
             if number.unit == (measure, base):
-                place = _start_of(number.start, self._raw), number.end
-                found[number.value.copy_abs()] = min(place, found.get(number.value.copy_abs(), place))
+                place, value = (_start_of(number.start, self._raw), number.end), _size_of(number.value, kind)
+                found[value] = min(place, found.get(value, place))
         for hit in _before_unit(kind, size).finditer(self._clean):
             start = _LEADING_TO_UNIT.search(self._clean, max(0, hit.start() - 64), hit.start()).start()
             match = _number_before(self._clean, start, hit)
@@ -2771,8 +3508,8 @@ class NumberIndex:
                 continue
             if kind == "time" and match.start("body") in self._in_lengths:
                 continue
-            for value, start_of, end in self._values_at(match):
-                place = _start_of(start_of, self._raw), end
+            for number, start_of, end in self._values_at(match):
+                place, value = (_start_of(start_of, self._raw), end), _size_of(number, kind)
                 found[value] = min(place, found.get(value, place))
         return _in_order(found)
 
@@ -2848,6 +3585,11 @@ class NumberIndex:
         for short, kind in ((with_letter(wanted), "number"), (wanted, "letter"), (wanted, "scaled")):
             if kind == "number" and short is not wanted or kind in self._kinds and _is_read_alike(wanted, kind):
                 found += [self._rounded_from(short, kind=kind, turned=turn == -1)[1] for turn in turns]
+        if wanted.firm and f"comma {wanted.kind}" in self._kinds:
+            for short in (wanted, whole) if whole is not None else (wanted,):
+                scaled, every = self._rounded_from(short, kind=f"comma {wanted.kind}")
+                measured = {group: index for group, index in every.items() if self._has_unit(index)} if _has_fraction(wanted) else {}
+                found += [scaled, measured]  # 1.25 kg stands for "1,249 kg", but 1.2 not for "1,249"
         if (share := _as_share(wanted)) is not None and share.kind in self._kinds:
             for turn in turns:
                 found.append(self._rounded_from(share, turned=turn == -1)[1])
@@ -2865,33 +3607,56 @@ class NumberIndex:
                 self._places[index] = _start_of(start, self._raw), end
         return min((self._places[index] for index in firsts.values()), default=None)
 
-    def has_without_scale(self, wanted: Number) -> bool:
+    def has_without_scale(self, wanted: Number, *, named_only: bool = False) -> bool:
         """Whether the text has a number without its scale, as a table in thousands has 1,234 for "1.2 million" or 1,234,000.
 
         A word behind the number says what it counts, so "1,234 pages" is none. One with a capital can start the next
-        field of a table.
+        field of a table. A long text has a number for almost anything, so there it can be ``named_only``: only the scales
+        count that the text names.
         """
+        if wanted.swapped is not None and (whole := _as_whole(wanted)) is not None:
+            if self.has_without_scale(whole, named_only=named_only):
+                return True  # "370.000"
         scaled = by_scale(wanted)
         by_word = wanted.kind == "number" and (scaled.text[-1].isalpha() or (wanted.mark and scaled is not wanted))
-        if not (by_word or _is_in_full(wanted, 3)):  # the 2 of 2,000 stands in almost any text
+        in_full = wanted.kind == "number" and wanted.firm and not (wanted.mark or wanted.places or _is_year(wanted.text))
+        if not (by_word or in_full):
             return False
-        for shift in (3, 6, 9):
+        # The 2 of 2,000 stands in almost any text, so without a scale that is named there it takes more digits.
+        guessed = () if named_only or not (by_word or _is_in_full(wanted, 3)) else (3, 6, 9)
+        for shift in sorted({*guessed, *self._scales}) if self._scales else guessed:
+            named = shift in self._scales
             value = scaled.value.scaleb(-shift, _ARITHMETIC)
-            if value.copy_abs() < 1:
-                break
-            # With the text of a year, so that no year of the text counts: 2 million is not the 2019 of "in 2019".
-            smaller = replace(scaled, text="2000", value=value, places=scaled.places + shift, mark="")
-            if any(self._is_alone(index) for index in self._rounded_from(smaller, scaled=False)[0].values()):
+            if value.copy_abs() < (Decimal("0.1") if named else 1):
+                continue
+            # With the text of a year, so that no year of the text counts: 2 million is not the 2019 of "in 2019". One in full
+            # is rounded to its zeros: 914,400,000 stands for 914.37 in a table in millions.
+            zeros = 0 if by_word else len(str(int(value.scaleb(shift, _ARITHMETIC).copy_abs()))) - len(_digits_in(wanted))
+            smaller = replace(scaled, text="2000", value=value, places=scaled.places + shift - zeros, mark="")
+            ways = [self._rounded_from(smaller, scaled=False, kind=kind)[0].values() for kind in ("number", "whole number", "blank number")]
+            if any(map(self._is_alone, itertools.chain(*ways))):
                 return True
         return False
+
+    @functools.cached_property
+    def _scales(self) -> frozenset[int]:
+        """The scales that the text names for its numbers without one, as in "Revenue ($m)" and "893.202 TEUR"."""
+        return _scales_named(self._raw) | ({3} if _THOUSANDS_NAMED.search(self._raw) is not None else frozenset())
 
     def _has_alone(self, number: Number) -> bool:
         """Whether the digits of a number stand somewhere in the text without a word behind them that says what they count."""
         return any(self._is_alone(index) for index in self._by_digits.get(_digits_in(number), ()))
 
-    def _is_alone(self, index: int) -> bool:
+    def _is_alone(self, index: int, *, joined: bool = False) -> bool:
+        """Whether no word behind a number says what it counts. One such as "and" does so neither where the text names a
+        scale, or if the number may be ``joined``."""
         behind = _WORD_BEHIND.match(self.text, self._place(index)[1])
-        return behind is None or behind[1].isupper()
+        if behind is None or behind[1][0].isupper():
+            return True
+        word = behind[1].casefold()
+        if word in _COUNTS_NOTHING:
+            return True
+        return (word in _JOINS_NUMBERS or "\u3040" <= word[0] <= "\u309f") and (joined or bool(self._scales))
 
     def _number(self, index: int) -> Number | None:
         """The number that a way to write one is."""
@@ -2976,6 +3741,8 @@ class NumberIndex:
         The kind ``open`` has the numbers that are not certain and the other readings where the decimal sign is open,
         ``blank number`` and ``blank percent`` those with blanks between their digits or in front of a fraction,
         ``whole number`` and ``whole percent`` those of the latter that are thousands, as 1500 for ``1.500``,
+        ``comma number`` and ``comma percent`` those that are decimals, as 1.25 for ``1,250``, with "," as the mark of one
+        without a scale word,
         and ``list number`` and ``list percent`` the lists that can be decimals. ``letter`` has amounts of money such as
         ``$4.9m`` without their scale, and ``scaled`` numbers such as ``4.9M`` with it.
         """
@@ -2983,7 +3750,7 @@ class NumberIndex:
         for index, (written, body, row, _) in enumerate(self._written):
             if row is not None and "," not in row:  # the year of a date
                 continue
-            kind, mark, others, whole, number = "number", "", None, None, None
+            kind, mark, others, whole, fraction, number = "number", "", None, None, None, None
             if written == body and index not in self._lists:
                 reading = _reading(body, self._decimal if row is None else ".")
                 value = None if reading is None else reading[0]
@@ -2991,7 +3758,7 @@ class NumberIndex:
                     value, others = None, None if value is None else [value]
                 elif self._decimal is None and row is None and (swapped := _swapped(body, None)) is not None:
                     others = [swapped[0]]
-                    whole = swapped[0] if swapped[1] == 0 else None
+                    whole, fraction = (swapped[0], None) if swapped[1] == 0 else (None, swapped[0])
             else:
                 number = self._number(index)
                 value = None if number is None or not number.firm else number.value
@@ -2999,7 +3766,7 @@ class NumberIndex:
                     kind, mark = number.kind, number.mark
                 if number is not None and (number.swapped or not number.firm):
                     others = [*([] if number.firm else [number.value]), *(number.swapped or ())[:1]]
-                    whole = number.swapped[0] if _is_open_point(number) else None
+                    whole, fraction = number.swapped[0] if _is_open_point(number) else None, _as_fraction(number)
             if others and index not in self._lists and (" " in body or not body):
                 found.setdefault((f"blank {kind}", self._group[index]), {}).setdefault("", []).append(
                     (others[0], index)
@@ -3014,11 +3781,15 @@ class NumberIndex:
                 )
             if whole is not None:
                 found.setdefault((f"whole {kind}", self._group[index]), {}).setdefault(mark, []).append((whole, index))
+            if fraction is not None:
+                scaled = number is not None and number.bare
+                ways = found.setdefault((f"comma {kind}", self._group[index]), {})
+                ways.setdefault("" if scaled else ",", []).append((fraction, index))
             if value is not None and number is not None and kind == "number":
                 for name, other in (("letter", with_letter(number)), ("scaled", by_scale(number))):
                     if other is not number:
-                        ways = found.setdefault((name, self._group[index]), {})
-                        ways.setdefault(other.mark, []).append((other.value, index))
+                        ways = found.setdefault((name, self._group[index]), {}).setdefault(other.mark, [])
+                        ways += [(value, index) for value in (other.value, *(other.swapped or ())[:1])]
             if value is not None:
                 mark = _OPEN_POINT if whole is not None else mark
                 found.setdefault((kind, self._group[index]), {}).setdefault(mark, []).append((value, index))

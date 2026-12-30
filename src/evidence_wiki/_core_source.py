@@ -30,6 +30,7 @@ CORE_STEMS = (
     "_core_signatures",
     "_core_structured",
     "_core_temporal",
+    "_core_words",
     "_html_usability_profile",
     "_market_simulation",
     "_packet_engine",

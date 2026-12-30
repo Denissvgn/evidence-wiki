@@ -131,6 +131,21 @@
   hundred", also if the record is incomplete, and `number_unclear` for
   412,300,000 where the quote is a row with 412.3 and may count in millions.
   `numbers_in_words` is named for "a third" and "thousands", too.
+- `claim_checks` reported the problem `number_not_found` for many right numbers
+  that the quote has in another form. They are a doubt now (`number_may_be_a_word`,
+  `number_unclear` or `number_looks_computed`), for a person to settle: 25% for "one
+  in four", 24 hours for "a day", 25.4 cm for 10 inches, 20 °C for 68 °F, 1.78 m for
+  "5 ft 10 in", 25,000 for 2.5 × 10⁴, 4.9 million euros for "4.912 T€", 300 for
+  "half of the 600", 25% for "from 1.2 to 1.5 million", 50 for "up 20% to 60", and
+  100 a month for 1,200 a year. A century or decade is found in its other forms
+  ("XIX", "nineteenth", "the 1990s", "années 90"). For one that holds the only year
+  of the quotes the checks say `number_rounded`, a note, but not for "the early 19th
+  century" and 1887. The price: a wrong number that could be such a case is a doubt
+  and no problem any more.
+- `claim_checks` notices more wrong numbers. A number in words excuses only numbers
+  of its size: "two hundred guests" made 1954 a doubt, which is a problem now. "The
+  second half of the 19th century" is a doubt where the quote says "the first half
+  of the 19th century", which had no finding.
 - `verification.anchor_value_matches` and `verification.verify_anchor` compare a
   `Decimal`, as `json.loads(text, parse_float=Decimal)` gives it, like any other
   number.
