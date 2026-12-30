@@ -56,7 +56,7 @@ def checked_request(slug, given):
 
 
 # ----------------------------------------------------------------------------- schemas
-CASES.exclude("schemas", "unencodable: the texts in its value were corrected, and the new value can only be recorded once they are on the default branch")
+CASES.value("schemas", "texts-with-ranges-of-units")
 
 # ----------------------------------------------------------------------------- number_facts: the lines
 numbered("texts-numbered-in-order", *FACTS)
@@ -540,6 +540,24 @@ checked("doubt-before-an-open-calculation", "Es stieg um 250 % [1].", SHARES,
 checked("certain-calculation-beside-a-doubtful-one", "It rose by 20% [1].", ["It rose from 25% to 30%."],
         [calculation("20 pp", "(a - b) / b * 100", a=(1, "30%"), b=(1, "25%")),
          calculation("20%", "(a - b) / b * 100", a=(1, "30%"), b=(1, "25%"))])
+
+# A result with the other sign, or in the scale of a table, is a doubt also where a cited fact has the number.
+CHANGES = ["Output was 120 in 2024 and 90 in 2025.", {"north_musd": "4.91", "south_musd": "2.31"}, "Output fell by 25% in 2025."]
+FELL, ROSE = (calculation("25%", expression, a=(1, "120"), b=(1, "90")) for expression in ("(a - b) / a * 100", "(b - a) / a * 100"))
+SOLD = calculation("$7.2 million", "a + b", a=(2, "4.91"), b=(2, "2.31"))
+for slug, text, calculations in (
+    ("result-with-the-other-sign", "Output fell by 25% [1].", [ROSE]),
+    ("result-with-the-other-sign-of-an-uncited-fact", "Output fell by 25% [3].", [ROSE]),
+    ("result-with-its-sign-of-an-uncited-fact", "Output fell by 25% [3].", [{**ROSE, "result": "-25%"}]),
+    ("right-result-of-an-uncited-fact", "Output fell by 25% [3].", [FELL]),
+    ("result-with-the-other-sign-that-no-cited-fact-has", "Output fell by 25% [2].", [ROSE]),
+    ("result-with-the-other-sign-beside-a-right-one", "Output fell by 25% [1].", [ROSE, FELL]),
+    ("result-in-the-scale-of-a-table", "Together they sold $7.2 million [2].", [SOLD]),
+):
+    checked(slug, text, CHANGES, calculations)
+checked("losses-of-an-uncited-fact-without-their-signs", "It fell by 3 [1].", ["It fell by 3.", {"a": "-1", "b": "-2"}],
+        [calculation("3", "a + b", a=(2, "1"), b=(2, "2"))])
+checked("answer-with-windows-line-ends", "It took 5\r\nmillion [1].\r\n\r\nIn 3 March\r\n2020 it was 12.4 [1].\r\n", ["5 million, 3 March 2020"])
 
 # ----------------------------------------------------------------------------- check_answer: words and signs of numbers
 checked("sign-before-a-currency", "A −US$7 million loss, -€5 and $-2 [1]. Net was -$3 million [1].",

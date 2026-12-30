@@ -12,6 +12,7 @@ which is refused before the sidecar is opened. A call that would read the file i
 covered here. Comments say why an input was chosen.
 """
 
+from decimal import Decimal
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from tests._conformance_cases import Cases, obj
@@ -111,6 +112,8 @@ for slug, pointer, expected in (
 for slug, expected in (("list", ["23.99 EUR"]), ("dict", {"a": 1}), ("bytes", b"x"), ("tuple", ("a",))):
     CASES.value("resolve_anchor", f"mismatch-expected-not-scalar-{slug}", args=[{}, "unused", "/supplier_quote/price", expected],
                 kwargs={"loaded": RESOLVED})
+for slug, pointer, expected in (("number", "/supplier_quote/amount", Decimal("23.990")), ("text", "/supplier_quote/price", Decimal("23.99"))):
+    CASES.value("resolve_anchor", f"an-expected-decimal-beside-a-{slug}", args=[{}, "unused", pointer, expected], kwargs={"loaded": RESOLVED})
 for slug, pointer in (("object", "/supplier_quote"), ("array", "/list"), ("document", ""), ("empty-object", "/empty_object"),
                       ("empty-array", "/empty_array"), ("nested-array", "/items/2")):
     CASES.value("resolve_anchor", f"target-not-scalar-{slug}", args=[{}, "unused", pointer, "x"], kwargs={"loaded": RESOLVED})
