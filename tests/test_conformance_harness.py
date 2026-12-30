@@ -1425,6 +1425,13 @@ def private_cases(*, spare: bool) -> cases_api.Cases:
     return cases
 
 
+def test_a_constant_gets_a_new_id_once_its_outcome_was_withdrawn():
+    cases = cases_api.Cases("_private_stem")
+    cases.constant("_LIMIT")
+    cases.constant("_LIMIT", "raised")
+    assert [case.id for case in cases.cases] == ["_LIMIT:value", "_LIMIT:raised"]
+
+
 def test_a_private_name_the_stem_defines_can_be_a_target_and_one_it_imports_cannot(tmp_path):
     (tmp_path / "_private_stem.py").write_text(PRIVATE_STEM, encoding="utf-8")
 

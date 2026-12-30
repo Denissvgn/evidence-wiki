@@ -56,7 +56,7 @@ def checked_request(slug, given):
 
 
 # ----------------------------------------------------------------------------- schemas
-CASES.exclude("schemas", "unencodable: the texts in its value were corrected, and the new value can only be recorded once they are on the default branch")
+CASES.value("schemas", "corrected-texts")
 
 # ----------------------------------------------------------------------------- number_facts: the lines
 numbered("texts-numbered-in-order", *FACTS)

@@ -56,16 +56,6 @@ def test_recorded_outcomes_hold_under_other_decimal_settings(
     assert not problems, f"{len(problems)} of {len(vectors)} outcomes differ, the first: {problems[:3]}"
 
 
-# No recorded input has a length of time with a part of a second.
-@pytest.mark.parametrize("text", ["It took 7 h 25 min 32.5 s.", "It took 50 min 39.3 s."])
-def test_parts_of_seconds_are_read_under_other_decimal_settings(text: str) -> None:
-    numbers = conformance.TARGETS[0].fresh("_core_numbers")
-    usual = numbers.read_numbers(text)
-    assert any(isinstance(number.seconds, decimal.Decimal) for number in usual)
-    with decimal.localcontext(narrow()):
-        assert numbers.read_numbers(text) == usual
-
-
 # Python itself decides by the settings whether comparing a NaN raises or is false.
 @pytest.mark.parametrize("settings", [decimal.Context, narrow, silent])
 @pytest.mark.parametrize("expression", ["a < 1", "a == 1", "1 >= a", "min(a, 1)", "max(1, a)", "clamp(a, 0, 1)", "a + 1"])

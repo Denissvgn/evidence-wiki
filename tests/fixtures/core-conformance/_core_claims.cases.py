@@ -73,8 +73,10 @@ def rounds(slug, before, after, sources):
 
 for name in ("LIMITS", "LEVELS", "NEGATIONS", "ABBREVIATIONS", "DOUBTED"):
     CASES.constant(name)
-for name in ("FINDINGS", "REFUSALS", "schemas"):
-    CASES.exclude(name, "unencodable: the texts in its value were corrected, and the new value can only be recorded once they are on the default branch")
+CASES.value("schemas", "corrected-texts")
+# The command ``describe`` prints the texts of ``_GAPS``, and no function of the stem returns them.
+for name in ("FINDINGS", "REFUSALS", "_GAPS"):
+    CASES.constant(name, "corrected-texts")
 
 # The schemas are built once, while the module is loaded; what ``schemas`` returns holds what these return.
 for helper in ("_calculation_shape", "_request_schemas", "_result_shape", "_outcome_shape", "_finding_shape",

@@ -258,8 +258,9 @@ class Cases:
         self._add(Case(kind, target, slug, tuple(args), dict(kwargs or {}), receiver, raises, message, guards,
                        tuple(prepared), backstops, beyond, needed(needs, where)))
 
-    def constant(self, target: str) -> None:
-        self._add(Case("constant", target, "value", (), {}, None))
+    def constant(self, target: str, slug: str = "value") -> None:
+        """``slug`` names the outcome of a constant whose earlier one was withdrawn: its id cannot return."""
+        self._add(Case("constant", target, slug, (), {}, None))
 
 
 def load_cases(stem: str, path: Path | None = None) -> Cases:
