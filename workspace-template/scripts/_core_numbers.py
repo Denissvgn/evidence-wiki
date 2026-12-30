@@ -45,6 +45,7 @@ OPEN_SCALES = {
     "百": 2, "千": 3, "万": 4, "萬": 4, "百万": 6, "百萬": 6, "千万": 7, "千萬": 7, "亿": 8, "億": 8,
     "兆": 12, "万亿": 12, "萬億": 12,
 }  # fmt: skip
+_LARGE_SIGNS = "百千万萬亿億兆"
 _SIMPLIFIED = str.maketrans("萬億", "万亿")  # each two is one sign, in the traditional and the simplified script
 PERCENT_SIGNS = "%％"
 CURRENCIES = "$€£¥₽₹＄￡￥"
@@ -328,13 +329,24 @@ _PART_IN_WORDS = re.compile(
     rf"|\bone[\s-](?:{_NAMED_PARTS})\b|\b(?:two|three|four|five|seven|nine)[\s-](?:{_NAMED_PARTS})s\b"
     rf"|\ba\s(?:{_NAMED_PARTS})\b(?=\s(?:of|the|to|or|and|were|was|are|is|had|have|has|said|say|did|do|more|less|fewer|higher|lower)\b|\s?[.,;:)]|$){_NO_PERIOD}"
     r"|\btwice\s(?:as|the|its|their|that)\b|\b(?:doubl|tripl)(?:ed|ing)\b|\bdouble\s(?:the|that|its|their)\b"
-    r"|(?<!\bersten\s)(?<!\bzweiten\s)hälfte|einhalb|\bhalb(?:e[rsnm]?|iert\w*)?\b(?!\sjahr)|\bdrittel|\b(?:drei)?viertel\b"
+    r"|(?<!\bersten\s)(?<!\bzweiten\s)hälfte|einhalb|\bhalb(?:e[rsnm]?|iert\w*)?\b(?!\sjahr)|\bdrittel|\b(?:drei)?viertel\b|(?:fünf|sechs|sieb|acht|neun|zehn|hunders|tausends)tel\b"
     r"|(?<=[^\W\d_])prozentig|\bdoppelt|verdoppel|dreifach"
-    r"|(?<!\bpremière\s)(?<!\bseconde\s)(?<!\bdeuxième\s)\bmoitié|\bet\sdemie?\b|\b(?:un|deux)\stiers\b|\b(?:un|trois)\squarts?\b|\b(?:doubl|tripl)é"
-    r"|(?<!\bprimera\s)(?<!\bsegunda\s)\bmitad\b(?!\sdel?\s(?:año|[12]\d{3}))|\by\smedi[oa]\b|\btercios?\b|\btres\scuart[oa]s\b|\bcuarta\sparte\b"
+    r"|(?<!\bpremière\s)(?<!\bseconde\s)(?<!\bdeuxième\s)\bmoitié|\bet\sdemie?\b|\b(?:un|deux)\stiers\b|\b(?:un|trois)\squarts?\b|\bun\s(?:cinqu|six|hui?t|dix|cent|mill)ième\b|\b(?:doubl|tripl)é"
+    r"|(?<!\bprimera\s)(?<!\bsegunda\s)\bmitad\b(?!\sdel?\s(?:año|[12]\d{3}))|\by\smedi[oa]\b|\btercios?\b|\btres\scuart[oa]s\b|\b(?:tercera|cuarta|quinta|sexta|octava|décima|centésima)\sparte\b"
     r"|\bduplic|\btriplic"
     r"|(?<!\bперв\w\w\s)(?<!\bвтор\w\w\s)\b(?:половин|четверт[ьи]\b)|\bтрет[ьи]\b|\bвдвое|\bвтрое|\bудво|\bполтор"
     r"|半分|半数|一半|[过過]半|分[之の][一二三四五六七八九十]|[二三四五六七八九十]分之",
+)
+# Amounts in a text in small letters that are no one number: "thousands", "tens of", "threefold", "Hunderte". The Spanish
+# "miles" is the English one without "de" behind it.
+_AMOUNTS_IN_WORDS = re.compile(
+    r"\b(?:hundreds|thousands|millions|billions|trillions|dozens|tens\sof)\b|\bquadrupl(?:ed?|ing)\b"
+    rf"|\b(?:{_any_of((*_UNITS[1:], 'ten', 'twenty', 'hundred', 'thousand'))})[\s-]?fold\b"
+    r"|\b(?:hunderte|tausende|dutzende|millionen|milliarden)\b|\b(?:zwei|vier|fünf|sechs|sieben|acht|neun|zehn|hundert|tausend)fach"
+    r"|\b(?:dizaines?|vingtaines?|trentaines?|cinquantaines?|soixantaines?|centaines?|milliers?|milliards?)\b"
+    r"|\b(?:cientos|centenares|miles\sde|millares|millones|decenas)\b|\bcuadruplic"
+    r"|\b(?:десятк(?:и|ов|ами|ах)|сот(?:ни|ен|нями|нях)|миллион(?:ы|ов|ами|ах)|миллиард(?:ы|ов|ами|ах))\b"
+    r"|[数數何几幾上][十百千万萬亿億]|成千上万"
 )
 # And for times: "noon", "half past eight", "acht Uhr", "las ocho y media".
 _TIME_IN_WORDS = re.compile(
@@ -682,6 +694,7 @@ def _with_capitals(names: str) -> str:
 
 
 _UNITS_BY_SIGN = {sign: row for row in _UNIT_TABLE for sign in row[2].split()}
+_KINDS_BY_SIGN = {sign.casefold(): row[0] for sign, row in _UNITS_BY_SIGN.items()}
 _SPACELESS_SIGNS = [sign for sign in _UNITS_BY_SIGN if re.match(f"[{SPACELESS}]", sign)]
 # A unit behind a number, or behind the second one of a range: "90–120 minutes".
 _MEASURE = re.compile(
@@ -852,6 +865,34 @@ class Number:
 
 def read_numbers(text: str) -> list[Number]:
     """Every number of a text in order, with its place."""
+    lines, returns = _with_line_feeds(text)
+    numbers = _numbers_in(lines)
+    return [_as_given(number, text, returns) for number in numbers] if returns else numbers
+
+
+# A carriage return in front of a line feed belongs to the end of a line. The rules look for line feeds alone.
+_RETURNS = re.compile(r"(?<!\r)\r++(?=\n)")
+
+
+def _with_line_feeds(text: str) -> tuple[str, list[int]]:
+    """A text without the carriage returns in front of its line feeds, and for each of them where its line feed is then.
+
+    ``place + bisect_left(returns, place)`` is where a place of that text is in the text as given.
+    """
+    returns: list[int] = []
+    if "\r\n" not in text:
+        return text, returns
+    for run in _RETURNS.finditer(text):
+        returns += [run.start() - len(returns)] * len(run.group())
+    return _RETURNS.sub("", text), returns
+
+
+def _as_given(number: Number, text: str, returns: list[int]) -> Number:
+    start, end = (place + bisect.bisect_left(returns, place) for place in (number.start, number.end))
+    return replace(number, start=start, end=end, text=text[start:end])
+
+
+def _numbers_in(text: str) -> list[Number]:
     plain = _plain(text)
     clean, moments, composed = _without_moments(plain)
     matches = [match for pattern in _NUMBERS for match in pattern.finditer(clean)]
@@ -959,8 +1000,9 @@ def has_small_number_words(text: str) -> bool:
 
 
 def has_number_words(text: str) -> bool:
-    """Whether a text has whole numbers in words in some of the languages, such as "zweihundert"."""
-    return _WHOLE_IN_WORDS.search(text.lower()) is not None
+    """Whether a text has numbers in words in some of the languages, such as "zweihundert", "a third" or "thousands"."""
+    small = text.lower()
+    return any(words.search(small) is not None for words in (_WHOLE_IN_WORDS, _PART_IN_WORDS, _AMOUNTS_IN_WORDS))
 
 
 def parts_of_list(number: Number) -> list[Number]:
@@ -1017,9 +1059,54 @@ def by_scale(number: Number) -> Number:
     shift = 3 if number.mark == THOUSANDS else OPEN_SCALES.get(number.mark.casefold())
     if shift is None:
         return number
+    return replace(_times(number, shift), mark="")
+
+
+# A scale that a text names for the numbers of a table: "Revenue ($m)", "in thousands", "Mio. €", "TEUR", "百万円". A word needs
+# "in", a bracket or a currency beside it, and a letter a currency. "A million dollars", "in T cells" and "Class B $5" name none.
+_SCALES_OF_TABLES = {
+    **SCALE_WORDS, "thousands": 3, "billions": 9, "trillions": 12, "тысячах": 3, "миллионах": 6, "миллиардах": 9,
+}  # fmt: skip
+_SHORT_SCALES = ("тыс", "млн", "млрд", "трлн", "tsd", "mio", "mln", "mrd", "bn", "bln")
+_A_CURRENCY = rf"(?:[{CURRENCIES}]|(?:{CURRENCY_CODES}|{_CURRENCY_WORDS})\b)"
+_NAMED_SCALE = re.compile(
+    rf"(?:\b(?:in|en|в)\s|[(\[/]\s?|[{CURRENCIES}],?\s?|\b(?:{CURRENCY_CODES}),?\s)(?P<word>{_any_of(_SCALES_OF_TABLES)})(?!\w)"
+    rf"|\b(?<!\d[\s‐‑-])(?P<beside>{_any_of(_SHORT_SCALES)}|(?<!\w\s)(?:{_any_of(_SCALES_OF_TABLES)}))"
+    rf"\.?\s?(?:(?:of|de)\s|d['’])?{_A_CURRENCY}"
+    rf"|(?:[{CURRENCIES}]|\b(?:{CURRENCY_CODES}))\s?(?P<letter>k|mn|m|bn|b|tn|t)(?!\w)"
+    rf"|\b(?<!\d\s)(?P<front>k|mn|m|bn|b)(?:[{CURRENCIES}]|\s[{CURRENCIES}](?!\s?\d))"
+    rf"|(?P<thousands>\b(?<!\d\s)T\s?(?:€|EUR\b|CHF\b)|(?<!\d)[{CURRENCIES}'’(]\s?000s?\b|\bin\s000s?\b"
+    rf"|\ben\s(?:miles|milliers)\b|\b(?<!\w\s)(?:miles|milliers)\s(?:de\s|d['’]){_A_CURRENCY})"
+    rf"|(?<![\d{_LARGE_SIGNS}])(?P<sign>[{_LARGE_SIGNS}]+)(?=[円圓圆元人])",
+    re.IGNORECASE,
+)
+
+
+def _scales_named(text: str) -> frozenset[int]:
+    """The scales, as powers of ten, that a text names for its numbers without one."""
+    found = set()
+    for match in _NAMED_SCALE.finditer(text):
+        name = (match[match.lastgroup or 0]).casefold()
+        found.add(3 if match["thousands"] else _SCALES_OF_TABLES.get(name) or OPEN_SCALES.get(name))
+    return frozenset(found - {None})
+
+
+def _times(number: Number, shift: int) -> Number:
+    """A number of a table that counts in thousands or more, in full."""
     swapped = number.swapped and (number.swapped[0].scaleb(shift, _ARITHMETIC), number.swapped[1] - shift)
     value = number.value.scaleb(shift, _ARITHMETIC)
-    return replace(number, value=value, places=number.places - shift, mark="", swapped=swapped)
+    return replace(number, value=value, places=number.places - shift, swapped=swapped)
+
+
+def _is_in_full(number: Number, digits: int) -> bool:
+    """Whether a number is one of thousands or millions in digits, 412,300,000, that a table may have without its zeros.
+
+    ``digits`` says how many it has in front of them at least.
+    """
+    if number.kind != "number" or number.mark or number.places or not number.firm:
+        return False
+    written = str(int(number.value.copy_abs()))
+    return written.endswith("000") and len(written.rstrip("0")) >= digits
 
 
 def with_letter(number: Number) -> Number:
@@ -2779,13 +2866,14 @@ class NumberIndex:
         return min((self._places[index] for index in firsts.values()), default=None)
 
     def has_without_scale(self, wanted: Number) -> bool:
-        """Whether the text has a number without its scale, as a table in thousands has 1,234 for "1.2 million".
+        """Whether the text has a number without its scale, as a table in thousands has 1,234 for "1.2 million" or 1,234,000.
 
         A word behind the number says what it counts, so "1,234 pages" is none. One with a capital can start the next
         field of a table.
         """
         scaled = by_scale(wanted)
-        if wanted.kind != "number" or not (scaled.text[-1].isalpha() or (wanted.mark and scaled is not wanted)):
+        by_word = wanted.kind == "number" and (scaled.text[-1].isalpha() or (wanted.mark and scaled is not wanted))
+        if not (by_word or _is_in_full(wanted, 3)):  # the 2 of 2,000 stands in almost any text
             return False
         for shift in (3, 6, 9):
             value = scaled.value.scaleb(-shift, _ARITHMETIC)
@@ -2793,11 +2881,17 @@ class NumberIndex:
                 break
             # With the text of a year, so that no year of the text counts: 2 million is not the 2019 of "in 2019".
             smaller = replace(scaled, text="2000", value=value, places=scaled.places + shift, mark="")
-            for index in self._rounded_from(smaller, scaled=False)[0].values():
-                behind = _WORD_BEHIND.match(self.text, self._place(index)[1])
-                if behind is None or behind[1].isupper():
-                    return True
+            if any(self._is_alone(index) for index in self._rounded_from(smaller, scaled=False)[0].values()):
+                return True
         return False
+
+    def _has_alone(self, number: Number) -> bool:
+        """Whether the digits of a number stand somewhere in the text without a word behind them that says what they count."""
+        return any(self._is_alone(index) for index in self._by_digits.get(_digits_in(number), ()))
+
+    def _is_alone(self, index: int) -> bool:
+        behind = _WORD_BEHIND.match(self.text, self._place(index)[1])
+        return behind is None or behind[1].isupper()
 
     def _number(self, index: int) -> Number | None:
         """The number that a way to write one is."""

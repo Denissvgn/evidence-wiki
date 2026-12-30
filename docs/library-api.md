@@ -1823,7 +1823,9 @@ hand. What each does not decide:
   title` or `document title`; it does not match the title's own words, and the
   selected text is `frontmatter["title"]`, not text of the body. A page hint is
   `page N` or `p. N` and selects what follows a marker line (`<!-- page: N -->`,
-  `Page N`, `p. N`) up to the next marker. Any other hint names a section: it
+  `Page N`, `p. N`) up to the next marker. Where no such line has the number, a
+  heading that is nothing else, `## Page N`, is the marker, and the page ends at
+  the next marker or heading of this kind. Any other hint names a section: it
   matches a heading whose folded text equals, contains or is contained in the
   folded hint, so `part` selects `# Counterpart`; several matching headings are
   `ambiguous`, and a heading whose folded text is empty matches no hint. Page numbers are compared as digit text, so `page 03` does not match
@@ -1845,7 +1847,7 @@ hand. What each does not decide:
   `quote_match` folds for a `normalized` match, without joining line-break
   hyphens, so `("exten-\nded", expected="extended")` is `False` although
   `quote_match` finds that quote as `normalized_dehyphenated`. A number
-  (`int` or `float`) is compared with `expected` as decimals:
+  (`int`, `float` or `Decimal`) is compared with `expected` as decimals:
   `(23.99, expected="23.990")` is `True`, `("23.990", expected=23.99)` is `False`.
   A boolean or `None` needs an `expected` that reads as `true`, `false` or `null`
   (`True` or `"TRUE"`; `(True, expected=1)` is `False`). It cannot tell a target

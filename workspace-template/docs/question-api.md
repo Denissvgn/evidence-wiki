@@ -435,9 +435,11 @@ still holds from a previous cycle. Both write paths report `grounding_count` and
 Verification is offline and deterministic (`scripts/verify_quotes.py`); it
 performs no network I/O.
 
-Quote form: verification normalizes whitespace and case, then checks containment
-against the cited normalized record body, scoped to the `location_hint` anchor
-when one is declared. The quote must also stand there whole. A quote that starts
+Quote form: verification normalizes whitespace and case, quotation marks and
+dashes, and joins a word that a hyphen breaks at the end of a line. Then it
+checks containment against the cited normalized record body, scoped to the
+`location_hint` anchor when one is declared. The quote must also stand there
+whole. A quote that starts
 or ends inside a number or a word is `quote_cut`, as "4 degrees" from "2.4
 degrees" or "effective" from "ineffective". A right quote may be cut, too. Then
 quote more of the text.
@@ -529,6 +531,15 @@ quote more of the text.
   Mai" from "5.–10. Mai", "10 people" from "**5**–10 people", "5 p.m." from "9
   a.m.–5 p.m.". Behind another full stop it is a minus sign: "20 °C" from
   "min.-20 °C" is cut.
+- A hyphen or dash between two numbers with units of one kind or with the same
+  word, or between two days, is that of a range and cuts nothing: "10 mg" from
+  "5 mg-10 mg", "2 h" from "90 min-2 h", "10 people" from "5 people-10 people",
+  "9am" and "5pm" from "9am-5pm", "5 Jan." from "28 Dec.–5 Jan.", "Feb 5" from
+  "Jan 28-Feb 5". For one side of a range `claim_checks` says
+  `quote_may_cut_number`, also in "5 mg to 10 mg", and also if the quote takes in
+  the dash, which then looks like a minus sign: "-10 mg" from "5 mg-10 mg". With a
+  blank in front of it alone, a hyphen or an en dash is a minus sign: "3.4 kg"
+  from "-5.2 kg -3.4 kg" is cut.
 - Two hyphens behind a word are a dash: "5 miles" from "the town--5 miles". So
   are three, unless a number stands in front of them, and more than three always.
   Elsewhere the last one may be a minus sign: "3.1%" from "--3.1%", "0.11" from
@@ -546,10 +557,11 @@ quote more of the text.
 - `verified` means that the quote is not seen to cut a number or a word. Not
   seen are:
   - a blank as a thousands separator, the other number of a range, and the dot
-    `・` between two digits: "200" from "1 200", "5" from "5–10%"
-    (`claim_checks` says `quote_may_cut_number`, but not for a range with a unit,
-    a mark or a currency in front of its dash: "10 kg" from "5 kg–10 kg", "10€"
-    from "5€–10€");
+    `・` between two digits: "200" from "1 200", "5" from "5–10%" (`claim_checks`
+    says `quote_may_cut_number`, but not for a range with a quotation mark or an
+    asterisk in front of its dash, "10 people" from "**5**–10 people", with units
+    of two kinds, or with blanks around its dash and a word that is no unit, "5
+    people – 10 people");
   - a plus sign in front and a tolerance behind: "5" from "+5" or from "5±2";
   - a sign that stands apart or is a word: "5%" from "< 5%", "4 degrees" from
     "minus 4 degrees";
@@ -587,12 +599,13 @@ quote more of the text.
   - a note in plain digits behind a number that is no year, behind a year and a
     comma, or in front of a bracket or a number: "45" from "45.13 However", "In
     2019" from "In 2019,13 the authors" or from "In 2019.13 (see below)";
-  - the second number of a range with a hyphen and letters in front of it, or
-    with two hyphens: "5pm" from "9am-5pm", "10%" from "5--10%";
+  - the second part of a range with two hyphens behind a number without a unit, or
+    with a hyphen between two names: "10%" from "5--10%", "Feb 2024" from "Jan-Feb
+    2024";
   - a year in front of a word such as "millions" or "Percent": "In 2020" from
     "In 2020 millions of people fled";
   - a number behind a dash that can be a minus sign: "12 km" from "the town –12
-    km north", "5 Jan." from "28 Dec.–5 Jan.";
+    km north", "5 years" from "3 -5 years";
   - in Korean, Arabic and Hebrew, a noun without its particle or without the
     "and" in front of it.
 - A quote can also change its meaning without cutting anything, for example by
@@ -709,10 +722,10 @@ quote, and whether a source is right, are not checked.
 
 `quote_may_cut_number` is the doubt beside these two: what stands beside the
 quote may belong to its number, and the text does not show whether it does. That
-is so for one side of a range ("5" from "5–10%"), a blank between thousands
-("200" from "1 200"), raised digits behind a number ("in 2019" from "in 2019¹³")
-and plain digits behind a year ("since 2019" from "since 2019.13 However"). Look
-at the source, and quote more of it.
+is so for one side of a range ("5" from "5–10%", "10 mg" from "5 mg–10 mg"), a
+blank between thousands ("200" from "1 200"), raised digits behind a number ("in
+2019" from "in 2019¹³") and plain digits behind a year ("since 2019" from "since
+2019.13 However"). Look at the source, and quote more of it.
 
 ```json
 "claim_checks": {
@@ -728,7 +741,7 @@ at the source, and quote more of it.
     {"claim": "The rise was 24 degrees.", "grounding": [0], "status": "checked",
      "reasons": [],
      "findings": [{"code": "number_not_found", "level": "problem", "rule": "guess",
-       "message": "The number was looked for in digits and is neither in the evidence nor in a calculation. The source may still write it in words. A source whose id is unknown was not searched.",
+       "message": "The number was looked for in digits and is neither in the evidence nor in a calculation from it. The source may still write it in words. A source whose id is unknown was not searched.",
        "next_step": "fix_claim",
        "place": {"path": "/claim", "start": 13, "end": 15, "text": "24"},
        "seen": null}],
@@ -794,7 +807,7 @@ report without findings says nothing about:
 | `hedges` | Whether words around a quote, such as "may" or "about", change what it says. |
 | `negation_in_other_languages` | Words that may reverse a quote are looked for in front of it in English, French, German, Russian and Spanish, and right behind it in these and in Japanese, in no other language. |
 | `units` | Whether a number that was found has the same unit and stands for the same thing. |
-| `numbers_in_words` | Numbers that the claim writes as words. Some are not noticed, such as "a third" or "thousands". |
+| `numbers_in_words` | Numbers and amounts that the claim writes as words, such as "twenty", "a third" or "thousands". Not every such word is noticed, and none in languages other than English, French, German, Japanese, Russian and Spanish. |
 | `numbers_in_names` | Digits that are part of a name, an address or the like, such as FY2024, Q3 or 10x10. |
 | `words_in_scripts_without_spaces` | Where words start and end in scripts written without blanks. |
 | `numbers` | The numbers of the claim, where it also rests on something the check does not read. |

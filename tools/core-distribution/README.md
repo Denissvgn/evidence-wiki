@@ -362,16 +362,16 @@ objects, so do not change them.
 
 ### `quotes`
 
-- `quotes.normalize_quote_text`: folds Unicode forms, quote marks, dashes, hyphens before a line feed, blanks and case; compares nothing; raises `TypeError` for non-text.
+- `quotes.normalize_quote_text`: folds Unicode forms, quote marks, dashes, hyphens at a line end, blanks and case; compares nothing; raises `TypeError` for non-text.
 - `quotes.quote_match`: counts a quote in a text exactly, and after folding only if there is no exact match; counts matches that do not overlap and gives no verdict, and an empty quote matches; can raise `TypeError` or `AttributeError` for non-text.
-- `quotes.resolve_location_hint`: selects the title, the page, or the one section whose heading contains the hint or is contained in it, and the whole body without a hint; a heading of only blanks or soft hyphens matches no hint; returns no text when none or several match, and does not look for a quote; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
+- `quotes.resolve_location_hint`: selects the title, the page, or the one section whose heading contains the hint or is contained in it, and the whole body without a hint; a page is named by a line such as `Page 3` or, where there is none, by a heading that is nothing else, as `## Page 3`; a heading of only blanks or soft hyphens matches no hint; returns no text when none or several match, and does not look for a quote; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 - `quotes.verify_quote`: decides whether a quote is found exactly once at the location named, as `quote_match` counts; does not require whole words or numbers, refuse an empty quote, or check that the record matches its source; raises `TypeError` or `AttributeError` only for arguments of the wrong type.
 
 ### `records`
 
 - `records.Violation`: holds one violation as code, message, field, expected and actual value and advice, and `to_dict` returns them as a dict; the advice can name files and commands of an EvidenceWiki workspace that this package does not hold; checks nothing; raises nothing.
-- `records.split_record`: splits a record into frontmatter and body and reports unreadable frontmatter in its third value; does not check any field, or notice a key that occurs twice, of which the last one counts; raises `TypeError` or `AttributeError` for non-text.
-- `records.validate_normalized_record`: lists contract violations found in one record, its manifest entries and configuration, but not all: any text that is not blank passes as a date or as a `source_kind`; does not read sidecar files, so a missing or wrong one is not noticed, or original evidence, so a record that rests on it is reported as a violation; does not notice a frontmatter key that occurs twice; raises `TypeError` unless `usage_configured` is a `bool`, and `TypeError`, `ValueError` or `OverflowError` for some malformed frontmatter values.
+- `records.split_record`: splits a record into frontmatter and body and reports unreadable frontmatter in its third value; does not check any field, and of a key that occurs twice returns the last value without a word, which `validate_normalized_record` reports; raises `TypeError` or `AttributeError` for non-text.
+- `records.validate_normalized_record`: lists contract violations found in one record, its manifest entries and configuration, but not all: any text that is not blank passes as a date or as a `source_kind`; does not read sidecar files, so a missing or wrong one is not noticed, or original evidence, so a record that rests on it is reported as a violation; raises `TypeError` unless `usage_configured` is a `bool`, and `TypeError`, `ValueError` or `OverflowError` for some malformed frontmatter values.
 
 ### `signatures`
 
@@ -387,7 +387,7 @@ objects, so do not change them.
 
 ### `structured`
 
-- `structured.anchor_value_matches`: compares a value with an expected one, numbers as decimals and text after folding; never matches objects, arrays or values that are `Decimal` already; raises nothing for values parsed from JSON.
+- `structured.anchor_value_matches`: compares a value with an expected one, numbers as decimals and text after folding; never matches objects or arrays; raises nothing for values parsed from JSON, also with `parse_float=Decimal`.
 - `structured.resolve_pointer`: follows a JSON pointer and returns an object with `ok` and the `value`, or the reason it was not found in `detail`; does not judge the value; raises `ValueError` only for an array index of more than 4,300 digits.
 - `structured.verify_anchor`: decides whether a pointer reaches a scalar equal to the expected value; does not check that the document belongs to any record; raises as `resolve_pointer` does.
 

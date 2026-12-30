@@ -12,7 +12,6 @@ which is refused before the sidecar is opened. A call that would read the file i
 covered here. Comments say why an input was chosen.
 """
 
-from decimal import Decimal
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from tests._conformance_cases import Cases, obj
@@ -109,7 +108,7 @@ for slug, pointer, expected in (
         ("crlf-in-expected-detail", "/supplier_quote/price", "a\r\nb"), ("non-ascii-in-expected-detail", "/supplier_quote/price", "日本"),
         ("lone-surrogate-in-expected-detail", "/supplier_quote/price", "\ud800")):
     CASES.value("resolve_anchor", f"mismatch-{slug}", args=[{}, "unused", pointer, expected], kwargs={"loaded": RESOLVED})
-for slug, expected in (("list", ["23.99 EUR"]), ("dict", {"a": 1}), ("bytes", b"x"), ("decimal", Decimal("1")), ("tuple", ("a",))):
+for slug, expected in (("list", ["23.99 EUR"]), ("dict", {"a": 1}), ("bytes", b"x"), ("tuple", ("a",))):
     CASES.value("resolve_anchor", f"mismatch-expected-not-scalar-{slug}", args=[{}, "unused", "/supplier_quote/price", expected],
                 kwargs={"loaded": RESOLVED})
 for slug, pointer in (("object", "/supplier_quote"), ("array", "/list"), ("document", ""), ("empty-object", "/empty_object"),
@@ -806,3 +805,4 @@ MOVED_GUARD = ("guards changed when code moved to _core_structured: the guard na
 CASES.restate("resolve_anchor:target-int-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"str(value)\", null]]")
 CASES.restate("resolve_anchor:expected-int-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"str(value)\", null]]")
 CASES.restate("resolve_anchor:index-over-text-digit-limit", MOVED_GUARD + "; guards were [[\"int(token)\", null]]")
+CASES.retire("resolve_anchor:mismatch-expected-not-scalar-decimal", "withdrawn: a Decimal is a number like any other now")

@@ -108,8 +108,11 @@ def resolve_location_hint(
     * a page hint is ``page N`` or ``p. N`` (``N`` digits; ``:``, ``#`` or ``-``
       may follow the word). It selects what follows a marker line such as
       ``<!-- page: N -->``, ``Page N`` or ``p. N`` up to the next marker. The marker
-      must stand alone on its line; a number no marker carries is
-      ``"not_found"`` and one two markers carry is ``"ambiguous"``;
+      must stand alone on its line. Where no such line carries the number, a
+      heading that is nothing but the page's name, ``## Page N``, is its marker,
+      and the page ends at the next marker or heading of this kind. A number that
+      nothing carries is ``"not_found"``, and one that two markers carry is
+      ``"ambiguous"``;
     * any other hint names a section: it matches a heading (``#`` to ``######``)
       whose folded text equals the folded hint, contains it, or is contained in
       it, so ``part`` selects ``# Counterpart``. Several matching headings are
@@ -164,7 +167,7 @@ def anchor_value_matches(value: _Any, *, expected: _Any) -> bool:
       compatibility forms). Line-break hyphens are not joined, so
       ``("exten-\\nded", expected="extended")`` is ``False`` although
       :func:`quote_match` finds that quote as ``"normalized_dehyphenated"``;
-    * a number (``int`` or ``float``): both sides as decimals, so
+    * a number (``int``, ``float`` or ``Decimal``): both sides as decimals, so
       ``(23.99, expected="23.990")`` is ``True`` but ``("23.990", expected=23.99)``
       is ``False``, a text ``value`` being compared as text;
     * a boolean or ``None``: ``expected`` must read as ``true``, ``false`` or

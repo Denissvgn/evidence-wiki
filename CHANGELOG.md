@@ -90,10 +90,13 @@
   people"). One to three digits behind a year and its full stop may be one, as in
   "2019.13 However", which gives `quote_may_cut_number`. A hyphen joins its two
   sides to one word, a dash does not, and the dash of a range behind a sign is no
-  minus sign: "10°C" from "5°–10°C". A decimal point in front of a quote cuts its
-  number ("5 percent" from ".5 percent"), as does a sign in front of such a point
-  (".45" from "−.45"). A power and a factor belong to their number: "10" from
-  "10⁶" and "3" from "3 × 4 cm" are cut. A soft hyphen inside a word cuts the
+  minus sign: "10°C" from "5°–10°C". Between two numbers with units of one kind, or
+  two days, a hyphen is that of a range and cuts neither: "5pm" from "9am-5pm". For
+  one side of such a range the checks say `quote_may_cut_number`, also where it has
+  a dash or "to": "10 mg" from "5 mg–10 mg". A decimal point in front of a quote
+  cuts its number ("5 percent" from ".5 percent"), as does a sign in front of such
+  a point (".45" from "−.45"). A power and a factor belong to their number: "10"
+  from "10⁶" and "3" from "3 × 4 cm" are cut. A soft hyphen inside a word cuts the
   word. `docs/question-api.md` has the whole list.
 - A managed research session refuses a worker's draft with a quote that does not
   verify, as a whole, and nothing of it reaches the claims file. That was so for a
@@ -114,6 +117,23 @@
 
 ### Fixed
 
+- Quotes, numbers and page names are found in a text with Windows line ends
+  (`\r\n`) as in one without, if the quote has the same line ends. A word that a
+  hyphen breaks at such a line end was not found as one word, a quote that cuts it
+  was not noticed, and a line such as `Page 3` marked no page.
+- A `location_hint` such as `page 3` finds a page that only a heading names,
+  `## Page 3`. It was `anchor_not_found`. A page that a line of its own names is
+  found as before.
+- A normalized record in whose frontmatter a mapping holds a key twice is
+  reported, as `NORMALIZED_CONTRACT_FRONTMATTER_INVALID`. Loading keeps the last
+  value without a word, while a reader may see the first.
+- `claim_checks` says `number_may_be_a_word` for 200 where the quote has "two
+  hundred", also if the record is incomplete, and `number_unclear` for
+  412,300,000 where the quote is a row with 412.3 and may count in millions.
+  `numbers_in_words` is named for "a third" and "thousands", too.
+- `verification.anchor_value_matches` and `verification.verify_anchor` compare a
+  `Decimal`, as `json.loads(text, parse_float=Decimal)` gives it, like any other
+  number.
 - Words and numbers ran together in the text of web pages where only blanks stood
   between two elements: `<b>10</b> <b>20</b>` was stored as "1020" and two links
   "Smith" and "Jones" as "SmithJones". One blank is kept there. Text beside a

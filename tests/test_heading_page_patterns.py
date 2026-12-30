@@ -16,7 +16,7 @@ RECORDS = load_isolated_module_uncached("_heading_page_records", SCRIPTS / "_cor
 
 # The plain forms of the patterns: the reference for what matches, and where. They are quadratic on
 # long runs of blanks, so they only ever see short strings here.
-PAGE_ANCHOR = re.compile(r"(?im)^[ \t]*(?:<!--[ \t]*)?(?:page|p\.)[ \t]*[:#-]?[ \t]*(\d+)(?:[ \t]*-->)?[ \t]*$")
+PAGE_ANCHOR = re.compile(r"(?im)^[ \t]*(?:<!--[ \t]*)?(?:page|p\.)[ \t]*[:#-]?[ \t]*(\d+)(?:[ \t]*-->)?[ \t\r]*$")
 PAGE_HINT = re.compile(r"(?:page|p\.)[ \t]*[:#-]?[ \t]*(\d+)", re.IGNORECASE)
 HEADING = re.compile(r"(?m)^(#{1,6})[ \t]+(.+?)[ \t]*$")
 SECTION_HEADING = re.compile(r"^##[ \t]+(?P<title>.+?)[ \t]*$", re.MULTILINE)
@@ -91,6 +91,46 @@ def test_page_location_is_read_as_the_plain_form_reads_it():
     assert read
 
 
+def page(body: str, hint: str) -> tuple[str | None, str]:
+    text, found = QUOTES.resolve_anchor({}, body, hint)
+    return text, f"{found['type']} {found['status']}"
+
+
+def test_a_heading_that_is_the_name_of_a_page_marks_it_where_no_line_does():
+    body = "# Report\n## Page 1\none\n### Results\nmore\n# Annex\nof one\n## p. 2\ntwo\n## Page 30\nthirty\n"
+    assert page(body, "page 1") == ("\none\n### Results\nmore\n# Annex\nof one\n", "page matched")
+    assert page(body, "P. 2") == page(body, "page: 2") == ("\ntwo\n", "page matched")
+    assert page(body, "page 30") == ("\nthirty\n", "page matched")
+    assert page(body, "page 3") == (None, "page not_found")  # "Page 30" is another one
+    assert page("## Page 3 of 9\nx\n## On page 3\nx\n## 3\nx\n", "page 3") == (None, "page not_found")
+    assert page("## Page 3\nx\n# PAGE: 3\ny\n", "page 3") == (None, "page ambiguous")
+    # With its # the hint names a section, which a heading of its level or a higher one ends.
+    assert page(body, "## Page 1") == ("## Page 1\none\n### Results\nmore\n", "section matched")
+
+
+def test_a_line_that_marks_a_page_comes_before_a_heading_with_its_name():
+    body = "Page 3\nthree\n## Page 3\nabout page three\n## Page 5\nabout page five\nPage 4\nfour\n"
+    assert page(body, "page 3") == ("\nthree\n## Page 3\nabout page three\n## Page 5\nabout page five\n", "page matched")
+    assert page(body, "page 5") == ("\nabout page five\n", "page matched")  # up to the next marker of either kind
+    assert page("Page 3\nx\nPage 3\ny\n## Page 3\nz\n", "page 3") == (None, "page ambiguous")
+
+
+def test_a_carriage_return_belongs_to_the_end_of_its_line():
+    body = "Page 1\nThe inter-\nnational treaty.\n<!-- page: 2 -->\nwell- \n known\n## Annex\nmore\n"
+    windows = body.replace("\n", "\r\n")
+    for hint in ("page 1", "page 2", "Annex", "page 3"):
+        text, found = page(body, hint)
+        other, status = page(windows, hint)
+        assert (other and other.replace("\r\n", "\n"), status) == (text, found), hint
+    for joined in (False, True):
+        assert QUOTES.normalize_quote_text(windows, dehyphenate_line_breaks=joined) == QUOTES.normalize_quote_text(
+            body, dehyphenate_line_breaks=joined
+        )
+    for quote in ("international treaty", "inter-national treaty", "well-known", "wellknown"):
+        verdict = QUOTES.verify_quote({}, windows, quote, None)
+        assert verdict == QUOTES.verify_quote({}, body, quote, None) and verdict["result"] == "verified", quote
+
+
 # Run in a child process, so that a pattern that has become quadratic fails at the timeout instead of
 # holding the suite: with this many blanks it would run for the better part of an hour or more.
 LONG_BLANKS = r"""
@@ -100,7 +140,10 @@ import _core_quotes as quotes
 import _core_records as records
 
 blanks = " \t" * 500_000
+returns = "\r" * 1_000_000
 for body, hint in (
+    ("page 1" + returns + "x\npage 1\nfound", "page 1"),
+    ("a-" + returns + "x\npage 1\nfound", "page 1"),
     ("page" + blanks + "x\npage 1\nfound", "page 1"),
     ("page 1\nfound", "page" + blanks + "x"),
     ("# a" + blanks + "b\n# Results\nfound", "Results"),

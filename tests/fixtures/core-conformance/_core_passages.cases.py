@@ -294,9 +294,6 @@ for slug, number, between in (("start-is-not-at-the-larger-sign-of-a-japanese-nu
 MILLIONS = [(at, "million") for at in (1100, 1600, 2100, 2600, 3100)]
 found("start-moves-out-to-take-in-the-number-of-the-match",
       [placed(3500, (550, "3.75 million"), (595, "alpha"), *MILLIONS)], "alpha million", count=1)
-# A second "million" near the end of the window leaves no room in front.
-found("number-of-the-match-is-left-out-where-there-is-no-room",
-      [placed(3500, (550, "3.75 million"), (595, "alpha"), (673, "million"), *MILLIONS)], "alpha million", count=1)
 # The start gives up a run of letters, which makes room at the end.
 found("end-moves-out-to-take-in-the-scale-word-of-the-match",
       [placed(1200, (545, "z" * 20), (595, "alpha"), (676, "3.75 million"))], "alpha 3", count=1)
@@ -421,3 +418,5 @@ for name in ("_request_shape", "_result_shape"):
 # ----------------------------------------------------------------------------- ledger
 TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
 CASES.retire("schemas:request-and-result", TEXTS)
+CASES.retire("find_passages:number-of-the-match-is-left-out-where-there-is-no-room",
+             "withdrawn: a match whose number does not fit beside it is left to another passage now")

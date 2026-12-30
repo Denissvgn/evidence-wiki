@@ -477,7 +477,7 @@ def validate_record(
             )
         ]
 
-    return validate_document(
+    return _core_records._repeated_key_violations(text) + validate_document(
         path,
         frontmatter,
         body,
