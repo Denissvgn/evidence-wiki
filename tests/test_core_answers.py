@@ -1248,3 +1248,40 @@ def test_a_number_that_a_fact_has_in_a_way_that_is_not_read_is_a_doubt():
         ("It earned 3 million [1].", "Es waren 3 Millionen Euro.", []),
     ):
         assert codes(check(answer, [fact])) == expected, answer
+
+
+def test_a_cited_fact_may_say_the_number_in_another_form():
+    for answer, fact, expected in (
+        ("25% of them left [1].", "One in four of them left.", ["number_may_be_a_word"]),
+        ("20% of them left [1].", "One in four of them left.", ["number_not_found"]),
+        ("It took 24 hours [1].", "It took a day in all.", ["number_may_be_a_word"]),
+        ("It is 25.4 cm long [1].", "It is 10 inches long.", ["number_unclear"]),
+        ("It is 27 cm long [1].", "It is 10 inches long.", ["number_not_found"]),
+        ("It dates from the 19th century [1].", "It was built in 1876 by hand.", ["number_rounded"]),
+        ("It dates from the early 19th century [1].", "It was built in 1876 by hand.", ["number_not_found"]),
+        ("It dates from the 19th century [1].", "It dates from the XIX century.", []),
+        ("300 of them left [1].", "Half of the 600 left.", ["number_looks_computed"]),
+        ("Sales were $412,300,000 [1].", "Sales ($m) | 412.3", ["number_unclear"]),
+    ):
+        assert codes(check(answer, [fact])) == expected, answer
+
+
+def test_another_cited_fact_with_another_year_leaves_a_doubt():
+    given = ["The church was restored in 1876.", "The church was built in 1750.", "It is a fine church."]
+    assert codes(check("It was built in the 19th century [1][3].", given)) == ["number_rounded"]
+    assert codes(check("It was built in the 19th century [1][2].", given)) == ["number_unclear"]
+
+
+def test_only_the_cited_facts_are_asked_what_they_say_in_words():
+    given = ["North has 40 of them.", "One in four of them left."]
+    assert codes(check("25% of them left [2].", given)) == ["number_may_be_a_word"]
+    assert "number_may_be_a_word" not in codes(check("25% of them left [1].", given))
+    # Two facts are added up only if both are cited.
+    given = ["North has 1,204 of them.", "South has 2,307 of them.", "West has 3,110 of them."]
+    assert codes(check("Together they have 6,621 [1][2][3].", given)) == ["number_looks_computed"]
+    assert codes(check("Together they have 6,621 [1][2].", given)) == ["number_not_found"]
+
+
+def test_an_amount_in_a_dictionary_of_values_is_read_like_a_text():
+    assert codes(check("It is 25.4 cm long [1].", [{"length": "10 inches"}])) == ["number_unclear"]
+    assert codes(check("It dates from the 19th century [1].", [{"built": 1876}])) == ["number_rounded"]

@@ -139,6 +139,7 @@
     "tests/test_core_stem_identity.py": 41.9,
     "tests/test_core_structured_split.py": 0.7,
     "tests/test_core_temporal_split.py": 0.4,
+    "tests/test_core_words.py": 20.0,
     "tests/test_counter_context.py": 0.3,
     "tests/test_coverage_examination.py": 0.4,
     "tests/test_coverage_manifest.py": 13.0,

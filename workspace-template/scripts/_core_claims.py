@@ -33,6 +33,7 @@ import _computation_expression
 import _core_numbers
 import _core_quotes
 import _core_requests
+import _core_words
 from _core_numbers import (
     BEFORE_AMOUNT,
     CURRENCIES,
@@ -126,10 +127,10 @@ FINDINGS = {
          "as in the town –12 km north."),
         ("quote_cuts_word", "problem", "exact", "fix_quote",
          "The quote starts or ends inside a word, or cuts what a hyphen or a raised digit joins, as COVID from COVID-19 or 5 km "
-         "from 5 km². The number of a note behind a unit is taken for a power, as in 12 miles²."),
+         "from 5 km². The number of a note behind the sign of a unit is taken for a power, as in 12 km²."),
         ("quote_may_cut_number", "unclear", "guess", "fix_quote",
-         "What stands beside a number at an end of the quote may belong to it, as in 1 200 or 2.4 m, or the number is one end "
-         "of a range, as in 5–10%, 5 mg-10 mg or 28 Dec.–5 Jan."),
+         "What stands beside a number at an end of the quote may belong to it, as in 1 200, 2.4 m or 12 miles², or the number is "
+         "one end of a range, as in 5–10%, 5 mg-10 mg or 28 Dec.–5 Jan."),
         ("quote_short", "unclear", "guess", "fix_quote",
          "The quote has fewer than 3 words or 12 characters, in a script without blanks 6, and is no whole sentence or line."),
         ("quote_ambiguous", "unclear", "exact", "fix_location",
@@ -157,20 +158,23 @@ FINDINGS = {
         ("number_from_calculation", "note", "exact", "ask_person",
          "The number is the result of a recorded calculation. Whether that is the right calculation is not checked."),
         ("number_rounded", "note", "guess", "none",
-         "A quote, a source or a cited fact has a more exact number that rounds to this one."),
+         "A quote, a source or a cited fact has a more exact number that rounds to this one, or a year in the century or decade "
+         "that it names."),
         ("number_unclear", "unclear", "guess", "check_number",
-         "The evidence has a number that may be this one, with another sign, unit, scale or notation, or in a name. Or the "
+         "The evidence has a number that may be this one, with another sign, unit, scale or notation, as 10 inches for 25.4 cm or "
+         "a table in millions for a number in full, or in a name, or a year that may be in the century or decade it names. Or the "
          "number follows in an uncertain way: from two times, or from a calculation that takes or gives a number with another "
          "sign, as -25% for a fall by 25%, gives one of another kind, such as points or a plain number for a percentage, gives it "
          "only in the thousands, millions or billions that a table may count in, where its inputs have no unit or scale of their "
          "own, or fits only one of two ways to read its numbers. A fraction that no decimal gives exactly, such as ⅓, is "
          "unclear, too, where it is not found."),
         ("number_may_be_a_word", "unclear", "guess", "check_number",
-         "The evidence does not have the number in digits, but may have it as a word: a quote or cited fact has number words "
-         "that are not read and may stand for it, such as \"two hundred\" or \"two thirds\", in English, French, German, "
-         "Japanese, Russian or Spanish, or it is a whole number from 0 to 12 and no source is incomplete."),
+         "The evidence does not have the number in digits, but a quote or cited fact may say it in words, in Chinese, English, "
+         "French, German, Japanese, Russian or Spanish: \"two hundred\" for 200, \"two weeks\" for 14 days, or \"one in four\" for "
+         "25%. Or it is a whole number from 0 to 12 and no source is incomplete."),
         ("number_looks_computed", "unclear", "guess", "record_calculation",
-         "The number is not in the evidence in digits, but could follow from numbers in the quotes or cited facts."),
+         "The number is not in the evidence in digits, but could follow from numbers in the quotes or cited facts, as 75% from "
+         "25%."),
         ("number_not_in_given_part", "unclear", "exact", "find_evidence",
          "The number was not found in the evidence in digits, and a source named is incomplete."),
         ("number_not_found", "problem", "guess", "fix_claim",
@@ -311,7 +315,7 @@ _PERCENT = f"{PERCENT_SIGNS}﹪٪"  # with two that no number is read with
 _GAP = r"[^\S\n]{0,20}+\n?[^\S\n]{0,20}+"
 _AMOUNT_WORDS = "|".join(
     re.escape(word).replace(r"\ ", r"\s+")
-    for word in sorted([*PERCENT_WORDS, *POINT_WORDS, *SCALE_WORDS], key=len, reverse=True)
+    for word in sorted([*PERCENT_WORDS, *_core_numbers._PER_MILLE_WORDS, *POINT_WORDS, *SCALE_WORDS], key=len, reverse=True)
 )
 # "3 × 4" and "1.2 × 10⁶" are one number. The letter x is a sign between two blanks, "3 x 4"; in "5 x1" it is a name.
 # Other signs, and the blank that an invisible one leaves, make a product only with a power of ten, as in "1.2 · 10⁶":
@@ -410,6 +414,8 @@ _UNIT_AT_END = re.compile(
     r"(?:second[eo]?s?|segundos?|sekunden?|секунд[уы]?))\Z",
     re.IGNORECASE,
 )
+# Behind these a raised 2 is the number of a note as often as a power: square miles are mostly written in words or as "mi²".
+_MOSTLY_WITHOUT_POWER = frozenset(("feet", "inch", "inches", "yard", "yards", "mile", "miles"))
 # Of a word with one or two letters they tell whether it can be the symbol of an isotope: "¹⁰Be", "²³Na" and "¹³¹I" can,
 # "¹²In" and "¹I" cannot. I, U and W have no isotope with fewer than three digits.
 _ONE_DIGIT, _TWO_DIGITS = (
@@ -692,7 +698,8 @@ class _Text:
             if not _is_note(self.raw, *found.span()):
                 return found[0]
             behind_a_year = found[0][0].isdecimal() and self.raw[found.start() - 1 : found.start()] == "."
-            return (_PERHAPS_A_NOTE if behind_a_year else _NOTE) * len(found[0])
+            perhaps = behind_a_year or _may_be_power(self.raw, found.start())
+            return (_PERHAPS_A_NOTE if perhaps else _NOTE) * len(found[0])
 
         def dash(found: re.Match[str]) -> str:
             return _LONE_DASH_AT_LINE_END + _SOFT_HYPHEN * len(found[1]) if found[1] else _LONE_DASH
@@ -996,13 +1003,19 @@ def _is_note(raw: str, start: int, end: int) -> bool:
         return raised or (_is_year(raw, start) and not _are_decimals(raw, start, end))
     if before and _is_word_character(before):
         unit = _UNIT_AT_END.search(raw, max(0, start - 16), start)
-        return unit is None or (len(unit[0]) > 1 and raw[start] not in "²³⁴234")  # "12 miles⁵"
+        return unit is None or (len(unit[0]) > 1 and raw[start] not in "²³⁴234") or _may_be_power(raw, start)  # "12 miles⁵"
     if raised:
         # Behind "‘the crisis of 1848’¹²" it is no decimal, "48’12".
         behind = raw[end : end + 1] or " "
         closed = before in ("'", "’", "‘") and behind not in _HYPHENS and not _is_word_character(behind)
         return closed or (before not in ("⁻", "⁺") and _NOTE_IN_FRONT.match(raw, end) is not None)
     return raw[end : end + 1].isupper() and _LINE_START.search(raw, max(0, start - 9), start) is not None
+
+
+def _may_be_power(raw: str, start: int) -> bool:
+    """Whether a digit at a place can be a power as well as the number of a note, as in "12 miles²"."""
+    unit = _UNIT_AT_END.search(raw, max(0, start - 16), start) if raw[start] in "²³⁴234" else None
+    return unit is not None and unit[0].casefold() in _MOSTLY_WITHOUT_POWER
 
 
 def _are_decimals(raw: str, start: int, end: int) -> bool:
@@ -1143,13 +1156,15 @@ def _is_dash_of_range(found: re.Match[str]) -> bool:
 
 def _are_alike(one: str, other: str) -> bool:
     """Whether two units can stand in one range: "5 mg-10 mg", "1 pill-2 pills", "28 Dec.–5 Jan.", "9am-5pm", "90 min–2 h"."""
-    if "/" not in one:
-        other = other.partition("/")[0]  # "5 mg-10 mg/kg"
+    others = (other,) if "/" in one else (other, other.partition("/")[0])  # "5 kph-10 km/h", "5 mg-10 mg/kg"
     one_kind = _kind_of_unit(one)
-    if one_kind is not None and one_kind == _kind_of_unit(other):
+    if one_kind is not None and one_kind in map(_kind_of_unit, others):
         return True
-    one, other = one.casefold(), other.casefold()
-    return one == other or (len(one) > 2 and other.startswith(one) and other[len(one) :] in _PLURALS)
+    one = one.casefold()
+    return any(
+        one == other or (len(one) > 2 and other.startswith(one) and other[len(one) :] in _PLURALS)
+        for other in map(str.casefold, others)
+    )
 
 
 @lru_cache(maxsize=1024)
@@ -2104,9 +2119,10 @@ def _one_number(text: str) -> Number | None:
 # --------------------------------------------------------------------------- numbers
 
 
-def _values_of(text: str) -> list[Decimal]:
-    """The numbers of a text without their signs, to add or divide. Dates and times are none."""
-    return [number.value.copy_abs() for number in read_numbers(text) if number.kind not in ("date", "time")]
+def _has_years_elsewhere(number: Number, indexes: Iterable[_core_numbers.NumberIndex]) -> bool:
+    """Whether a number is a century or decade, and some text has a year that is not in it: one quote says when a church was
+    built, and another one when it was restored."""
+    return isinstance(number, _core_numbers._NumberOfYears) and any(index._has_years_elsewhere(number) for index in indexes)
 
 
 # The codes for a number that no rule finds, with a source that is complete and with one that is not.
@@ -2130,7 +2146,8 @@ class _Numbers:
 
     def judge(self, number: Number, text: str) -> tuple[str, str | None, dict[str, Any] | None]:
         """Where a number of a text was found, the code of the finding this leads to, and the place in a source for it."""
-        found = self._judge(number)
+        number = _core_numbers._with_unit_of_years(number, text)
+        found = self._judge(_core_numbers._with_years(number, text))
         missing = found[1] in _MISSING
         if missing and (year := full_year(number, text)) is not None:
             return self._judge(year)
@@ -2145,6 +2162,11 @@ class _Numbers:
             if in_words or code not in ("number_may_be_a_word", *_MISSING):
                 return UNCLEAR, "number_unclear", None  # "In March 12 patients"
         if missing and is_endless_fraction(number):
+            return UNCLEAR, "number_unclear", None
+        for full in (_core_numbers._in_thousands(number, text), _core_words._full_product(number, text)) if missing else ():
+            if full is not None and self._judge(full)[1] not in _MISSING:
+                return UNCLEAR, "number_unclear", None
+        if missing and self._said.beside(number, text):
             return UNCLEAR, "number_unclear", None
         if found[1] == "number_unclear" and (years := two_years(number, text)) is not None:
             if any(years in near.years for near in self._not_read):  # "2019-2020" for "2019/20"
@@ -2177,6 +2199,8 @@ class _Numbers:
             return "calculation", "number_from_calculation", None
         for relation in (ROUNDED, UNCLEAR):
             if relation in close or relation == calculated:
+                if relation == ROUNDED and _has_years_elsewhere(number, (quoted.numbers for quoted in self._near)):
+                    return UNCLEAR, "number_unclear", close.get(relation)
                 return relation, f"number_{relation}", close.get(relation)
         return self._judge_in_sources(number)
 
@@ -2192,7 +2216,9 @@ class _Numbers:
         for source, index, text in self._texts:
             nearest = text.numbers.relation(number)
             if nearest is not None:
-                places.setdefault(nearest[0], (source, index, nearest[1]))
+                # A long source has a year of almost every century.
+                century = nearest[0] == ROUNDED and isinstance(number, _core_numbers._NumberOfYears)
+                places.setdefault(UNCLEAR if century else nearest[0], (source, index, nearest[1]))
             if SAME in places:
                 break
         for relation, found, code in (
@@ -2212,44 +2238,57 @@ class _Numbers:
         What a quote may have in another way comes first, also where a source is incomplete.
         """
         plain = number.kind not in ("date", "time")
-        if plain and self._could_follow(number):
+        years = isinstance(number, _core_numbers._NumberOfYears)
+        if plain and not years and self._could_follow(number):  # no century is a sum
             return "maybe_computed", "number_looks_computed", None
         if plain and (self._without_scale(number) or any(text.has_year(number) for text in self._not_read)):
             return UNCLEAR, "number_unclear", None
+        if self._said.in_another_form(number):
+            return UNCLEAR, "number_unclear", None
         found, code = ("nowhere", "number_not_found") if self._complete else ("unknown", "number_not_in_given_part")
+        if self._said.in_words(number) or (number.times and any(text.time for text in self._not_read)):
+            return found, "number_may_be_a_word", None
         whole = number.kind == "number" and number.value == number.value.to_integral_value()
-        if whole and 0 <= number.value <= 12:
+        if whole and number.value.copy_abs() <= 12:
             # The part of a source that is missing may have a small number, too, so there a quote has to have its word.
-            in_words = self._complete or any(text.has_count_in_words(number) for text in self._not_read)
+            count = turned(number) if number.value < 0 else number  # "ocho grados bajo cero"
+            in_words = any(text.has_count_in_words(count) for text in self._not_read) or (self._complete and count is number)
         else:
-            in_words = any(text.has_words_for(number) for text in self._not_read)
+            in_words = any(_core_numbers._may_say(text, number) for text in self._not_read)
         return found, "number_may_be_a_word" if in_words else code, None
 
     def _without_scale(self, number: Number) -> bool:
-        return any(quoted.numbers.has_without_scale(number) for quoted in self._near)
+        return any(quoted.numbers.has_without_scale(number) for quoted in self._near) or any(
+            text.numbers.has_without_scale(number, named_only=True) for _, _, text in self._texts
+        )
 
     @cached_property
     def _not_read(self) -> list[NotRead]:
         return [not_read(quoted.quote) for quoted in self._near]
 
-    def _values(self) -> Iterable[list[Decimal]]:
-        """The numbers of each quote, one quote after the other."""
-        return (_values_of(quoted.quote) for quoted in self._near)
+    @cached_property
+    def _said(self) -> _core_words.Said:
+        """What the quotes say in words and in forms of their own."""
+        return _core_words.Said(tuple(_core_words.Words(quoted.quote) for quoted in self._near))
 
     def _first_numbers(self, count: int) -> dict[Decimal, int]:
         """The first different numbers of the quotes, without their signs, and how often each stands there. Later quotes are
         not read if they are enough."""
         first: Counter[Decimal] = Counter()
-        for values in self._values():
-            first.update(values)
+        for text in self._said.texts:
+            first.update(text.values)
             if len(first) >= count:
                 break
         return dict(islice(first.items(), count))
 
     def _could_follow(self, number: Number) -> bool:
-        """Whether two numbers of the quotes add up to, differ by or divide to a number, or change by it in percent."""
+        """Whether two numbers of the quotes add up to, differ by or divide to a number, or change by it in percent, all numbers
+        of a quote or of all quotes add up to it, or it is what a percentage leaves of 100."""
         if self._results_of_two is None:
             pool, do = self._first_numbers(16), _ARITHMETIC
+            if len(pool) < 16:  # "Von 1.200 Befragten stimmten 300 zu."
+                more = dict.fromkeys(value for text in self._said.texts for value in text.other_values)
+                pool |= {value: 1 for value in islice(more, 16 - len(pool)) if value not in pool}
             # Two that are equal add up as well: "58 here and 58 there".
             found = {do.multiply(value, 2): None for value, places in pool.items() if places > 1}
             for left in pool:
@@ -2261,12 +2300,15 @@ class _Numbers:
                         ratio, change = do.divide(left, right), do.divide(do.subtract(left, right), right).copy_abs()
                         found |= dict.fromkeys((ratio, do.multiply(ratio, 100), do.multiply(change, 100)))
             self._results_of_two = found
-        wanted, places = number.value.copy_abs(), number.places
-        if not wanted:
-            return False
-        return wanted in self._results_of_two or any(
-            rounds_to(value, wanted, places, whole_zeros=False) for value in self._results_of_two
-        )
+        for one in filter(None, (number, _core_numbers._as_whole(number))):  # "1.800" can be 1,800
+            wanted = one.value.copy_abs()
+            if wanted and (
+                wanted in self._results_of_two
+                or any(rounds_to(value, wanted, one.places, whole_zeros=False) for value in self._results_of_two)
+                or self._said.adds_up_to(one)
+            ):
+                return True
+        return False
 
     def check(
         self, text: str, path: str, quiet: tuple[str, ...] = ()
@@ -3121,8 +3163,8 @@ _GAPS = {
     "words_in_scripts_without_spaces": "Where words start and end in scripts written without blanks.",
     "units": "Whether a number that was found has the same unit and stands for the same thing.",
     "numbers_in_words": "Numbers and amounts that the checked text writes as words, such as \"twenty\", \"a third\" or "
-    "\"thousands\". Not every such word is noticed, and none in languages other than English, French, German, Japanese, "
-    "Russian and Spanish.",
+    "\"thousands\". Not every such word is noticed, and none in languages other than Chinese, English, French, German, "
+    "Japanese, Russian and Spanish.",
     "numbers_in_names": "Digits that are part of a name, an address or the like, such as FY2024, Q3 or 10x10.",
     "omissions": "Whether an important fact was left out.",
     "headings": "Whether a heading or lead-in that cites nothing is supported by the facts.",
