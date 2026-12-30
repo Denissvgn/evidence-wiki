@@ -429,7 +429,6 @@ checked only as far as the recorded outcomes of other parts happen to reach it.
 
 | Private module | What rests on it |
 | --- | --- |
-| `_core_words` | the doubts of `claims` and `answers` about a number that a quote or fact has in words or in another form |
 | `_html_usability_profile` | the check of the usability revision of a captured HTML page in `records.validate_normalized_record` |
 | `_market_simulation` | `snapshots.verify_snapshot`, for a bundle that declares a simulated market result |
 | `_review_dependency_contract` | nothing public: `computation` loads it and calls none of it |
