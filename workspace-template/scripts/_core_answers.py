@@ -19,13 +19,13 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from decimal import Decimal
 from functools import cached_property
 from typing import Any
 
 import _core_claims
 import _core_numbers
 import _core_requests
+import _core_words
 from _core_claims import LIMITS
 from _core_numbers import (
     NAMED,
@@ -196,13 +196,12 @@ class _Fact:
     def not_read(self) -> NotRead:
         return not_read(self.line)
 
+    @cached_property
+    def words(self) -> _core_words.Words:
+        return _core_words.Words(self.line)
+
     def has_without_scale(self, number: Number) -> bool:
         return self._numbers.has_without_scale(number)
-
-    @cached_property
-    def values(self) -> list[Decimal]:
-        """The numbers of the fact that can be added or divided."""
-        return _core_claims._values_of(self.line)
 
     def relation(self, number: Number) -> str | None:
         """The closest relation that some number of the fact has to another number."""
@@ -707,15 +706,16 @@ class _Scope(_core_claims._Numbers):
             if standing in _core_claims._BESIDE_A_RIGHT_ONE and not used <= inside
         ]
 
-    def _values(self) -> Iterable[list[Decimal]]:
-        return (self._facts[fact].values for fact in self._scope)
-
     def _without_scale(self, number: Number) -> bool:
         return any(self._facts[fact].has_without_scale(number) for fact in self._scope)
 
-    @property
+    @cached_property
     def _not_read(self) -> list[NotRead]:
         return [self._facts[fact].not_read for fact in self._scope]
+
+    @cached_property
+    def _said(self) -> _core_words.Said:
+        return _core_words.Said(tuple(self._facts[fact].words for fact in self._scope))
 
     def _judge(self, number: Number) -> tuple[str, str | None, dict[str, Any] | None]:
         """Where a number was found, the code of the finding this leads to, and the fact that shows it."""
@@ -738,6 +738,8 @@ class _Scope(_core_claims._Numbers):
             return "calculation", "number_from_calculation", None
         for relation in (ROUNDED, UNCLEAR):
             if relation in close:
+                if relation == ROUNDED and _core_claims._has_years_elsewhere(number, (self._facts[fact]._numbers for fact in self._scope)):
+                    return UNCLEAR, "number_unclear", {"fact_number": close[relation]}
                 return relation, f"number_{relation}", {"fact_number": close[relation]}
         if calculated is not None:
             return "unclear", "number_unclear", None

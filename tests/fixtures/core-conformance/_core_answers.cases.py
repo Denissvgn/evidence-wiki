@@ -680,6 +680,12 @@ checked("parts-of-a-list-keep-the-minus", "Changes were -5,10 and 12 [1, 2].", [
 checked("digits-grouped-by-two", "There were 1,250,000 cars [1]. There were 1,520,000 trucks [1].", ["12,50,000 cars"])
 checked("number-words-beside-a-number-that-was-read", "Twelve beams cost 5 million and two more [1].", ["5 million"])
 
+# A fact may have the number in another form, and another fact another year.
+checked("a-share-in-words-in-the-fact", "25% of them left [1].", ["One in four of them left."])
+checked("another-unit-in-the-fact", "It is 25.4 cm long [1].", ["It is 10 inches long."])
+checked("a-year-in-a-century", "It was built in the 19th century [1].", ["It was built in 1876 by hand."])
+checked("a-year-in-a-century-and-another-fact-with-another-year", "It was built in the 19th century [1][2].", ["The church was restored in 1876.", "The church was built in 1750."])
+
 # ----------------------------------------------------------------------------- check_answer: numbers in calculations
 checked("factor-that-multiplies", "The year had 36 reports [1].", ["3 a month"],
         [calculation("36", "a * 12", a=(1, "3"))])

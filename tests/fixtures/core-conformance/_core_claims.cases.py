@@ -77,7 +77,7 @@ CASES.value("schemas", "texts-with-ranges-of-units")
 CASES.constant("REFUSALS", "corrected-texts")
 # The command ``describe`` prints the texts of ``_GAPS``, and no function of the stem returns them.
 for name in ("FINDINGS", "_GAPS"):
-    CASES.constant(name, "texts-with-ranges-of-units")
+    CASES.constant(name, "texts-with-other-forms")
 
 # The schemas are built once, while the module is loaded; what ``schemas`` returns holds what these return.
 for helper in ("_calculation_shape", "_request_schemas", "_result_shape", "_outcome_shape", "_finding_shape",
@@ -1761,8 +1761,8 @@ for slug, claimed, words, first, second in (
     ("a-sum-in-thousands-of-euros", "7,22 Millionen Euro", "Umsatz in T€: Nord 4.911; Süd 2.309.", "4.911", "2.309"),
     ("a-wrong-sum-of-full-numbers", "$4.6 billion", "North: $1,200,000. South: $3,400,000.", "1,200,000", "3,400,000"),
     ("a-wrong-sum-of-full-numbers-with-apostrophes", "CHF 4.6 billion", "Nord: CHF 1'200'000. Süd: CHF 3'400'000.", "1'200'000", "3'400'000"),
+    ("a-wrong-sum-beside-a-smaller-amount-in-words", "$4.6 billion", "It lost a thousand dollars. North: 1,200,000. South: 3,400,000.", "1,200,000", "3,400,000"),
     ("a-wrong-sum-of-numbers-that-count-something", "7.2 million", "It sold 4.91 tonnes and 2.31 tonnes.", "4.91", "2.31"),
-    ("a-wrong-sum-beside-an-amount-in-words", "$4.6 billion", "It lost a thousand dollars. North: 1,200,000. South: 3,400,000.", "1,200,000", "3,400,000"),
 ):
     summed_up(slug, f"It was {claimed} in all.", calculation(claimed, "a + b", a=first, b=second), text=words)
 summed_up("a-ratio-that-has-no-scale", "Growth was 25 million.", calculation("25 million", "(b - a) / a * 100", a="100", b="125"),
@@ -2046,6 +2046,27 @@ two(
     [printing("Printing takes 98 minutes.")],
 )
 
+
+# What a quote says in words, in another unit or in a form of its own is a doubt.
+said("a-share-in-words", "25% of them left.", "One in four of them left.")
+said("another-share-in-words", "20% of them left.", "One in four of them left.")
+said("a-day-in-words", "It took 24 hours.", "It took a day in all.")
+said("another-unit", "It is 25.4 cm long.", "It is 10 inches long.")
+said("feet-and-inches", "He is 1.78 m tall.", "He is 5 ft 10 in tall.")
+said("a-power-of-ten-in-the-quote", "There are 25,000 of them.", "There are 2.5 × 10⁴ of them.")
+said("a-power-of-ten-in-the-claim", "There are 2.5 × 10⁴ of them.", "There are 25,000 of them.")
+said("an-era-in-the-claim", "昭和39年に開かれた。", "1964年に東京で開かれた大会だ。")
+said("thousands-of-euros-in-the-claim", "Es waren 4.912 T€.", "Es waren 4.912.000 Euro im Jahr.")
+said("an-amount-for-another-time", "It makes 100,000 cars a month.", "It makes 1.2 million cars a year.")
+said("half-of-a-total", "300 of them left.", "Half of the 600 left.")
+said("a-rise-between-numbers-with-one-scale", "It rose by 25%.", "It rose from 1.2 to 1.5 million.")
+said("a-year-in-a-century", "It is of the 19th century.", "It was built in 1876 by hand.")
+said("a-year-outside-the-part-of-a-century", "It is of the early 19th century.", "It was built in 1887 by hand.")
+said("a-century-is-no-sum", "It is of the 16th century.", "It has twelve chapels and four towers of 1450.")
+said("words-of-another-size", "It was in 1954.", "There were two hundred guests in 1945.")
+checked("a-year-in-a-century-and-another-quote-with-another-year", [source("s", "The church was built in 1750. It was restored in 1876.")],
+        claim("It was built in the 19th century.", quote("s", "It was restored in 1876."), quote("s", "The church was built in 1750.")))
+
 # ----------------------------------------------------------------------------- ledger
 TEXTS = "withdrawn: the texts in its value were corrected, so the frozen ones no longer hold"
 for vector_id in ("FINDINGS:value", "REFUSALS:value", "schemas:all", "_GAPS:value"):
@@ -2059,3 +2080,7 @@ for slug in ("a-range-with-degree-signs", "a-range-with-currency-signs", "a-rang
     CASES.retire(f"check_claims:{slug}-normalized", RANGE)
 CASES.retire("check_claims:number-words-beside-an-incomplete-source",
              "withdrawn: a number that the quote may have in words is named also beside an incomplete source")
+for vector_id in ("FINDINGS:texts-with-ranges-of-units", "_GAPS:texts-with-ranges-of-units"):
+    CASES.retire(vector_id, TEXTS)
+CASES.retire("check_claims:a-wrong-sum-beside-an-amount-in-words",
+             "withdrawn: a word for a number excuses only numbers of its size now, and a thousand is no 4.6 billion")

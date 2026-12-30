@@ -807,7 +807,7 @@ report without findings says nothing about:
 | `hedges` | Whether words around a quote, such as "may" or "about", change what it says. |
 | `negation_in_other_languages` | Words that may reverse a quote are looked for in front of it in English, French, German, Russian and Spanish, and right behind it in these and in Japanese, in no other language. |
 | `units` | Whether a number that was found has the same unit and stands for the same thing. |
-| `numbers_in_words` | Numbers and amounts that the claim writes as words, such as "twenty", "a third" or "thousands". Not every such word is noticed, and none in languages other than English, French, German, Japanese, Russian and Spanish. |
+| `numbers_in_words` | Numbers and amounts that the claim writes as words, such as "twenty", "a third" or "thousands". Not every such word is noticed, and none in languages other than Chinese, English, French, German, Japanese, Russian and Spanish. |
 | `numbers_in_names` | Digits that are part of a name, an address or the like, such as FY2024, Q3 or 10x10. |
 | `words_in_scripts_without_spaces` | Where words start and end in scripts written without blanks. |
 | `numbers` | The numbers of the claim, where it also rests on something the check does not read. |
