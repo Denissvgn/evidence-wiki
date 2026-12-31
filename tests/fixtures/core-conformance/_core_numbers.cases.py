@@ -2351,10 +2351,244 @@ look('points-inside-a-longer-row-are-no-date', 'version 2.3.5.98',
      n('1998', '1998'))
 
 CASES.exclude("NumberIndex", "covered-through: NumberIndex.relation builds one for every vector")
-for name in ("_scales_named", "_has_alone"):
-    CASES.unreached(f"def {name}(", "unreachable: no public name of the stem asks for it, only the checks on calculations with a table do")
+CASES.unreached("def _has_alone(", "unreachable: no public name of the stem asks for it, only the checks on calculations with a table do")
 CASES.unreached("key=lambda way: (-len(way), way)",
                 "unreachable: sorts the month names while the module is loaded, and no call sorts them again")
+
+
+# ----------------------------------------------------------------------------- centuries, decades and other units
+def years(text, value, *, years, part=None, early=False, **fields):
+    """The number of a century or decade, with the years that it names."""
+    return obj("_NumberOfYears", **dict(n(text, value, **fields).fields), years=years, part=part, early=early)
+
+
+look("a-century-holds-a-year", "It was built in 1876.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-does-not-hold-a-year", "It was built in 1876.",
+     years('18', '18', start=4, years=(1700, 1800)))
+look("a-century-with-the-first-year-of-the-next", "It was built in 1900.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-and-an-amount-like-a-year", "It lies 1520 metres high.",
+     years('16', '16', start=4, years=(1500, 1600)))
+look("a-century-and-a-sum-of-money", "It cost $1850 then.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-and-people-like-a-year", "It has 1850 inhabitants.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-in-roman-numerals", "Il date du XIXe siècle.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-in-other-roman-numerals", "Il date du XVIIIe siècle.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("no-roman-numeral-of-a-century", "Il date du IIXe siècle.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-in-words", "It is of the nineteenth century.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-in-german-words", "Es ist aus dem einundzwanzigsten Jahrhundert.",
+     years('21', '21', start=4, years=(2000, 2100)))
+look("a-century-in-french-words", "Il date du vingtième siècle.",
+     years('20', '20', start=4, years=(1900, 2000)))
+look("a-century-in-spanish-words", "Es del siglo diecinueve.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-siglo-in-roman-numerals", "Es de los siglos XVIII y XIX.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-siglo-in-digits", "Es de los siglos 18 y 19.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-in-russian", "Он из девятнадцатого века.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-in-signs", "それは十九世紀のものだ。",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-in-signs-of-ten", "それは二十世紀のものだ。",
+     years('20', '20', start=4, years=(1900, 2000)))
+look("a-century-in-digits-and-signs", "それは19世紀のものだ。",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("the-first-of-two-centuries", "It is of the 18th and 19th centuries.",
+     years('18', '18', start=4, years=(1700, 1800)))
+look("a-century-beyond-the-21st", "It will be in the 35th century.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-decade-in-a-century", "It is of the 1870s.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-century-is-no-decade", "It is of the 19th century.",
+     years('1870', '1870', unit=('time', '1'), start=4, years=(1870, 1879)))
+look("a-decade-holds-a-year", "It was built in 1996.",
+     years('1990', '1990', unit=('time', '1'), start=4, years=(1990, 1999)))
+look("a-decade-does-not-hold-a-year", "It was built in 1986.",
+     years('1990', '1990', unit=('time', '1'), start=4, years=(1990, 1999)))
+look("a-decade-in-words", "It was in the nineties.",
+     years('1990', '1990', unit=('time', '1'), start=4, years=(1990, 1999)))
+look("a-decade-in-french-words", "C'était dans les années soixante-dix.",
+     years('1970', '1970', unit=('time', '1'), start=4, years=(1970, 1979)))
+look("a-decade-behind-its-word", "C'était dans les années 90.",
+     years('1990', '1990', unit=('time', '1'), start=4, years=(1990, 1999)))
+look("a-short-decade-and-a-year", "It was built in 1996.",
+     years('90', '90', unit=('time', '1'), start=7, years=(90, 99)))
+look("a-short-decade-and-another-year", "It was built in 1986.",
+     years('90', '90', unit=('time', '1'), start=7, years=(90, 99)))
+look("a-short-decade-and-a-century", "It is of the 20th century.",
+     years('90', '90', unit=('time', '1'), start=7, years=(90, 99)))
+look("the-1800s-hold-1876", "It was built in 1876.",
+     years('1800', '1800', unit=('time', '1'), start=4, years=(1800, 1899)))
+look("the-1800s-hold-1805", "It was built in 1805.",
+     years('1800', '1800', unit=('time', '1'), start=4, years=(1800, 1899)))
+look("an-age-in-a-decade", "She was 24 years old then.",
+     years('20', '20', unit=('time', '1'), start=7, years=(20, 29)))
+look("an-early-century-and-a-short-year", "It fell in 476 to them.",
+     years('5', '5', start=4, years=(400, 500)))
+look("the-late-part-holds-a-year", "It was built in 1887.",
+     years('19', '19', start=9, years=(1800, 1900), part=(65, 100)))
+look("the-early-part-does-not-hold-it", "It was built in 1887.",
+     years('19', '19', start=10, years=(1800, 1900), part=(0, 35)))
+look("near-the-early-part", "It was built in 1845.",
+     years('19', '19', start=10, years=(1800, 1900), part=(0, 35)))
+look("the-second-half-does-not-hold-it", "It was built in 1845.",
+     years('19', '19', start=23, years=(1800, 1900), part=(50, 100)))
+look("the-first-half-and-the-second", "It is of the second half of the nineteenth century.",
+     years('19', '19', start=22, years=(1800, 1900), part=(0, 50)))
+look("the-late-part-and-the-early-in-digits", "It is of the early 19th century.",
+     years('19', '19', start=9, years=(1800, 1900), part=(65, 100)))
+look("the-late-part-and-both", "It is of the early 19th century and the late 19th century.",
+     years('19', '19', start=9, years=(1800, 1900), part=(65, 100)))
+look("the-late-part-and-no-part", "It is of the 19th century.",
+     years('19', '19', start=9, years=(1800, 1900), part=(65, 100)))
+look("a-part-behind-signs", "It was built in 1887.",
+     years('19', '19', years=(1800, 1900), part=(50, 100)))
+look("a-part-in-german", "Es wurde 1887 gebaut.",
+     years('19', '19', start=11, years=(1800, 1900), part=(0, 35)))
+look("the-turn-of-a-century", "It was built in 1899.",
+     years('20', '20', start=16, years=(1900, 2000), part=(-10, 10)))
+look("the-turn-that-can-be-the-next", "It was built in 1899.",
+     years('19', '19', start=16, years=(1800, 1900), part=(-10, 10)))
+look("the-first-of-two-at-a-turn", "It was built in 1899.",
+     years('19', '19', start=16, years=(1800, 1900), part=(90, 110)))
+look("a-decade-with-a-part", "It was built in 1999.",
+     years('1990', '1990', unit=('time', '1'), start=10, years=(1990, 1999), part=(0, 35)))
+look("a-year-inside-and-one-outside", "It was built in 1750 and restored in 1876.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-year-inside-and-a-century-outside", "It is of the 18th century and was restored in 1876.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-year-inside-and-its-century", "It was built in the 20th century, in 1957.",
+     years('1950', '1950', unit=('time', '1'), start=4, years=(1950, 1959)))
+look("a-year-inside-and-a-part-outside", "It was built in the early 20th century and restored in 1957.",
+     years('1950', '1950', unit=('time', '1'), start=4, years=(1950, 1959)))
+look("a-short-decade-inside-and-one-outside", "It was built in the 80s and restored in 1996.",
+     years('90', '90', unit=('time', '1'), start=7, years=(90, 99)))
+look("a-decade-and-another-one-without-its-century", "It formed in the seventies and split up in 1985.",
+     years('1980', '1980', unit=('time', '1'), start=4, years=(1980, 1989)))
+look("a-century-and-nineteen-rooms", "It has nineteen rooms.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("an-ending-behind-a-year", "Он построен в 1876 г. там.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("a-german-year-in-front-of-its-verb", "Es wurde 1893 gebaut.",
+     years('19', '19', start=4, years=(1800, 1900)))
+look("before-christ-in-both", "It is of the fifth century BC.",
+     years('5', '5', start=4, years=(400, 500), early=True))
+look("before-christ-in-one", "It was made in 1750 BC.",
+     years('18', '18', start=4, years=(1700, 1800)))
+look("before-christ-counts-backwards", "It was made in 1790 BC.",
+     years('18', '18', start=10, years=(1700, 1800), part=(0, 35), early=True))
+look("before-christ-in-signs", "紀元前1750年のものだ。",
+     years('18', '18', start=4, years=(1700, 1800), early=True))
+look("a-year-at-the-end-of-a-century", "It is of the 19th century.",
+     n('1900', '1900'))
+look("a-year-inside-a-century", "It is of the 19th century.",
+     n('1850', '1850'))
+look("a-year-in-the-middle-of-a-decade", "It was in the mid-seventies.",
+     n('1975', '1975'))
+look("a-year-in-the-middle-of-a-century", "It is of the middle of the 19th century.",
+     n('1850', '1850'))
+look("a-year-at-an-end-of-a-half", "It is of the second half of the 19th century.",
+     n('1850', '1850'))
+look("a-year-at-no-end-of-the-late-part", "It is of the late 19th century.",
+     n('1801', '1801'))
+look("the-year-2100-ends-a-century", "It will melt by the end of the 21st century.",
+     n('2100', '2100'))
+look("a-year-with-a-short-form", "It was in '86 there.",
+     n('1986', '1986'))
+look("a-century-of-years-and-a-year", "It was in the 1900s.",
+     n('1950', '1950'))
+look("an-amount-in-inches", "It is 10 inches long.",
+     n('25.4', '25.4', places=1, unit=('length', '0.01'), decimal='.'))
+look("an-amount-of-round-miles", "It is 30 miles away.",
+     n('50', '50', unit=('length', '1000')))
+look("an-amount-of-pfund", "Es wiegt 2 Pfund.",
+     n('1', '1', unit=('mass', '1000')))
+look("an-amount-of-pounds-in-pfund", "Es wiegt 2 Pfund.",
+     n('0.9', '0.9', places=1, unit=('mass', '1000'), decimal='.'))
+look("an-amount-of-tons", "It weighs 2 tons.",
+     n('2,000', '2000', others=('2.000',), swapped=('2.000', 3), unit=('mass', '1000')))
+look("an-amount-of-months-in-days", "It took 2 months.",
+     n('60', '60', unit=('time', '86400')))
+look("an-amount-of-days-in-months", "It took 60 days.",
+     n('2', '2', unit=('months', '1')))
+look("a-temperature-in-the-other-scale", "It was 68 °F.",
+     n('20', '20', unit=('celsius', '1')))
+look("a-temperature-in-the-first-scale", "It was 20 °C.",
+     n('68', '68', unit=('fahrenheit', '1')))
+look("a-temperature-below-zero", "It was 14 °F.",
+     n('-10', '-10', unit=('celsius', '1')))
+look("dimensions-share-a-unit", "It is 24 by 36 inches.",
+     n('61', '61', unit=('length', '0.01')))
+look("a-comma-of-three-digits-as-decimals", "It was 940,277 Mio. Euro.",
+     n('940.3 million', '9.403E+8', others=('940.3',), places=-5, bare=('940.3',), decimal='.'))
+look("a-comma-with-a-unit-as-decimals", "It weighs 1,249 kg.",
+     n('1.25', '1.25', places=2, unit=('mass', '1000'), decimal='.'))
+look("always-is-no-number", "It is open 24/7 there.",
+     n('24', '24'))
+look("per-mille-in-words", "It is 5 per mille.",
+     n('0.5%', '0.5', kind='percent', places=1, decimal='.'))
+look("a-megabyte-in-kilobytes", "It has 2 MB.",
+     n('2048', '2048', unit=('data', '1000')))
+
+CASES.value("_with_years", "the-first-of-two-centuries", args=[n('18', '18', start=4), "the 18th and 19th centuries"])
+CASES.value("_with_years", "a-decade-with-a-part", args=[n('1980', '1980', unit=('time', '1'), start=9), "the late 1980s"])
+CASES.value("_with_years", "a-number-of-people", args=[n('19', '19'), "19 people"])
+CASES.value("_with_years", "a-siglo-in-digits", args=[n('19', '19', start=9), "el siglo 19"])
+CASES.value("_with_unit_of_years", "years-in-signs", args=[n('50', '50'), "50年かかった"])
+CASES.value("_with_unit_of_years", "a-decade-in-signs", args=[n('50', '50'), "50年代の家"])
+CASES.value("_with_unit_of_years", "a-year-in-signs", args=[n('1950', '1950'), "1950年の家"])
+CASES.value("_with_unit_of_years", "a-number-alone", args=[n('50', '50'), "50 of them"])
+
+CASES.value("_may_say", "tens-for-forty-five", args=[obj("NotRead", whole=True, part=False, time=False, text="forty-five guests", years=frozenset()), n('45', '45')])
+CASES.value("_may_say", "tens-for-a-year", args=[obj("NotRead", whole=True, part=False, time=False, text="forty-five guests", years=frozenset()), n('1954', '1954')])
+CASES.value("_may_say", "hundreds-for-240", args=[obj("NotRead", whole=True, part=False, time=False, text="two hundred guests", years=frozenset()), n('240', '240')])
+CASES.value("_may_say", "hundreds-for-forty-five", args=[obj("NotRead", whole=True, part=False, time=False, text="two hundred guests", years=frozenset()), n('45', '45')])
+CASES.value("_may_say", "thousands-for-2450", args=[obj("NotRead", whole=True, part=False, time=False, text="two thousand guests", years=frozenset()), n('2,450', '2450', others=('2.450',), swapped=('2.450', 3))])
+CASES.value("_may_say", "fifteen-hundred-for-1500", args=[obj("NotRead", whole=True, part=False, time=False, text="fifteen hundred guests", years=frozenset()), n('1500', '1500')])
+CASES.value("_may_say", "thousands-for-45000", args=[obj("NotRead", whole=True, part=False, time=False, text="two thousand guests", years=frozenset()), n('45,000', '45000', others=('45.000',), swapped=('45.000', 3))])
+CASES.value("_may_say", "hundreds-for-45000", args=[obj("NotRead", whole=True, part=False, time=False, text="two hundred guests", years=frozenset()), n('45,000', '45000', others=('45.000',), swapped=('45.000', 3))])
+CASES.value("_may_say", "half-a-million-for-500000", args=[obj("NotRead", whole=True, part=True, time=False, text="half a million guests", years=frozenset()), n('500,000', '500000', others=('500.000',), swapped=('500.000', 3))])
+CASES.value("_may_say", "half-a-million-for-a-year", args=[obj("NotRead", whole=True, part=True, time=False, text="half a million guests", years=frozenset()), n('1954', '1954')])
+CASES.value("_may_say", "thousands-for-millions", args=[obj("NotRead", whole=True, part=False, time=False, text="two thousand guests", years=frozenset()), n('45,000,000', '45000000', others=('45', '0', '0'), fields=('45', '0', '0'), decimal='.')])
+CASES.value("_may_say", "nineteen-fifty-four", args=[obj("NotRead", whole=True, part=False, time=False, text="in nineteen fifty-four", years=frozenset()), n('1954', '1954')])
+CASES.value("_may_say", "nineteen-fifty", args=[obj("NotRead", whole=False, part=False, time=False, text="in nineteen fifty", years=frozenset()), n('1950', '1950')])
+CASES.value("_may_say", "a-viertelmillion-in-both-readings", args=[obj("NotRead", whole=True, part=False, time=False, text="eine Viertelmillion Gäste", years=frozenset()), n('250.000', '250.000', others=('250000',), places=3, swapped=('250000', 0))])
+CASES.value("_may_say", "a-part-for-a-percentage", args=[obj("NotRead", whole=False, part=True, time=False, text="a third of them", years=frozenset()), n('33%', '33', kind='percent')])
+CASES.value("_may_say", "a-part-for-decimals", args=[obj("NotRead", whole=False, part=True, time=False, text="half of them", years=frozenset()), n('0.5', '0.5', places=1, decimal='.')])
+CASES.value("_may_say", "no-words", args=[obj("NotRead", whole=False, part=False, time=False, text="some guests", years=frozenset()), n('45', '45')])
+CASES.value("_may_say", "words-for-a-time", args=[obj("NotRead", whole=False, part=False, time=True, text="at half past seven", years=frozenset()), n('7:30', (7, 30, None), kind='time', others=((19, 30, None),))])
+
+CASES.value("_in_thousands", "behind-the-number", args=[n('7.784.157', '7784157', decimal=','), "7.784.157 TEUR"])
+CASES.value("_in_thousands", "in-front-of-the-number", args=[n('68.982', '68.982', others=('68982',), places=3, swapped=('68982', 0), start=3), "T€ 68.982"])
+CASES.value("_in_thousands", "no-thousands", args=[n('68.982', '68.982', others=('68982',), places=3, swapped=('68982', 0)), "68.982 EUR"])
+CASES.value("_in_thousands", "a-percentage", args=[n('68 %', '68', kind='percent'), "68 % T€"])
+
+CASES.value("_roman", "too-large", args=["CCCC"])
+CASES.value("_may_say", "a-year-in-words-for-a-century", args=[obj("NotRead", whole=True, part=False, time=False, text="in nineteen fifty-four", years=frozenset()), years('20', '20', start=4, years=(1900, 2000))])
+CASES.value("_may_say", "a-few-words-for-a-century", args=[obj("NotRead", whole=True, part=False, time=False, text="two hundred people", years=frozenset()), years('16', '16', start=4, years=(1500, 1600))])
+read("full-width-sign-point-comma-and-degrees", "＋０．６２℃ －１．５ ９，３８５地点 １，２３４．５")
+CASES.value("_is_in_full", "a-number-with-decimals", args=[n('412.5', '412.5', places=1, decimal='.'), 1])
+CASES.value("_is_in_full", "thousands-in-full", args=[n('412,000', '412000', others=('412.000',), swapped=('412.000', 3)), 3])
+CASES.value("_with_years", "the-turn-of-two-centuries", args=[n('19', '19', start=16), "the turn of the 19th and 20th centuries"])
+CASES.value("_with_years", "the-second-of-two-at-a-turn", args=[n('20', '20', start=25), "the turn of the 19th and 20th centuries"])
+look("a-century-in-one-sign", "それは九世紀のものだ。",
+     years('9', '9', start=4, years=(800, 900)))
+look("tons-of-the-claim", "It weighs 6,614 pounds.",
+     n('3', '3', unit=('mass', '907184.74')))
+CASES.value("compare_numbers", "a-comma-of-three-digits-as-decimals", args=[n('940.3 million', '9.403E+8', others=('940.3',), places=-5, bare=('940.3',), decimal='.'), n('940,277 Mio', '9.40277E+11', others=('9.40277E+8', '940.277', '940277'), places=-6, swapped=('9.40277E+8', -3), bare=('940.277', '940277'))])
+unscaled("a-number-in-full-and-a-table-in-millions", "Revenue ($m): 412.3", n('412,300,000', '412300000', others=('412', '300', '0'), fields=('412', '300', '0'), decimal='.'))
+unscaled("a-number-in-full-with-decimals", "Revenue ($m): 412.3", n('412.5', '412.5', places=1, decimal='.'))
+unscaled("a-number-in-both-readings", "Umsatz in Tausend: 370", n('370.000', '370.000', others=('370000',), places=3, swapped=('370000', 0)))
+unscaled("a-number-in-front-of-a-year", "Revenue ($m): 412.3 in 2024", n('412,300,000', '412300000', others=('412', '300', '0'), fields=('412', '300', '0'), decimal='.'))
+CASES.value("NumberIndex.has_without_scale", "only-scales-that-are-named", args=[n('412,300,000', '412300000', others=('412', '300', '0'), fields=('412', '300', '0'), decimal='.')], kwargs={"named_only": True}, receiver=new("Revenue: 412.3"))
+CASES.value("NumberIndex.has_without_scale", "a-scale-that-is-named", args=[n('412,300,000', '412300000', others=('412', '300', '0'), fields=('412', '300', '0'), decimal='.')], kwargs={"named_only": True}, receiver=new("Revenue ($m): 412.3"))
 
 # ----------------------------------------------------------------------------- ledger
 CASES.retire("read_numbers:full-width-sign-point-comma", "withdrawn: the sign for degrees Celsius is read as a unit now")
