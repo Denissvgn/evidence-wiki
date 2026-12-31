@@ -444,8 +444,10 @@ jobs:
         shell: bash
         run: .venv/bin/python -m tests._conformance_capture --all --verify-against origin/main
 
+  # GitHub takes a skipped required check for a passed one, and keeps it when a draft is
+  # marked ready. So on a draft this job has another name, and `Required CI` is missing.
   required:
-    name: Required CI
+    name: ${{ github.event.pull_request.draft && 'Not run for a draft' || 'Required CI' }}
     if: ${{ always() && !github.event.pull_request.draft }}
     needs: [compatibility, test, package, local-evidence, linux-native, core]
     runs-on: ubuntu-latest

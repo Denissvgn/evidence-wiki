@@ -427,7 +427,7 @@ def test_local_mode_keeps_required_native_peer_and_authenticated_evidence():
     verify = next(step["run"] for step in evidence["steps"] if "check_local_ci_status.py" in step.get("run", ""))
     assert '--native-peer native-peer/summary.json' in verify
     required = jobs["required"]
-    assert required["name"] == "Required CI" and required["if"] == "${{ always() && !github.event.pull_request.draft }}"
+    assert required["if"] == "${{ always() && !github.event.pull_request.draft }}"
     assert set(required["needs"]) == {"compatibility", "test", "package", "local-evidence", "linux-native", "core"}
     command = required["steps"][0]["run"]
     local, fallback = command.split('if [ "$LOCAL_MODE" = true ]; then', 1)[1].split("else", 1)
@@ -437,6 +437,15 @@ def test_local_mode_keeps_required_native_peer_and_authenticated_evidence():
         assert f'test "${status}" = success' in fallback and status not in local
     # Only the core gate is required before the mode is chosen, so both arms require it.
     assert command.split("if [", 1)[0].strip() == 'test "$CORE_DISTRIBUTION" = success'
+
+
+def test_only_a_run_of_the_required_policy_bears_the_name_that_main_requires():
+    """A skipped required check counts as passed, also after a draft is marked ready, so a draft must not report that name."""
+    jobs = load_workflow(CI_WORKFLOW_PATH)["jobs"]
+    draft, other = re.fullmatch(
+        r"\$\{\{ github\.event\.pull_request\.draft && '([^']+)' \|\| '([^']+)' \}\}", jobs["required"]["name"]).groups()
+    assert other == "Required CI" != draft
+    assert all("Required CI" not in job.get("name", name) for name, job in jobs.items() if name != "required")
 
 
 @pytest.mark.parametrize("local", [None, "true"])
